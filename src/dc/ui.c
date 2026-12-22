@@ -673,20 +673,42 @@ static int customer_wait(int n, int c) {        /* 0x7DB20: 次の1人までの�
     if(n < 120) return c < 10 ? 10 : c < 12 ? 8 : c < 15 ? 6 : c < 18 ? 4 : c < 26 ? 2 : 1;
     return n >= 240 ? 1 : c < 10 ? 6 : c < 12 ? 4 : c < 15 ? 2 : 1;
 }
-int result_step(result_t *r, int button) {
+#define RES_INTRO 31
+static void res_snd(result_t *r, uint32_t id) { if(r->nsnd < 4) r->snd[r->nsnd++] = id; }
+int result_step(result_t *r, int button, int talking) {
     static const uint8_t hold[11] = { 144, 135, 210, 193, 192, 175, 180, 190, 205, 141, 230 }, word[4] = { 7, 5, 6, 8 };       /* 0x1D0FD4、0x7D3F0 */
-    int c = clampi(r->cls, 0, 10);
-    r->frame++; r->t++;
-    if(button && r->state == 0) { r->count = r->customers; r->state = 1; r->t = 0; }
-    else if(button && (r->state == 2 || r->state == 3)) { r->state = 4; r->t = 0; }
+    static const uint8_t cut[11] = { 45, 54, 102, 71, 118, 104, 104, 105, 121, 74, 132 };      /* 0x1D0F78: 時間制は声をここで切る (0x7C840) */
+    static const uint8_t say[11] = { 0x81, 0x82, 0x8d, 0x8e, 0x69, 0x6a, 0x6b, 0x6c, 0x6d, 0x8f, 0x6e };        /* 0x1D0FA8 */
+    int c = clampi(r->cls, 0, 10), n = digits(clampi(r->total, 0, 99999999));
+    int first = c < 4 ? RES_INTRO : 0, voice = c < 4 ? first + 9 * word[c] + 5 : c < 10 ? 14 : 17;      /* 文字は9ステップに1つ、声は最後の文字の5ステップ後。印は4ステップ目に着き、声はその10ステップ後 (0x7D900) */
+    r->frame++; r->t++; r->nsnd = 0;
+    if(r->frame == 1) { res_snd(r, 0x1010068); res_snd(r, RES_SPIN); r->t = 0; }        /* 0x7DFA8、0x405CA */
+    if(button && r->state == 0) { r->count = r->customers; r->state = 1; r->t = 0; r->wait = -1; res_snd(r, RES_HUSH); res_snd(r, RES_STILL); }
+    else if(button && (r->state == 2 || r->state == 3)) { res_snd(r, RES_HUSH); if(r->state == 2 && r->t < 4 && c > 3 && c < 10) res_snd(r, 0x40013); r->state = 4; r->t = 0; }      /* 0x7E359 */
     switch(r->state) {
         case 0:
             if(r->count < r->customers && ++r->wait >= customer_wait(r->customers, r->count)) { r->count++; r->wait = 0; }
-            if(r->count >= r->customers && r->t >= 12 * (digits(clampi(r->total, 0, 99999999)) - 1)) { r->state = 1; r->t = 0; }       /* 0x40520: 桁は12ステップごとに1つ止まる */
+            if(talking) r->t = 0;               /* 0x7E07A: 声が終わるまで桁は止まらない */
+            else if(r->t && (r->t - 1) % 12 == 0 && (r->t - 1) / 12 < n) res_snd(r, 0x40004);        /* 0x40754 */
+            if(r->count >= r->customers && r->t > 12 * (n - 1)) { r->state = 1; r->t = 0; }          /* 0x40520: 桁は12ステップごとに1つ止まる */
             break;
-        case 1: if(r->t >= (c < 4 ? 20 : 30)) { r->state = 2; r->t = 0; } break;
-        case 2: if(r->t > (c < 4 ? 9 * word[c] : 0) + 14 + (r->timed ? 230 : hold[c])) { if(r->timed) return 1; r->state = 3; r->t = 0; } break;
-        case 3: return r->t > 150;              /* 元は順位を読む声の終わりまで。長さは仮 */
+        case 1:
+            if(r->t == 1) res_snd(r, RES_READY | 0x10000 | say[c]);
+            if(r->t == 12 && n < 8 && r->wait >= 0) res_snd(r, 0x40004);                                  /* 残りの桁の分が1回 (0x4072C) */
+            if(r->t >= (c < 4 ? 20 : 30)) { r->state = 2; r->t = 0; res_snd(r, RES_STILL); }
+            break;
+        case 2:
+            if(r->t == 1 && (c < 4 || c == 10)) res_snd(r, 0x4000e);                                 /* 0x7C26C、0x7C671 */
+            if(c < 4 && r->t > first && r->t <= first + 9 * word[c] && (r->t - first) % 9 == 1) res_snd(r, 0x40005);      /* 0x7D5CE */
+            if(c > 3 && c < 10 && r->t == 4) res_snd(r, 0x40013);                                    /* 0x7D9EF */
+            if(r->t == voice) res_snd(r, 0x1010000 | say[c]);
+            if(r->timed && r->t == voice + cut[c] + 1) res_snd(r, RES_HUSH);
+            r->heard |= talking && r->t > voice;
+            if(r->t > voice + (r->timed ? cut[c] + 230 : hold[c])) { if(r->timed) return 1; r->state = 3; r->t = 0; }
+            break;
+        case 3:
+            if(r->t == (c < 10 ? 4 : 1)) res_snd(r, c < 10 ? 0x40006 : 0x4000e);                     /* 0x7CD37、0x7C781 */
+            return r->heard && r->t < 600 ? !talking && r->t > 4 : r->t > 150;                       /* 0x7E2AF: 順位は声の終わりまで。声が出ない時の長さは仮 */
         default: return r->t > 210;
     }
     return 0;
@@ -702,12 +724,13 @@ void result_draw(const result_t *r) {
     spr(card[clampi(r->driver, 0, 11)], 320, 150, WHITE);
     text_i(F_4, 100, 182, UI_LEFT, 1, 0, G, G, "TOTAL EARNED"); text_i(F_4, 100, 216, UI_LEFT, 1, 0, G, G, "$");
     {                                           /* 0x40520: 8桁とも回り、下の桁から止まる。元は数字の帯が流れる */
-        for(int i = 0; i < 8 && (i < 3 || v > 0 || !r->state); i++, v /= 10) { spr(M[!r->state && (r->t < 12 * i || (i > 2 && !v)) ? (r->t + 3 * i) % 10 : v % 10], mx[i], 210, BLACK); if(i == 1) spr(M[11], 261, 214, BLACK); if(i == 5) spr(M[12], 188, 214, BLACK); }
+        for(int i = 0; i < 8 && (i < 3 || v > 0 || !r->state); i++, v /= 10) { spr(M[!r->state && (r->t < 12 * i || (i > 2 && !v)) ? (r->frame + 3 * i) % 10 : v % 10], mx[i], 210, BLACK); if(i == 1) spr(M[11], 261, 214, BLACK); if(i == 5) spr(M[12], 188, 214, BLACK); }
     }
     text_i(F_4, 100, 290, UI_LEFT, 1, 0, G, G, "CLASS"); if(!r->timed) text_i(F_4, 320, 290, UI_LEFT, 1, 0, G, G, "RANKING"); text_i(F_10, 212, 365, UI_LEFT, 1, -1, G, G, "LICENSE");
     for(int i = 0; i < 7; i++) spr(S_LINE, 98.0f + 16.0f * (float)i, 377, BLACK);
     for(int i = 0; i < 13 && !r->timed; i++) spr(S_LINE, 315.0f + 16.0f * (float)i, 377, BLACK);
-    if(r->state >= 2) { float q = 1 + (r->state == 2 && r->t < 10 ? (float)(10 - r->t) * .12f : 0); const ui_spr_t *s = &SPR[C[c]]; spr_rot(C[c], 0, co[c][0] + s->w * .5f, co[c][1] + s->h * .5f, s->w * q, s->h * q, 0, c > 3 && c < 10 ? BLACK : WHITE); }
+    int in = c < 4 ? RES_INTRO : 0;             /* 0x7C190: 文字の前の31ステップ。元の光る絵はまだない */
+    if(r->state > 2 || (r->state == 2 && r->t > in)) { float q = 1 + (r->state == 2 && r->t < in + 10 ? (float)(in + 10 - r->t) * .12f : 0); const ui_spr_t *s = &SPR[C[c]]; spr_rot(C[c], 0, co[c][0] + s->w * .5f, co[c][1] + s->h * .5f, s->w * q, s->h * q, 0, c > 3 && c < 10 ? BLACK : WHITE); }
     if(r->state >= 3 && !r->timed) {
         if(!k) text_i(F_4, 330, 340, UI_LEFT, 1, 0, BLACK, BLACK, "OUT OF RANKING");
         else { int t = k / 10, u = k % 10, o = t != 1 && u >= 1 && u <= 3 ? u - 1 : 3; float x = 354; if(t) spr(L[t], x, 322, BLACK); x += SPR[L[t]].w; spr(L[u], x, 322, BLACK); spr(L[10 + o], x + SPR[L[u]].w, 322, BLACK); }

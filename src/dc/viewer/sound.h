@@ -27,6 +27,13 @@
 #define sound_play(id) ((void)(id))
 static inline int sound_say(unsigned id) { (void)id; return 0; }
 #define sound_long(id) ((void)(id))
+#define sound_ready(id) ((void)(id))
+#define sound_begin(id) ((void)(id))
+#define sound_hush() ((void)0)
+#define sound_talking() 0
+#define sound_spin(n) ((void)(n))
+#define sound_result(n) ((void)(n))
+#define sound_fountain(c, l, p, r) ((void)(c), (void)(l), (void)(p), (void)(r))
 #define sound_bank(fn) ((void)(fn))
 #define sound_voices(f, p, d) ((void)(f), *(p) = *(d) = NULL)
 #define sound_ms() 0
@@ -52,11 +59,18 @@ void sound_step(const drive_info_t *d, int water);     /* game thread, after eve
 /* game thread, once per frame: car (NULL = not driving), its hit flags of all steps since the last call, number of those steps */
 void sound_frame(const drive_info_t *d, unsigned hit, int steps);
 void sound_play(unsigned id);       /* original number, not voices */
-void sound_traffic(int on);         /* loads or frees traf.snd: hits against other cars, 150 KB: not in Crazy X */
+void sound_traffic(int on);         /* loads or frees traf.snd: hits against other cars, 150 KB: cities and the stages with cars. It does not fit beside crazyx.snd: free that first */
 void sound_at(unsigned id, const float pos[3], const float ear[3], float rot[3][3]);    /* one of these at a place; ear and rot: drive_pose */
 void sound_say_now(unsigned id);    /* the same line, read by this thread: just before loading, while nobody uses the disc */
 int  sound_say(unsigned id);        /* announcer line of say.vox, heard as soon as the disc thread has read it. 0 = not one of them */
 void sound_long(unsigned id);       /* long line, streamed from x<number>.str on top of the music */
+void sound_ready(unsigned id);      /* the class on the result screen: brings the line in (say.vox or x<number>.str) but does not say it */
+void sound_begin(unsigned id);      /* says it; without sound_ready a little later */
+void sound_hush(void);              /* 0x82360(4): stops the announcer */
+int  sound_talking(void);           /* 1 = he speaks or is about to */
+void sound_spin(int on);            /* 0x50001, the wheels of TOTAL EARNED: a loop */
+void sound_result(int on);          /* loads or frees result.snd, 29 KB, for sound_play. Fits beside traf.snd and any engine */
+void sound_fountain(int city, int layer, const float ear[3], float rot[3][3]);     /* every frame: the water of 0 ac, 1 lv, 2 sa near the car; -1 = silence. layer: 0x223590, only sa */
 void sound_bank(const char *fn);    /* one more effect bank for sound_play (menus only: needs the room of the engine sounds); NULL = drop it */
 struct aud_bank;
 void sound_voices(const char *driver, struct aud_bank **pass, struct aud_bank **drv);     /* opens pass.vox once and the driver's archive; NULL = not on the disc. The disc thread must not be loading a line */

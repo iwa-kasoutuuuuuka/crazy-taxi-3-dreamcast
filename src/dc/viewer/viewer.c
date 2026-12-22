@@ -784,6 +784,7 @@ static int lamps_off;                                   /* switched off by hand,
 
 static void *trfbuf, *tcar;             /* xx.trf: lanes; trafcar.pak without its textures: all car models */
 static size_t trflen;
+static int car_layer;                                   /* SMALL APPLE: 0 = streets, 1 and 2 = below (0x223590) */
 static int taxi_wet; static float wet_y;                 /* the taxi is under the surface of water; its height */
 static ctpk_texture_t *ttex;
 static pvr_ptr_t *ttx;
@@ -1258,6 +1259,7 @@ static void step_world(int placed) {
     float water_y = 0;
     if(placed) ground_attr = -1;
     for(int i = 0; i < 4; i++) if(d.attr[i] >= 0) ground_attr = d.attr[i];
+    car_layer = ground_attr == 18 ? 2 : ground_attr >= 17 && ground_attr <= 21;      /* 0x2DCD0 */
     int water = water_at(cx_now >= 0 && !cx_own() ? cx_stage(cx_now)->city : play.city, cx_own() ? cx_stage(cx_now)->stage : -1, d.pos, d.has_ground ? d.ground_y : 0, ground_attr, &water_y);
     rumble_extra(water, water_y, drive_dust());
     taxi_wet = water; wet_y = water_y;
@@ -1312,7 +1314,7 @@ static void step_world(int placed) {
     if(was == GP_COUNTDOWN && go.phase != GP_COUNTDOWN) sound_go();     /* 0x57509 */
     if(go.phase == GP_RESULT && was != GP_RESULT) sound_music(-1);      /* 0x57734 */
     if(have_pass) for(int i = 0; i < go.nsound; i++) if(go.sound[i] == 0x1010065) drEmpty(&dg);        /* PICK UP A CUSTOMER: he looks around */
-    for(int i = 0; i < go.nsound; i++) if(!(play.minutes && go.sound[i] == 0x1010063) && !sound_say(go.sound[i]) && (!have_pass || !vo_game(&vo, go.sound[i]))) sound_play(go.sound[i]);
+    for(int i = 0; i < go.nsound; i++) if(!(play.minutes && go.sound[i] == 0x1010063) && !(have_pass && go.sound[i] - 0x1010064u < 4 && vo_game(&vo, go.sound[i])) && !sound_say(go.sound[i]) && (!have_pass || !vo_game(&vo, go.sound[i]))) sound_play(go.sound[i]);       /* 0x64..67: pass.vox keeps them in RAM, say.vox has them for stages without customers */
     world_sounds();
     if(go.phase != was) printf("GAME phase %d -> %d time %d cust %d dest %d total %d served %d\n", was, go.phase, go.time / 60, go.cust, go.dest, go.total, go.served);
 }
@@ -1615,7 +1617,7 @@ static int ahead_place = -1, ahead_car = -1, ahead_start, ahead_step, ahead_left
 static int ahead_song = -1, ahead_was;                  /* city whose song of the driver's choice is wanted; what the player pointed at */
 static void ahead_always(void) {                        /* 3.2 MB that stay in main RAM: menus and results never read the disc again */
     ra_drop(RA_SCENE | RA_OLD); ahead_song = -1; ahead_was = -2;             /* what the scenes of a replay left */
-    static const char *const fn[] = { "title.pak", "menu.pak", "ja_menu.pak", "map.pak", "load.ctm", "dest.pak", "bgm00.str", "select.pak", "hud.pak", "ja_hud.pak", "over.pak", "result.pak" };
+    static const char *const fn[] = { "title.pak", "menu.pak", "ja_menu.pak", "map.pak", "load.ctm", "dest.pak", "bgm00.str", "select.pak", "hud.pak", "ja_hud.pak", "over.pak", "result.pak", "result.snd" };
     for(unsigned i = 0; i < sizeof(fn) / sizeof(fn[0]); i++) ra_want(fn[i], 0, 0, i < 6 ? RA_KEEP : RA_MENU);
 }
 #define AHEAD_HEAD (128 * 1024)                         /* begin of a pak: header, table of the chunks */
@@ -1664,7 +1666,7 @@ static void ahead_round(int place, int car, int start) {     /* car = vehicle * 
         if(c >= 0 && start && prog_opt()->bgm[c] < SOUND_SHUFFLE) { snprintf(fn, sizeof(fn), "bgm%02d.str", prog_opt()->bgm[c] * 5 + 2); ra_want(fn, 0, 260 * 1024, RA_CITY); }      /* the first seconds of the song: drive_song */
         snprintf(fn, sizeof(fn), "%s.pak", ahead_file()); ra_want(fn, 0, AHEAD_HEAD, RA_CITY);
         if(s) {                                         /* pictures and sounds of the stages, stage_sound_load */
-            ra_want("stage.pak", 0, 0, RA_CITY); ra_want("crazyx.snd", 0, 0, RA_CITY);
+            ra_want("stage.pak", 0, 0, RA_CITY); if((1u << s->stage) & 0x204DE) ra_want(s->stage == 3 ? "crazy1d.snd" : "crazyx.snd", 0, 0, RA_CITY);     /* BANK_STAGES */
             if(s->stage < 8 && 0xB6 >> s->stage & 1) { for(int i = 0; i < 5; i++) { snprintf(fn, sizeof(fn), "x0304000%d.str", i); ra_want(fn, 0, 0, RA_CITY); } ra_want("x03020000.str", 0, 0, RA_CITY); }
         }
         again = 1;
@@ -2102,6 +2104,16 @@ static int run_menu(void) {
     }
 }
 
+static void result_sound(const result_t *r) {           /* what this step asks for, see result_step */
+    for(int i = 0; i < r->nsnd; i++) {
+        uint32_t s = r->snd[i];
+        if(s == RES_SPIN || s == RES_STILL) sound_spin(s == RES_SPIN);
+        else if(s == RES_HUSH) sound_hush();
+        else if(s >> 24 == RES_READY >> 24) sound_ready((s & 0xffffffu) | 0x1000000);
+        else if(s >> 24 == 1) sound_begin(s);
+        else sound_play(s);
+    }
+}
 static void run_result(int total, int served, int rank) {
     ProgResult pr = { 0 };
     if(play.quick) { total = 250000 + auto_round * 1000; printf("RESULT test amount\n"); }      /* the short test rounds earn nothing: something to put on the memory card */
@@ -2110,16 +2122,17 @@ static void run_result(int total, int served, int rank) {
     result_t r = { .total = total, .customers = served, .cls = rank, .ranking = pr.top100, .driver = place[play.driver % 12], .timed = play.minutes != 0 };
     crash_stage("result");
     printf("RESULT total %d served %d rank %d, place %d\n", total, served, rank, pr.top100);
-    ui_load_file(UI_SET_MENU, "/cd/menu.pak"); ui_load_file(UI_SET_RESULT, "/cd/result.pak");
+    ui_load_file(UI_SET_MENU, "/cd/menu.pak"); ui_load_file(UI_SET_RESULT, "/cd/result.pak"); sound_result(1);
     uint64_t last = timer_us_gettime64();
     uint32_t b = 0;
     for(int done = 0; !done; ) {                        /* it ends by itself, A and START only shorten it */
         b |= pad_press(NULL);
-        for(int n = menu_steps(&last); n > 0 && !done; n--, b = 0) { progress(1); done = result_step(&r, (b & (CONT_START | CONT_A)) != 0); }
+        for(int n = menu_steps(&last); n > 0 && !done; n--, b = 0) { progress(1); done = result_step(&r, (b & (CONT_START | CONT_A)) != 0, sound_talking()); result_sound(&r); }
         if(quit_all) break;
         ahead_round(ahead_this(), ahead_ride(), 1);           /* most likely the same place again */
         ui_frame(NULL, &r);
     }
+    sound_spin(0); sound_hush(); sound_result(0);
     idle_pvr(); ui_free(UI_SET_RESULT); ui_free(UI_SET_MENU);
 }
 
@@ -2446,8 +2459,10 @@ bench:
     load_ride(play.ride);
     have_car = load_car(vehicle());
     load_tick(); have_man = have_car && load_man(play.driver); load_tick();
-    sound_traffic(cx_now < 0);
+    int cars = cx_now < 0 || !cx_own() || cx_falls() || cx_stage(cx_now)->stage == 5;       /* as load_traffic: 3-A 3-B S-S, 1-D, 1-F */
+    if(!cars) sound_traffic(0);                         /* crazyx.snd and traf.snd do not fit together: first one goes, then the other comes */
     stage_sound_load(cx_now >= 0 ? cx_stage(cx_now)->stage : -1);
+    if(cars) sound_traffic(1);
     sound_scene(vehicle());
     idle_pvr(); ui_free(UI_SET_TITLE);
     if(attract && rp && win_loaded(WIN_PAUSE) && film_room(1)) ;      /* no display in the demonstration */
@@ -2725,6 +2740,7 @@ load_failed:
         bigscreen_frame(eye, fwd, paused ? 0 : steps - posed);
         sound_mute(paused || asking());                 /* 0x5EB4A: pause and "Try again?" */
         do_sound(mode == 0 ? &car_now : NULL, car_hit, steps - posed); car_hit = 0;
+        { float p[3], r[3][3]; drive_pose(p, r); sound_fountain(mode == 0 && !paused && !attract && !(rp && rp_number >= 0) ? cx_now < 0 ? play.city : cx_stage(cx_now)->city : -1, car_layer, p, r); }     /* silent in the demonstration, the ending and the pause: 2BA388, 2BA37C */
         wait_pvr();
         if(have_game && mode == 0) hud_view(steps - posed);
         uint64_t c0 = timer_us_gettime64();

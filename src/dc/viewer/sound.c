@@ -11,7 +11,9 @@
 static mutex_t lock = MUTEX_INITIALIZER;        /* opening the music (main thread) against refilling it (disc thread) */
 static aud_bank *drive, *hud, *engine, *extra, *say, *traffic;
 static file_t say_file = FILEHND_INVALID, speech = FILEHND_INVALID;
-static volatile uint32_t say_want, say_got, long_want;      /* line for the disc thread to load; loaded, to be started; stream to be opened */
+static volatile uint32_t say_want, say_got, long_want, load_want;      /* line for the disc thread to load; loaded, to be started; stream to be opened; line to load without starting it */
+static volatile int long_hold; static int say_h, spin, fount;      /* the stream waits for sound_begin; handles: line of say.vox, 0x50001, water */
+static uint32_t fount_id;
 static file_t music[2] = { FILEHND_INVALID, FILEHND_INVALID };      /* as in the original two streams take turns (1D2160): a song begins while the last 8 s of the one before are still playing */
 static const int SONG[2] = { 0, AUD_SONG2 };                /* streams only for songs: 1 and 2 belong to movies, speech, crowds */
 static int cur;                                             /* the newest song, 0 or 1 */
@@ -99,10 +101,11 @@ void sound_quiet(void) {                                 /* no music and no engi
     if(!on) return;
     carsound_stop(); stage_sound_stop();
     if(tick) { aud_stop(tick); tick = 0; }
+    sound_spin(0); sound_fountain(-1, 0, NULL, NULL);
     mutex_lock(&lock);
     song_ms = fade_at = 0; frozen = 0; nlist = 0; asked = -1; song_want = NOTHING; mute = waiting = 0;
     stop_song(0); stop_song(1);
-    say_want = say_got = long_want = 0; aud_stream_close(1);
+    say_want = say_got = long_want = load_want = 0; long_hold = 0; aud_stream_close(1);
     if(speech != FILEHND_INVALID) { fs_close(speech); speech = FILEHND_INVALID; }
     mutex_unlock(&lock);
 }
@@ -150,13 +153,17 @@ void sound_io(void) {
     mutex_lock(&lock);
     if(long_want) {
         char fn[32];
-        sprintf(fn, "/cd/x%08x.str", (unsigned)long_want); long_want = 0;
+        uint32_t id = long_want;                            /* cleared last: sound_talking looks at it */
+        sprintf(fn, "/cd/x%08x.str", (unsigned)id);
         aud_stream_close(1);
         if(speech != FILEHND_INVALID) fs_close(speech);
         if((speech = fs_open(fn, O_RDONLY)) == FILEHND_INVALID || aud_stream_open(1, rd, &speech, CARSOUND_2D * aud_voices / 255)) printf("CT3DC: no speech %s\n", fn);
+        else aud_stream_wait(1, long_hold > 0);                 /* sound_frame lets it go once more: sound_begin may have come just now */
+        __sync_bool_compare_and_swap(&long_want, id, 0);
     }
     if(speech_low()) while(aud_stream_fill(1) > 0) ;
-    if(say_want) { uint32_t id = say_want; say_want = 0; if(!aud_vox_load(say, id)) say_got = id; else printf("CT3DC: line %x not loaded\n", (unsigned)id); }
+    if(say_want) { uint32_t id = say_want; if(!aud_vox_load(say, id)) say_got = id; else printf("CT3DC: line %x not loaded\n", (unsigned)id); __sync_bool_compare_and_swap(&say_want, id, 0); }
+    if(load_want) { uint32_t id = load_want; load_want = 0; if(aud_vox_load(say, id)) printf("CT3DC: line %x not loaded\n", (unsigned)id); }
     int want = song_want;
     if(want != NOTHING) {
         nlist = 0; waiting = 0; stop_song(0); stop_song(1); song_ms = fade_at = 0;
@@ -189,10 +196,12 @@ void sound_frame(const drive_info_t *d, unsigned hit, int steps) {
     if(!on) return;
     if(nlist && !waiting && !frozen && plays(cur)) song_ms += now - was < 100 ? (uint32_t)(now - was) : 100;
     was = now;
+    if(!d && fount) { aud_stop(fount); fount = 0; }         /* menus and results after a stage in a city */
     if(tick && now - tick_at >= 16) { aud_stop(tick); tick = 0; }
     for(int s = 0; s < 2; s++) aud_stream_volume(SONG[s], music_vol(s));       /* pause, end of a song; no command while nothing changes */
     aud_update();
-    if(say_got) { aud_play(say, say_got, CARSOUND_2D, 128, 256, AUD_STEAL); say_got = 0; }
+    if(say_got) { say_h = aud_play(say, say_got, CARSOUND_2D, 128, 256, AUD_STEAL); say_got = 0; }
+    if(long_hold < 0) { aud_stream_wait(1, 0); if(!long_want && !aud_stream_active(1)) long_hold = 0; }
     memset(&c, 0, sizeof(c));
     c.paused = !d;
     c.steps = d ? steps : 1;
@@ -218,7 +227,7 @@ void sound_traffic(int want) {
     if(!on || !want == !traffic) return;
     if(!want) { aud_bank_free(traffic); traffic = NULL; return; }
     traffic = bank("/cd/traf.snd");
-    printf("CT3DC: sounds of the traffic %d, sound RAM free %lu\n", !!traffic, (unsigned long)snd_mem_available());
+    printf("CT3DC: sounds of the traffic %d\n", !!traffic);
 }
 int sound_say(unsigned id) {
     if(!on || !aud_has(say, id)) return 0;
@@ -232,7 +241,40 @@ void sound_say_now(unsigned id) {
     if(!aud_vox_load(say, id)) aud_play(say, id, CARSOUND_2D, 128, 256, AUD_STEAL);
     mutex_unlock(&lock);
 }
-void sound_long(unsigned id) { if(on) long_want = id; }
+void sound_long(unsigned id) { if(on) { long_hold = 0; long_want = id; } }
+void sound_ready(unsigned id) {
+    if(!on) return;
+    if(aud_has(say, id)) load_want = id; else { long_hold = 1; __sync_synchronize(); long_want = id; }
+}
+void sound_begin(unsigned id) { if(on && !sound_say(id)) { if(long_hold <= 0) long_want = id; long_hold = -1; } }
+void sound_hush(void) {
+    if(!on) return;
+    mutex_lock(&lock);
+    say_want = say_got = long_want = load_want = 0; long_hold = 0; aud_stop(say_h);
+    if(speech != FILEHND_INVALID) { aud_stream_close(1); fs_close(speech); speech = FILEHND_INVALID; }
+    mutex_unlock(&lock);
+}
+int sound_talking(void) { return on && (say_want || say_got || long_want || aud_playing(say_h) || (speech != FILEHND_INVALID && long_hold <= 0 && aud_stream_active(1))); }
+void sound_spin(int want) { if(!on || !want == !spin) return; if(want) spin = aud_play(drive, 0x50001, CARSOUND_2D, 128, 256, AUD_STEAL); else { aud_stop(spin); spin = 0; } }
+void sound_result(int want) { if(!on) return; aud_bank_free(extra); extra = want ? bank("/cd/result.snd") : NULL; if(want && !extra) printf("CT3DC: no result.snd\n"); }
+/* 0x2FAB0 ac, 0x30360 lv: 0x90002 without a place; 0x30D20 sa: 0x90000 at the nearest of four. Up to 2000 away, height does not count; volume 1 - (d/2000)^2 */
+void sound_fountain(int city, int layer, const float ear[3], float rot[3][3]) {
+    static const struct { uint32_t id; int n; float at[4][3]; } F[3] = {
+        { 0x90002, 1, { { -14210, 0, -3610 } } }, { 0x90002, 1, { { -825, 0, -3320 } } },       /* 1C4030, 1C55A8 */
+        { 0x90000, 4, { { 1270, 3, -3550 }, { 1270, 3, -4550 }, { -7060, 53, -2400 }, { 1025, -77, 520 } } } };      /* 1C561C */
+    float best = 4e6f; int k = -1, vol, pan = 128;
+    if(!on) return;
+    if(city >= 0 && city < 3 && !(city == 2 && layer)) for(int i = 0; i < F[city].n; i++) {
+        float x = ear[0] - F[city].at[i][0], z = ear[2] - F[city].at[i][2], d = x * x + z * z;
+        if(d < best) { best = d; k = i; }
+    }
+    if(k < 0) { if(fount) aud_stop(fount); fount = 0; return; }
+    vol = 255;
+    if(city == 2) carsound_3d(F[2].at[k], ear, rot, &vol, &pan);
+    vol = (int)((float)vol * (1.f - best * 2.5e-7f));
+    if(!fount || fount_id != F[city].id || !aud_playing(fount)) { if(fount) aud_stop(fount); fount_id = F[city].id; fount = aud_play(drive, fount_id, vol, pan, 256, 0); }
+    else { aud_volume(fount, vol); aud_pan(fount, pan); }
+}
 void sound_bank(const char *fn) { if(!on) return; if(fn) sound_traffic(0); aud_bank_free(extra); extra = fn ? bank(fn) : NULL; if(fn && !extra) printf("CT3DC: no %s\n", fn); }
 static aud_bank *vox(const char *fn, file_t *f) {       /* stays open: lines are read one by one */
     if((*f = fs_open(fn, O_RDONLY)) == FILEHND_INVALID) return NULL;
@@ -255,6 +297,6 @@ void sound_voices(const char *driver, aud_bank **pass, aud_bank **drv) {
     }
     *pass = bp; *drv = bd;
 }
-int sound_low(void) { return on && (song_want != NOTHING || say_want || long_want || speech_low() || low(0) || low(1) || song_over()); }
+int sound_low(void) { return on && (song_want != NOTHING || say_want || long_want || load_want || speech_low() || low(0) || low(1) || song_over()); }
 int sound_ms(void) { return aud_stream_ms(SONG[cur]); }
 int sound_holds(void) { return (int)aud_underruns; }

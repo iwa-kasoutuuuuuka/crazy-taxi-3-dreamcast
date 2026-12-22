@@ -9,6 +9,7 @@
 #define ST(s) (1u << (s))
 #define BANK_STAGES (ST(1) | ST(2) | ST(3) | ST(4) | ST(6) | ST(7) | ST(10) | ST(17))
 #define CROWD_STAGES (ST(1) | ST(2) | ST(4) | ST(5) | ST(7))       /* 69F3A */
+#define STORM 3                                             /* 1-D: only the tornado, in a small file: traf.snd has to fit too */
 #define HUM 0x3010000u
 enum { LONG = 1, CHEER = 2, CHEERS = 5, LOOPS = 4 };        /* streams: LONG = crowd or UFO, CHEER; 0 is the music, 1 also belongs to the movies */
 typedef struct { uint8_t *p; uint32_t n; } file;
@@ -40,19 +41,19 @@ void stage_sound_stop(void) {
     live = nwant = crowd = 0; asked = -1;
 }
 void stage_sound_load(int s) {
-    static int had_crowd;
+    static int had_crowd, small;
     unsigned b = s >= 0 && s < 32 ? ST(s) : 0;
     int c = (b & CROWD_STAGES) != 0;
     char fn[32];
     stage_sound_stop();
-    if(!(b & BANK_STAGES) && bank) { aud_bank_free(bank); bank = NULL; }
+    if((!(b & BANK_STAGES) || small != (s == STORM)) && bank) { aud_bank_free(bank); bank = NULL; }
     if(!c || !had_crowd) drop(&lng);
     if(!c) for(int i = 0; i < CHEERS; i++) drop(&cheers[i]);
     had_crowd = c; stage = s;
     if(b & BANK_STAGES && !bank) {
-        file_t f = fs_open("/cd/crazyx.snd", O_RDONLY);
+        file_t f = fs_open((small = s == STORM) ? "/cd/crazy1d.snd" : "/cd/crazyx.snd", O_RDONLY);
         if(f != FILEHND_INVALID) { bank = aud_bank_load(rd_disc, &f); fs_close(f); }
-        printf("CT3DC: stage sounds %d, sound RAM free %lu\n", bank != NULL, (unsigned long)snd_mem_available());
+        printf("CT3DC: stage sounds %d\n", bank != NULL);
     }
     if(c) for(int i = 0; i < CHEERS; i++) { snprintf(fn, sizeof(fn), "/cd/x0304000%d.str", i); take(&cheers[i], fn); }
     if(c) take(&lng, "/cd/x03020000.str"); else if(s == 6) take(&lng, "/cd/x03010000.str");
@@ -94,7 +95,7 @@ void stage_sound_step(const CxGame *g, const CxOut *x, const GameOut *o) {
     }
     for(int i = 0; i < o->nsound; i++) if(o->sound[i] >> 24 == 3) shot(o->sound[i]);
     nwant = g->ob ? cxo_loops(g->ob, p, want, LOOPS) : 0;
-    if(stage == 3) { want[0] = (CxLoop){ 0x3010003, { 0, 2800, -16000 } }; nwant = 1; }     /* 31D50: the tornado of 1-D */
+    if(stage == STORM) { want[0] = (CxLoop){ 0x3010003, { 0, 2800, -16000 } }; nwant = 1; }     /* 31D50: the tornado of 1-D */
 }
 static void feed(int s, file *f, int vol, int pan) {        /* begins, or begins again after a stall */
     if(!aud_stream_active(s)) { if(!f->p || aud_stream_open(s, rd_ram, f, vol)) return; }
