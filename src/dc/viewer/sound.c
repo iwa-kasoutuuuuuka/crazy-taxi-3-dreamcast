@@ -6,8 +6,8 @@
 #include "stage_sound.h"
 #include "disc.h"
 #include <math.h>
-/* below LOW ms the disc thread refills the whole buffer in one go: few seeks, about 0.7 round trips per second */
-#define LOW 1500
+/* below LOW ms the disc thread refills the whole buffer in one go: few seeks, about 0.2 round trips per second */
+#define LOW 2500
 static mutex_t lock = MUTEX_INITIALIZER;        /* opening the music (main thread) against refilling it (disc thread) */
 static aud_bank *drive, *hud, *engine, *extra, *say;
 static file_t say_file = FILEHND_INVALID, speech = FILEHND_INVALID;
@@ -111,7 +111,7 @@ static int song_over(void) {                                /* time for the next
 static int low(int s) { s = SONG[s]; return aud_stream_active(s) && aud_stream_ms(s) < LOW && aud_stream_left_ms(s) > aud_stream_ms(s); }      /* nothing to read any more at the end of a song */
 /* Stream 1 has three users: long speech (this thread), movies and the crowd (main thread, from RAM). Only the one that opened it may fill it:
    two at once count wrongly and never end */
-static int speech_low(void) { return speech != FILEHND_INVALID && aud_stream_active(1) && aud_stream_ms(1) < LOW; }
+static int speech_low(void) { return speech != FILEHND_INVALID && aud_stream_active(1) && aud_stream_ms(1) < 1500; }
 void sound_io(void) {
     if(!on || disc_lost()) return;
     mutex_lock(&lock);

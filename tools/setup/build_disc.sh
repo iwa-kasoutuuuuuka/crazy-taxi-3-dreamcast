@@ -15,7 +15,7 @@ rm -f root/*.col root/car.pak; cp "$P"/build/data/{ac,lv,sa}.{cam,cl2,sky,wal,ga
 "$M" -g "CT3 DC VIEWER" -c "HOMEBREW" -b 1ST_READ.BIN -f IP.BIN || exit 1
 mv root/dash.bin root/pad.bin; printf -- '--START-MARK----' > root/start.txt            # build_gdi.sh writes the start letters over the mark
 # GD-ROM: everything in track 3 (45000...), the plain program instead of the scrambled one
-rm -rf gd; mkdir gd; ln root/* gd/; rm gd/1ST_READ.BIN; cp v.bin gd/1ST_READ.BIN
-"$G" -quiet -V CT3DC -C 0,45000 -G IP.BIN -joliet -rock -l -o gd.iso gd 2>/dev/null || exit 1
+rm -rf gd; mkdir gd; ln root/* gd/; bash "$P/tools/load/order.sh" gd > order.txt; rm gd/1ST_READ.BIN; cp v.bin gd/1ST_READ.BIN
+"$G" -quiet -V CT3DC -C 0,45000 -G IP.BIN -sort order.txt -joliet -rock -l -o gd.iso gd 2>/dev/null || exit 1
 rm -rf low; mkdir low; echo "Dreamcast GD-ROM image, data in track 3" > low/readme.txt; "$G" -quiet -V CT3LOW -joliet -rock -l -o track01.iso low; head -c $((2352*300)) /dev/zero > track02.raw
 rm -f ct3dc.iso; cp IP.BIN "$P/build/disc/"; ls -la "$P/build/disc"; cd root; md5sum * | head

@@ -15,8 +15,8 @@ def want(out, name, off=0, n=0):
         p = k
 def city(c, first):
     o = []
-    if first: want(o, 'pass.vox', 0, 66 * 1024)
-    for x in ['trafcar.pak', 'peds.pak'] + ['chars.map', 'lite.mot', 'ped.mot', 'pw.mot'] * first: want(o, x)
+    if first: want(o, 'pass.vox', 0, 919 * 1024)
+    for x in ['trafcar.pak', 'peds.pak'] + ['chars.map', 'man.mot' if 'man.mot' in fs else 'lite.mot', 'ped.mot', 'pw.mot'] * first: want(o, x)
     for x in ('sky', 'cam', 'wal', 'cl2', 'gam', 'trf', 'prp'): want(o, c + '.' + x)
     want(o, 'scr_%s.ctm' % c); pak = c + '.pak'; want(o, pak, 0, 131072)
     h = rd(pak, 0, 128); n, dp = struct.unpack_from('<2I', h, 16); tdo, tds = struct.unpack_from('<2I', h, 32); want(o, pak, 0, tdo + tds)

@@ -298,6 +298,13 @@ static void *whole_file(const char *fn, size_t *size) {
     return p;
 }
 
+static size_t chars_n;
+static const void *chars_map(void) {                    /* who is made of what: once for drivers, pedestrians and customers */
+    static const void *p;
+    if(!p) p = whole_file("/cd/chars.map", &chars_n);
+    return p;
+}
+
 /* vehicles 12..14 (docs/CARS12.md): ride.mot, moving parts */
 static ride_t ride;
 static ride_in ride_now;
@@ -322,7 +329,7 @@ static int load_man(int n) {                            /* driver 0..11, the num
     char fn[24], name[16];
     for(uint32_t i = 0; i < man_texn; i++) if(mtx_addr[i]) pvr_mem_free(mtx_addr[i]);
     free(mtx_addr); free(man_pak); mtx_addr = NULL; man_texn = 0; man_parts = 0; man_no = n;
-    if(!map) map = whole_file("/cd/chars.map", &nm);
+    if(!map) { map = chars_map(); nm = chars_n; }
     if(!mot) if(!(mot = whole_file("/cd/man.mot", &nt))) mot = whole_file("/cd/lite.mot", &nt);
     sprintf(name, "d%02d", ct_person(n)); sprintf(fn, "/cd/%s.pak", name);
     uint8_t *pak = man_pak = whole_file(fn, &np);
@@ -331,10 +338,12 @@ static int load_man(int n) {                            /* driver 0..11, the num
     if(!f || !mot || !pak || !ct_motions_open(&mots, mot, nt) || ct_char_open(&man, f, pak, np) <= 0) { printf("CT3DC: no driver\n"); return 0; }
     mtex = (const ctpk_texture_t *)(pak + h->texture_dir_offset);
     mtx_addr = calloc(h->texture_count, sizeof(*mtx_addr)); man_texn = h->texture_count;
-    if((fd = fs_open(fn, O_RDONLY)) == FILEHND_INVALID) return 0;
-    int ok = load_textures(h, mtex, mtx_addr);
-    fs_close(fd); fd = FILEHND_INVALID;
-    return ok;
+    for(uint32_t i = 0; i < h->texture_count; i++) {    /* the file is in memory already */
+        uint32_t n = (mtex[i].size + 31) & ~31u;
+        if(!(mtx_addr[i] = pvr_mem_malloc(n))) { printf("CT3DC: VRAM full at the driver\n"); return 0; }
+        pvr_txr_load(pak + h->texture_data_offset + mtex[i].offset, mtx_addr[i], n);
+    }
+    return 1;
 }
 
 /* the same for vehicles 12..14; its clock is in ride_step */
@@ -455,7 +464,7 @@ static int load_city(const char *name) {
     sprintf(fn, "/cd/%s.cam", name);
     file_t c = fs_open(fn, O_RDONLY);
     if(c != FILEHND_INVALID) {
-        npath = fs_total(c) / 12; path = malloc(npath * 12 + 32);
+        npath = fs_total(c) / 12; path = memalign(32, npath * 12 + 32);      /* on 32 bytes: read in one go, not sector by sector */
         if(fs_read(c, path, npath * 12) != npath * 12) npath = 0;
         fs_close(c);
     }
@@ -931,7 +940,7 @@ static void load_people(int city) {
     prop_shadow = -1;
     for(uint32_t i = 0; i < prp.h->chunk_count; i++) if(prp.dir[i].id == 0x500026A) prop_shadow = i;
     if(!drive_people(prp.mem + prp.h->reserved[0] - prp.moved, prp.h->reserved[1], wallbuf)) printf("CT3DC: no people\n");
-    if(!map) { map = whole_file("/cd/chars.map", &nm); mot = whole_file("/cd/ped.mot", &nt); if(!map || !mot || !ct_motions_open(&pedmots, mot, nt)) printf("CT3DC: no ped.mot\n"); }
+    if(!map) { map = chars_map(); nm = chars_n; mot = whole_file("/cd/ped.mot", &nt); if(!map || !mot || !ct_motions_open(&pedmots, mot, nt)) printf("CT3DC: no ped.mot\n"); }
     memset(figure, 0, sizeof(figure));
     if(map && load_pack(&pedpak, "/cd/peds.pak")) for(int i = 0; i < 20; i++) {
         sprintf(name, "w%d", 25 + i);
@@ -1104,7 +1113,7 @@ static int pass_open(void) {                            /* a new round in a city
     static uint32_t seed = 77, nv;
     aud_bank *a, *b;
     pass_wait(); have_pass = 0;
-    if(!map) map = whole_file("/cd/chars.map", &nm);
+    if(!map) { map = chars_map(); nm = chars_n; }
     if(!pas_ram) pas_ram = memalign(32, PAS_RAM);
     if(!pas_vram && cx_tour()) pas_vram = pvr_mem_malloc(nv = PAS_VRAM_TOUR(cx_stage(cx_now)->city));        /* S-S: over.pak (84 KB) must still fit */
     if(!pas_vram && (pvr_mem_available() < PAS_VRAM_USUAL + 112 * 1024 || !(pas_vram = pvr_mem_malloc(nv = PAS_VRAM_USUAL)))) pas_vram = pvr_mem_malloc(nv = PAS_VRAM_MIN);

@@ -30,8 +30,26 @@ static unsigned cost(int s, int n) {
 }
 #endif
 int __real_cdrom_read_sectors_ex(void *b, int s, int n, int mode); int trace_read(void *b, int s, int n, int mode);
+#ifdef LID      /* LID=1: the lid is open for 3 s, 0.7 s after the beginning of the logo, the menu, a loading, and 6 s into a drive. disc.c and gdrom.c see it */
+#include <dc/cdrom.h>
+static volatile uint64_t lid_from, lid_to;
+static int lid(void) { uint64_t t = timer_us_gettime64(); return t >= lid_from && t < lid_to; }
+static void lid_plan(const char *s) {
+    static const char *const at[4] = { "movie", "menu", "car", "drive" }; static int done;
+    for(int i = 0; i < 4; i++) if(!strcmp(s, at[i]) && !(done >> i & 1) && timer_us_gettime64() > lid_to) { done |= 1 << i; lid_from = timer_us_gettime64() + (i == 3 ? 6000000 : 700000); lid_to = lid_from + 3000000; printf("LID opens in %s\n", s); }
+}
+int __real_cdrom_get_status(int *s, int *t); int lid_get_status(int *s, int *t);
+int lid_get_status(int *s, int *t) { int r = __real_cdrom_get_status(s, t); if(lid() && s) *s = CD_STATUS_OPEN; return r; }
+int __real_cdrom_reinit(void); int lid_reinit(void);
+int lid_reinit(void) { return lid() ? ERR_NO_DISC : __real_cdrom_reinit(); }
+int lid_read_sectors_ex(void *b, int s, int n, int mode);
+int lid_read_sectors_ex(void *b, int s, int n, int mode) { return lid() ? ERR_NO_DISC : __real_cdrom_read_sectors_ex(b, s, n, mode); }
+#endif
 int trace_read(void *b, int s, int n, int mode) {
     unsigned t = now();
+#ifdef LID
+    if(lid()) { PRINT("LID read refused, thread %d\n", (int)thd_get_id(thd_get_current())); return ERR_NO_DISC; }
+#endif
 #if DRIVE
     static mutex_t one = MUTEX_INITIALIZER;
     mutex_lock(&one);
@@ -51,6 +69,8 @@ int trace_read(void *b, int s, int n, int mode) {
 #include "sound.h"
 void trace_near(float d, float ahead); static float near_all = 1e9f, near_front = 1e9f; static int music = 99999;
 void trace_near(float d, float ahead) { if(d < near_all) near_all = d; if(ahead > 0 && d < near_front) near_front = d; }
+void trace_cut(int end);            /* time a cut of a replay takes */
+void trace_cut(int end) { static unsigned t; if(!end) t = now(); else PRINT("@C %u %u\n", t, now() - t); }
 static void second(void) {
     static unsigned t; int m = sound_ms();
     if(m < music) music = m;
@@ -68,6 +88,9 @@ static void *voices(void *p) {      /* a line of speech about every 2 s from som
 void __real_crash_stage(const char *s); void __wrap_crash_stage(const char *s);
 void __wrap_crash_stage(const char *s) {
     static const char *last; static unsigned t0;
+#ifdef LID
+    lid_plan(s);
+#endif
     if(!strcmp(s, "stream")) {
         second();
 #ifdef VOICE

@@ -17,6 +17,7 @@
 #define FSMP     4096               /* samples in one frame */
 #define SLOTS    15                 /* frames in the sound RAM ring: 61440 samples, below the 16-bit limit */
 #ifndef FIFO
+#define FIFO_MUSIC 64               /* the two streams for songs: 256 KB = 5.8 s: one visit to the disc instead of four, 64 KB in a command */
 #define FIFO     16                 /* frames in main RAM (64 KB per stereo stream); more = fewer seeks */
 #endif
 #define START    8                  /* frames in the ring before key-on */
@@ -32,7 +33,7 @@ typedef struct { char magic[4]; uint32_t rate, ch, frames, loop, blk, vol, leak,
 typedef struct { int ch, gen, on, loop, rate, base, vol, pan, slot; uint32_t group, n, serial, freq; float left; uint64_t t, end; const aud_bank *b; } voice;
 typedef struct { aud_bank *b; uint32_t id; } vslot;
 typedef struct {
-    int ch[2]; uint32_t ram; uint8_t *fifo; aud_read_fn rd; void *user; strhdr h; int vol, pan, err;
+    int ch[2]; uint32_t ram, size; uint8_t *fifo; aud_read_fn rd; void *user; strhdr h; int vol, pan, err;
     volatile int open, playing;
     uint32_t next, wr;              /* I/O thread: next file frame, frames put into the FIFO */
     volatile uint32_t in, eof;      /* published copies of wr; eof = frame count at the end (0: none) */
@@ -75,7 +76,7 @@ int aud_init(void) {
     /* The driver's synchronous start takes a 32-bit channel mask, so the streams get the low channels. */
     for(i = 0; i < AUD_STREAMS; i++) {
         for(j = 0; j < 2; j++) if((S[i].ch[j] = snd_sfx_chn_alloc()) < 0 || S[i].ch[j] > 31) return -1;
-        if(!(S[i].ram = snd_mem_malloc(2 * SLOTS * BLK)) || !(S[i].fifo = memalign(32, FIFO * 2 * BLK))) return -1;
+        if(!(S[i].ram = snd_mem_malloc(2 * SLOTS * BLK)) || !(S[i].fifo = memalign(32, (S[i].size = i && i != AUD_SONG2 ? FIFO : FIFO_MUSIC) * 2 * BLK))) return -1;
     }
     for(i = 0; i < VOICES; i++) { if((V[i].ch = snd_sfx_chn_alloc()) < 0) return -1; V[i].slot = -1; }
     if(!(vram = snd_mem_malloc(VSLOTS * VSIZE))) return -1;
@@ -284,15 +285,15 @@ int aud_stream_open(int s, aud_read_fn rd, void *user, int vol) {
 
 int aud_stream_fill(int s) {
     stream *t = &S[s];
-    uint32_t fb = t->h.ch * BLK, n, at;
+    uint32_t fb = t->h.ch * BLK, n, at, most = t->size * BLK / 2 / fb;       /* a quarter of the FIFO */
     if(!t->open || t->eof) return 0;
-    if(t->wr - t->rdp >= FIFO) return 0;                    /* full */
-    n = FIFO - (t->wr - t->rdp); at = t->wr % FIFO;
-    if(n > AUD_READ_MAX / fb) n = AUD_READ_MAX / fb;
+    if(t->wr - t->rdp >= t->size) return 0;                    /* full */
+    n = t->size - (t->wr - t->rdp); at = t->wr % t->size;
+    if(n > most) n = most;
     if(n > t->h.frames - t->next) n = t->h.frames - t->next;
     /* wait until a full read fits, unless the file or the FIFO wraps here */
-    if(!n || (n < AUD_READ_MAX / fb && n < t->h.frames - t->next && n < FIFO - at)) return 0;
-    if(n > FIFO - at) n = FIFO - at;
+    if(!n || (n < most && n < t->h.frames - t->next && n < t->size - at)) return 0;
+    if(n > t->size - at) n = t->size - at;
     if(t->rd(t->user, 2048 + t->next * fb, t->fifo + at * fb, n * fb)) { if(++t->err > 2) aud_stream_close(s); return -1; }      /* tried again next time; the third time in a row ends the stream */
     t->err = 0;
     t->next += n; t->wr += n;
@@ -341,7 +342,7 @@ static void pump(stream *t) {
     }
     /* the frame being played is never overwritten */
     while(t->put - t->done < SLOTS && (t != &S[2] || more--)) {         /* a cheer begins in the middle of a drive: spread the copying over some pictures */
-        if(t->rdp != t->in) { put_frame(t, t->fifo + (t->rdp % FIFO) * fb); __sync_synchronize(); t->rdp++; }
+        if(t->rdp != t->in) { put_frame(t, t->fifo + (t->rdp % t->size) * fb); __sync_synchronize(); t->rdp++; }
         else if(t->eof && t->put >= t->eof && t->put < t->eof + 3) put_frame(t, NULL);
         else break;
     }
