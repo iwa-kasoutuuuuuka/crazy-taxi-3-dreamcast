@@ -16,4 +16,26 @@ int host_printf(const char *, ...) __attribute__((format(printf, 1, 2)));
 #define MAPLE_FOREACH_END() } }
 #undef printf
 #define printf host_printf
+/* fps=: the controller's states between two pictures, sounds and render time (steps.h) take the place of the empty versions of the PC build */
+#undef pvr_get_stats
+#define pvr_get_stats(s) ((s)->rnd_last_time = host_rnd())
+uint64_t host_rnd(void);
+#include "pads.h"
+#include "sound.h"
+int host_pads_take(cont_state_t *d, int n); void host_pads_drop(void); uint32_t host_pads_taps(void);
+#define pads_take host_pads_take
+#define pads_drop host_pads_drop
+#define pads_taps host_pads_taps
+struct aud_bank;
+void host_snd(const char *what, unsigned id); void host_music(int n); void host_voices(struct aud_bank **p, struct aud_bank **d);
+#undef sound_music
+#undef sound_go
+#undef sound_play
+#undef sound_long
+#undef sound_voices
+#define sound_music(n) host_music(n)
+#define sound_go() host_snd("go", 0)
+#define sound_play(id) host_snd("play", id)
+#define sound_long(id) host_snd("long", id)
+#define sound_voices(f, p, d) ((void)(f), host_voices(p, d))
 #endif

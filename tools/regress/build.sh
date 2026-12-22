@@ -13,8 +13,8 @@ host() {
     for m in l/fake*.c l/movie_stub.c; do echo "$C -c $m -o o/$(basename $m .c).o"; done; echo "$C -c h/host.c -o o/zz_host.o"; echo "gcc -O2 -std=gnu11 -ffp-contract=off -c h/soft.c -o o/zz_soft.o"
     echo "gcc -O2 -g -std=gnu11 -w -no-pie $D -Il -If -c l/host.c -o o/zz_live.o"; } > jobs
   xargs -P $([ -n "$NODC" ] && echo $J || echo $((J / 2 > 0 ? J / 2 : 1))) -I{} bash -c 'bash bin/cached.sh {} || { echo "FAILED {}"; exit 1; }' < jobs || return 1
-  objcopy --weaken o/zz_live.o                          # only what host.c does not have itself
-  W=; for w in malloc calloc memalign realloc free mallinfo time usleep sched_yield sem_init sem_wait sem_trywait sem_post pthread_mutex_lock pthread_mutex_unlock; do W="$W,--wrap=$w"; done
+  objcopy --weaken o/zz_live.o; objcopy --weaken o/fakeaud.o                          # only what host.c does not have itself
+  W=; for w in malloc calloc memalign realloc free mallinfo time usleep sched_yield sem_init sem_wait sem_trywait sem_post pthread_mutex_lock pthread_mutex_unlock drive_step drive_replay_step hud_step menu_step drStep pause_init; do W="$W,--wrap=$w"; done
   gcc -rdynamic -no-pie -fsanitize=address,undefined o/*.o -Wl$W -o vh -lm -lpthread; }
 target() { . ~/dc/kos/environ.sh; export PATH="$PWD/bin:$PATH"; cd dc; rm -f *.o viewer.elf; make -j $((J - J / 2)); }
 rm -f vh dc/viewer.elf; ( host ) > host.log 2>&1 & a=$!; [ -z "$NODC" ] && { ( target ) > dc.log 2>&1 & b=$!; }

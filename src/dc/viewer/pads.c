@@ -15,6 +15,7 @@ static struct { uint64_t t; cont_state_t s; } pad[MAPLE_PORT_COUNT];
 static int used = -1;                           /* port of the last button */
 static PadQ q;
 unsigned pads_seen;
+static uint32_t down, taps;
 
 /* interrupt off */
 static int fetch(maple_device_t *d, uint64_t now) {
@@ -44,9 +45,18 @@ void __wrap_maple_dma_irq_hnd(uint32_t code, void *data) {
         if(abs(c->joyx) > abs(s.joyx)) s.joyx = c->joyx;
         if(abs(c->joyy) > abs(s.joyy)) s.joyy = c->joyy;
     }
+    taps |= s.buttons & ~down; down = s.buttons;
     padq_put(&q, &s); pads_seen++;
 }
 int pads_take(cont_state_t *d, int n) { irq_mask_t old = irq_disable(); n = padq_take(&q, d, n); irq_restore(old); return n; }
+uint32_t pads_taps(void) {
+    static uint64_t last;
+    uint64_t now = timer_ms_gettime64();
+    irq_mask_t old = irq_disable(); uint32_t t = taps; taps = 0; irq_restore(old);
+    if(now - last > 250) t = 0;
+    last = now;
+    return t;
+}
 void pads_drop(void) { irq_mask_t old = irq_disable(); padq_drop(&q); irq_restore(old); }
 
 void *__wrap_maple_dev_status(maple_device_t *d);

@@ -6,11 +6,12 @@ static double kv(const char *s) { const char *q = strchr(s, '='); return q ? ato
 /* ---------------------------------------------------------------- log */
 static char lg[LOGN + 4096]; static size_t ln, lp;      /* everything the game said; the script has read up to lp */
 static int script_over, screen_now = -1;                             /* menu picture on show, -1 = something else */
+static void heard(const char *s);
 int host_printf(const char *f, ...) {
     char b[2048]; va_list a; va_start(a, f); int n = vsnprintf(b, sizeof b, f, a); va_end(a);
     if(n > 2047) n = 2047;
     if(ln + n > LOGN) { size_t k = ln / 2; memmove(lg, lg + k, ln - k); ln -= k; lp = lp > k ? lp - k : 0; }
-    memcpy(lg + ln, b, n + 1); ln += n;
+    memcpy(lg + ln, b, n + 1); ln += n; heard(b);
     if(want_all || (strncmp(b, "STEP", 4) && (strncmp(b, "CT3DC: ", 7) || b[9] != ' ' || !strstr(b, "fps") || (int)clk % 30 == 0))) fprintf(stdout, "[%.2f] %s%s", clk, b, n && b[n - 1] == '\n' ? "" : "\n");
     if(!strncmp(b, "MENU screen ", 12)) screen_now = atoi(b + 12); else if(!strncmp(b, "OPTIONS left", 12)) screen_now = 1; else if(!strncmp(b, "MENU start", 10) || !strncmp(b, "OPTIONS screen", 14) || !strncmp(b, "MOVIE", 5) || !strncmp(b, "REPLAY", 6)) screen_now = -1;
     if(!strncmp(b, "MENU screen 0", 13)) at_title();

@@ -2,6 +2,10 @@
  * usage: vh DATA OUT SCRIPT|- [KEY=VALUE ...]     exit: 0 end reached, 3 a check failed, 4 main() returned, 5 script stuck, 6 hang, 1 ASan
  *   start=ac     the disc's start.txt          frames=N   stop after N pictures         shots=150,300   pictures of these frames
  *   ram=N        heap limit                    dump=1     also write NAME.ta and NAME.vram for every picture
+ *   fps=N        pictures at that rate; the controller answers 60 times a second no matter how long a picture takes, sounds have a length. Without it: 1/30 s of waiting per picture, as always
+ *     input=FILE   what the player does, by time: lines "STEP BUTTONS JOYX LTRIG RTRIG" (BUTTONS as in the scripts, - = none), valid from that 1/60 s after the first step of the drive on
+ *     jitter=MS    the clock is read up to so much later in some pictures     rnd=MS  render time the chip reports     stepshots=7,19   pictures after these steps (7+12k exist at 60, 30, 20 and 15)
+ *     steps=N      stop after N steps      writes OUT/steps.txt (car, traffic) and OUT/events.txt (sounds, display, game), a line per game step: tools/regress/fps.py compares two of them
  * One thread runs at a time and time is a counter, so a run repeats exactly. Writes OUT/trace.txt (a line per frame), OUT/stat.txt, OUT/NAME.ppm. */
 #include "kos.h"
 #undef printf
@@ -19,8 +23,9 @@ static float mtx[4][4]; float (*host_m)[4] = mtx;
 int host_demo, host_poke, host_time = -1, host_unlock;
 int viewer_main(void); void drive_pose(float p[3], float r[3][3]); void prog_unlock_all(void);
 static uint8_t vram[8 << 20], ta[8 << 20]; static uint32_t pal[1024]; static int pt_ref = 128; static float bg[3];
-static double clk, clk_max = 2000; static int frame, bad_v, over, checks, nframes = 1 << 30, dump; static const char *data, *out, *start = "---";
-static FILE *trace;
+static double clk, clk_max = 4000; static int frame, bad_v, over, checks, nframes = 1 << 30, dump; static const char *data, *out, *start = "---";
+static FILE *trace, *f_step, *f_ev;
+static double fps_n, jitter, in_t, vb; static int in_v; static int gsteps, step_max, rnd_us, sshots[256], nsshots;      /* fps=: host_steps.h */
 static void finish(int code);
 static void where(void) { void *p[14]; int n = backtrace(p, 14); fputs("  at", stdout); for(int i = 2; i < n - 3; i++) fprintf(stdout, " %lx", (long)p[i] - 1); fputc('\n', stdout); }
 static void check(const char *f, ...) { va_list a; va_start(a, f); if(checks++ < 40) { fprintf(stdout, "CHECK [%.2f] ", clk); vfprintf(stdout, f, a); fputc('\n', stdout); where(); } va_end(a); }
@@ -53,7 +58,7 @@ static void *entry(void *p) { born_t b = *(born_t *)p; free(p); me = b.n; __real
     int k = -1; for(int i = 0; i < nth; i++) if(T[i].used && !T[i].on && (k < 0 || T[i].wake < T[k].wake)) k = i;
     if(k >= 0) { cur = k; pthread_cond_signal(&T[k].cv); } __real_pthread_mutex_unlock(&big); return NULL; }
 void *thd_create(bool d, void *(*f)(void *), void *a) { pthread_t t; born_t *b = malloc(sizeof *b); (void)d; if(nth >= NT) return NULL; b->f = f; b->a = a; b->n = nth; pthread_cond_init(&T[nth].cv, NULL); T[nth].used = 1; T[nth].wake = clk; T[nth].on = NULL; nth++; pthread_create(&t, NULL, entry, b); pthread_detach(t); return b; }
-uint64_t timer_us_gettime64(void) { return (uint64_t)(clk * 1e6); }
+uint64_t timer_us_gettime64(void) { return (uint64_t)(clk * 1e6 + (fps_n > 0 ? 5 : 0)); }
 time_t __wrap_time(time_t *t) { time_t v = 1000000000 + (time_t)clk; if(t) *t = v; return v; }
 
 /* ---------------------------------------------------------------- RAM */
@@ -209,13 +214,17 @@ void pvr_scene_finish(void) {
     frame++; sum_v += verts; sum_t += t; drive_pose(p, r);
     fprintf(trace, "%d %zu %d %d %d %d %d %.2f %.2f %.2f\n", frame, tn, hdrs, verts, tris[0], tris[4], tris[2], p[0], p[1], p[2]);
     for(int i = 0; i < nshots; i++) if(shots[i] == frame) snprintf(want, sizeof want, "%05d", frame);
+    if(fps_n > 0) { static int before; for(int i = 0; i < nsshots; i++) if(sshots[i] == gsteps && gsteps != before) snprintf(want, sizeof want, "s%05d", gsteps); before = gsteps; }
     if(*want) picture();
     /* how long loading takes must not change the sea and the lights: after the first picture that follows a load the clock jumps to a full 50 s */
-    if(clk - last > .5) { clk = (floor(clk / 50) + 1) * 50; }
+    if(fps_n > 0) { if(gsteps == 1 && in_v < 2) { clk = (floor(clk / 1000) + 1) * 1000; vb = clk + 1 / fps_n; in_t = clk - .1; } }      /* the same time of day at every rate */
+    else if(clk - last > .5) clk = (floor(clk / 50) + 1) * 50;
+    if(jitter > 0) { static uint32_t q = 7; q = q * 1103515245u + 12345u; rest(jitter * (q >> 16 & 255) / 255); }
     last = clk;
-    if(frame >= nframes) finish(0);
+    if(frame >= nframes || (step_max && gsteps >= step_max)) finish(0);
 }
-int pvr_wait_ready(void) { rest(1 / 30.0); finished = 0; return 0; }
+
+int pvr_wait_ready(void) { double T = 1 / fps_n; if(fps_n <= 0) { rest(1 / 30.0); finished = 0; return 0; } if(vb < clk - 1e-9) vb += ceil((clk - vb) / T - 1e-6) * T; rest(vb > clk ? vb - clk : 0); vb += T; finished = 0; return 0; }
 int pvr_wait_render_done(void) { rest(1 / 120.0); finished = 0; return 0; }
 
 /* ---------------------------------------------------------------- reports */
@@ -235,13 +244,15 @@ static void finish(int code) {
     char b[600]; snprintf(b, sizeof b, "%s/stat.txt", out); FILE *f = fopen(b, "w"); code = code ? code : checks ? 3 : 0;
     fprintf(f, "exit %d\nframes %d\nseconds %.2f\nchecks %d\nta_max %zu\nta_max_at %d\nta_size %zu\noverflow %d\nbad_vertices %d\nbad_textures %d\nram_refused %d\nvram_refused %d\nheap_peak %zu\nheap_end %zu\nvram_free_min %zu\nfiles_max %d\ndisc_opens %d\ndisc_reads %d\ndisc_seeks %d\ndisc_kb %lld\nverts_mean %lld\ntris_mean %lld\nshots %d\n",
         code, frame, clk, checks, ta_max, ta_max_at, vbytes, over, bad_v, bad_t, mem_failed, vfailed, peak, live, vlow, fd_max, nopen, nread, nseek, rbytes / 1024, sum_v / (frame ? frame : 1), sum_t / (frame ? frame : 1), nshot);
-    fclose(f); memory_file(); fclose(trace); fflush(stdout); _exit(code);
+    fclose(f); memory_file(); fclose(trace); if(f_step) { fclose(f_step); fclose(f_ev); } fflush(stdout); _exit(code);
 }
-static double kv(const char *s);
+static double kv(const char *s); static void in_read(const char *fn);
 static int set_machine(const char *s) {
     if(!strncmp(s, "seek=", 5)) seek_s = kv(s); else if(!strncmp(s, "rate=", 5)) rate = kv(s); else if(!strncmp(s, "ram=", 4)) ram_limit = (size_t)kv(s);
     else if(!strncmp(s, "log=", 4)) ; else if(!strncmp(s, "seed=", 5)) ; else if(!strncmp(s, "dump=", 5)) dump = (int)kv(s); else if(!strncmp(s, "frames=", 7)) nframes = (int)kv(s);
     else if(!strncmp(s, "start=", 6)) start = s + 6;
+    else if(!strncmp(s, "fps=", 4)) fps_n = kv(s); else if(!strncmp(s, "jitter=", 7)) jitter = kv(s) / 1000; else if(!strncmp(s, "steps=", 6)) step_max = (int)kv(s); else if(!strncmp(s, "rnd=", 4)) rnd_us = (int)(kv(s) * 1000); else if(!strncmp(s, "input=", 6)) in_read(s + 6);
+    else if(!strncmp(s, "stepshots=", 10)) { for(const char *q = s + 9; q && nsshots < 256; q = strchr(q + 1, ',')) sshots[nsshots++] = atoi(q + 1); }
     else if(!strncmp(s, "shots=", 6)) { for(const char *q = s + 5; q && nshots < 64; q = strchr(q + 1, ',')) shots[nshots++] = atoi(q + 1); }
     else if(!strncmp(s, "carddelay=", 10)) delay_us = (int)kv(s);                 /* microseconds: the memory card takes time, as a real one does */
     else if(!strncmp(s, "card0=", 6)) C[0].plug = strcmp(s + 6, "unplug") != 0;
@@ -252,7 +263,8 @@ static const int want_all = 1;
 #define LOGN (1 << 20)
 #define LINES 4000
 #include "script.h"
-cont_state_t *host_pad(int p) { if(p) return NULL; if(nline) script(); if(host_unlock) { prog_unlock_all(); host_unlock = 0; } return &pad[0]; }
+#include "steps.h"
+cont_state_t *host_pad(int p) { if(p) return NULL; if(nin) return in_now(); if(nline) script(); if(host_unlock) { prog_unlock_all(); host_unlock = 0; } return &pad[0]; }
 movie_stat movie_last;
 int movie_play(const char *path, const movie_opts *o) { (void)path; (void)o; return MOVIE_FAILED; }     /* tested on its own: tools/dc/movie_test.sh */
 

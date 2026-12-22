@@ -132,10 +132,12 @@ static int read_at(uint32_t off, void *dst, size_t n) {
     return ok;
 }
 
+static int pic_steps = 1;                               /* 1/60 s the last picture took: 1 at 60 pictures a second, 4 at 15. For what is decided once per picture but means a time */
 /* game thread: sounds of this frame; wakes the disc thread when the music buffer runs low */
 static void do_sound(const drive_info_t *d, unsigned hit, int steps) {
     static int still;
-    if(d && steps) still = 0; else if(++still == 6) rumble_stop();      /* pause, menus, results */
+    int was = still;
+    if(d && steps) still = 0; else if((still += pic_steps) >= 6 && was < 6) rumble_stop();      /* pause, menus, results */
     sound_frame(d, hit, steps);
     stage_sound_frame(still < 6 ? d : NULL);
     if(sound_low() && !music_asked) { music_asked = 1; sem_signal(&io_sem); }
@@ -1233,6 +1235,7 @@ static int vehicle(void) { return play.ride ? play.ride : play.driver; }     /* 
 /* after every physics step */
 static drive_info_t car_now;
 static unsigned car_hit;
+static float car_was[3];                                /* one step earlier */
 /* settings and memory card: n = 1/60 s steps that went by */
 static void progress(int n) {
     int ev = 0;
@@ -1245,7 +1248,7 @@ static void step_world(int placed) {
     static int hits;
     drive_info_t d;
     fx_car_t f;
-    drive_info(&d);
+    drive_info(&d); memcpy(car_was, car_now.pos, sizeof(car_was));
     static int ground_attr = -1;                            /* deep water: vibration and the splash of a dive */
     float water_y = 0;
     if(placed) ground_attr = -1;
@@ -1337,18 +1340,36 @@ static void hud_events(void) {
 static uint8_t land_buf[UI_LAND_SIZE] __attribute__((aligned(32)));
 static volatile int land_ask = -1, land_got = -1;       /* destination number: to be read by the disc thread / lying in land_buf */
 static int land_shown = -1, over_asked;                 /* over_asked: one try a round */
-static void hud_view(void) {
-    float d[3], f, h = atan2f(fwd[0], fwd[2]) * (65536.0f / 6.2831853f);
-    hs.arrow_yaw = (go.arrow_yaw - (int)h) & 0xffff;
+static float head_car[3];                               /* the car when pas.head was posed, in the last picture */
+static void hud_cust(int steps) {                       /* steps since then: the head is carried along up to one step ago, where it is at 60 pictures a second */
+    float d[3], f, go_on[3];
+    for(int i = 0; i < 3; i++) go_on[i] = steps > 1 ? car_was[i] - head_car[i] : 0;
     for(int i = 0; i < 3; i++) d[i] = car_now.pos[i] + (i == 1 ? 12.0f : 0.0f) - eye[i];
     f = dot(d, fwd); if(f < 1.0f) f = 1.0f;
     hs.cust_x = 320.0f + FOCAL * dot(d, rgt) / f; hs.cust_y = 240.0f - FOCAL * dot(d, upv) / f;
     if(cx_now >= 0) hs.cust_on = 0;                             /* 0x9835B: not in Crazy X */
     if((hs.cust_near = have_pass && pas.have_head) != 0) for(int k = 0; k < 2; k++) {        /* the remaining time floats beside the customer's head */
-        for(int i = 0; i < 3; i++) d[i] = (k ? pas.head : pas.hip)[i] - eye[i];
+        for(int i = 0; i < 3; i++) d[i] = (k ? pas.head : pas.hip)[i] + go_on[i] - eye[i];
         f = dot(d, fwd); if(f < 1.0f) f = 1.0f;
         *(k ? &hs.cust_x : &hs.cust_hx) = 320.0f + FOCAL * dot(d, rgt) / f; *(k ? &hs.cust_y : &hs.cust_hy) = 240.0f - FOCAL * dot(d, upv) / f;
     }
+}
+/* between two steps of one picture: the number at the customer's head moves by steps and needs the camera of each */
+static void step_view(int steps) {
+    const float up[3] = { 0, 1, 0 };
+    float at[3], roll;
+    if(!hs.cust_on || cx_now >= 0) return;
+    drive_camera(eye, at, &roll);
+    if(have_pass && pcam_on) { memcpy(eye, pcam.v.eye, sizeof(eye)); memcpy(at, pcam.v.target, sizeof(at)); roll = pcam.v.roll * (6.2831853f / 65536.0f); }
+    for(int i = 0; i < 3; i++) fwd[i] = at[i] - eye[i];
+    norm(fwd); cross(fwd, up, rgt); norm(rgt); cross(rgt, fwd, upv);
+    for(int i = 0; i < 3; i++) { float s = fsin(roll), c = fcos(roll), x = rgt[i], y = upv[i]; rgt[i] = x * c - y * s; upv[i] = x * s + y * c; }
+    hud_cust(steps);
+}
+static void hud_view(int steps) {
+    float h = atan2f(fwd[0], fwd[2]) * (65536.0f / 6.2831853f);
+    hs.arrow_yaw = (go.arrow_yaw - (int)h) & 0xffff;
+    hud_cust(steps); memcpy(head_car, car_now.pos, sizeof(head_car));
     if(hs.ndest && land_shown != hs.dest[0] && land_ask < 0) {
         if(land_got == hs.dest[0]) { hud_landmark(0, land_got, land_buf); land_shown = land_got; }
         else { land_ask = hs.dest[0]; sem_signal(&io_sem); }
@@ -1524,9 +1545,11 @@ static uint32_t pad_press(cont_state_t *st) {
         if(abs(c->joyx) > abs(in.joyx)) in.joyx = c->joyx;
         if(abs(c->joyy) > abs(in.joyy)) in.joyy = c->joyy;
     MAPLE_FOREACH_END()
+    uint32_t tap = pads_taps();                         /* pressed since the last picture and perhaps up again: a short press between two long pictures counts too. After the states were read */
+    if(diag_bench_on()) tap = 0; else if(in.ltrig > 128 && in.rtrig > 128) tap &= ~(CONT_DPAD_UP | CONT_DPAD_DOWN | CONT_DPAD_LEFT | CONT_DPAD_RIGHT);      /* diag.c */
     diag_pad(&in);
-    uint32_t b = in.buttons | (in.joyy <= -95 ? CONT_DPAD_UP : 0) | (in.joyy >= 95 ? CONT_DPAD_DOWN : 0) | (in.joyx <= -95 ? CONT_DPAD_LEFT : 0) | (in.joyx >= 95 ? CONT_DPAD_RIGHT : 0), p = b & ~pad_old;      /* 0xAED9D, 0x3FD02: 21000 after the dead zone = 95 of 127 */
-    pad_old = b;
+    uint32_t b = in.buttons | (in.joyy <= -95 ? CONT_DPAD_UP : 0) | (in.joyy >= 95 ? CONT_DPAD_DOWN : 0) | (in.joyx <= -95 ? CONT_DPAD_LEFT : 0) | (in.joyx >= 95 ? CONT_DPAD_RIGHT : 0), p = (b & ~pad_old) | tap;      /* 0xAED9D, 0x3FD02: 21000 after the dead zone = 95 of 127 */
+    pad_old = b | tap;
     { static int down; const uint32_t all = CONT_A | CONT_B | CONT_X | CONT_Y | CONT_START; int c = (in.buttons & all) == all; if(c && !down) quit_all = 1; down = c; }
     if(quit_all) { p = 0; memset(&in, 0, sizeof(in)); }
     if(pads_lost()) want_pause = 1;
@@ -2228,8 +2251,9 @@ static void ending_close(void) {                        /* the replay is over or
     drop_city();
     if(roll && show.state == END_SHOW_THANKS && end_load_file(END_ROLL, "/cd/roll.pak")) {
         uint64_t last = timer_us_gettime64();
+        int start = 0;                                  /* kept until a step takes it */
         while(show.state != END_SHOW_OVER) {
-            int start = (pad_press(NULL) & CONT_START) != 0;
+            start |= (pad_press(NULL) & CONT_START) != 0;
             if(quit_all) break;
             for(int n = menu_steps(&last); n > 0; n--, start = 0) { progress(1); end_show_step(&show, start); }
             end_scene(NULL, &show, -1);
@@ -2477,6 +2501,7 @@ load_failed:
             float k = dt * 60.0f + rest; int n = (int)(k + 0.5f);
             if(n >= 1 && n < 6 && fabsf(k - n) < 0.3f) { rest = k - n; dt = n / 60.0f; } else { if(k > 0) dt = k / 60.0f; rest = 0; }
         }
+        pic_steps = dt > 0.025f ? (int)(dt * 60.0f + 0.5f) : 1;
 
         diag_driving = mode == 0 && !paused && !attract && !rp;
         press = pad_press(&in);
@@ -2632,6 +2657,7 @@ load_failed:
                 if(rec_on) { RpyCar c; drive_replay_get(&c); c.aux[0] = go.total; c.aux[1] = go.time; pass_keep(c.aux); rpyRecTick(&rec, &c, fell || rec_on == 2); rec_on = 1;
                     if(rec.acts && (rec.tick - 1) % RPA_STEP == 0) { static RpaCar l[RPA_MAX]; rpaRecTick(&arec, rec.tick - 1, c.pos, l, drive_acts_get(l, RPA_MAX)); } }
                 steps++;
+                if(istep + 1 < nstep) step_view(steps - posed);
             }
             drive_pose(p, r);
             step_us += timer_us_gettime64() - s0;
@@ -2675,7 +2701,7 @@ load_failed:
         {                                               /* second textures only while the chip has time for them: at the measured 13.5 ms they get less room, below 12 more again.  Below 0 = none at all, for 5 s: large meshes always reach the camera */
             pvr_stats_t st;
             pvr_get_stats(&st);
-            if(st.rnd_last_time > 12000000u) cd_detail_far = cd_detail_far > 60.0f ? cd_detail_far - 60.0f : -1200.0f; else if(st.rnd_last_time < 10500000u && cd_detail_far < 900.0f) cd_detail_far += 4.0f;
+            if(st.rnd_last_time > 12000000u) cd_detail_far = cd_detail_far > 60.0f ? cd_detail_far - 60.0f : -1200.0f; else if(st.rnd_last_time < 10500000u && cd_detail_far < 900.0f) cd_detail_far += 4.0f * pic_steps;
         }
         if(mode == 0 && !cx_own()) {                    /* how far to look. In the outer part of LV the original sees further than in town (0x2C100, docs/LOOK.md) */
             static float room = 6000.0f;                /* gets smaller while the vertex buffer is nearly full, so that nothing is left out */
@@ -2684,7 +2710,7 @@ load_failed:
                 float dx = eye[0] + 165.0f, dz = eye[2] + 3015.0f, d = fsqrt(dx * dx + dz * dz);
                 want = d < 5000.0f ? 4000.0f : d < 7000.0f ? d - 1000.0f : 6000.0f;
             }
-            if(sent > 29500) { room = (room < want ? room : want) - 150.0f; if(room < 3000.0f) room = 3000.0f; } else if(sent < 26500 && room < 6000.0f) room += 15.0f;
+            if(sent > 29500) { room = (room < want ? room : want) - 150.0f; if(room < 3000.0f) room = 3000.0f; } else if(sent < 26500 && room < 6000.0f) room += 15.0f * pic_steps;
             far_dist = room < want ? room : want;
         }
         int pend = stream();
@@ -2693,7 +2719,7 @@ load_failed:
         sound_mute(paused || asking());                 /* 0x5EB4A: pause and "Try again?" */
         do_sound(mode == 0 ? &car_now : NULL, car_hit, steps - posed); car_hit = 0;
         wait_pvr();
-        if(have_game && mode == 0) hud_view();
+        if(have_game && mode == 0) hud_view(steps - posed);
         uint64_t c0 = timer_us_gettime64();
         crash_stage("draw");
         if(mode) zone_bits = NULL; else zones_at(eye);      /* the free camera sees everything */
