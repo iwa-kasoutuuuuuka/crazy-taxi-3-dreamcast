@@ -10,6 +10,7 @@ def table(name):
     if name in CX: return rec(u32(0x1BDC48 + 12) + 0x6C * CX[name]), []
     d, z = u32(0x1BDC38 + 4 * CITY[name]), u32(0x1BDC48 + 4 * CITY[name]); out = []
     while name != "ac" and (r := rec(z))["r"] > 0: out.append(r); z += 0x6C
+    if os.environ.get("CT3_SKIP_ZONE", "").startswith(name + ":"): out.pop(int(os.environ["CT3_SKIP_ZONE"].split(":")[1]))       # mall_light.sh
     return rec(d), out
 LAMP = dict(c=np.array([1390., 100., -4600.]), dif=.6, r=1000., att=(.46, .001, .00001))      # 0x5c000: one point light that is always there, in every place
 def lamp(p):

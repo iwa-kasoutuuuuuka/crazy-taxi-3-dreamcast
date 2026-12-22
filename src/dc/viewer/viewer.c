@@ -490,6 +490,7 @@ static int load_city(const char *name) {
     }
     PVR_SET(0x11c, hd.pt_alpha_ref);
     li_open(cx_own() ? cx_stage(cx_now)->file : name);
+    { size_t n = 0; void *z = strcmp(name, "lv") ? NULL : whole_file("/cd/lv.lit", &n); li_mall_open(z, n); }
     far_dist = hd.draw_distance; cull_mode = 3;
     printf("CT3DC: %s loaded, %lu chunks, %lu textures, VRAM free %lu, path %d\n", name, (unsigned long)hd.chunk_count,
            (unsigned long)hd.texture_count, (unsigned long)pvr_mem_available(), npath);
@@ -569,6 +570,7 @@ static void fill(float dist, int tries) {               /* waits until everythin
 
 /* ---------------------------------------------------------------- drawing */
 static const void *ready_chunk(int i) { return slot[i].state == 2 && zone_shows(i, dir[i].origin[1]) ? slot[i].data : NULL; }
+static void *chunk_data(int i) { return i < (int)hd.chunk_count && slot[i].state == 2 ? slot[i].data : NULL; }
 #include "cxlight.h"
 static int cxl_on;                                      /* 1-H */
 
@@ -1643,7 +1645,7 @@ static void ahead_poll(void) {                          /* once a frame: of the 
     free(d); fs_close(f);
 }
 static void ahead_round(int place, int car, int start) {     /* car = vehicle * 16 + driver, -1 = not known yet; start 0 = a replay, it begins somewhere else */
-    static const char *const part[] = { "%s.sky", "%s.cam", "%s.zon", "%s.wal", "%s.cl2", "%s.gam", "%s.trf", "%s.prp", "scr_%s.ctm" };
+    static const char *const part[] = { "%s.sky", "%s.cam", "%s.zon", "%s.wal", "%s.cl2", "%s.gam", "%s.trf", "%s.prp", "scr_%s.ctm", "%s.lit" };
     static int again;                                   /* the last four of the common files stay in memory anyway */
     static const char *const common[] = { "trafcar.pak", "peds.pak", "chars.map", "man.mot", "ped.mot", "pw.mot" };
     char fn[40];
@@ -2726,7 +2728,7 @@ load_failed:
         if(cxl_on && cx_now >= 0) cxl_frame(steps - posed);
         cd_begin(eye, fwd, rgt, upv, far_dist);
         cd_collect(dir, hd.chunk_count, ready_chunk);
-        { float tp[3], tr[3][3]; if(mode == 0) { drive_pose(tp, tr); li_at(tp); } else li_at(eye); li_under(cx_own() ? 3 : ci, mode == 0 && taxi_wet ? wet_y - eye[1] : 0); }
+        { float tp[3], tr[3][3]; if(mode == 0) { drive_pose(tp, tr); li_at(tp); } else li_at(eye); li_under(cx_own() ? 3 : ci, mode == 0 && taxi_wet ? wet_y - eye[1] : 0); if(!cx_own()) li_mall(chunk_data); }
         if(mode == 0 && play.ride) pose_ride(); else if(mode == 0 && have_man) pose_man(steps - posed);
         if(mode == 0) pass_frame(steps - posed);
         posed = steps;

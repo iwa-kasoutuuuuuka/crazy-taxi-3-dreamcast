@@ -2,8 +2,10 @@
 #include <kos.h>
 #include <math.h>
 #include <string.h>
+#include <stdlib.h>
 #include "light.h"
 #include "../reference/light_ref.h"
+#include "ctpack2.h"
 
 float li_tint[3] = { 1, 1, 1 };
 uint32_t li_fog = ~0u;
@@ -73,7 +75,55 @@ int li_under_draw(pvr_dr_state_t *dr) {
     return 4;
 }
 
+/* The light of the original is one for the whole picture and belongs to the place of the taxi (0x13610); ours is baked in where the vertices are. That is hardly to be seen where
+ * the zones are wide, but the mall of LV has a small, bright one with a rim of 246 units: from the street the original shows its floor much darker. The pack holds the colours for
+ * a taxi in the mall, the file those without the zone; between the two in 16 steps, written only when the step changes, 512 vertices a frame */
+typedef struct { uint16_t chunk, verts, n, probe; } mall_chunk_t;
+typedef struct { uint16_t v; uint8_t in[3], out[3]; } mall_vert_t;
+typedef struct { char magic[4]; uint16_t zone, chunks; mall_chunk_t c[]; } mall_t;
+static mall_t *mall;
+static float mall_k;                    /* 1 = the taxi is in it */
+void li_mall_open(void *file, size_t size) {
+    free(mall); mall = file; mall_k = 0;
+    size_t need = sizeof(mall_t);
+    if(file && size >= need && !memcmp(mall->magic, "CTLT", 4) && size >= (need += mall->chunks * sizeof(mall_chunk_t))) {
+        int ok = 1;
+        for(int i = 0; i < mall->chunks; i++) { need += mall->c[i].n * sizeof(mall_vert_t); ok &= mall->c[i].probe < mall->c[i].n && mall->c[i].n <= mall->c[i].verts; }
+        if(ok && size == need) return;
+    }
+    free(mall); mall = NULL;
+}
+static uint32_t mall_mix(const mall_vert_t *e, int in) {
+    uint32_t c = 0;
+    for(int j = 0; j < 3; j++) c = c << 8 | (uint32_t)(e->out[j] * (16 - in) + e->in[j] * in + 8) >> 4;
+    return c;
+}
+void li_mall(void *(*chunk)(int)) {
+    static int at_i, at_k, at_in, was;                  /* the chunk being written, its next vertex (0 = none), the step; the step wanted in the last frame */
+    if(!mall) { at_k = 0; return; }
+    int in = (int)(mall_k * 16.0f + 0.5f), cut = abs(in - was) > 3, half = cut && at_k ? at_i : -1;       /* put down somewhere else: everything at once */
+    was = in; if(cut) at_k = 0;
+    const mall_vert_t *e = (const mall_vert_t *)(mall->c + mall->chunks);
+    for(int i = 0; i < mall->chunks; e += mall->c[i++].n) {
+        const mall_chunk_t *m = &mall->c[i];
+        if(at_k && i < at_i) continue;                  /* first finish that one */
+        ctpk2_chunk_t *c = chunk(m->chunk);
+        if(at_k && (!c || at_i >= mall->chunks)) at_k = 0;
+        if(!c || c->vertex_count != m->verts) continue;
+        ctpk2_vertex_t *v = (ctpk2_vertex_t *)((uint8_t *)c + c->vertex_offset);
+        if(at_k && (v[e[0].v].argb & 0xffffff) != mall_mix(e, at_in)) at_k = 0;       /* thrown out and loaded again meanwhile */
+        const mall_vert_t *p = e + m->probe;            /* written last: tells which step the whole chunk has, also when it has just been loaded */
+        if(!at_k) { if((v[p->v].argb & 0xffffff) == mall_mix(p, in) && i != half) continue; at_i = i; at_in = in; }
+        int to = !cut && at_k + 512 < m->n ? at_k + 512 : m->n;
+        for(int k = at_k; k < to; k++) if(k != m->probe && e[k].v < c->vertex_count) v[e[k].v].argb = (v[e[k].v].argb & 0xff000000u) | mall_mix(e + k, at_in);
+        if(to < m->n) { at_k = to; return; }
+        at_k = 0; v[p->v].argb = (v[p->v].argb & 0xff000000u) | mall_mix(p, at_in);
+        if(!cut) return;
+    }
+}
+
 void li_at(const float p[3]) {
+    mall_k = 0;
     float a[3], d[3];
     memcpy(a, at->amb, 12); memcpy(d, at->dif, 12);
     for(int i = 0; i < at->zones; i++) {
@@ -82,6 +132,7 @@ void li_at(const float p[3]) {
         if(q >= z->r * z->r) continue;
         float k = (1.0f - sqrtf(q) / z->r) / (z->inner < 0.999999f ? 1.0f - z->inner : 1e-6f);
         if(k > 1.0f) k = 1.0f;
+        if(mall && i == mall->zone) mall_k = k;
         for(int j = 0; j < 3; j++) { a[j] += (z->amb[j] - at->amb[j]) * k; d[j] += (z->dif[j] - at->dif[j]) * k; }
     }
     float x = p[0] - 1390.0f, y = p[1] - 100.0f, w = p[2] + 4600.0f, q = x * x + y * y + w * w, lamp = 0;        /* the one point light of the game, 0x5c000; there in every place */
