@@ -1,0 +1,30 @@
+/* window.h - 一時停止の窓 (0x738E0) とクレイジーXの地図 (0x6C7D0)。説明: docs/ENDING.md
+ * 素材は tools/dc/convert_window.py の pause.pak (起動時に読んで持ち続ける、VRAM 10 KB) と map.pak (メニューの間だけ、36 KB)。色表を使わない。
+ * 描く関数は半透明リストだけを使い、送ったバイト数を返す。押されたボタンは UI_BTN_*。 */
+#ifndef WINDOW_H
+#define WINDOW_H
+#include <kos.h>
+#include <stddef.h>
+#include <stdint.h>
+
+enum { WIN_PAUSE, WIN_MAP, WIN_SETS };
+int  win_load_file(int set, const char *fn);                      /* 1=成功。描画中のフレームが終わってから呼ぶ。読み込み済みなら何もしない */
+int  win_load_mem(int set, const void *image, size_t size);       /* 32バイト境界。読み込み後は捨ててよい */
+void win_free(int set);
+int  win_loaded(int set);
+
+/* ---- 一時停止。走行中は EXIT RETRY MENU VIBRATION、リプレイは EXIT / RESTART REPLAY / SAVE / MENU */
+enum { PAUSE_STAY, PAUSE_EXIT, PAUSE_RETRY, PAUSE_MENU, PAUSE_AGAIN, PAUSE_SAVE, PAUSE_VIBRATION };       /* AGAIN = リプレイを初めから。VIBRATION = p->vibration が変わった */
+typedef struct { int replay, can_save, vibration, cursor, ask, no, blink, sound; } pause_t;     /* ask 1..4 = 確認の窓、sound = 鳴らす音の番号 (0 = なし) */
+void pause_init(pause_t *p, int replay, int can_save, int vibration);       /* can_save = 0: SAVE は灰色で、選べない */
+int  pause_step(pause_t *p, uint32_t pressed, int frames);        /* 描画1回ごと。frames = 進んだ 1/60 秒の数。戻り値 PAUSE_* */
+int  pause_draw(const pause_t *p, pvr_dr_state_t *dr);
+
+int  loading_draw(pvr_dr_state_t *dr);                            /* NOW LOADING の文字 (0x5E2A0)。読み込み中の動画 (0x243A0) と一緒に出す */
+int  replay_draw(pvr_dr_state_t *dr);                             /* 右上の REPLAY。HUD の素材を載せないデモ用 (viewer.c の replay_text と同じ形) */
+
+/* ---- 地図。番号はどれもステージ 0..24 (1-A..1-L 2-A..2-J 3-A 3-B S-S)、25 = EXIT。open / cleared はステージ番号のビット */
+#define MAP_EXIT 25
+int  map_move(int stage, uint32_t pressed, uint32_t open);        /* 上下左右の行き先。元と同じ表 (0x19DC00)。開いていない丸は飛ばす */
+int  map_draw(int stage, uint32_t open, uint32_t cleared, int brief, float *z, pvr_dr_state_t *dr);        /* brief = 1: RULE / ADVICE の窓の枠も描く (文は呼ぶ側)。z = 描き始める奥行き、終わりの値が返る */
+#endif

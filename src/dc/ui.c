@@ -5,6 +5,7 @@
 #include <string.h>
 #include "ui.h"
 #include "ui_data.h"
+#include "window.h"
 #include "ja.h"
 
 #define PAL_BASE 0x1000                     /* PVR の色表 (1024 x 32ビット) */
@@ -472,20 +473,23 @@ static int all12(const menu_t *m) { return m->all_drivers || m->stage >= 0; }   
 static int driver_at(const menu_t *m) { return all12(m) ? ORDER12[m->cursor % 12] : FIRST_DRIVER[m->city] + (m->cursor & 3); }
 
 static int list_n(const menu_t *m) { return m->kind ? m->nreplays : m->nstages; }
+static int map_on(const menu_t *m) { return m->screen == MENU_STAGES && !m->kind && m->nstages == MAP_EXIT && win_loaded(WIN_MAP); }      /* 0x6C7D0。地図が無ければ一覧 */
 int menu_step(menu_t *m, uint32_t p) {
     int n = m->screen == MENU_STAGES ? list_n(m) + 1 : m->screen == MENU_MODE ? 8 : m->screen == MENU_RULES ? rules(m) : 0, c0 = m->cursor, ok = (p & (UI_BTN_A | UI_BTN_START)) != 0, ev = MENU_EV_NONE;
     m->sound = MENU_SND_NONE; if(m->frame < 1000000) m->frame++;
     switch(m->screen) {
         case MENU_TITLE: m->advice = 0; if(m->frame > 17 && ok) { m->sound = MENU_SND_OK; go_screen(m, MENU_MODE); } break;
         case MENU_MODE: case MENU_RULES: case MENU_STAGES:
-            if(p & UI_BTN_UP) m->cursor = (m->cursor + n - 1) % n;
-            if(p & UI_BTN_DOWN) m->cursor = (m->cursor + 1) % n;
+            if(map_on(m)) m->cursor = map_move(m->cursor, p, m->open);
+            else if(p & UI_BTN_UP) m->cursor = (m->cursor + n - 1) % n;
+            else if(p & UI_BTN_DOWN) m->cursor = (m->cursor + 1) % n;
             if(m->cursor != c0) { m->sound = MENU_SND_MOVE; break; }
             if(m->screen == MENU_STAGES && !m->kind && (p & UI_BTN_Y)) { m->advice = !m->advice; m->sound = MENU_SND_OK; break; }
-            if(m->screen == MENU_STAGES && (p & (UI_BTN_LEFT | UI_BTN_RIGHT))) { m->cursor = clampi(m->cursor + (p & UI_BTN_LEFT ? -6 : 6), 0, list_n(m)); if(m->cursor != c0) { m->sound = MENU_SND_MOVE; break; } }
+            if(m->screen == MENU_STAGES && !map_on(m) && (p & (UI_BTN_LEFT | UI_BTN_RIGHT))) { m->cursor = clampi(m->cursor + (p & UI_BTN_LEFT ? -6 : 6), 0, list_n(m)); if(m->cursor != c0) { m->sound = MENU_SND_MOVE; break; } }
             if(m->screen == MENU_STAGES && ((p & UI_BTN_B) || (ok && c0 == list_n(m)))) { m->sound = MENU_SND_CANCEL; go_screen(m, MENU_MODE); m->cursor = 3 + m->kind; break; }
             if(p & UI_BTN_B) { m->sound = MENU_SND_CANCEL; c0 = m->city; go_screen(m, m->screen == MENU_MODE ? MENU_TITLE : MENU_MODE); if(m->screen == MENU_MODE) m->cursor = c0; break; }
             if(!ok) break;
+            if(m->screen == MENU_STAGES && !m->kind && c0 < 25 && !(m->open >> c0 & 1)) { m->sound = MENU_SND_CANCEL; break; }      /* まだ選べないステージ (一覧の時だけ。地図では止まれない) */
             m->sound = MENU_SND_OK;
             if(m->screen == MENU_STAGES && m->kind) { m->stage = c0; ev = MENU_EV_REPLAY; go_screen(m, MENU_LOADING); }
             else if(m->screen == MENU_STAGES) { m->stage = c0; m->minutes = m->mode = m->another_day = 0; go_screen(m, MENU_DRIVER); m->driver = driver_at(m); }
@@ -511,7 +515,8 @@ int menu_step(menu_t *m, uint32_t p) {
             m->car_v -= 8; m->car_x += m->car_v; if(m->car_x < 0) { m->car_x = 0; m->car_v = m->car_v < -30 ? m->car_v * -.3f : 0; }
             m->name_x += 8.0f * (float)(m->frame < 60 ? m->frame : 60); if(m->name_x > 0) m->name_x = 0;
             if(m->cursor != c0) { m->sound = MENU_SND_MOVE; m->car_x = 640; m->car_v = 0; m->name_x = -520; m->frame = 0; break; }
-            if(p & UI_BTN_X) { m->ride = (m->ride + 1) & 3; m->sound = MENU_SND_MOVE; break; }      /* the original's [+0x2C0]: 0 own taxi, 1..3 = vehicles 12..14 */
+            if(!m->rides) m->ride = 0;                                  /* [+0x355]: 開放段階 2 まではタクシーだけ */
+            if((p & UI_BTN_X) && m->rides) { m->ride = (m->ride + 1) & 3; m->sound = MENU_SND_MOVE; break; }      /* the original's [+0x2C0]: 0 own taxi, 1..3 = vehicles 12..14 */
             if(p & UI_BTN_B) { m->sound = MENU_SND_CANCEL; if(m->stage >= 0) { c0 = m->stage; go_screen(m, MENU_STAGES); m->cursor = c0; } else go_screen(m, MENU_RULES); break; }
             if(ok) { m->sound = MENU_SND_OK; go_screen(m, MENU_LOADING); ev = MENU_EV_START; }
             break;
@@ -564,7 +569,7 @@ static void driver_screen(const menu_t *m) {
         spr(S_FACE0 + 4 * k + (all12(m) ? 2 : 0) + !on, all12(m) ? p12[i][0] : p4[i][0], all12(m) ? p12[i][1] : p4[i][1], WHITE);
     }
     for(int i = 0; i < 6; i++) spr(cs[d] + i, floorf(m->car_x) + car[i][0], car[i][1], WHITE);
-    { static const char *const v[4] = { "X:  TAXI", "X:  RICKSHAW", "X:  BABY CARRIAGE", "X:  HORSE CARRIAGE" }; text_i(F_4, 612, 444, UI_RIGHT, .9f, 0, BLACK, BLACK, v[m->ride & 3]); }
+    if(m->rides) { static const char *const v[4] = { "X:  TAXI", "X:  RICKSHAW", "X:  BABY CARRIAGE", "X:  HORSE CARRIAGE" }; text_i(F_4, 612, 444, UI_RIGHT, .9f, 0, BLACK, BLACK, v[m->ride & 3]); }
     if(!ja_help_kind(all12(m) ? 1 : 3, help_tile, ui_put)) help(HELP);
 }
 /* クレイジーX の一覧。元は図の上で選ぶ画面 (0x6F0A0 付近)。ここでは7行の窓にして、下に元の RULE と ADVICE を元の位置で出す */
@@ -578,6 +583,12 @@ static void stage_list(const menu_t *m) {
     }
     if(m->cursor < m->nstages) ja_brief(stage_id(m->stages[m->cursor]), m->advice, m->pad_b, ui_put, help_line);
 }
+static void stage_map(const menu_t *m, int brief) {
+    int out = m->cursor == MAP_EXIT;
+    if(cur_list == UI_TR && drp) { sent += map_draw(m->cursor, m->open, m->cleared, brief && !out, &zq, drp); last[0] = last[1] = last[2] = 0; }
+    if(out) bar(104, 384, 10, .72f - .22f * fsin((float)(m->frame % 60) * .10472f));
+    text_i(F_4, 104, 384, UI_CENTER, 1, 0, out ? WHITE : BLACK, out ? WHITE : BLACK, "EXIT");
+}
 void menu_draw(const menu_t *m) {
     static const uint16_t head[3] = { S_H_WC, S_H_GO, S_H_SA };
     switch(m->screen) {
@@ -585,6 +596,7 @@ void menu_draw(const menu_t *m) {
             title(m->frame); if(m->frame > 17 && m->frame % 60 < 40) text_i(F_15, 320, 372, UI_CENTER, 1.25f, 0, WHITE, WHITE, "PRESS START BUTTON"); break;
         case MENU_MODE: backdrop(S_H_MODE); rows(m, 8); help(HELP); break;
         case MENU_STAGES: backdrop(S_H_MODE);
+            if(map_on(m)) { stage_map(m, 1); if(m->cursor < MAP_EXIT) ja_brief(stage_id(m->stages[m->cursor]), m->advice, m->pad_b, ui_put, help_line); help(HELP); break; }
             if(!m->kind) { stage_list(m); help(HELP); break; }
             int rows_all = list_n(m) + 1, top = clampi(m->cursor - 6, 0, rows_all > 13 ? rows_all - 13 : 0);      /* 13 rows, the rest scrolls */
             for(int i = top; i < rows_all && i < top + 13; i++) {

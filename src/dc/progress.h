@@ -62,7 +62,13 @@ int32_t prog_pack_time(int frames);                               /* 0x695E0: �
 int  prog_rule(int minutes, int another_day);                     /* menu_t の答え -> SAVE_* */
 int32_t prog_date(void);                                          /* YYYYMMDD。時計が 2000..2127 年でなければ 0 */
 
-/* ---- 開放 */
+/* ---- 開放。CT3_UNLOCK_ALL = 1 (今の既定): 全ステージと乗り物 12-14 を始めから選べる。0: 元の条件 (docs/MODES.md) */
+#ifndef CT3_UNLOCK_ALL
+#define CT3_UNLOCK_ALL 1
+#endif
+uint32_t prog_open_stages(void);                                  /* 選べるステージ。ビット 0..24。CT3_UNLOCK_ALL に従う */
+uint32_t prog_cleared_stages(void);
+int  prog_free_rides(void);                                       /* 乗り物 12-14 を選べる。CT3_UNLOCK_ALL に従う */
 int  prog_level(void);                                            /* 0..4 */
 int  prog_unlock_dest_list(void);                                 /* 段階 1 */
 int  prog_unlock_vehicles(void);                                  /* 段階 2 */

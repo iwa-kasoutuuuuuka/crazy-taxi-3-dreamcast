@@ -80,6 +80,7 @@ typedef struct {
     int screen, cursor, frame, all_drivers, unlock_day, sound;    /* sound = このステップで鳴らす音 */
     float car_x, car_v, name_x;
     int advice, pad_b;                                            /* クレイジーX の説明: 0 RULE、1 ADVICE (Y で切り替え)。pad_b = 操作の型 B (呼ぶ側が入れる) */
+    uint32_t open, cleared; int rides;                            /* クレイジーX の選べるステージとクリアしたステージ (ビット)、乗り物 12-14 を選べる。呼ぶ側が毎ステップ入れる (progress.h の prog_open_stages など) */
     const char *const *stages; int nstages, stage;                /* クレイジーX: 呼ぶ側が menu_init の後に名前を入れる。stage = 選んだ番号、-1 = 街 */
     const char *const *replays; int nreplays, kind;               /* リプレイの一覧。MENU_STAGES の画面を kind = 1 で使い、選ぶと stage = 番号で MENU_EV_REPLAY */
 } menu_t;

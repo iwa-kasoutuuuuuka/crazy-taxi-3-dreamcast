@@ -294,6 +294,9 @@ int prog_unlock_day(void) { return prog_level() >= 3; }
 int prog_unlock_drivers(void) { return prog_level() >= 4; }
 int prog_stage_open(int s) { return s >= 0 && s < SAVE_STAGES && save_open(&D, s); }
 int prog_stage_cleared(int s) { return s >= 0 && s < SAVE_STAGES && save_cleared(&D, s); }
+uint32_t prog_open_stages(void) { uint32_t m = 0; for(int s = 0; s < SAVE_STAGES; s++) m |= (uint32_t)(CT3_UNLOCK_ALL || prog_stage_open(s)) << s; return m; }
+uint32_t prog_cleared_stages(void) { uint32_t m = 0; for(int s = 0; s < SAVE_STAGES; s++) m |= (uint32_t)prog_stage_cleared(s) << s; return m; }
+int prog_free_rides(void) { return CT3_UNLOCK_ALL || prog_unlock_vehicles(); }
 void prog_unlock_all(void) {
     for(int s = 0; s < SAVE_STAGES; s++) if(!save_cleared(&D, s)) D.crazy[s][0] = (SaveRec){ save_lower_better(s) ? 0xFFFFFF : 0, 0, SAVE_CHEAT, 0 };
     prog_touch();
