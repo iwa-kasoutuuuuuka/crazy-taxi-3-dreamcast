@@ -4,6 +4,7 @@
 #include "sound.h"
 #include "carsound.h"
 #include "stage_sound.h"
+#include "disc.h"
 #include <math.h>
 /* below LOW ms the disc thread refills the whole buffer in one go: few seeks, about 0.7 round trips per second */
 #define LOW 1500
@@ -112,7 +113,7 @@ static int low(int s) { s = SONG[s]; return aud_stream_active(s) && aud_stream_m
    two at once count wrongly and never end */
 static int speech_low(void) { return speech != FILEHND_INVALID && aud_stream_active(1) && aud_stream_ms(1) < LOW; }
 void sound_io(void) {
-    if(!on) return;
+    if(!on || disc_lost()) return;
     mutex_lock(&lock);
     if(long_want) {
         char fn[32];

@@ -2,7 +2,9 @@
  * track 3 like the original discs: the linker sends the file system's cdrom_read_toc here (-Wl,--wrap=cdrom_read_toc). */
 #include <kos.h>
 #include <dc/cdrom.h>
+#include "crash.h"
 #include "diag.h"
+#include "disc.h"
 int __real_cdrom_read_toc(CDROM_TOC *t, bool high);
 int __wrap_cdrom_read_toc(CDROM_TOC *t, bool high);
 int __wrap_cdrom_read_toc(CDROM_TOC *t, bool high) {
@@ -44,8 +46,10 @@ static int one_read(void *buf, int sector, int n, int mode) {      /* with its t
 int __wrap_cdrom_read_sectors_ex(void *buf, int sector, int n, int mode) {
     int r = one_read(buf, sector, n, mode);
     for(int i = 0; r != ERR_OK && i < 6 && !irq_inside_int(); i++) {
+        crash_watchdog(60);                             /* the main thread may be waiting for this read: not a hang */
         thd_sleep(10 << i);
         if(i > 1 || r == ERR_DISC_CHG) cdrom_reinit();
+        if(disc_give_up()) break;
         r = one_read(buf, sector, n, mode);
     }
     return r == ERR_OK ? ERR_OK : ERR_SYS;

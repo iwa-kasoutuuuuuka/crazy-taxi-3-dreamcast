@@ -286,7 +286,6 @@ int aud_stream_fill(int s) {
     stream *t = &S[s];
     uint32_t fb = t->h.ch * BLK, n, at;
     if(!t->open || t->eof) return 0;
-    if(t->err) return -1;
     if(t->wr - t->rdp >= FIFO) return 0;                    /* full */
     n = FIFO - (t->wr - t->rdp); at = t->wr % FIFO;
     if(n > AUD_READ_MAX / fb) n = AUD_READ_MAX / fb;
@@ -294,7 +293,8 @@ int aud_stream_fill(int s) {
     /* wait until a full read fits, unless the file or the FIFO wraps here */
     if(!n || (n < AUD_READ_MAX / fb && n < t->h.frames - t->next && n < FIFO - at)) return 0;
     if(n > FIFO - at) n = FIFO - at;
-    if(t->rd(t->user, 2048 + t->next * fb, t->fifo + at * fb, n * fb)) { t->err = 1; return -1; }
+    if(t->rd(t->user, 2048 + t->next * fb, t->fifo + at * fb, n * fb)) { if(++t->err > 2) aud_stream_close(s); return -1; }      /* tried again next time; the third time in a row ends the stream */
+    t->err = 0;
     t->next += n; t->wr += n;
     __sync_synchronize();
     t->in = t->wr;
@@ -337,6 +337,7 @@ static void pump(stream *t) {
         if(pos >= SLOTS * FSMP) pos = SLOTS * FSMP - 1;
         t->done += (pos / FSMP + SLOTS - t->lastslot) % SLOTS; t->lastslot = pos / FSMP;
         if(t->eof && t->done >= t->eof) { sstop(t); t->open = 0; return; }
+        if(t->held && t->done >= t->put) { sstop(t); t->open = 0; return; }       /* held for 12 s: old data again, as above; later put - done would be negative and nothing would ever be put */
     }
     /* the frame being played is never overwritten */
     while(t->put - t->done < SLOTS && (t != &S[2] || more--)) {         /* a cheer begins in the middle of a drive: spread the copying over some pictures */
@@ -387,7 +388,7 @@ void aud_update(void) {
     probe(now);
     for(i = 0; i < VOICES; i++) if(V[i].on && !V[i].loop && now >= V[i].end) vstop(&V[i]);
     if(mutex_trylock(&slock)) return;                       /* being closed: next frame */
-    if(redo) { redo = 0; if(S[0].playing) { sstop(&S[0]); S[0].open = 0; } }                      /* the music began with the wrong loop end: sound.c opens a song again */
+    if(redo) { redo = 0; for(i = 0; i < AUD_STREAMS; i += AUD_SONG2) if(S[i].playing) { sstop(&S[i]); S[i].open = 0; } }                      /* the music began with the wrong loop end: sound.c opens a song again */
     for(i = 0; i < AUD_STREAMS; i++) if(S[i].open) pump(&S[i]);
     mutex_unlock(&slock);
 }

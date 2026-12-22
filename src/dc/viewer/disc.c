@@ -45,6 +45,7 @@ void disc_init(void (*s)(const char *), void (*l)(void)) {
     armed = 1;
 }
 int disc_lost(void) { return lost; }
+int disc_give_up(void) { return lost && thd_get_current() != main_thd; }
 
 /* mostly called from the vertical blank interrupt of fs_iso9660.c */
 int __wrap_cdrom_get_status(int *status, int *type) {
@@ -83,8 +84,9 @@ void disc_wait(void) {
         show("NO DISC. PUT IT BACK   START:SYSTEM MENU");
         if(!start_held()) up = 1; else if(up) leave();
         int st = -1;
-        if(n % 30 || (__real_cdrom_get_status(&st, NULL) >= 0 && (away(st) || st == CD_STATUS_BUSY))) continue;
-        crash_watchdog(60);
+        if(n % 30) continue;
+        crash_watchdog(60);                     /* both calls wait for the command of another thread, up to 11 s */
+        if((__real_cdrom_get_status(&st, NULL) >= 0 && (away(st) || st == CD_STATUS_BUSY))) continue;
         if(__real_cdrom_reinit() != ERR_OK) continue;
         uint32_t v = fingerprint();
         if(!v) continue;
