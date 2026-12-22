@@ -1,0 +1,115 @@
+# the MAP of each city out of its rules screen (docs/DEST.md): list, map, photo, both ends of the list, held button, back to the row MAP. Written by hand
+log MENU screen 0
+wait 1
+press START
+log MENU screen 1
+press A
+log MENU screen 2
+wait 0.8
+press UP
+press UP
+wait 0.2
+shot dest_row0
+press A
+log MENU screen 6
+wait 1.2
+shot dest0_first
+press UP
+press DOWN
+wait 1.2
+shot dest0_second
+hold DOWN
+wait 11.5
+hold -
+wait 1.2
+shot dest0_last
+hold UP
+wait 1
+hold -
+wait 1
+shot dest0_up
+press B
+log MENU screen 2
+wait 0.8
+shot dest_back0
+press B
+log MENU screen 1
+press DOWN
+press A
+log MENU screen 2
+wait 0.8
+press UP
+press UP
+wait 0.2
+shot dest_row1
+press A
+log MENU screen 6
+wait 1.2
+shot dest1_first
+press UP
+press DOWN
+wait 1.2
+shot dest1_second
+press A
+press START
+absent MENU
+hold DOWN
+wait 11.5
+hold -
+wait 1.2
+shot dest1_last
+press B
+log MENU screen 2
+wait 0.8
+shot dest_back1
+press B
+log MENU screen 1
+press DOWN
+press A
+log MENU screen 2
+wait 0.8
+press UP
+press UP
+wait 0.2
+shot dest_row2
+press A
+log MENU screen 6
+wait 1.2
+shot dest2_first
+press UP
+press DOWN
+wait 1.2
+shot dest2_second
+hold DOWN
+wait 11.5
+hold -
+wait 1.2
+shot dest2_last
+press B
+log MENU screen 2
+wait 0.8
+shot dest_back2
+press B
+log MENU screen 1
+# twelve drivers and ANOTHER DAY open: MAP is the sixth row
+set unlock=1
+press A
+log MENU screen 2
+wait 0.8
+press UP
+press UP
+press A
+log MENU screen 6
+wait 1.2
+shot dest_again
+press B
+wait 0.8
+shot dest_back_all
+press DOWN
+press DOWN
+press A
+log MENU screen 3
+press B
+press B
+press B
+log MENU screen 0

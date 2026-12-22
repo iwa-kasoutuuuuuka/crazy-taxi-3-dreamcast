@@ -1,0 +1,98 @@
+# the memory card screen for replays, every page of it (docs/DEST.md: Japanese on a Japanese console, and this PC is one). Written by hand
+log MENU screen 0
+wait 1
+press START
+log MENU screen 1
+press A
+log MENU screen 2
+press A
+log MENU screen 3
+press A
+log GAME phase 0 -> 1
+trig 0 255
+wait 14
+trig 0 0
+press START
+wait 0.3
+press DOWN
+press DOWN
+press A
+press DOWN
+press A
+log MENU screen
+wait 0.5
+title
+wait 1
+press START
+log MENU screen 1
+press DOWN
+press DOWN
+press DOWN
+press DOWN
+press A
+log MENU screen 5
+press DOWN
+press A
+wait 1
+shot card_empty
+press A
+wait 0.5
+shot card_size
+set carddelay=20000
+press A
+wait 0.3
+shot card_saving
+set carddelay=0
+wait 3
+shot card_saved
+press A
+wait 1
+shot card_list
+press A
+wait 0.5
+press DOWN
+press DOWN
+wait 0.2
+shot card_small
+press A
+shot card_pack
+wait 5
+press A
+wait 1
+press DOWN
+wait 0.2
+shot card_list2
+press A
+wait 0.5
+shot card_item
+press DOWN
+press A
+wait 0.5
+shot card_erase
+press DOWN
+set carddelay=20000
+press A
+shot card_erasing
+set carddelay=0
+wait 2
+shot card_erased
+press A
+wait 1
+set card0=unplug
+wait 1
+shot card_none
+set card0=plug
+wait 1.5
+press DOWN
+press A
+wait 0.5
+set carddelay=20000
+press A
+wait 0.2
+shot card_loading
+set carddelay=0
+log loaded
+wait 1
+shot card_play
+title
+wait 1

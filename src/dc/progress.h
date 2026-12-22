@@ -69,6 +69,7 @@ int32_t prog_date(void);                                          /* YYYYMMDD。
 uint32_t prog_open_stages(void);                                  /* 選べるステージ。ビット 0..24。CT3_UNLOCK_ALL に従う */
 uint32_t prog_cleared_stages(void);
 int  prog_free_rides(void);                                       /* 乗り物 12-14 を選べる。CT3_UNLOCK_ALL に従う */
+int  prog_dest_map(void);                                         /* 街の規則の画面に MAP (目的地の一覧) を出す。段階 1。CT3_UNLOCK_ALL に従う */
 int  prog_level(void);                                            /* 0..4 */
 int  prog_unlock_dest_list(void);                                 /* 段階 1 */
 int  prog_unlock_vehicles(void);                                  /* 段階 2 */

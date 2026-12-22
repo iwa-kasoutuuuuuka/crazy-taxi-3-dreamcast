@@ -14,6 +14,7 @@
 #include "drive_replay.h"
 #include "replay_card.h"
 #include "replay_menu.h"
+#include "ja.h"
 #include <time.h>
 #include "passenger.h"
 #include "pass_cam.h"
@@ -50,6 +51,7 @@
 #include "options.h"
 #include "ending.h"
 #include "window.h"
+#include "dest.h"
 #include "crazyx_ref.h"
 #include "props_ref.h"
 #include <malloc.h>
@@ -1395,7 +1397,7 @@ static uint16_t note_buf[512 * 32] __attribute__((aligned(32)));
 
 static void note_text(const char *s) {
     memset(note_buf, 0, sizeof(note_buf));
-    bfont_draw_str_ex(note_buf, 512, 0xffff, 0x0000, 16, true, s);
+    if(!ja_note(s, note_buf, 512)) bfont_draw_str_ex(note_buf, 512, 0xffff, 0x0000, 16, true, s);
     pvr_txr_load(note_buf, note_tex, sizeof(note_buf));
 }
 
@@ -1695,7 +1697,7 @@ static int run_card(void) {
     rmInit(rec_ok ? &rec : NULL);
     while(ev == RM_NONE) {
         uint32_t p = ui_buttons(pad_press(NULL));
-        if(quit_all && rmQuit()) { idle_pvr(); return 0; }      /* only when the card no longer reads the recording */
+        if(quit_all && rmQuit()) { idle_pvr(); ja_free(JA_CARD); return 0; }      /* only when the card no longer reads the recording */
         for(int n = menu_steps(&last), snd; n > 0 && ev == RM_NONE && !quit_all; n--, p = 0) {
             if(card_test) p |= rmTest(frames++);
             progress(1);
@@ -1709,6 +1711,7 @@ static int run_card(void) {
         pvr_dr_finish(); pvr_scene_finish();
     }
     idle_pvr();                                         /* the last picture is drawn from textures that go away now */
+    ja_free(JA_CARD);
     return ev == RM_PLAY && replay_open(-2);
 }
 
@@ -1716,12 +1719,19 @@ static int run_card(void) {
 static int open_main;                                   /* 1 = the menu starts at the list of modes, as after a game in the original */
 static int open_card;                                   /* 1 = the memory card screen first: SAVE in the pause menu of a replay */
 static int open_stages;                                 /* 1 + stage: the menu starts at the stage list */
+static void menu_land(menu_t *m) {                      /* the picture of the place in the MAP of a city: the disc thread reads it as for the HUD */
+    const int d = dest_number(m->city, m->cursor);
+    if(land_ask >= 0 || m->photo == DEST_PHOTO(m->city, d)) return;
+    if(play.city == m->city && land_got == d) { idle_pvr(); if(hud_landmark(0, DEST_PHOTO(m->city, d), land_buf)) m->photo = DEST_PHOTO(m->city, d); }
+    else { play.city = m->city; land_shown = -1; land_ask = d; sem_signal(&io_sem); }
+}
 static int run_menu(void) {
     static const uint8_t number[12] = { 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3 };        /* place in the menu -> original driver number */
     static menu_t m;
     int screen = -1, idle = 0;
     crash_stage("menu");
-    ui_load_file(UI_SET_TITLE, "/cd/title.pak"); ui_load_file(UI_SET_MENU, "/cd/menu.pak"); if(!win_load_file(WIN_MAP, "/cd/map.pak")) printf("CT3DC: no map.pak\n"); ui_load_file(UI_SET_SELECT, "/cd/select.pak");
+    ui_load_file(UI_SET_TITLE, "/cd/title.pak"); ui_load_file(UI_SET_MENU, "/cd/menu.pak"); if(!win_load_file(WIN_MAP, "/cd/map.pak")) printf("CT3DC: no map.pak\n"); ui_load_file(UI_SET_SELECT, "/cd/select.pak"); if(!dest_load_file("/cd/dest.pak")) printf("CT3DC: no dest.pak\n");
+    printf("CT3DC: menu, VRAM free %lu\n", (unsigned long)pvr_mem_available());
     menu_init(&m, prog_unlock_day(), prog_unlock_drivers());
 
     static int shown_options;
@@ -1762,7 +1772,7 @@ static int run_menu(void) {
                 if(m.frame == 200) p |= m.screen == MENU_TITLE ? UI_BTN_START : UI_BTN_A;
             }
             progress(1); m.unlock_day = prog_unlock_day(); m.all_drivers = prog_unlock_drivers(); m.pad_b = prog_opt()->pad_layout == 1;
-            m.open = prog_open_stages(); m.cleared = prog_cleared_stages(); m.rides = prog_free_rides();
+            m.open = prog_open_stages(); m.cleared = prog_cleared_stages(); m.rides = prog_free_rides(); m.dest = prog_dest_map() && dest_loaded(); m.held = ui_buttons(pad_old);
             int ev = menu_step(&m, p);
             if(auto_menu && m.screen == MENU_MODE && m.frame == 60 && shown_options < 2) ev = shown_options++ ? MENU_EV_RECORDS : MENU_EV_OPTIONS;
             if(m.screen != MENU_TITLE) hello = 0;
@@ -1788,6 +1798,7 @@ static int run_menu(void) {
             if(ev == MENU_EV_OPTIONS || ev == MENU_EV_RECORDS) { run_options(ev == MENU_EV_OPTIONS ? OPT_OPTIONS : OPT_RECORDS); last = timer_us_gettime64(); idle = 0; break; }
             if(m.screen == MENU_TITLE && ++idle > 300) { static int c; play.another = 0; cx_now = -1; play.city = c; c = (c + 1) % 3; play.driver = number[play.city == 0 ? 0 : play.city == 1 ? 8 : 4]; play.ride = play.minutes = 0; return 0; }
         }
+        if(m.screen == MENU_DEST) menu_land(&m);
         ui_frame(&m, NULL);
     }
 }
@@ -2117,7 +2128,7 @@ bench:
         replay_open(ci);                                /* the original shows these; without the file our own driver takes over */
     }
     for(int i = 0; i < UI_SETS; i++) if(i != UI_SET_TITLE) ui_free(i);
-    win_free(WIN_MAP);
+    win_free(WIN_MAP); dest_free();
     if(!menus) note_frame("LOADING");
     load_open(0); load_tick();
     if(menus) sound_quiet();                            /* nobody feeds the sound chip while loading */

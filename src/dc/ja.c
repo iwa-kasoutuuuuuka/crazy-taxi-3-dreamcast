@@ -47,9 +47,9 @@ static int load(int set, const uint8_t *b, size_t size) {
     return 1;
 }
 int ja_load(int set) {
-    static const char *const fn[JA_SETS] = { "/cd/ja_menu.pak", "/cd/ja_hud.pak" };
+    static const char *const fn[JA_SETS] = { "/cd/ja_menu.pak", "/cd/ja_hud.pak", "/cd/ja_card.pak" };
     if(set < 0 || set >= JA_SETS || S[set].n) return 1;
-    if(set == JA_HUD && !ja_on()) return 1;
+    if(set != JA_MENU && !ja_on()) return 1;
     file_t f = fs_open(fn[set], O_RDONLY); int ok = 0;
     if(f == FILEHND_INVALID) { printf("CT3DC: no %s\n", fn[set]); return 0; }
     size_t n = fs_total(f); void *b = n > 64 && n < (1u << 20) ? memalign(32, (n + 31) & ~(size_t)31) : NULL;
@@ -74,7 +74,7 @@ int ja_help_kind(int kind, ja_tile_t tile, ja_put_t put) {
     return 0;
 }
 int ja_help(const char *en, ja_tile_t tile, ja_put_t put) {
-    static const struct { const char *en; int kind; } T[3] = { { "Use the D-pad to select. / Press the A button to accept.", 0 }, { "Use the D-pad to select. / Use the D-pad to change.", 2 }, { "Use the D-pad to select.", 8 } };
+    static const struct { const char *en; int kind; } T[4] = { { "Use the D-pad to select. / Press the A button to accept.", 0 }, { "Use the D-pad to select. / Use the D-pad to change.", 2 }, { "Use the D-pad to select.", 8 }, { "Use the D-pad to select. / Press the B button to cancel.", 16 } };
     for(int i = 0; i < N(T); i++) if(!strcmp(en, T[i].en)) return ja_help_kind(T[i].kind, tile, put);
     return 0;
 }
@@ -102,6 +102,25 @@ int ja_warn(int w, ja_put_t put) {              /* 位置は 0x53F90 (179,240)�
     if(!ja_on() || !S[JA_HUD].n || w < 0 || w > 3) return 0;
     pic(W[w].pic, (float)(W[w].x + JPIC[W[w].pic].dx), (float)(W[w].y + JPIC[W[w].pic].dy), 0xffffffffu, put);
     return 1;
+}
+
+const char *ja_card(const char *en) {
+    if(ja_on() && S[JA_CARD].n) for(int i = 0; i < N(JCARD); i++) if(!strcmp(en, JCARD[i].en)) return JCARD[i].ja;
+    return en;
+}
+int ja_card_width(int ch) { ch -= 0x80; return ch >= 0 && ch < N(JCARDPIC) ? JPIC[JCARDPIC[ch]].w : 0; }
+void ja_card_put(int ch, float x, float y, float k, uint32_t c, ja_put_t put) {
+    if(!ja_card_width(ch)) return;
+    const ja_pic_t *p = &JPIC[JCARDPIC[ch - 0x80]];
+    if(S[p->set].n > p->tex) put(S[p->set].t[p->tex].tcw, S[p->set].t[p->tex].tsp, x, y, p->w * k, p->h * k, p->x, p->y, p->w, p->h, c);
+}
+int ja_note(const char *en, uint16_t *buf, int stride) {
+    static const uint16_t grey[4] = { 0, 0x528a, 0xad55, 0xffff };
+    if(ja_on()) for(int i = 0; i < N(JNOTE); i++) if(!strncmp(en, JNOTE[i].en, strlen(JNOTE[i].en)) && JNOTE[i].w <= stride) {
+        for(int k = 0; k < JNOTE[i].w * JNOTE_H; k++) buf[k / JNOTE[i].w * stride + k % JNOTE[i].w] = grey[JNOTE[i].bits[k >> 2] >> 2 * (k & 3) & 3];
+        return 1;
+    }
+    return 0;
 }
 
 static void lines(float x, float y, const char *s, ja_line_t text) {

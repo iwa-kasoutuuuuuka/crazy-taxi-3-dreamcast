@@ -297,6 +297,7 @@ int prog_stage_cleared(int s) { return s >= 0 && s < SAVE_STAGES && save_cleared
 uint32_t prog_open_stages(void) { uint32_t m = 0; for(int s = 0; s < SAVE_STAGES; s++) m |= (uint32_t)(CT3_UNLOCK_ALL || prog_stage_open(s)) << s; return m; }
 uint32_t prog_cleared_stages(void) { uint32_t m = 0; for(int s = 0; s < SAVE_STAGES; s++) m |= (uint32_t)prog_stage_cleared(s) << s; return m; }
 int prog_free_rides(void) { return CT3_UNLOCK_ALL || prog_unlock_vehicles(); }
+int prog_dest_map(void) { return CT3_UNLOCK_ALL || prog_unlock_dest_list(); }
 void prog_unlock_all(void) {
     for(int s = 0; s < SAVE_STAGES; s++) if(!save_cleared(&D, s)) D.crazy[s][0] = (SaveRec){ save_lower_better(s) ? 0xFFFFFF : 0, 0, SAVE_CHEAT, 0 };
     prog_touch();

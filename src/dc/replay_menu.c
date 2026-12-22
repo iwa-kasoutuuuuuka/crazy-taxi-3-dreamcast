@@ -9,6 +9,8 @@
 #include "crazyx_ref.h"
 #include "replay_card.h"
 #include "replay_menu.h"
+#include "ja.h"
+#define T ja_card                                                 /* 日本語の本体では日本語 (docs/DEST.md)。printf には使わない */
 
 enum { S_LIST, S_ITEM, S_ERASE, S_SIZE, S_PACK, S_WORK, S_TEXT };   /* 一覧、1本の操作、削除の確認、大きさ、書き直し中、カードの仕事中、知らせ */
 enum { W_LIST, W_SAVE, W_LOAD, W_DELETE };
@@ -34,7 +36,7 @@ static const char *message(RcErr e) {
 }
 static int mask(void) { int m = 0; for(int i = 0; i < PROG_SLOTS; i++) m |= rcCard(i) << i; return m; }
 static void go(int s, int cursor) { S.state = s; S.cursor = cursor; S.frame = 0; }
-static void say(const char *a, const char *b) { snprintf(S.text[0], sizeof S.text[0], "%s", a); snprintf(S.text[1], sizeof S.text[1], "%s", b); go(S_TEXT, 0); }
+static void say(const char *a, const char *b) { snprintf(S.text[0], sizeof S.text[0], "%s", T(a)); snprintf(S.text[1], sizeof S.text[1], "%s", T(b)); go(S_TEXT, 0); }
 static void drop(void) { free(S.mem); free(S.play); S.mem = NULL; S.play = NULL; S.packed = 0; }
 static uint64_t began;
 static void start(int w) { began = timer_ms_gettime64(); S.work = w; S.wanted = 1; S.dead = 0; go(S_WORK, 0); }
@@ -53,43 +55,43 @@ static void rows(void) {                                          /* 今の画�
     char a[12], b[12], s[80]; S.n = 0; S.head[0] = 0;
     switch(S.state) {
         case S_LIST:
-            if(!S.cards) { snprintf(S.head, sizeof S.head, "NO MEMORY CARD"); }
-            else if(S.listed && S.list.err == RC_OK) snprintf(S.head, sizeof S.head, "< MEMORY CARD %s >   FREE %d", prog_slot_name(S.slot), S.list.free_blocks);
-            else snprintf(S.head, sizeof S.head, "< MEMORY CARD %s >", prog_slot_name(S.slot));
+            if(!S.cards) { snprintf(S.head, sizeof S.head, "%s", T("NO MEMORY CARD")); }
+            else if(S.listed && S.list.err == RC_OK) snprintf(S.head, sizeof S.head, T("< MEMORY CARD %s >   FREE %d"), prog_slot_name(S.slot), S.list.free_blocks);
+            else snprintf(S.head, sizeof S.head, T("< MEMORY CARD %s >"), prog_slot_name(S.slot));
             if(!S.listed) break;
-            if(saveRow()) put(S.n++, S.list.err != RC_OK, "SAVE THE LAST DRIVE");
-            if(S.list.err != RC_OK) { snprintf(S.text[1], sizeof S.text[1], "%s", message(S.list.err)); break; }
+            if(saveRow()) put(S.n++, S.list.err != RC_OK, T("SAVE THE LAST DRIVE"));
+            if(S.list.err != RC_OK) { snprintf(S.text[1], sizeof S.text[1], "%s", T(message(S.list.err))); break; }
             for(int i = 0; i < S.list.count; i++) {
                 static const char *const city[3] = { "WEST COAST", "GLITTER OASIS", "SMALL APPLE" }; const RcItem *q = &S.list.item[i]; const CxStage *x = q->stage >= 0 ? cx_stage(q->stage) : NULL;
-                if(q->err != RC_OK) snprintf(s, sizeof s, "%s  %s", q->name, q->err == RC_NEWER ? "NEWER VERSION" : "DAMAGED");
+                if(q->err != RC_OK) snprintf(s, sizeof s, "%s  %s", q->name, T(q->err == RC_NEWER ? "NEWER VERSION" : "DAMAGED"));
                 else { clockText(a, sizeof a, q->ticks); snprintf(s, sizeof s, "%02u/%02u %s%.3s %s %s", (unsigned)(q->date / 100 % 100), (unsigned)(q->date % 100), x ? "CRAZY X " : city[q->city], x ? x->name : "", driver(q->car < 12 ? q->car : q->rider), a); }
                 put(S.n++, 0, s);
             }
             break;
         case S_ITEM: case S_ERASE: {
             const RcItem *q = &S.list.item[S.item]; snprintf(S.head, sizeof S.head, "%s", S.row[RC_ITEMS + 1]);
-            if(S.state == S_ERASE) { put(0, 0, "KEEP IT"); put(1, 0, "ERASE IT"); S.n = 2; break; }
-            put(0, q->err != RC_OK, "PLAY"); put(1, 0, "ERASE"); S.n = 2; break; }
+            if(S.state == S_ERASE) { put(0, 0, T("KEEP IT")); put(1, 0, T("ERASE IT")); S.n = 2; break; }
+            put(0, q->err != RC_OK, T("PLAY")); put(1, 0, T("ERASE")); S.n = 2; break; }
         case S_SIZE:
-            clockText(b, sizeof b, (int)rpyRecTicks(S.last)); snprintf(S.head, sizeof S.head, "LAST DRIVE %s   ROOM FOR %d BLOCKS", b, S.list.room);
+            clockText(b, sizeof b, (int)rpyRecTicks(S.last)); snprintf(S.head, sizeof S.head, T("LAST DRIVE %s   ROOM FOR %d BLOCKS"), b, S.list.room);
             for(int q = 0; q < Q_COUNT; q++) {
                 static const char *const name[Q_COUNT] = { "BEST", "SMALL", "SMALL, NO OTHER CARS" }; RpyRec t; int bl, k = fits(q, &t, &bl), all = k == (int)rpyRecTicks(S.last);
                 clockText(a, sizeof a, k);
-                if(!k) snprintf(s, sizeof s, "%s   NO ROOM", name[q]); else snprintf(s, sizeof s, "%s   %s%s   %s%d BLOCKS", name[q], all ? "ALL " : q ? "LAST ABOUT " : "LAST ", a, q ? "ABOUT " : "", bl);
+                if(!k) snprintf(s, sizeof s, T("%s   NO ROOM"), T(name[q])); else snprintf(s, sizeof s, T("%s   %s%s   %s%d BLOCKS"), T(name[q]), T(all ? "ALL " : q ? "LAST ABOUT " : "LAST "), a, q ? T("ABOUT ") : "", bl);
                 put(S.n++, !k, s);
             }
             break;
-        case S_PACK: snprintf(S.head, sizeof S.head, "MAKING THE FILE SMALLER"); break;
+        case S_PACK: snprintf(S.head, sizeof S.head, "%s", T("MAKING THE FILE SMALLER")); break;
         case S_WORK: { static const char *const w[4] = { "READING THE MEMORY CARD", "SAVING", "LOADING", "ERASING" };
-            snprintf(S.head, sizeof S.head, "%s   MEMORY CARD %s", w[S.work], prog_slot_name(S.slot)); break; }
+            snprintf(S.head, sizeof S.head, T("%s   MEMORY CARD %s"), T(w[S.work]), prog_slot_name(S.slot)); break; }
         default: break;
     }
-    if(S.state <= S_SIZE) put(S.n++, 0, S.state == S_LIST ? "EXIT" : "BACK");
+    if(S.state <= S_SIZE) put(S.n++, 0, T(S.state == S_LIST ? "EXIT" : "BACK"));
     if(S.cursor >= S.n) S.cursor = S.n ? S.n - 1 : 0;
 }
 
 void rmInit(const RpyRec *last) {
-    drop(); free(S.own); memset(&S, 0, sizeof S);
+    drop(); free(S.own); memset(&S, 0, sizeof S); ja_load(JA_CARD);
     S.last = last && rpySaveSize(last) ? last : NULL; S.cards = mask(); S.slot = prog_slot();
     if(S.slot < 0 || !(S.cards >> S.slot & 1)) for(S.slot = 0; S.slot < PROG_SLOTS - 1 && !(S.cards >> S.slot & 1); S.slot++) {}
     if(S.cards) rescan(); else go(S_LIST, 0);
@@ -105,7 +107,7 @@ static void finished(RcErr e) {
     printf("CARD %s %s: error %d, %lu ms\n", w[S.work], prog_slot_name(S.slot), e, (unsigned long)(timer_ms_gettime64() - began));
     if(S.work == W_LIST) { if(e == RC_CANCEL) { S.listed = 0; go(S_LIST, 0); return; } S.list = *rcResult(); S.list.err = e; S.listed = 1; go(S_LIST, 0); return; }
     if(S.work == W_SAVE) {
-        clockText(a, sizeof a, (int)rpyRecTicks(&S.out)); snprintf(b, sizeof b, "%s, %d BLOCKS ON MEMORY CARD %s", a, rcBlocks(rpySaveSize(&S.out)), prog_slot_name(S.slot));
+        clockText(a, sizeof a, (int)rpyRecTicks(&S.out)); snprintf(b, sizeof b, T("%s, %d BLOCKS ON MEMORY CARD %s"), a, rcBlocks(rpySaveSize(&S.out)), prog_slot_name(S.slot));
         drop(); S.listed = 0; if(e == RC_OK) say("THE REPLAY HAS BEEN SAVED.", b); else say(message(e), e == RC_CANCEL ? "" : "THE REPLAY WAS NOT SAVED.");
         return;
     }
@@ -183,14 +185,15 @@ void rmDraw(void) {
     const char *row[RC_ITEMS + 2]; char foot[2][72]; float part = -1;
     for(int i = 0; i < S.n; i++) row[i] = S.row[i];
     foot[0][0] = foot[1][0] = 0;
-    if(S.state == S_TEXT) { memcpy(foot, S.text, sizeof foot); if(S.frame % 60 < 40) snprintf(S.head, sizeof S.head, "PRESS THE A BUTTON"); else S.head[0] = 0; }
-    else if(S.state == S_LIST && S.listed && S.list.err != RC_OK) snprintf(foot[0], sizeof foot[0], "%s", message(S.list.err));
-    else if(S.state == S_LIST && S.listed && S.list.more) snprintf(foot[1], sizeof foot[1], "AND %d MORE", S.list.more);
+    if(S.state == S_TEXT) { memcpy(foot, S.text, sizeof foot); if(S.frame % 60 < 40) snprintf(S.head, sizeof S.head, "%s", T("PRESS THE A BUTTON")); else S.head[0] = 0; }
+    else if(S.state == S_LIST && S.listed && S.list.err != RC_OK) snprintf(foot[0], sizeof foot[0], "%s", T(message(S.list.err)));
+    else if(S.state == S_LIST && S.listed && S.list.more) snprintf(foot[1], sizeof foot[1], T("AND %d MORE"), S.list.more);
+    else if(S.state == S_ERASE && T("ERASE THIS REPLAY?")[0] != 'E') snprintf(foot[0], sizeof foot[0], "%s", T("ERASE THIS REPLAY?"));      /* 日本語では行が「いいえ」と「はい」なので、元の問いの文を足す */
     else if(S.state == S_PACK) part = S.play && S.play->end > S.play->first ? (S.play->tick - (float)S.play->first) / (float)(S.play->end - S.play->first) : 0;
     else if(S.state == S_WORK && S.work != W_LIST) {
         part = S.wanted ? 0 : (float)rcPercent() * .01f;
-        snprintf(foot[0], sizeof foot[0], "%s", S.wanted ? "PLEASE WAIT." : S.dead ? "STOPPING..." : S.work == W_LOAD ? "B: STOP" : "DO NOT REMOVE THE CARD OR TURN THE POWER OFF.");
-        if(S.work == W_SAVE && !S.dead) snprintf(foot[1], sizeof foot[1], "B: STOP");
+        snprintf(foot[0], sizeof foot[0], "%s", T(S.wanted ? "PLEASE WAIT." : S.dead ? "STOPPING..." : S.work == W_LOAD ? "B: STOP" : "DO NOT REMOVE THE CARD OR TURN THE POWER OFF."));
+        if(S.work == W_SAVE && !S.dead) snprintf(foot[1], sizeof foot[1], "%s", T("B: STOP"));
     }
     ui_panel_draw(S.head, row, S.n, S.cursor, S.off, S.frame, foot[0], foot[1], part);
 }

@@ -1,5 +1,8 @@
 # NAME | script in scripts/ or - | arguments of vh (host/host.c). NAME "x" = one run for every Crazy X stage on the disc, named after its file (xac xlv xsa: the three in the cities)
 menus | menus.txt |
+dest | dest.txt |
+card | card.txt |
+ja | ja.txt |
 round | round.txt | start=mq
 stage | stage.txt | start=mx
 drive | drive.txt | start=ac

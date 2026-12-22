@@ -365,6 +365,6 @@ int opt_draw(const options_t *o, pvr_dr_state_t *dr, int list) {
 }
 void opt_notice_draw(void) {
     const char *s = prog_notice();
-    if(!s || !ui_loaded(UI_SET_MENU) || ja_text(s, 320, 440, UI_CENTER, WHITE, ui_put)) return;
-    ui_text(15, 321, 441, UI_CENTER, 1, 0, BLACK, BLACK, s); ui_text(15, 320, 440, UI_CENTER, 1, 0, WHITE, WHITE, s);
+    if(!s || !ui_loaded(UI_SET_MENU) || ja_text(s, 320, 437, UI_CENTER, WHITE, ui_put)) return;      /* 案内の帯の下、画面の下から 5% の内側 */
+    ui_text(15, 321, 437, UI_CENTER, 1, 0, BLACK, BLACK, s); ui_text(15, 320, 436, UI_CENTER, 1, 0, WHITE, WHITE, s);
 }

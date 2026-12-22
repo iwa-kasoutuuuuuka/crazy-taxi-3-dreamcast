@@ -1,0 +1,54 @@
+# Japanese texts at the lower edge and in the box of the Crazy X map (docs/DEST.md): notices while the card is slow, RULE and ADVICE. Written by hand
+log MENU screen 0
+wait 1
+press START
+log MENU screen 1
+press DOWN
+press DOWN
+press DOWN
+press A
+log MENU screen 5
+wait 0.8
+press Y
+wait 0.5
+shot ja_advice0
+press DOWN
+wait 0.3
+shot ja_advice1
+press UP
+press UP
+press UP
+wait 0.3
+shot ja_advice2
+press B
+log MENU screen 1
+# the notice of the memory card below the help line
+set carddelay=300000
+press DOWN
+press DOWN
+press A
+log OPTIONS screen
+press DOWN
+press DOWN
+press DOWN
+press DOWN
+press DOWN
+press DOWN
+press A
+wait 1
+press DOWN
+press A
+wait 0.2
+shot ja_ask
+press LEFT
+press A
+shot ja_notice1
+press B
+press B
+log OPTIONS left
+shot ja_notice2
+set carddelay=0
+set card0=unplug
+wait 2
+shot ja_notice3
+wait 1

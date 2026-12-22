@@ -207,6 +207,7 @@ static int set_machine(const char *s) {
     else if(!strncmp(s, "log=", 4)) ; else if(!strncmp(s, "seed=", 5)) ; else if(!strncmp(s, "dump=", 5)) dump = (int)kv(s); else if(!strncmp(s, "frames=", 7)) nframes = (int)kv(s);
     else if(!strncmp(s, "start=", 6)) start = s + 6;
     else if(!strncmp(s, "shots=", 6)) { for(const char *q = s + 5; q && nshots < 64; q = strchr(q + 1, ',')) shots[nshots++] = atoi(q + 1); }
+    else if(!strncmp(s, "carddelay=", 10)) delay_us = (int)kv(s);                 /* microseconds: the memory card takes time, as a real one does */
     else if(!strncmp(s, "card0=", 6)) C[0].plug = strcmp(s + 6, "unplug") != 0;
     else return 0;
     return 1;

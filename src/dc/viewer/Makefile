@@ -1,5 +1,5 @@
 TARGET = viewer.elf
-OBJS = viewer.o fastmath.o water.o ui.o ja.o crash.o diag.o citydraw.o light.o drive.o chars.o ride.o scenery.o audio.o carsound.o sound.o stage_sound.o bigscreen.o rumble.o fx.o game_ref.o crazyx_cars.o crazyx_ref.o crazyx_obj.o replay_ref.o replay_act.o passenger.o voice.o driver_ref.o pass_cam.o passenger_ref.o passenger_voice.o prp_ground.o gdrom.o disc.o pads.o peds_ref.o props_ref.o movie.o options.o ending.o window.o progress.o replay_card.o replay_menu.o save.o save_ref.o
+OBJS = viewer.o fastmath.o water.o ui.o ja.o crash.o diag.o citydraw.o light.o drive.o chars.o ride.o scenery.o audio.o carsound.o sound.o stage_sound.o bigscreen.o rumble.o fx.o game_ref.o crazyx_cars.o crazyx_ref.o crazyx_obj.o replay_ref.o replay_act.o passenger.o voice.o driver_ref.o pass_cam.o passenger_ref.o passenger_voice.o prp_ground.o gdrom.o disc.o pads.o peds_ref.o props_ref.o movie.o options.o ending.o window.o dest.o progress.o replay_card.o replay_menu.o save.o save_ref.o
 KOS_CFLAGS += -O3 -ffast-math -Wall -Wextra -std=gnu11 -DCT3_COL2
 # src/dc/diag.c looks over the shoulder of these
 DIAG_WRAP = $(foreach f,fs_iso9660_init vmu_fs_init maple_wait_scan malloc calloc memalign arch_panic arch_abort arch_exit_handler,-Wl,--wrap=$(f))
@@ -16,7 +16,7 @@ bigscreen.o viewer.o: bigscreen.h
 rumble.o viewer.o: rumble.h drive.h
 viewer.o water.o: water.h
 ui.o viewer.o: ui.h ui_data.h
-ui.o options.o ja.o: ja.h ja_data.h
+ui.o options.o ja.o replay_menu.o viewer.o: ja.h ja_data.h
 citydraw.o viewer.o: crash.h citydraw.h ctpack2.h ctpack.h drive.h chars.h
 chars.o: chars.h ctpack.h
 light.o citydraw.o viewer.o scenery.o: light.h
@@ -28,6 +28,7 @@ stage_sound.o viewer.o: stage_sound.h crazyx_ref.h crazyx_obj.h
 fx.o: fx.h ctpack.h
 movie.o viewer.o: movie.h audio.h
 window.o ui.o viewer.o: window.h window_data.h ui.h
+dest.o ui.o viewer.o: dest.h dest_data.h ui.h
 ending.o viewer.o: ending.h ending_data.h ui.h progress.h save_ref.h game_ref.h
 options.o viewer.o: options.h options_data.h ui.h progress.h
 progress.o options.o viewer.o save.o save_ref.o: progress.h progress_data.h save_ref.h game_ref.h
