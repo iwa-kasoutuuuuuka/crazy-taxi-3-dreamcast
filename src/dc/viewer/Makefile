@@ -1,5 +1,5 @@
 TARGET = viewer.elf
-OBJS = viewer.o ui.o crash.o citydraw.o drive.o chars.o ride.o scenery.o audio.o carsound.o sound.o bigscreen.o rumble.o fx.o game_ref.o crazyx_cars.o crazyx_ref.o crazyx_obj.o replay_ref.o passenger.o voice.o passenger_ref.o passenger_voice.o prp_ground.o gdrom.o peds_ref.o props_ref.o movie.o options.o ending.o progress.o save.o save_ref.o
+OBJS = viewer.o ui.o crash.o citydraw.o drive.o chars.o ride.o scenery.o audio.o carsound.o sound.o stage_sound.o bigscreen.o rumble.o fx.o game_ref.o crazyx_cars.o crazyx_ref.o crazyx_obj.o replay_ref.o passenger.o voice.o passenger_ref.o passenger_voice.o prp_ground.o gdrom.o peds_ref.o props_ref.o movie.o options.o ending.o progress.o save.o save_ref.o
 KOS_CFLAGS += -O3 -ffast-math -Wall -Wextra -std=gnu11 -DCT3_COL2
 all: $(TARGET)
 include $(KOS_BASE)/Makefile.rules
@@ -13,7 +13,8 @@ citydraw.o viewer.o: crash.h citydraw.h ctpack2.h ctpack.h drive.h chars.h
 chars.o: chars.h ctpack.h
 ride.o viewer.o drive.o: ride.h chars.h ctpack.h
 scenery.o: scenery.h ctpack.h
-audio.o carsound.o sound.o: audio.h carsound.h sound.h drive.h
+audio.o carsound.o sound.o stage_sound.o: audio.h carsound.h sound.h drive.h stage_sound.h
+stage_sound.o viewer.o: stage_sound.h crazyx_ref.h crazyx_obj.h
 fx.o: fx.h ctpack.h
 movie.o viewer.o: movie.h audio.h
 ending.o viewer.o: ending.h ending_data.h ui.h progress.h save_ref.h game_ref.h

@@ -25,6 +25,7 @@
 #include "ride.h"
 #include "scenery.h"
 #include "sound.h"
+#include "stage_sound.h"
 #include "bigscreen.h"
 #include "rumble.h"
 #include "fx.h"
@@ -117,6 +118,7 @@ static void do_sound(const drive_info_t *d, unsigned hit, int steps) {
     static int still;
     if(d && steps) still = 0; else if(++still == 6) rumble_stop();      /* pause, menus, results */
     sound_frame(d, hit, steps);
+    stage_sound_frame(still < 6 ? d : NULL);
     if(sound_low() && !music_asked) { music_asked = 1; sem_signal(&io_sem); }
 }
 
@@ -1084,6 +1086,7 @@ static void step_world(int placed) {
         for(int i = 0; i < 4; i++) { cc.wheel[i][0] = d.contact[i][0]; cc.wheel[i][1] = d.contact[i][2]; cc.attr[i] = d.attr[i]; }
         for(int q; (q = drive_pin()) >= 0; ) cx_pin(&cxg, q);
         int cs = cx.state; cx_step2(&cxg, &in, &cc, &go, &cx);
+        stage_sound_step(&cxg, &cx, &go);
         if(cx.dens) drive_traffic_ease(cx.dens);
         if(cx.slow) drive_slow();
         drive_floor(cx.on, (const float (*)[2])cx.push); drive_fall_clock(cx.clock);
@@ -1748,6 +1751,7 @@ new_round:
     load_ride(play.ride);
     have_car = load_car(vehicle());
     have_man = have_car && load_man(play.driver);
+    stage_sound_load(cx_now >= 0 ? cx_stage(cx_now)->stage : -1);
     sound_scene(vehicle());
     idle_pvr(); ui_free(UI_SET_TITLE);
     if(!nscript && !ui_load_file(UI_SET_HUD, "/cd/hud.pak")) printf("CT3DC: no hud.pak\n");

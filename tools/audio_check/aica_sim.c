@@ -15,7 +15,7 @@ static int lea_minus = 0; static uint8_t fresh[1024]; static uint32_t stale; sta
 static FILE *lvl;
 static struct { uint32_t at, n; int used; } mb[256]; static int nmb;
 void sim_finish(void); static uint8_t TLV[256]; static void init(void) { static int d; if(d) return; d = 1; atexit(sim_finish); for(int i = 0; i < 256; i++) { double v = i ? 16 * log2(255.0 / i) : 255; TLV[i] = v > 255 ? 255 : (uint8_t)v; }
-    nmb = 1; mb[0].at = 0x30000; mb[0].n = 0x200000 - 0x30000; lg = fopen(getenv("SIM_LOG") ? getenv("SIM_LOG") : "sim.txt", "w"); wav = fopen(getenv("SIM_WAV") ? getenv("SIM_WAV") : "sim.wav", "wb"); uint32_t z[11] = {0}; fwrite(z, 4, 11, wav); lea_minus = getenv("SIM_LEA") != NULL; }
+    nmb = 1; mb[0].at = 0x30000; mb[0].n = 0x200000 - 0x30000; lg = fopen(getenv("SIM_LOG") ? getenv("SIM_LOG") : "sim.txt", "w"); wav = fopen(getenv("SIM_WAV") ? getenv("SIM_WAV") : "sim.wav", "wb"); uint32_t z[11] = {0}; fwrite(z, 4, 11, wav); lea_minus = getenv("SIM_LEA") ? atoi(getenv("SIM_LEA")) : 0; }
 void sim_finish(void);
 static void gains(CH *c) { double g = c->tl >= 255 ? 0 : pow(2, -c->tl / 16.0); int x = c->pan, k = x == 128 ? 0 : x < 128 ? (127 - x) >> 3 : (x - 128) >> 3; double f = k == 15 ? 0 : pow(10, -.15 * k); c->vl = g * (x > 128 ? f : 1); c->vr = g * (x < 128 ? f : 1); }
 static double pitch(uint32_t f) { uint32_t b = 5644800; int o = 7; while(f < b && o > -8) { b >>= 1; o--; } uint32_t m = ((f << 10) / b) & 1023; return pow(2, o) * (1 + m / 1024.0); }     /* 44100 Hz = 1 */
@@ -23,13 +23,13 @@ static int nib(CH *c) { static const int q[8] = {230, 230, 230, 230, 307, 409, 5
     if(d > 32767) d = 32767; c->h += n & 8 ? -d : d; c->h = c->h > 32767 ? 32767 : c->h < -32768 ? -32768 : c->h; c->s = (c->s * q[n & 7]) >> 8; c->s = c->s < 127 ? 127 : c->s > 24576 ? 24576 : c->s; return c->h; }
 static void one(CH *c) {     /* next sample */
     if(c->loop && c->p == c->lsa && !c->have) { c->lh = c->h; c->ls = c->s; c->have = 1; }
-    if(c->type == 3 && !(c->p & 4095) && !(c->base & 2047 & 31)) { uint32_t f = (c->base + (c->p >> 1)) >> 11; if(!fresh[f]) { stale++; if(at - stale_at > 1) { snprintf(stale_t + strlen(stale_t), sizeof stale_t - strlen(stale_t), "%s%.1f", *stale_t ? ", " : "", at); } stale_at = at; } fresh[f] = 0; }
+    if(c->type == 3 && c->lea > 4096 && !(c->p & 4095) && !(c->base & 2047 & 31)) { uint32_t f = (c->base + (c->p >> 1)) >> 11; if(!fresh[f]) { stale++; if(at - stale_at > 1) { snprintf(stale_t + strlen(stale_t), sizeof stale_t - strlen(stale_t), "%s%.1f", *stale_t ? ", " : "", at); } stale_at = at; } fresh[f] = 0; }
     c->prev = c->cur; c->cur = nib(c); c->p++;
     if(c->p >= c->lea) { if(!c->loop) { c->on = 2; return; } c->p = c->lsa; if(c->type == 2) { c->h = c->lh; c->s = c->ls; } } }
 void sim_run(double clk) {     /* everything up to this moment */
     pthread_mutex_lock(&mx); init(); static int16_t o[2 * FS]; uint32_t n = 0;
     while(at < clk) { double l = 0, r = 0, cl[NC] = {0}, cr[NC] = {0}; uint32_t on = 0; at += 1.0 / FS;
-        for(int i = 0; i < 28; i++) { CH *c = &ch[i]; if(!c->on) continue; on++; c->frac += c->step; while(c->frac >= 1 && c->on) { c->frac -= 1; if(c->on == 2) { c->on = 0; break; } one(c); } if(!c->on) continue;
+        for(int i = 0; i < 64; i++) { CH *c = &ch[i]; if(!c->on) continue; on++; c->frac += c->step; while(c->frac >= 1 && c->on) { c->frac -= 1; if(c->on == 2) { c->on = 0; break; } one(c); } if(!c->on) continue;
             double v = c->prev + (c->cur - c->prev) * c->frac, a = v * c->vl, b = v * c->vr; l += a; r += b; cl[c->cat] += a; cr[c->cat] += b; }
         if(on > most) most = on;
         for(int k = 0; k < NC; k++) if(cl[k] != 0 || cr[k] != 0) { double w = (cl[k] * cl[k] + cr[k] * cr[k]) / 2; cl[k] = fmax(fabs(cl[k]), fabs(cr[k])); e2[k] += w; b2[k] += w; act[k]++; if(fabs(cl[k]) > pks[k]) pks[k] = fabs(cl[k]); }

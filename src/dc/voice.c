@@ -76,6 +76,11 @@ static int serve(Voice *v, VoItem *q, int who, int f, int late, int steps) {
     aud_bank *b = q->id >> 24 == 2 ? v->driver : v->speech;
     if (!b) return -1;
     if (start(v, b, q, who)) return 1;
+    if (aud_vox_kept(b, q->id)) {       /* in main RAM: neither waits for the disc nor keeps it busy */
+        if (!aud_vox_load(b, q->id) && start(v, b, q, who)) return 1;
+        if ((q->age = (uint16_t)(q->age + steps)) > late) { v->st_late++; return -1; }
+        return 0;
+    }
     if (v->job == 3 && v->job_for == f && v->job_id == q->id) { v->job = 0; v->st_missing++; if (f != F_QUEUE) return -1; q->age = (uint16_t)(q->age + 20); }     /* no free place or not in the file: a few more tries */
     if ((q->age = (uint16_t)(q->age + steps)) > late) { v->st_late++; return -1; }
     ask(v, b, q->id, f); return 0;

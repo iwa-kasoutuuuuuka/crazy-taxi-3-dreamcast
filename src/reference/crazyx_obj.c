@@ -129,7 +129,7 @@ static void step_ufo(CxObjs *b, CxObj *o, const CxCar *c) {
         if (o->type != 5) { o->t += 384; o->r[2] = (int)(sinf((float)(o->t & 0xffff) * ANG) * 2048.f); } else o->r[2] = 0;
         o->r[1] += 256;
         if (dist3(o->p, c->pos) < 50.f) {
-            cxo_sound(b, 0x3000009); cxo_sound(b, 0x3010002); boom(b, o->p, 1.f); b->left--; o->state = 1; o->timer = 120;
+            cxo_sound(b, 0x3000009); boom(b, o->p, 1.f); b->left--; o->state = 1; o->timer = 120;
             o->w[0] = (rnd(b) & 1023) + 0x600; o->w[1] = (rnd(b) & 1023) + 0x600; o->v[1] = 30.f; o->v[2] = c->vel[2] < 0 ? -80.f : 80.f;
         }
     } else {
@@ -237,6 +237,19 @@ void cxo_begin(CxObjs *b) {
         break; }
     default: break;
     }
+}
+int cxo_loops(const CxObjs *b, const float car[3], CxLoop *l, int max) {
+    float best[2] = { 3.4e38f, 3.4e38f }; const CxObj *near_[2] = { 0, 0 }; int i, n = 0;
+    for (i = 0; i < b->n; i++) { const CxObj *o = &b->o[i]; float d;
+        if (o->kind == O_UFO) {                              /* 65ac0: 800 より近いとうなり、当たった後は落ちる音 */
+            if (n < max && (o->state || dist3(o->p, car) < 800.f)) { l[n].id = o->state ? 0x3010002 : 0x3010000; memcpy(l[n++].pos, o->p, 12); }
+        } else if (o->kind == O_LOG) {                       /* 6763c 69337: 近い2本 */
+            d = dist3(o->p, car);
+            if (d < best[0]) { best[1] = best[0]; near_[1] = near_[0]; best[0] = d; near_[0] = o; } else if (d < best[1]) { best[1] = d; near_[1] = o; }
+        }
+    }
+    for (i = 0; i < 2; i++) if (near_[i] && n < max) { l[n].id = 0x3010001; memcpy(l[n++].pos, near_[i]->p, 12); }
+    return n;
 }
 void cxo_step(CxObjs *b, const CxCar *c, int clock_mode, int running) {
     int i, j, more; Mat m;

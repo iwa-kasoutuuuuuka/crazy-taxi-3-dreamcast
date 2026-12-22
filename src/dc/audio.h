@@ -19,6 +19,8 @@ void aud_update(void);          /* once per frame: moves music to sound RAM, end
 aud_bank *aud_bank_load(aud_read_fn rd, void *user);   /* .snd: everything goes to sound RAM */
 aud_bank *aud_vox_open(aud_read_fn rd, void *user);    /* .vox: only the table; sounds are loaded one by one */
 int  aud_vox_load(aud_bank *b, uint32_t id);           /* I/O thread. Loads one line into a sound RAM slot; 0 = ready for aud_play */
+int  aud_vox_keep(aud_bank *b, uint32_t first, uint32_t last);     /* while loading: keeps the lines first..last of a .vox in main RAM, with one read of any length. Returns the bytes used, 0 = none */
+int  aud_vox_kept(const aud_bank *b, uint32_t id);     /* 1 = such a line: aud_vox_load needs no disc, any thread may call it */
 void aud_bank_free(aud_bank *b);
 
 /* id = original id (bank<<24 | group<<16 | number). vol 0..255 (up to 510 where a setting below 255 leaves room), pan 0 left..128..255 right, pitch 256 = normal.
@@ -32,13 +34,15 @@ void aud_pitch(int h, int pitch);
 void aud_rate(int h, uint32_t q16);     /* same, 65536 = normal: for the engine, where 1/256 is too coarse */
 int  aud_playing(int h);
 
-/* s = 0: music, s = 1: long speech / second stream */
-#define AUD_STREAMS 2
+/* s = 0: music, s = 1: movies, long loops of the Crazy X stages, s = 2: cheers there. Each takes 60 KB of sound RAM and 64 KB of main RAM */
+#define AUD_STREAMS 3
 int  aud_stream_open(int s, aud_read_fn rd, void *user, int vol); /* I/O thread; starts by itself when enough is buffered */
 int  aud_stream_fill(int s);    /* I/O thread: at most one read of <= AUD_READ_MAX. 1 = read, 0 = nothing to do, -1 = error */
 int  aud_stream_ms(int s);      /* buffered time in ms; let the city streamer go first only while this is high */
 void aud_stream_volume(int s, int vol);
+void aud_stream_pan(int s, int pan);     /* one-channel streams; opening sets the middle */
 void aud_stream_close(int s);   /* I/O thread */
 int  aud_stream_active(int s);
+extern int aud_loop_end;        /* what the chip does with the loop end, measured in the first seconds: -1 not known, 0 = first sample not played, 1 = last sample played */
 extern unsigned aud_underruns;  /* times a stream had to be held because no data arrived */
 #endif

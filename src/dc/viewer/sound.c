@@ -3,6 +3,7 @@
 #include "audio.h"
 #include "sound.h"
 #include "carsound.h"
+#include "stage_sound.h"
 #include <math.h>
 /* below LOW ms the disc thread refills the whole buffer in one go: few seeks, about 0.7 round trips per second */
 #define LOW 1500
@@ -65,7 +66,7 @@ void sound_scene(int car) {
 void sound_volume(int m, int e, int v) { music_set = m; aud_effects = e; aud_voices = v; if(on) aud_stream_volume(0, MUSIC_VOL); }
 void sound_quiet(void) {                                 /* no music and no engine: the disc is free */
     if(!on) return;
-    carsound_stop();
+    carsound_stop(); stage_sound_stop();
     mutex_lock(&lock);
     nlist = 0;
     aud_stream_close(0);
@@ -147,7 +148,10 @@ void sound_voices(const char *driver, aud_bank **pass, aud_bank **drv) {
     static aud_bank *bp, *bd;
     static const char *now;
     char fn[40];
-    if(on && !bp) bp = vox("/cd/pass.vox", &fp);
+    if(on && !bp) {
+        bp = vox("/cd/pass.vox", &fp);
+        printf("CT3DC: lines kept in RAM: %d bytes\n", aud_vox_keep(bp, 0x1010000, 0x103FFFF));     /* announcer and street: they are said at once or not at all. Once per start of the program */
+    }
     if(on && driver != now) {
         if(bd) { aud_bank_free(bd); fs_close(fdrv); }
         snprintf(fn, sizeof(fn), "/cd/%s", driver); bd = vox(fn, &fdrv); now = driver;

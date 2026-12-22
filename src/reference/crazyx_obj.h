@@ -47,4 +47,6 @@ void cxo_face(CxDraw *d, const float right[3], const float up[3], const float ba
 CxObj *cxo_log(CxObjs *b, float z, int type);                          /* 0x68EE0 */
 void cxo_launch(CxObjs *b);                                            /* 1-B の発射の煙 0x685xx */
 void cxo_sound(CxObjs *b, uint32_t id);
+typedef struct { uint32_t id; float pos[3]; } CxLoop;                    /* 物について動く、鳴り続ける音 */
+int cxo_loops(const CxObjs *b, const float car[3], CxLoop *l, int max);  /* 今鳴っているべき音。戻り値=数 */
 #endif
