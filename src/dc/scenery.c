@@ -34,7 +34,8 @@ typedef struct { file_t fd; const uint8_t *mem; size_t size; } src_t;
 
 static int get(const src_t *s, uint32_t off, void *dst, size_t n) {
     if(s->mem) { if(off > s->size || n > s->size - off) return 0; memcpy(dst, s->mem + off, n); return 1; }
-    return fs_seek(s->fd, off, SEEK_SET) == (off_t)off && fs_read(s->fd, dst, n) == (ssize_t)n;
+    for(int k = 0; k < 3; k++) if(fs_seek(s->fd, off, SEEK_SET) == (off_t)off && fs_read(s->fd, dst, n) == (ssize_t)n) return 1;
+    return 0;
 }
 
 void scenery_free(void) {

@@ -2,6 +2,7 @@
  * track 3 like the original discs: the linker sends the file system's cdrom_read_toc here (-Wl,--wrap=cdrom_read_toc). */
 #include <kos.h>
 #include <dc/cdrom.h>
+#include "diag.h"
 int __real_cdrom_read_toc(CDROM_TOC *t, bool high);
 int __wrap_cdrom_read_toc(CDROM_TOC *t, bool high);
 int __wrap_cdrom_read_toc(CDROM_TOC *t, bool high) {
@@ -17,7 +18,7 @@ file_t __real_fs_open(const char *fn, int mode);
 file_t __wrap_fs_open(const char *fn, int mode);
 file_t __wrap_fs_open(const char *fn, int mode) {
     mutex_lock(&disc_lock);
-    file_t f = __real_fs_open(fn, mode);
+    file_t f = diag_opened(fn, __real_fs_open(fn, mode));
     mutex_unlock(&disc_lock);
     return f;
 }
@@ -34,12 +35,18 @@ ssize_t __wrap_fs_read(file_t f, void *buf, size_t n) {
  * from the third time on.  Never answer "disc changed" or "no disc": the block cache would then lock its own mutex a second time and hang */
 int __real_cdrom_read_sectors_ex(void *buf, int sector, int n, int mode);
 int __wrap_cdrom_read_sectors_ex(void *buf, int sector, int n, int mode);
-int __wrap_cdrom_read_sectors_ex(void *buf, int sector, int n, int mode) {
+static int one_read(void *buf, int sector, int n, int mode) {      /* with its time for diag.c */
+    uint64_t t = timer_us_gettime64();
     int r = __real_cdrom_read_sectors_ex(buf, sector, n, mode);
+    diag_disc(sector, n, (uint32_t)(timer_us_gettime64() - t), r == ERR_OK ? 0 : r);
+    return r;
+}
+int __wrap_cdrom_read_sectors_ex(void *buf, int sector, int n, int mode) {
+    int r = one_read(buf, sector, n, mode);
     for(int i = 0; r != ERR_OK && i < 6 && !irq_inside_int(); i++) {
         thd_sleep(10 << i);
         if(i > 1 || r == ERR_DISC_CHG) cdrom_reinit();
-        r = __real_cdrom_read_sectors_ex(buf, sector, n, mode);
+        r = one_read(buf, sector, n, mode);
     }
     return r == ERR_OK ? ERR_OK : ERR_SYS;
 }

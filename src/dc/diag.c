@@ -349,12 +349,11 @@ static void page_result(void) {
     put(16, WHITE, "CABLE %s REGION %s", cable(), region());
 }
 static void page_worst(int from) {
-    put(1, GREY, "SLOWEST SECONDS: LONGEST PICTURE, MEAN TIMES");
     for(int i = 0; i < 8; i++) {
         const rec_t *r = &worst[from + i];
-        if(from + i >= nworst) { put(2 + 2 * i, GREY, "%2d -", from + i + 1); continue; }
-        put(2 + 2 * i, YELLOW, "%2d%5.1fFPS%5dMS CPU%5.1f WAIT%5.1f GPU%5.1f", from + i + 1, (double)r->fps, r->maxframe / 1000, (double)r->cpu, (double)r->wait, (double)r->gpu);
-        put(3 + 2 * i, WHITE, "   %-3s%7d%5d%7d V%5d C%d/%d W%d D%d", place_name[r->s.place], r->s.pos[0], r->s.pos[1], r->s.pos[2], r->s.verts, r->s.cars, r->s.people + r->s.things, r->s.pending, r->disc_ms);
+        if(from + i >= nworst) { put(1 + 2 * i, GREY, "%2d -", from + i + 1); continue; }
+        put(1 + 2 * i, YELLOW, "%2d%5.1fFPS%5dMS CPU%5.1f WAIT%5.1f GPU%5.1f", from + i + 1, (double)r->fps, r->maxframe / 1000, (double)r->cpu, (double)r->wait, (double)r->gpu);
+        put(2 + 2 * i, WHITE, "   %-3s%7d%5d%7d V%5d C%d/%d W%d D%d", place_name[r->s.place], r->s.pos[0], r->s.pos[1], r->s.pos[2], r->s.verts, r->s.cars, r->s.people + r->s.things, r->s.pending, r->disc_ms);
     }
 }
 static void page_boot(void) {
@@ -508,7 +507,7 @@ static void pages(int only) {                           /* only: after the bench
         int count = TOP_PAGES + logs;
         if(page != was) {
             page_clear(0); was = page;
-            put(0, YELLOW, "%s %d/%d  %s", page == 0 ? (benched ? "BENCHMARK" : "RESULT") : page < 4 ? "SLOW" : page == 4 ? "BOOT" : "LOG", page + 1, count, build);
+            put(0, YELLOW, "%s %d/%d  %s", page == 0 ? (benched ? "BENCHMARK" : "RESULT") : page < 4 ? "SLOWEST" : page == 4 ? "BOOT" : "LOG", page + 1, count, build);
             if(page == 0) page_result(); else if(page < 4) page_worst((page - 1) * 8); else if(page == 4) page_boot(); else log_rows(1, (page - TOP_PAGES) * LOGROWS, LOGROWS);
             put(17, GREY, "PHOTO PLEASE.  LEFT/RIGHT: PAGE  B: BACK");
         }
@@ -669,7 +668,9 @@ void diag_pad(cont_state_t *in) {
         static uint64_t t0;
         if(!t0) t0 = t;
         int s = (int)((t - t0) / 500000);
-        if(s == 10 || s == 24) { in->ltrig = in->rtrig = 255; in->buttons |= s == 10 ? CONT_DPAD_UP : CONT_DPAD_RIGHT; dpad = in->buttons; }
+        static int step;                                /* films do not ask the controller: at the next chance */
+        if((step == 0 && s >= 10) || (step == 2 && s >= 24)) { in->ltrig = in->rtrig = 255; in->buttons |= step ? CONT_DPAD_RIGHT : CONT_DPAD_UP; dpad = in->buttons; step++; }
+        else if(step == 1) step = 2;
     }
     count_frame(t);
     ov_upload();

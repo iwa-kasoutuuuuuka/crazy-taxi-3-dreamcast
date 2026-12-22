@@ -236,7 +236,7 @@ Dreamcastの処理を模した計算では、街の**約4分の1のコマ**が60
 | 分野 | 残っていること |
 |---|---|
 | 速さ | 街の重い場面を軽くする |
-| 街の絵 | 混んだ場面で、部品の一部が描かれないコマがある(最も多いコマで171個)。街全体の点検も続けている |
+| 街の絵 | 混んだ場面で、部品の一部が描かれないコマがある(最も多いコマで171個)。GLITTER OASIS と SMALL APPLE の夜景が元より明るすぎ、修正中([LOOK.md](LOOK.md)) |
 | クレイジーX | ピン倒しの 2-F は、試験運転では70本中54本まで。1-B も自動の試験運転ではほとんど成功しない。1-B の専用カメラが無い |
 | 客と運転手 | 乳母車での客の向き、台本のある客だけの特別な身振り |
 | リプレイ | カードへの保存、近くの車の再現 |
@@ -252,9 +252,20 @@ Dreamcastの処理を模した計算では、街の**約4分の1のコマ**が60
 | 起動しない | カードがFAT32か、4つのファイルがそろっているか。だめなら予備の `ct3cd.cdi` を別の番号のフォルダーに入れて試す |
 | `DISC READ ERROR` と出る | 3秒後に題名へ戻る。何度も出るなら、カードへコピーし直す |
 | 記録が残らない | カードの空きが8ブロックあるか。OPTIONS の SAVE & LOAD で保存し直す |
-| 画面が止まった | 止まった画面と、直前にしていたことを写真かメモで残す |
+| 画面が止まった | 電源を切らずに1分待つ。赤い画面が出たら3枚とも撮る。出なければ、止まった画面と直前にしていたことを残す |
 
-[TEST_GUIDE.md](TEST_GUIDE.md) に、実機テストの手引きがあります。ただし、手引きにある診断用の操作(L+R+十字キー)は**次の版からの機能**で、今のイメージにはまだ入っていません。
+### 診断機能
+
+LとRを両方いっぱいに引いたまま、十字キーを押します。動画の途中では使えません。
+
+| 十字キー | 出る物 |
+|---|---|
+| 上 | 速さなどの数字を画面の下に表示(もう一度で消える) |
+| 下 | 記録のページ(結果、遅かった場所、起動の時間、ログ) |
+| 左 | コントローラー、音、振動などの検査 |
+| 右 | 自動の速さテスト。3都市と 1-F を約5分で走り、最後に結果を表示 |
+
+異常で止まった時は、原因を書いた赤い画面が3枚、8秒ごとに繰り返し出ます。写真に撮れば、止まった場所を調べられます。撮り方を含む手順は [TEST_GUIDE.md](TEST_GUIDE.md) にあります。
 
 ## 9. 自分で作る
 
@@ -355,6 +366,8 @@ python tools/dc/make_cdi.py build/work_disc/ct3cd.iso build/disc/ct3cd/ct3cd.cdi
 
 ## 10. 検査の方法
 
+イメージを作るたびに、対応するプログラムが `build/disc/elf/` に残ります。実機で使ったイメージの分は消さないでください。赤い画面の番地から止まった場所を調べる時(`tools/dc/where.sh`)に使います。
+
 | 目的 | コマンド | 使う所 |
 |---|---|---|
 | 変更の前後を59場面で比べる | `bash tools/regress/run.sh` | Git Bash か WSL |
@@ -391,7 +404,7 @@ python tools/dc/make_cdi.py build/work_disc/ct3cd.iso build/disc/ct3cd/ct3cd.cdi
 | 実機テスト | [TEST_GUIDE](TEST_GUIDE.md)、[DIAG](DIAG.md) |
 | データの形式 | [FORMATS](FORMATS.md)、[GAMEDATA](GAMEDATA.md)、[DCPACK](DCPACK.md)、[COL2](COL2.md) |
 | 運転 | [PHYSICS](PHYSICS.md)、[HIT](HIT.md)、[CAMERA](CAMERA.md)、[TRAFFIC](TRAFFIC.md) |
-| 絵 | [RENDER](RENDER.md)、[SCENERY](SCENERY.md)、[FX](FX.md)、[PVR_NOTES](PVR_NOTES.md)、[DCSPLAT](DCSPLAT.md) |
+| 絵 | [RENDER](RENDER.md)、[LOOK](LOOK.md)、[SCENERY](SCENERY.md)、[FX](FX.md)、[PVR_NOTES](PVR_NOTES.md)、[DCSPLAT](DCSPLAT.md) |
 | 速さと実機対策 | [SPEED](SPEED.md)、[HWMODEL](HWMODEL.md)、[HARDWARE](HARDWARE.md)、[HWSAFE](HWSAFE.md) |
 | 人と物 | [CHARS](CHARS.md)、[MOTION](MOTION.md)、[PEDS](PEDS.md)、[PASSENGER](PASSENGER.md)、[DETAIL](DETAIL.md)、[CARS12](CARS12.md) |
 | 遊びの規則 | [GAME](GAME.md)、[MODES](MODES.md)、[CRAZYX](CRAZYX.md)、[CRAZYX2](CRAZYX2.md)、[ENDING](ENDING.md)、[REPLAY](REPLAY.md) |

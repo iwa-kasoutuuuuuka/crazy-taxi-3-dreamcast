@@ -4,7 +4,7 @@
 #   RUNS="ac menus x" only these (x = all Crazy X stages)    JOBS=4    NODC=1 without the Dreamcast compiler    KEEP=1 all pictures to build/regress/pics    TOL=150 tolerated pixels    DATA=~/dc/regress/refdata the data files of the reference (WSL path)
 {   # read as a whole before it starts: the file may be replaced while it runs
 if ! grep -qi microsoft /proc/version 2>/dev/null || [ -n "$MSYSTEM" ]; then
-  export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'; w() { case $1 in [a-zA-Z]:*) echo "/mnt/$(echo ${1:0:1} | tr A-Z a-z)$(echo "${1:2}" | tr '\\' /)";; /[a-zA-Z]/*) echo "/mnt$1";; *) echo "$1";; esac; }
+  export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'; w() { local q="$(cygpath -am "$1")"; echo "/mnt/$(echo ${q:0:1} | tr A-Z a-z)${q:2}"; }
   D="$(cd "$(dirname "$0")" && pwd)"; exec wsl -d Ubuntu-24.04 -- env "RUNS=$RUNS" "JOBS=$JOBS" "NODC=$NODC" "KEEP=$KEEP" "TOL=$TOL" "NAME=$NAME" "DATA=$DATA" bash "$(w "$D")/$(basename "$0")" ${1:+"$(w "$1")"}; fi
 R="$(dirname "$(readlink -f "$0")")"; P="$(readlink -f "$R/../..")"; S="${1:-$P/src}"; export JOBS=${JOBS:-4} R P; T0=$SECONDS
 [ -d "$S/dc/viewer" ] || { echo "no sources in $S"; exit 3; }
@@ -28,7 +28,7 @@ if [ -x $W/vh ]; then
   if [ -n "$RUNS" ]; then for r in $RUNS; do [ $r = x ] && r='x0.'; grep "^$r |" $W/list.all; done > $W/list; else cp $W/list.all $W/list; fi
   xargs -r -P $JOBS -d '\n' -I{} bash -c 'one "$1"' _ {} < $W/list
 fi
-T3=$SECONDS; rsync -rtcn --delete --exclude '*.orig' --out-format=%n "$S/" $W/src/ 2>/dev/null | grep -v '/$' > $W/moved
+T3=$SECONDS; find $B/cache -type f -mtime +4 -delete; rsync -rtcn --delete --exclude '*.orig' --out-format=%n "$S/" $W/src/ 2>/dev/null | grep -v '/$' > $W/moved
 python3 -I "$R/compare.py" "$W" "$P/build/regress/ref" "$O" "$B/pics" "copy $((T1-T0)) build $((T2-T1)) runs $((T3-T2))" $T0 $SECONDS; e=$?
 [ -n "$RUNS" ] || echo $e > $W/state; exit $e
 }

@@ -91,7 +91,7 @@ int fx_load_file(const char *fn) {
     if(f == FILEHND_INVALID) return 0;
     n = fs_total(f);
     if(n > sizeof buf) n = 0;
-    while(got < n) { ssize_t k = fs_read(f, buf + got, n - got); if(k <= 0) break; got += (size_t)k; }
+    for(int bad = 0; got < n; ) { ssize_t k = fs_read(f, buf + got, n - got); if(k > 0) got += (size_t)k; else if(++bad >= 3 || fs_seek(f, (off_t)got, SEEK_SET) != (off_t)got) break; }
     fs_close(f);
     return n && got == n && fx_load_mem(buf, n);
 }

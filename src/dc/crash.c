@@ -15,6 +15,8 @@ static kthread_t *trap_thd;
 static char why[96];
 static volatile int dog;
 static int ready, shown;
+static kthread_t *main_thd;
+void (*crash_more)(int step, const irq_context_t *c);
 
 void crash_stage(const char *name) { before = stage; stage = name; }
 void crash_watchdog(int seconds) { dog = seconds * 60; }
@@ -28,6 +30,12 @@ void crash_clear(uint16_t color) {
     volatile uint32_t *p = (volatile uint32_t *)front();
     for(int i = 0; i < 640 * 480 / 2; i++) p[i] = (uint32_t)color << 16 | color;
 }
+
+void crash_box(int x, int y, int w, int h, uint16_t color) {
+    volatile uint16_t *fb = front();
+    for(int j = y < 0 ? 0 : y; j < y + h && j < 480; j++) for(int i = x < 0 ? 0 : x; i < x + w && i < 640; i++) fb[j * 640 + i] = color;
+}
+const uint8_t *crash_glyph(int c) { return font[c > 32 && c < 127 ? c - 32 : 0]; }
 
 void crash_text(int x, int y, int scale, uint16_t color, const char *s) {
     volatile uint16_t *fb = front();
@@ -55,21 +63,19 @@ static const char *cause(uint32_t c) {
     }
 }
 
-static int row;
+static int row, quiet;
 static void line(uint16_t color, const char *fmt, ...) {
     static char s[128];
     va_list a;
     va_start(a, fmt); vsnprintf(s, sizeof(s), fmt, a); va_end(a);
-    dbgio_printf("CRASH: %s\n", s);
+    if(!quiet) dbgio_printf("CRASH: %s\n", s);
     s[49] = 0;
     crash_text(26, 20 + 24 * row++, 1, color, s);
 }
 
-/* interrupts are off here; never returns */
-static void __noreturn show(const char *title, const char *detail, const irq_context_t *c) {
+static void registers(const char *title, const char *detail, const irq_context_t *c) {
     const uint16_t W = 0xffff, Y = 0xffe0;
-    irq_disable();
-    if(!shown++) {
+    {
         crash_clear(0x8000);
         row = 0;
         line(Y, "CT3DC STOPPED: %s", title);
@@ -94,8 +100,27 @@ static void __noreturn show(const char *title, const char *detail, const irq_con
         line(W, "%08lx %08lx %08lx %08lx", found[0], found[1], found[2], found[3]);
         line(W, "%08lx %08lx %08lx %08lx", found[4], found[5], found[6], found[7]);
     }
+}
+/* interrupts are off here; never returns. A second failure on the way (other pages) goes back to the first one and stays there */
+static void __noreturn show(const char *title, const char *detail, const irq_context_t *c) {
+    static const char *t, *d;
+    static irq_context_t first;
+    static int have;
+    irq_disable();
+    if(!shown++) {
+        t = title; d = detail; have = c != NULL;
+        if(c) first = *c;
+        if(crash_more) crash_more(0, c);
+        do {
+            registers(t, d, have ? &first : NULL);
+            quiet = 1;
+            if(crash_more) crash_more(1, c);
+        } while(crash_more);
+    }
+    else if(quiet) registers(t, d, have ? &first : NULL);
     for(;;) ;
 }
+void crash_stop(const char *title, const char *detail) { show(title, detail, irq_inside_int() ? irq_get_context() : NULL); }
 
 static void resume(void) { jmp_buf *j = trap; trap = NULL; longjmp(*j, 1); }
 
@@ -126,13 +151,16 @@ static void on_assert(const char *file, int ln, const char *expr, const char *ms
 
 static void on_vblank(uint32_t code, void *data) {
     (void)code; (void)data;
-    if(dog && !--dog) show("NO PROGRESS (HANG)", "", irq_get_context());
+    if(!dog || --dog) return;
+    if(main_thd && thd_get_current() != main_thd) show("NO PROGRESS (HANG)", "THE MAIN THREAD WAITS HERE:", &main_thd->context);      /* it sleeps, the interrupted thread is only the idle one */
+    show("NO PROGRESS (HANG)", "", irq_get_context());
 }
 
 void crash_init(void) {
     static const irq_t list[] = { EXC_DATA_ADDRESS_READ, EXC_DATA_ADDRESS_WRITE, EXC_ILLEGAL_INSTR, EXC_SLOT_ILLEGAL_INSTR, EXC_GENERAL_FPU, EXC_SLOT_FPU, EXC_FPU,
         EXC_DTLB_MISS_READ, EXC_DTLB_MISS_WRITE, EXC_DTLB_PV_READ, EXC_DTLB_PV_WRITE, EXC_INITIAL_PAGE_WRITE, EXC_DOUBLE_FAULT, EXC_UNHANDLED_EXC };
     if(ready++) return;
+    main_thd = thd_get_current();
     while(syscall_font_lock()) thd_pass();                                       /* the font ROM shares a bus with the disc drive */
     for(int i = 1; i < 95; i++) memcpy(font[i], bfont_find_char(i + 32), 36);  /* slot 0 stays empty = space */
     syscall_font_unlock();

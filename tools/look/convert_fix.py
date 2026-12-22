@@ -1,6 +1,6 @@
 """見た目を直した街のデータを作る。convert_city.py などは変えず、色の計算を差し替え、重ね描き用の面を足す(docs/LOOK.md)。
   1. 明かり: 元の式と、場所ごとの明かりの表(light.py)で頂点色を作る。  2. 2枚目の模様: 平均色を掛けたうえで、模様を「2倍の掛け算」(src=dst色, dst=src色)で重ねる。
-  3. 足し算の色演算(3, 4): 加算の面を重ねる。  4. 切り抜きの形が2枚目の絵にある面: 2枚目を描き、1枚目は平均色を掛ける。
+  3. 足し算の色演算(3, 4): 加算の面を重ねる。  4. 切り抜きの形が2枚目の絵にある面: 2枚目を描き、1枚目は平均色を掛ける。  5. 演算6(絵の透明度で混ぜる)は PVR の decal にする。
 usage: convert_fix.py ac|lv|sa|x1f.. OUTDIR [--no-light] [--no-layers] [--jobs 6]      街: OUTDIR/v1/CITY.pak と OUTDIR/CITY.sky   Crazy X: OUTDIR/x??.pak .sky"""
 import os, sys, types, collections
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1"); os.environ.setdefault("OMP_NUM_THREADS", "1")
@@ -50,9 +50,10 @@ def layers(V, O, A):
         ms = []
         for m in ob["meshes"]:
             ms.append(m); S = stages(m)
-            if len(S) > 1 and S[1][3] == 0 and min(S[0][0], S[1][0]) >= 0 and S[0][0] != S[1][0] and m["tag"] & 0x6000 and "uv1" in V[m["vb"]]["off"]:      # the cut-out is in the second texture: draw that one, times the average colour of the first
-                ms[-1] = dict(m, vb=buf(m["vb"]), swap=S[0][0] + 1, mat=(S[1][0], False, S[1][1], old_material(m)[3])); n["swap"] += 1; continue
-            if not S or S[0][0] < 0 or m["tag"] & 0x6000 and not (m["hdr"][8] >> 8 & 127) == 1: continue        # only on solid faces, or additive ones for the sum
+            if len(S) > 1 and S[0][2] == S[1][2] == 2 and S[1][3] == 0 and min(S[0][0], S[1][0]) >= 0 and S[0][0] != S[1][0] and m["tag"] & 0x6000 and "uv1" in V[m["vb"]]["off"]:      # the cut-out is in the second texture: draw that one, times the average colour of the first
+                ms[-1] = dict(m, vb=buf(m["vb"]), swap=S[0][0] + 1, mat=(S[1][0], False, S[1][1], 0x20000002)); n["swap"] += 1; continue
+            mix = m["tag"] & 0x6000 and (m["hdr"][8] & 127, m["hdr"][8] >> 8 & 127) == (4, 5) and S and S[0][3] == 1 and S[0][2] in (3, 4)
+            if not S or S[0][0] < 0 or m["tag"] & 0x6000 and not (m["hdr"][8] >> 8 & 127) == 1 and not mix: continue        # only on solid faces, additive ones, and for the sum also blended ones whose alpha is the vertex alpha
             blend = m["tag"] & 0x6000
             def extra(vb, tex, mode, src, dst, rgba):
                 h = list(m["hdr"]); h[8] = h[8] & ~0x7F7F | src | dst << 8; ms.append(dict(m, tag=m["tag"] | 0x2000, hdr=tuple(h), vb=vb, xlu=0, layer=1, rgba=rgba, mat=(tex, False, mode, 0x20002002), tex=[tex] if tex >= 0 else [], stages=()))
@@ -90,7 +91,10 @@ def convert(city, A, inner=None):
     src = SRC; assert "raw = []; dims = []" in src; src = src.replace("raw = []; dims = []", "raw = _Raw(); dims = []").replace("jobs_src(keys, i)", "(lambda s: s - 100000 | 0x8000 if s >= 100000 else s)(jobs_src(keys, i))")
     ns = cc.__dict__; ns["_Raw"] = Raw; ns["init"] = INNER.get("f", init); exec(compile(src, cc.__file__, "exec"), ns, loc := {}); loc["convert"](city, A)
 INNER = {}
-import inspect; SRC = inspect.getsource(cc.convert)
+import inspect
+if not hasattr(cc, "_fixed"):      # this file is loaded twice (as the program and as a module)
+    cc._fixed = 1; _s = inspect.getsource(cc.convert_object); assert _s.count("if cop == 0x10:") == 1; exec(compile(_s.replace("if cop == 0x10:", "if cop in (0x10, 6):"), cc.__file__, "exec"), cc.__dict__)      # op 6 = blend by texture alpha = the decal mode of the PVR2
+SRC = inspect.getsource(cc.convert)
 def init_sky(bank, A, dims):
     import convert_scenery as cs; cs.AVG = cs.average(A.scene); cc.V, cc.O, _, _ = cs.scene(A.scene); cc.ARG, cc.DIM = A, Dims(dims)
 def init_cx(bk, A, dims):

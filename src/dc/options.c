@@ -45,7 +45,7 @@ int opt_load_file(const char *fn) {
     file_t f = fs_open(fn, O_RDONLY); int ok = 0;
     if(f == FILEHND_INVALID) return 0;
     size_t n = fs_total(f); void *b = n > 64 && n < (1u << 20) ? memalign(32, (n + 31) & ~(size_t)31) : NULL;
-    if(b && fs_read(f, b, n) == (ssize_t)n) ok = opt_load_mem(b, n);
+    for(int k = 0; b && k < 3; k++) if(fs_seek(f, 0, SEEK_SET) == 0 && fs_read(f, b, n) == (ssize_t)n) { ok = opt_load_mem(b, n); break; }
     free(b); fs_close(f);
     return ok;
 }
