@@ -1314,7 +1314,7 @@ static void step_world(int placed) {
     if(was == GP_COUNTDOWN && go.phase != GP_COUNTDOWN) sound_go();     /* 0x57509 */
     if(go.phase == GP_RESULT && was != GP_RESULT) sound_music(-1);      /* 0x57734 */
     if(have_pass) for(int i = 0; i < go.nsound; i++) if(go.sound[i] == 0x1010065) drEmpty(&dg);        /* PICK UP A CUSTOMER: he looks around */
-    for(int i = 0; i < go.nsound; i++) if(!(play.minutes && go.sound[i] == 0x1010063) && !(have_pass && go.sound[i] - 0x1010064u < 4 && vo_game(&vo, go.sound[i])) && !sound_say(go.sound[i]) && (!have_pass || !vo_game(&vo, go.sound[i]))) sound_play(go.sound[i]);       /* 0x64..67: pass.vox keeps them in RAM, say.vox has them for stages without customers */
+    for(int i = 0; i < go.nsound; i++) if(go.sound[i] >> 24 != 3 && !(play.minutes && go.sound[i] == 0x1010063) && !(have_pass && go.sound[i] - 0x1010064u < 4 && vo_game(&vo, go.sound[i])) && !sound_say(go.sound[i]) && (!have_pass || !vo_game(&vo, go.sound[i]))) sound_play(go.sound[i]);       /* 0x64..67: pass.vox keeps them in RAM, say.vox has them for stages without customers */
     world_sounds();
     if(go.phase != was) printf("GAME phase %d -> %d time %d cust %d dest %d total %d served %d\n", was, go.phase, go.time / 60, go.cust, go.dest, go.total, go.served);
 }
