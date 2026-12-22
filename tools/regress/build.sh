@@ -6,9 +6,10 @@ R="$(dirname "$(readlink -f "$0")")"; cd "$1" || exit 1; export CACHE=~/dc/regre
 rm -rf f h l dc o/*; mkdir f h l dc; cp src/dc/viewer/*.[ch] src/dc/viewer/Makefile src/dc/render_opt/*.[ch] src/dc/*.[ch] src/reference/*.[ch] f/; cp -r src/host/* l/; cp "$R"/host/* h/
 sed -i 's#"\(\.\./\)*\(reference\|dc\|render_opt\|viewer\)/#"#' f/*.[ch]; cp f/* dc/; cp "$R/cached.sh" bin/cached.sh
 printf '#!/bin/bash\nexec bash "%s/bin/cached.sh" "%s" "$@"\n' "$PWD" "$(bash -c '. ~/dc/kos/environ.sh; which kos-cc')" > bin/kos-cc; chmod +x bin/*
+[ -z "$HOOK" ] || python3 "$HOOK" f/viewer.c host || exit 1
 mods() { sed ':a;/\\$/{N;s/\\\n//;ba}' f/Makefile | sed -n 's/^OBJS *[+:]*= *//p' | tr ' ' '\n' | sed -n 's/\.o$//p'; }
 host() {
-  D="-DCT3_HOST -DCT3_COL2"; I="-Ih -Il -If"; C="gcc -O2 -g -std=gnu11 -w -fno-omit-frame-pointer -no-pie -fsanitize=address,undefined $D $I"
+  D="-DCT3_HOST -DCT3_COL2 $XD"; I="-Ih -Il -If"; C="gcc -O2 -g -std=gnu11 -w -fno-omit-frame-pointer -no-pie -fsanitize=address,undefined $D $I"
   { for m in $(mods); do case $m in crash|audio|sound|stage_sound|gdrom|movie|diag|fastmath) ;; viewer) echo "$C -Dmain=viewer_main -c f/viewer.c -o o/viewer.o";; *) echo "$C -c f/$m.c -o o/$m.o";; esac; done
     for m in l/fake*.c l/movie_stub.c; do echo "$C -c $m -o o/$(basename $m .c).o"; done; echo "$C -c h/host.c -o o/zz_host.o"; echo "gcc -O2 -std=gnu11 -ffp-contract=off -c h/soft.c -o o/zz_soft.o"
     echo "gcc -O2 -g -std=gnu11 -w -no-pie $D -Il -If -c l/host.c -o o/zz_live.o"; } > jobs

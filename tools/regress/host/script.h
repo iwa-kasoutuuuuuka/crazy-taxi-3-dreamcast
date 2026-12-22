@@ -7,6 +7,9 @@ static double kv(const char *s) { const char *q = strchr(s, '='); return q ? ato
 static char lg[LOGN + 4096]; static size_t ln, lp;      /* everything the game said; the script has read up to lp */
 static int script_over, screen_now = -1;                             /* menu picture on show, -1 = something else */
 static void heard(const char *s);
+#ifdef SOAK
+static double moved_at, pressed_at; static int host_goto = -1;
+#endif
 int host_printf(const char *f, ...) {
     char b[2048]; va_list a; va_start(a, f); int n = vsnprintf(b, sizeof b, f, a); va_end(a);
     if(n > 2047) n = 2047;
@@ -14,6 +17,9 @@ int host_printf(const char *f, ...) {
     memcpy(lg + ln, b, n + 1); ln += n; heard(b);
     if(want_all || (strncmp(b, "STEP", 4) && (strncmp(b, "CT3DC: ", 7) || b[9] != ' ' || !strstr(b, "fps") || (int)clk % 30 == 0))) fprintf(stdout, "[%.2f] %s%s", clk, b, n && b[n - 1] == '\n' ? "" : "\n");
     if(!strncmp(b, "MENU screen ", 12)) screen_now = atoi(b + 12); else if(!strncmp(b, "OPTIONS left", 12)) screen_now = 1; else if(!strncmp(b, "MENU start", 10) || !strncmp(b, "OPTIONS screen", 14) || !strncmp(b, "MOVIE", 5) || !strncmp(b, "REPLAY", 6)) screen_now = -1;
+#ifdef SOAK
+    if(!strncmp(b, "MENU screen ", 12) || !strncmp(b, "OPTIONS", 7)) moved_at = clk;
+#endif
     if(!strncmp(b, "MENU screen 0", 13)) at_title();
     return n;
 }
@@ -55,7 +61,16 @@ static void script(void) {
         if(!strcmp(a[0], "absent")) { char *q = strstr(lg + lp, rest_); if(q) { printf("SCRIPT [%.2f] line %d: \"%s\" came\n", clk, pc + 1, rest_); finish(5); } NEXT }     /* since the last match */
         if(!strcmp(a[0], "seek")) { lp = ln; NEXT }
         if(!strcmp(a[0], "say")) { printf("SAY [%.2f] %s\n", clk, rest_); NEXT }
+        
+#ifdef SOAK
+        /* the menus take no button while something slides: wait as a player does, except in "repeat" (button mashing) */
+        if(!strcmp(a[0], "press") && !press_n && !nloop && (clk < moved_at + 1.0 || clk < pressed_at + (screen_now == 3 ? 1.2 : 0.3))) return;
+        if(!strcmp(a[0], "press")) pressed_at = clk;
+#endif
         if(!strcmp(a[0], "press")) { int k = n > 2 ? atoi(a[2]) : 1; if(press_n++ < k) { pad[0].buttons |= btn(a[1]); return; } pad[0].buttons &= ~btn(a[1]); if(press_n < k + 3) return; NEXT }     /* k pictures down, 2 up */
+#ifdef SOAK
+        if(!strcmp(a[0], "goto")) { if(!press_n++) { if(clk < moved_at + 1.0) { press_n = 0; return; } host_goto = atoi(a[1]); return; } if(press_n < 4) return; NEXT }      /* row of the stages or replays; 99 = EXIT */
+#endif
         if(!strcmp(a[0], "hold")) { pad[0].buttons = btn(a[1]); NEXT }
         if(!strcmp(a[0], "stick")) { pad[0].joyx = atoi(a[1]); pad[0].joyy = atoi(a[2]); NEXT }
         if(!strcmp(a[0], "trig")) { pad[0].ltrig = atoi(a[1]); pad[0].rtrig = atoi(a[2]); NEXT }
@@ -67,6 +82,14 @@ static void script(void) {
         if(!strcmp(a[0], "title")) {                    /* from anywhere back to the title with buttons a player would use */
             if(screen_now == 0) { memset(pad, 0, sizeof pad); lp = ln; NEXT }
             if(clk - t0 > tmo) { printf("SCRIPT [%.2f] line %d: no way back to the title\n", clk, pc + 1); finish(5); }
+#ifdef SOAK
+            {   /* in the menus B; else the pause menu, by turns the way of a round (DOWN DOWN = MENU) and of a replay (UP = MENU), then YES; after a long time the buttons that always lead to the title */
+                static const struct { int at; uint32_t b[2]; } W[] = { { 5, { CONT_START, CONT_START } }, { 20, { CONT_DPAD_DOWN, 0 } }, { 35, { CONT_DPAD_DOWN, CONT_DPAD_UP } }, { 50, { CONT_A, CONT_A } }, { 65, { CONT_DPAD_UP, CONT_DPAD_UP } }, { 80, { CONT_A, CONT_A } }, { 120, { CONT_B, CONT_B } }, { 160, { CONT_B, CONT_B } } };
+                int n_ = ++press_n, k_ = n_ % 200, c_ = n_ / 200 & 1; memset(pad, 0, sizeof pad); if(screen_now > 0) { pad[0].buttons = n_ % 40 == 39 ? CONT_B : 0; return; }
+                for(int i = 0; i < 8; i++) if(W[i].at == k_) pad[0].buttons = W[i].b[c_];
+                if(n_ > 1600 && n_ % 200 == 199) { printf("TITLE by the five buttons\n"); pad[0].buttons = CONT_A | CONT_B | CONT_X | CONT_Y | CONT_START; }
+                return; }
+#endif
             int k = ++press_n % 90; pad[0].buttons = k == 5 ? CONT_START : k == 40 || k == 80 ? CONT_B : 0;       /* the menus take no button while their rows slide in */ return; }
         if(!strcmp(a[0], "shot")) { if(!press_n++) { shot_name(a[1]); return; } NEXT }
         if(!strcmp(a[0], "mem")) { mem_report(rest_); NEXT }

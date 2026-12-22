@@ -6,6 +6,7 @@
  *     input=FILE   what the player does, by time: lines "STEP BUTTONS JOYX LTRIG RTRIG" (BUTTONS as in the scripts, - = none), valid from that 1/60 s after the first step of the drive on
  *     jitter=MS    the clock is read up to so much later in some pictures     rnd=MS  render time the chip reports     stepshots=7,19   pictures after these steps (7+12k exist at 60, 30, 20 and 15)
  *     steps=N      stop after N steps      writes OUT/steps.txt (car, traffic) and OUT/events.txt (sounds, display, game), a line per game step: tools/regress/fps.py compares two of them
+ * built with -DSOAK (tools/soak/build_host.sh) also: failread= shortread= failopen= failnth= failfile=NAME:N slow= missing= failmem= failmemnth= failvram= pads= idlepad= card0=... (docs/SOAK.md)
  * One thread runs at a time and time is a counter, so a run repeats exactly. Writes OUT/trace.txt (a line per frame), OUT/stat.txt, OUT/NAME.ppm. */
 #include "kos.h"
 #undef printf
@@ -28,6 +29,12 @@ static FILE *trace, *f_step, *f_ev;
 static double fps_n, jitter, in_t, vb; static int in_v; static int gsteps, step_max, rnd_us, sshots[256], nsshots;      /* fps=: host_steps.h */
 static void finish(int code);
 static void where(void) { void *p[14]; int n = backtrace(p, 14); fputs("  at", stdout); for(int i = 2; i < n - 3; i++) fprintf(stdout, " %lx", (long)p[i] - 1); fputc('\n', stdout); }
+#ifdef SOAK
+static double slow_max, fail_read, short_read, fail_open, fail_mem, fail_vram, dog; static char missing[256], fail_file[40]; static int fail_file_n, fail_nth = -1, fail_after = -1, io_failed, npad = 1, idle_pad; static const char *stage = "start";
+static uint32_t rd = 77; static double rnd1(void) { rd ^= rd << 13; rd ^= rd >> 17; rd ^= rd << 5; return (rd >> 1) / 2147483648.0; }
+void host_watchdog(int n) { dog = n ? clk + n : 0; }
+void host_stage(const char *n) { stage = n; }
+#endif
 static void check(const char *f, ...) { va_list a; va_start(a, f); if(checks++ < 40) { fprintf(stdout, "CHECK [%.2f] ", clk); vfprintf(stdout, f, a); fputc('\n', stdout); where(); } va_end(a); }
 
 /* ---------------------------------------------------------------- threads: the game's pthread calls end here (ld --wrap) */
@@ -42,6 +49,9 @@ static void turn(void) {
     if(T[b].wake > clk) clk = T[b].wake;
     if(clk > clk_max) { fprintf(stdout, "HANG [%.2f] too long\n", clk); where(); finish(6); }
     if(b != me) { cur = b; pthread_cond_signal(&T[b].cv); while(cur != me) pthread_cond_wait(&T[me].cv, &big); }
+#ifdef SOAK
+    if(dog && clk > dog && !me) { fprintf(stdout, "HANG [%.2f] stage %s: watchdog\n", clk, stage); where(); finish(6); }
+#endif
 }
 static void rest(double t) { T[me].wake = clk + t; turn(); }
 int __wrap_sched_yield(void) { rest(1e-4); return 0; }
@@ -66,7 +76,11 @@ void *__real_malloc(size_t); void *__real_calloc(size_t, size_t); void *__real_m
 #define NB (1 << 16)
 static struct { void *p; size_t n; void *who; } B[NB]; static size_t live, peak, ram_limit = 14 << 20; static int nlive, mem_failed;
 static unsigned slot_of(void *p) { return (unsigned)(((uintptr_t)p >> 4) * 2654435761u >> 16) & (NB - 1); }
-static int refuse(size_t n) { if(live + n <= ram_limit) return 0; mem_failed++; fprintf(stdout, "NOMEM [%.2f] %zu bytes refused, %zu in use\n", clk, n, live); where(); return 1; }
+static int refuse(size_t n) {
+#ifdef SOAK
+    if((fail_after > 0 && !--fail_after) || (fail_mem > 0 && rnd1() < fail_mem)) { mem_failed++; fprintf(stdout, "NOMEM [%.2f] stage %s: %zu bytes refused on purpose\n", clk, stage, n); where(); return 1; }
+#endif
+    if(live + n <= ram_limit) return 0; mem_failed++; fprintf(stdout, "NOMEM [%.2f] %zu bytes refused, %zu in use\n", clk, n, live); where(); return 1; }
 static void *note(void *p, size_t n, void *who) { if(!p) return p; unsigned i = slot_of(p); while(B[i].p && B[i].p != (void *)1) i = (i + 1) & (NB - 1); B[i].p = p; B[i].n = n; B[i].who = who; live += n + 8; nlive++; if(live > peak) peak = live; return p; }
 void *__wrap_malloc(size_t n) { return refuse(n) ? NULL : note(__real_malloc(n), n, __builtin_return_address(0)); }
 void *__wrap_calloc(size_t a, size_t b) { return refuse(a * b) ? NULL : note(__real_calloc(a, b), a * b, __builtin_return_address(0)); }
@@ -83,6 +97,10 @@ static struct { int on; off_t next; char name[40]; } F[1024];
 file_t fs_open(const char *n, int f) {
     char b[600]; const char *s = strrchr(n, '/') + 1; (void)f; int h;
     rest(seek_s);
+#ifdef SOAK
+    if((*missing && strstr(missing, s)) || (fail_open > 0 && rnd1() < fail_open)) { io_failed++; fprintf(stdout, "DISC [%.2f] open %s refused\n", clk, s); return -1; }
+    if(!strcmp(s, "start.txt") && !strcmp(start, "---")) return -1;
+#endif
     if(!strcmp(s, "start.txt")) { h = fileno(tmpfile()); if(write(h, start, strlen(start)) < 0) return -1; lseek(h, 0, SEEK_SET); }
     else { snprintf(b, sizeof b, "%s/%s", data, s); h = open(b, O_RDONLY); }
     if(h >= 0) { nopen++; if(++nfd > fd_max) fd_max = nfd; if(nfd > 8) check("%d files open, KallistiOS allows 8", nfd); F[h].on = 1; F[h].next = -1; snprintf(F[h].name, 40, "%s", s); } else fprintf(stdout, "NOFILE %s\n", s);
@@ -94,8 +112,15 @@ off_t fs_seek(file_t f, off_t o, int w) { return okf(f, "seek") ? lseek(f, o, w)
 ssize_t fs_read(file_t f, void *b, size_t n) {
     if(!okf(f, "read")) return -1;
     off_t p = lseek(f, 0, 1); int far = F[f].next != p; nread++; nseek += far; double t = (far ? seek_s : 0) + n / rate; size_t half = n / 2; ssize_t a = 0, c;
+#ifdef SOAK
+    if(slow_max > 0) t += rnd1() * slow_max;
+#endif
     rest(t / 2);
     if(!okf(f, "read (closed meanwhile)")) return -1;
+#ifdef SOAK
+    if((*fail_file && !strcmp(fail_file, F[f].name) && !--fail_file_n) || (fail_nth > 0 && !--fail_nth) || (fail_read > 0 && rnd1() < fail_read)) { io_failed++; fprintf(stdout, "DISC [%.2f] stage %s read error in %s\n", clk, stage, F[f].name); return -1; }
+    if(short_read > 0 && n > 2 && rnd1() < short_read) { io_failed++; fprintf(stdout, "DISC [%.2f] stage %s short read in %s\n", clk, stage, F[f].name); n = (size_t)(rnd1() * n); half = n / 2; }
+#endif
     if(lseek(f, 0, 1) != p) check("file position of %s moved during a read", F[f].name);
     if(half) a = read(f, b, half);
     rest(t / 2);
@@ -115,6 +140,9 @@ pvr_ptr_t pvr_mem_malloc(size_t want) {
     size_t n = ((want + 31) & ~31u) + 32; int b = -1;
     if(!nblk) { blk[0].at = 0; blk[0].n = vlimit; nblk = 1; }
     for(int i = 0; i < nblk; i++) if(!blk[i].used && blk[i].n >= n && (b < 0 || blk[i].n < blk[b].n)) b = i;
+#ifdef SOAK
+    if(fail_vram > 0 && rnd1() < fail_vram) b = -1;
+#endif
     if(b < 0) { size_t g = 0; for(int i = 0; i < nblk; i++) if(!blk[i].used && blk[i].n > g) g = blk[i].n; vfailed++; fprintf(stdout, "NOVRAM [%.2f] %zu bytes refused, free %zu, largest hole %zu\n", clk, want, vlimit - vtop, g); where(); return NULL; }
     if(blk[b].n > n && nblk < 8192) { memmove(blk + b + 2, blk + b + 1, (nblk - b - 1) * sizeof(blk[0])); blk[b + 1].at = blk[b].at + n; blk[b + 1].n = blk[b].n - n; blk[b + 1].used = 0; blk[b].n = n; nblk++; }
     blk[b].used = 1; blk[b].seen = -9; blk[b].who = __builtin_return_address(0); vtop += blk[b].n;
@@ -218,7 +246,9 @@ void pvr_scene_finish(void) {
     if(*want) picture();
     /* how long loading takes must not change the sea and the lights: after the first picture that follows a load the clock jumps to a full 50 s */
     if(fps_n > 0) { if(gsteps == 1 && in_v < 2) { clk = (floor(clk / 1000) + 1) * 1000; vb = clk + 1 / fps_n; in_t = clk - .1; } }      /* the same time of day at every rate */
+#ifndef SOAK
     else if(clk - last > .5) clk = (floor(clk / 50) + 1) * 50;
+#endif
     if(jitter > 0) { static uint32_t q = 7; q = q * 1103515245u + 12345u; rest(jitter * (q >> 16 & 255) / 255); }
     last = clk;
     if(frame >= nframes || (step_max && gsteps >= step_max)) finish(0);
@@ -244,6 +274,9 @@ static void finish(int code) {
     char b[600]; snprintf(b, sizeof b, "%s/stat.txt", out); FILE *f = fopen(b, "w"); code = code ? code : checks ? 3 : 0;
     fprintf(f, "exit %d\nframes %d\nseconds %.2f\nchecks %d\nta_max %zu\nta_max_at %d\nta_size %zu\noverflow %d\nbad_vertices %d\nbad_textures %d\nram_refused %d\nvram_refused %d\nheap_peak %zu\nheap_end %zu\nvram_free_min %zu\nfiles_max %d\ndisc_opens %d\ndisc_reads %d\ndisc_seeks %d\ndisc_kb %lld\nverts_mean %lld\ntris_mean %lld\nshots %d\n",
         code, frame, clk, checks, ta_max, ta_max_at, vbytes, over, bad_v, bad_t, mem_failed, vfailed, peak, live, vlow, fd_max, nopen, nread, nseek, rbytes / 1024, sum_v / (frame ? frame : 1), sum_t / (frame ? frame : 1), nshot);
+#ifdef SOAK
+    fprintf(stdout, "HOST exit %d: %.1f s played, %d pictures, checks %d, max TA %zu of %zu, over %d, bad vertices %d, refused RAM %d VRAM %d disc %d, RAM peak %zu of %zu, VRAM lowest free %zu\n", code, clk, frame, checks, ta_max, vbytes, over, bad_v, mem_failed, vfailed, io_failed, peak, ram_limit, vlow);
+#endif
     fclose(f); memory_file(); fclose(trace); if(f_step) { fclose(f_step); fclose(f_ev); } fflush(stdout); _exit(code);
 }
 static double kv(const char *s); static void in_read(const char *fn);
@@ -255,16 +288,35 @@ static int set_machine(const char *s) {
     else if(!strncmp(s, "stepshots=", 10)) { for(const char *q = s + 9; q && nsshots < 256; q = strchr(q + 1, ',')) sshots[nsshots++] = atoi(q + 1); }
     else if(!strncmp(s, "shots=", 6)) { for(const char *q = s + 5; q && nshots < 64; q = strchr(q + 1, ',')) shots[nshots++] = atoi(q + 1); }
     else if(!strncmp(s, "carddelay=", 10)) delay_us = (int)kv(s);                 /* microseconds: the memory card takes time, as a real one does */
+#ifdef SOAK
+    else if(!strncmp(s, "until=", 6)) clk_max = kv(s); else if(!strncmp(s, "slow=", 5)) slow_max = kv(s); else if(!strncmp(s, "failread=", 9)) fail_read = kv(s); else if(!strncmp(s, "failnth=", 8)) fail_nth = (int)kv(s);
+    else if(!strncmp(s, "shortread=", 10)) short_read = kv(s); else if(!strncmp(s, "failopen=", 9)) fail_open = kv(s); else if(!strncmp(s, "failmem=", 8)) fail_mem = kv(s); else if(!strncmp(s, "failmemnth=", 11)) fail_after = (int)kv(s); else if(!strncmp(s, "failvram=", 9)) fail_vram = kv(s);
+    else if(!strncmp(s, "failfile=", 9)) { snprintf(fail_file, 40, "%s", s + 9); char *q = strchr(fail_file, ':'); fail_file_n = q ? atoi(q + 1) : 1; if(q) *q = 0; }
+    else if(!strncmp(s, "missing=", 8)) snprintf(missing, sizeof missing, "%s", s + 8); else if(!strncmp(s, "pads=", 5)) npad = (int)kv(s); else if(!strncmp(s, "idlepad=", 8)) idle_pad = (int)kv(s); else if(!strncmp(s, "vmudelay=", 9)) delay_us = (int)(kv(s) * 1e6);
+    else if(!strncmp(s, "card", 4) && isdigit((unsigned char)s[4])) {
+        card_t *c = &C[s[4] - '0']; const char *v = s + 6;
+        if(!strcmp(v, "plug")) c->plug = 1; else if(!strcmp(v, "unplug")) c->plug = 0; else if(!strcmp(v, "pull")) c->pull = 1; else if(!strncmp(v, "free", 4)) c->freeb = atoi(v + 4); else if(!strcmp(v, "rderr")) c->rderr = 1; else if(!strcmp(v, "ok")) c->rderr = c->wrerr = 0;
+        else if(!strncmp(v, "wrerr", 5)) c->wrerr = atoi(v + 5); else if(!strcmp(v, "garble")) for(int i = 0; i < 2; i++) { if(c->on[i]) memset(c->d[i] + 700, 0x5a, 64); } else if(!strcmp(v, "empty")) { memset(c->on, 0, sizeof c->on); c->freeb = 200; } else return 0; }
+#endif
     else if(!strncmp(s, "card0=", 6)) C[0].plug = strcmp(s + 6, "unplug") != 0;
     else return 0;
     return 1;
 }
 static const int want_all = 1;
 #define LOGN (1 << 20)
+#ifdef SOAK
+#define LINES 20000
+#else
 #define LINES 4000
+#endif
 #include "script.h"
 #include "steps.h"
+#ifdef SOAK
+void host_notex(int number, int who) { static uint8_t seen[8][2048]; if(who > 7 || number < 0 || number > 2047 || seen[who][number]) return; seen[who][number] = 1; check("mesh with a texture that is not loaded: number %d of pack %d", number, who); }
+cont_state_t *host_pad(int p) { static cont_state_t none; if(!p) { script(); if(host_unlock) { prog_unlock_all(); host_unlock = 0; } } if(idle_pad && p == idle_pad) return &none; return p < npad ? &pad[p] : NULL; }
+#else
 cont_state_t *host_pad(int p) { if(p) return NULL; if(nin) return in_now(); if(nline) script(); if(host_unlock) { prog_unlock_all(); host_unlock = 0; } return &pad[0]; }
+#endif
 movie_stat movie_last;
 int movie_play(const char *path, const movie_opts *o) { (void)path; (void)o; return MOVIE_FAILED; }     /* tested on its own: tools/dc/movie_test.sh */
 

@@ -59,7 +59,11 @@ void __wrap_hud_step(const hud_state_t *s) {
     if(s->cust_near && fps_n > 0) say("CUST %.1f %.1f", s->cust_x, s->cust_y);
     if(strcmp(b, was)) say("%s", strcpy(was, b));
 }
-int __wrap_menu_step(menu_t *m, uint32_t p) { int e = __real_menu_step(m, p); if(p && fps_n > 0) fprintf(stdout, "MENUKEY %x\n", p); return e; }
+int __wrap_menu_step(menu_t *m, uint32_t p) {
+#ifdef SOAK
+    if(host_goto >= 0 && m->screen == MENU_STAGES) { int last = m->kind ? m->nreplays : m->nstages; m->cursor = host_goto >= 90 ? last : !m->kind ? host_goto : host_goto + (host_goto >= (m->nreplays == 17)); host_goto = -1; }      /* replays: without the MEMORY CARD row */
+#endif
+    int e = __real_menu_step(m, p); if(p && fps_n > 0) fprintf(stdout, "MENUKEY %x\n", p); return e; }
 static void heard(const char *s) { if(!strncmp(s, "GAME", 4) || !strncmp(s, "STAGE", 5)) say("%.*s", (int)strcspn(s, "\n"), s); }
 #include "driver_ref.h"
 void __real_drStep(DrMan *, PgWorld *, int, int, const float[3]);

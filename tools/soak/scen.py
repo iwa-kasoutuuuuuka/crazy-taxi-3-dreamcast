@@ -18,8 +18,8 @@ class S:
         if twelve: s.rep('DOWN', cur // 4)
         s.rep('RIGHT', cur % 4)
     def stage(s, i, cur):
-        s.mode(); s.rep('DOWN', 3); s.p('A'); s('log MENU screen 5'); s.rep('DOWN', i); s.p('A'); s('log MENU screen 3'); s.cursor(cur, True); s.p('A'); s('log MENU start')
-    def replay(s, i): s.mode(); s.rep('DOWN', 4); s.p('A'); s('log MENU screen 5'); s.rep('DOWN', i); s.p('A')
+        s.mode(); s.rep('DOWN', 3); s.p('A'); s('log MENU screen 5', f'goto {i}'); s.p('A'); s('log MENU screen 3'); s.cursor(cur, True); s.p('A'); s('log MENU start')
+    def replay(s, i): s.mode(); s.rep('DOWN', 4); s.p('A'); s('log MENU screen 5', f'goto {i}'); s.p('A')
     def result(s): s('log RESULT', 'wait 3'); s.p('A'); s('title', 'wait 1')
     def home(s): s.p('B'); s('log MENU screen 1'); s.p('B'); s('log MENU screen 0', 'wait 1')
     def mark(s, k): s('base' if k == 1 else 'same' if k > 1 else 'wait 0')       # rounds 0..3 of the same thing
@@ -37,9 +37,9 @@ for r in range(2):
             s.p('A'); s('log MENU screen 2'); s.rep('DOWN', rule); s.p('A'); s('log MENU screen 3'); s.p('RIGHT', 'RIGHT', 'RIGHT', 'RIGHT', 'LEFT', 'UP', 'DOWN', 'B'); s('log MENU screen 2'); s.p('B'); s('log MENU screen 1')
         s.rep('UP', c)
     s.rep('DOWN', 3); s.p('A'); s('log MENU screen 5')
-    for i in range(25): s.p('A'); s('log MENU screen 3'); s.p('RIGHT', 'DOWN', 'LEFT', 'UP', 'UP', 'B'); s('log MENU screen 5'); s.p('DOWN')
-    s.p('A'); s('log MENU screen 1'); s.p('A'); s('log MENU screen 5'); s.p('UP', 'UP', 'B'); s('log MENU screen 1')
-    s.p('DOWN', 'A'); s('log MENU screen 5'); s.p('UP', 'A'); s('log MENU screen 1'); s.p('A'); s('log MENU screen 5'); s.p('B'); s('log MENU screen 1')
+    for i in range(25): s(f'goto {i}'); s.p('A'); s('log MENU screen 3'); s.p('RIGHT', 'DOWN', 'LEFT', 'UP', 'UP', 'B'); s('log MENU screen 5')
+    s('goto 99'); s.p('A'); s('log MENU screen 1'); s.p('A'); s('log MENU screen 5'); s.p('UP', 'UP', 'B'); s('log MENU screen 1')
+    s.p('DOWN', 'A'); s('log MENU screen 5', 'goto 99'); s.p('A'); s('log MENU screen 1'); s.p('A'); s('log MENU screen 5'); s.p('B'); s('log MENU screen 1')
     for k in range(2): s.p('DOWN', 'A'); s('log OPTIONS screen'); s.p('DOWN', 'DOWN', 'UP', 'LEFT', 'B'); s('log OPTIONS left')
     s.p('B'); s('log MENU screen 0', 'wait 1')
 s.save()
@@ -77,17 +77,18 @@ def watch(s, i):
     for b in 'ABXY': s.p(b); s('wait 1.5')
     s('trig 255 0', 'wait 1', 'trig 0 0', 'wait 1', 'trig 0 255', 'wait 1', 'trig 0 0', 'wait 1'); s.p('UP', 'DOWN', 'LEFT', 'RIGHT')
     s('stick 127 0', 'wait 3', 'stick -128 0', 'wait 8', 'stick 0 0', 'wait 1'); s.p('START'); s('wait 1'); s.p('X', 'A', 'Y'); s('wait 1'); s.p('START'); s('wait 2')
-    s.p('START'); s('wait 0.5'); s.p('B'); s('log MENU screen 5', 'wait 1'); s.home()
+    s.p('START'); s('wait 0.5'); s.p('START'); s('wait 0.5'); s.p('START'); s('wait 0.5'); s.p('UP', 'A', 'UP', 'A'); s('log MENU screen 5', 'wait 1'); s.home()
+def peek(s, i): s.replay(i); s('log REPLAY', 'log loaded', 'wait 3'); s.p('B', 'START', 'UP', 'A', 'UP', 'A'); s('log MENU screen 5', 'wait 1'); s.home()      # for drives shorter than watch() needs
 def to_end(s, i): s.replay(i); s('log REPLAY', 'log loaded', 'stick 127 0', 'log MENU screen 5', 'stick 0 0', 'wait 1'); s.home()
 for i in range(6): watch(s, i)
 for i in range(6): to_end(s, i)
 s.save()
 s = S('lastdrive'); s('set demo=1')
-for c in (0, 2, 1): s.city(c, 1, 1); s('log GAME phase', 'wait 15', 'set time=5'); s.result(); watch(s, 0); watch(s, 1 + (c + 1) % 3); watch(s, 0); to_end(s, 0)      # another city in between
+for c in (0, 2, 1): s.city(c, 1, 1); s('log GAME phase', 'wait 60', 'set time=5'); s.result(); watch(s, 0); watch(s, 1 + (c + 1) % 3); watch(s, 0); to_end(s, 0)      # another city in between
 s('set demo=0')
-for i in (5, 9, 18, 24): s.stage(i, 5); s('wait 30', *CLEAR, 'title', 'wait 1'); watch(s, 0); watch(s, 3); watch(s, 0); to_end(s, 0)
+for i in (5, 9, 18, 24): s.stage(i, 5); s('wait 30', *CLEAR, 'title', 'wait 1'); peek(s, 0); watch(s, 3); peek(s, 0); to_end(s, 0)
 s.city(0, 0, 0); s('wait 8'); s.p('START'); s('wait 0.3'); s.p('B'); s('title', 'wait 1'); to_end(s, 0)                # left in the middle
-for k in range(4): s.replay(1); s('log loaded', 'wait 5'); s.p('START', 'B'); s('log MENU screen 5'); s.home(); s.mark(k)
+for k in range(4): s.replay(1); s('log loaded', 'wait 5'); s.p('START', 'UP', 'A', 'UP', 'A'); s('log MENU screen 5'); s.home(); s.mark(k)
 s.save()
 
 # ---- options, records, save, load, layout B, cards coming and going
@@ -151,3 +152,11 @@ s.city(0, 1, 0); s('log GAME phase', 'wait 12', 'set time=4'); s.result()
 s.stage(5, 3); s('log GAME phase', 'wait 3', *CLEAR, 'title', 'wait 1')
 s.replay(2); s('log loaded', 'wait 5', 'title', 'wait 1'); opt(s); s.p('RIGHT', 'B'); s('wait 1', 'title', 'wait 1')
 s.city(2, 0, 1); s('log GAME phase', 'wait 12', 'set time=4'); s.result(); s.save()
+
+# ---- two old faults that need their own way: a car pack that cannot be read once, result pictures of the stages in the cities
+s = S('bug05'); s('set demo=1', 'wait 1', 'set failfile=trafcar.pak:4')
+for k in range(2): s.city(0, 0, 0); s('log GAME phase', 'wait 20', 'title', 'wait 1')
+s.save()
+s = S('bug10'); s('set demo=1')
+for i in (22, 23, 24): s.stage(i, 0); s('log GAME phase', 'wait 6', 'set poke=2', 'log STAGE ask', 'wait 0.5', 'title', 'wait 1'); s.stage(i, 0); s('log GAME phase', 'wait 6', *CLEAR, 'title', 'wait 1')
+s.save()

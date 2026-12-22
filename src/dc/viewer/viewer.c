@@ -58,7 +58,7 @@
 #include "props_ref.h"
 #include <malloc.h>
 
-#define VBUF_BYTES   (1152 * 1024)  /* most ever stored: 857 KB with strips of 6, docs/GPU.md */
+#define VBUF_BYTES   (1077 * 1024)  /* most ever stored: 925 KB in 13 hours of play, docs/SOAK.md */
 #define CAP_OP       32000          /* TA vertices (32 B) allowed after each list */
 #define CAP_PT       34000
 #define CAP_TR       35000
@@ -214,6 +214,7 @@ static void load_open(int keep) {                       /* keep = 1: only read t
 static void load_tick(void) {
     static uint64_t was;
     uint64_t now = timer_us_gettime64();
+    crash_watchdog(60);                                 /* it goes on: a slow card must not look like a stop */
     if(!load_mv || now - was < 50000) return;
     was = now; wait_pvr();
     if(movie_frame(load_mv)) return;
@@ -258,7 +259,7 @@ static uint32_t car_texn;
 static uint32_t car_body;                               /* the body's part number differs from car to car: it is the part with the most triangles */
 static int load_car(int car) {                          /* 0..14, original number (docs/MODES.md 8); replaces the last one */
     char fn[24];
-    for(uint32_t i = 0; i < car_texn; i++) if(ctx[i]) pvr_mem_free(ctx[i]);
+    for(uint32_t i = 0; ctx && i < car_texn; i++) if(ctx[i]) pvr_mem_free(ctx[i]);
     for(int i = 0; i < ncar; i++) free(cchunk[i]);
     free(cdir); free(ctex); free(ctx); free(cchunk); cdir = NULL; ctex = NULL; ctx = NULL; cchunk = NULL; ncar = 0; car_texn = 0;
     sprintf(fn, "/cd/car%02d.pak", car);
@@ -270,7 +271,7 @@ static int load_car(int car) {                          /* 0..14, original numbe
         ncar = h.chunk_count; car_texn = h.texture_count;
         cdir = memalign(32, ncar * sizeof(*cdir)); ctex = memalign(32, h.texture_count * sizeof(*ctex));
         ctx = calloc(h.texture_count, sizeof(*ctx)); cchunk = calloc(ncar, sizeof(*cchunk));
-        ok = read_at(h.chunk_dir_offset, cdir, ncar * sizeof(*cdir)) && read_at(h.texture_dir_offset, ctex, h.texture_count * sizeof(*ctex)) && load_textures(&h, ctex, ctx);
+        ok = cdir && ctex && ctx && cchunk && read_at(h.chunk_dir_offset, cdir, ncar * sizeof(*cdir)) && read_at(h.texture_dir_offset, ctex, h.texture_count * sizeof(*ctex)) && load_textures(&h, ctex, ctx);
         for(int i = 0; ok && i < ncar; i++) ok = (cchunk[i] = memalign(32, cdir[i].size)) && read_at(cdir[i].offset, cchunk[i], cdir[i].size) && cd_fix_chunk(cchunk[i], cdir[i].size, ctex, ctx);
         for(int i = 0; ok && i < ncar; i++) cd_light_chunk(cchunk[i]);
         uint32_t most = 0;
@@ -445,6 +446,7 @@ static int load_city(const char *name) {
     scenery_free();
     sprintf(fn, "/cd/%s.sky", name);
     if(!scenery_load_file(fn)) printf("CT3DC: no %s\n", fn);
+    load_tick();
     sprintf(fn, "/cd/%s.pak", name);
     if((fd = fs_open(fn, O_RDONLY)) == FILEHND_INVALID) { printf("CT3DC: cannot open %s\n", fn); return 0; }
     if(!read_at(0, &hd, sizeof(hd)) || hd.magic != CTPK_MAGIC || hd.version != CTPK2_VERSION) { printf("CT3DC: bad header\n"); return 0; }
@@ -452,6 +454,7 @@ static int load_city(const char *name) {
     tex = memalign(32, hd.texture_count * sizeof(*tex) + 32);
     slot = calloc(hd.chunk_count, sizeof(*slot));
     txaddr = calloc(hd.texture_count, sizeof(*txaddr));
+    if(!dir || !tex || !slot || !txaddr) return 0;
     if(!read_at(hd.chunk_dir_offset, dir, hd.chunk_count * sizeof(*dir)) || !read_at(hd.texture_dir_offset, tex, hd.texture_count * sizeof(*tex))) return 0;
     { float *z = cd_zones(), t[CD_ZONES * 4] __attribute__((aligned(32))); if(hd.reserved[0] && read_at(hd.reserved[0], t, sizeof(t))) memcpy(z, t, sizeof(t)); }
     if(!load_textures(&hd, tex, txaddr)) return 0;
@@ -1482,12 +1485,14 @@ static pvr_ptr_t note_tex;
 static uint16_t note_buf[512 * 32] __attribute__((aligned(32)));
 
 static void note_text(const char *s) {
+    if(!note_tex) return;
     memset(note_buf, 0, sizeof(note_buf));
     if(!ja_note(s, note_buf, 512)) bfont_draw_str_ex(note_buf, 512, 0xffff, 0x0000, 16, true, s);
     pvr_txr_load(note_buf, note_tex, sizeof(note_buf));
 }
 
 static void note_draw(void) {
+    if(!note_tex) return;
     pvr_poly_cxt_t cx;
     pvr_poly_hdr_t h, *o = (pvr_poly_hdr_t *)pvr_dr_target(dr);
     pvr_poly_cxt_txr(&cx, PVR_LIST_TR_POLY, PVR_TXRFMT_RGB565 | PVR_TXRFMT_NONTWIDDLED, 512, 32, note_tex, PVR_FILTER_NONE);
@@ -2342,7 +2347,7 @@ static void choose_50hz(void) { }
 /* ---------------------------------------------------------------- main */
 int main(void) {
     static const char *city[3] = { "ac", "lv", "sa" };
-    pvr_init_params_t pp = { { PVR_BINSIZE_32, PVR_BINSIZE_0, PVR_BINSIZE_16, PVR_BINSIZE_0, PVR_BINSIZE_16 }, VBUF_BYTES, 0, 0, 0, 1, 0 };     /* spare tile lists: one block of 76800 bytes, 56 KB are used at most */
+    pvr_init_params_t pp = { { PVR_BINSIZE_32, PVR_BINSIZE_0, PVR_BINSIZE_16, PVR_BINSIZE_0, PVR_BINSIZE_16 }, VBUF_BYTES, 0, 0, 0, 2, 0 };     /* spare tile lists: 2 x 76800 bytes; the ball of 1-C in front of the camera wants 135296, all else below 63 KB */
     int ci = 0, frame = 0, mode, seg = 0, demo = 1, stuck = 0, resets = 0, steps = 0, posed = 0;
     float acc = 0, cam[2] = { 0, 1 }, far_from_route = 0;
     float t = 0, yaw = 0, roll = 0;

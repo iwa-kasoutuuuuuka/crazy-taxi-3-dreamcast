@@ -5,6 +5,9 @@
 #define REGRESS_KOS_H
 void host_set(uint32_t r, uint32_t v); void host_bg(float r, float g, float b);
 cont_state_t *host_pad(int port);
+#ifdef SOAK
+extern int host_demo, host_poke, host_time, host_unlock; void host_stage(const char *); void host_watchdog(int);      /* switches of the script, put into viewer.c by tools/soak/hook.py */
+#endif
 int host_printf(const char *, ...) __attribute__((format(printf, 1, 2)));
 #undef PVR_SET
 #define PVR_SET(r, v) host_set(r, v)
