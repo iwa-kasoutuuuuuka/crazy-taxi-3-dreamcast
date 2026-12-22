@@ -30,6 +30,11 @@
 #include "stage_sound.h"
 #include "bigscreen.h"
 #include "rumble.h"
+#ifdef _arch_dreamcast
+#include <dc/g1ata.h>
+#endif
+#include "pads.h"
+#include "disc.h"
 #include "fx.h"
 #include "diag.h"
 #include "game_ref.h"
@@ -1308,10 +1313,28 @@ static void wait_pvr(void) { uint64_t t = timer_us_gettime64(); for(int i = 0; i
 /* wait_pvr() returns when the last picture BEGINS to be drawn from its textures: before textures are freed and others loaded, wait for its end too */
 static void idle_pvr(void) { wait_pvr(); pvr_wait_render_done(); }
 
+/* to the console's menu. An open file does no harm, a memory card that is being written does: prog_stop() waits for it */
+static void leave_game(void) __attribute__((noreturn));
+static void leave_game(void) {
+    crash_watchdog(30); crash_stage("exit"); printf("CT3DC: leaving\n");
+    rumble_stop(); prog_stop(); idle_pvr();
+#ifdef _arch_dreamcast
+    extern void arch_shutdown(void);
+    g1_ata_mutex_lock();                                /* a read that is on its way ends first, no other begins */
+    arch_shutdown(); arch_menu();
+#else
+    exit(0);
+#endif
+}
+
 /* ---------------------------------------------------------------- menus */
 static uint32_t pad_old;
 static int auto_menu, auto_round;                       /* start.txt "m": the menus press their own buttons */
+static int want_pause;                                  /* 1 = the controller was pulled out, 2 = the disc */
+static void disc_check(void);
+static int quit_all;                                    /* A+B+X+Y+START: to the title, from the title to the console's menu */
 static uint32_t pad_press(cont_state_t *st) {
+    disc_check();
     cont_state_t in = { 0 };
     MAPLE_FOREACH_BEGIN(MAPLE_FUNC_CONTROLLER, cont_state_t, c)
         in.buttons |= c->buttons;                       /* all pads together: an idle second one must not switch the first off */
@@ -1323,6 +1346,9 @@ static uint32_t pad_press(cont_state_t *st) {
     diag_pad(&in);
     uint32_t b = in.buttons | (in.joyy < -60 ? CONT_DPAD_UP : 0) | (in.joyy > 60 ? CONT_DPAD_DOWN : 0) | (in.joyx < -60 ? CONT_DPAD_LEFT : 0) | (in.joyx > 60 ? CONT_DPAD_RIGHT : 0), p = b & ~pad_old;
     pad_old = b;
+    { static int down; const uint32_t all = CONT_A | CONT_B | CONT_X | CONT_Y | CONT_START; int c = (in.buttons & all) == all; if(c && !down) quit_all = 1; down = c; }
+    if(quit_all) { p = 0; memset(&in, 0, sizeof(in)); }
+    if(pads_lost()) want_pause = 1;
     if(st) *st = in;
     return p;
 }
@@ -1346,6 +1372,23 @@ static void note_frame(const char *s) {                 /* one frame with a line
     pvr_dr_finish(); pvr_scene_finish();
 }
 
+/* disc.c: called again and again while the disc is away, also in the middle of loading: nothing here may touch files or the sounds of a car */
+static void disc_show(const char *s) {
+    static const char *now;
+    crash_watchdog(s ? 10 : 60);                        /* loading goes on */
+    if(s != now) note_text(s ? s : "LOADING");
+    now = s;
+    aud_update();                                       /* the music fades into silence instead of repeating */
+    wait_pvr(); pvr_scene_begin(); pvr_dr_init(&dr);
+    pvr_list_begin(PVR_LIST_TR_POLY); note_draw(); pvr_list_finish();
+    pvr_dr_finish(); pvr_scene_finish();
+}
+static void disc_check(void) {                          /* between two frames */
+    if(!disc_lost()) return;
+    rumble_stop(); do_sound(NULL, 0, 0);
+    disc_wait(); want_pause = 2;
+}
+
 static void ui_frame(const menu_t *m, const result_t *r) {
     static const int list[3] = { PVR_LIST_OP_POLY, PVR_LIST_PT_POLY, PVR_LIST_TR_POLY };
     crash_watchdog(10);
@@ -1357,7 +1400,7 @@ static void ui_frame(const menu_t *m, const result_t *r) {
 }
 
 /* full-screen movie, nothing else may read the disc. 1 = stopped with a button. A disc without the file goes on at once */
-static void movie_tick(void) { crash_watchdog(10); }
+static void movie_tick(void) { crash_watchdog(10); disc_check(); }
 static int show_movie(const char *fn, int frames) {
     movie_opts o = { CONT_START | CONT_A, 255, 0, 0, 0, 0, movie_tick, frames };
     crash_stage("movie");
@@ -1403,6 +1446,7 @@ static void run_options(int screen) {
             if(ev == OPT_EV_APPLY) sound_volume(prog_volume(PROG_VOL_MUSIC), prog_volume(PROG_VOL_SE), prog_volume(PROG_VOL_VOICE));
             if(ev == OPT_EV_EXIT) leave = 1;
         }
+        if(quit_all) break;
         crash_watchdog(10);
         do_sound(NULL, 0, 0);
         wait_pvr();
@@ -1510,6 +1554,7 @@ static int run_menu(void) {
     uint64_t last = timer_us_gettime64();
     for(;;) {
         uint32_t b = pad_press(NULL), p = 0;
+        if(quit_all) { if(m.screen == MENU_TITLE) leave_game(); idle_pvr(); return 1; }
         if(diag_jump) return 1;                         /* benchmark */
         if(b) idle = 0;
         p = ui_buttons(b);
@@ -1563,6 +1608,7 @@ static void run_result(int total, int served, int rank) {
     for(;;) {
         uint32_t b = pad_press(NULL);
         { int n = menu_steps(&last); r.frame += n; progress(n); }
+        if(quit_all) break;
         if(r.frame > 60 && ((b & (CONT_START | CONT_A)) || r.frame > (auto_menu ? 400 : 1800))) break;
         ui_frame(NULL, &r);
     }
@@ -1626,7 +1672,7 @@ static int run_stage_result(void) {
         if(p & UI_BTN_UP) { cursor = (cursor + 2) % 3; sound_play(0x3001C); }
         if(p & UI_BTN_DOWN) { cursor = (cursor + 1) % 3; sound_play(0x3001C); }
         if(frame > 30 && (p & (UI_BTN_A | UI_BTN_START))) { done = 1; sound_play(0x30019); }
-        if(auto_menu && frame > 300) { cursor = 2; done = 1; }
+        if(quit_all || (auto_menu && frame > 300)) { cursor = 2; done = 1; }
         crash_watchdog(10); do_sound(NULL, 0, 0);
         wait_pvr(); pvr_scene_begin(); pvr_dr_init(&dr);
         for(int l = 0; l < 3; l++) { pvr_list_begin(list[l]); ui_begin(&dr, UI_OP + l); stage_result_draw(name, l1, l2, cursor, frame); if(l == 2) opt_notice_draw(); ui_end(); pvr_list_finish(); }
@@ -1641,7 +1687,7 @@ static end_show_t show;
 static int showing;                                     /* the replay on the screen is the ending */
 static void end_scene(const end_note_t *note, const end_show_t *thanks, int over) {      /* one picture on black: a notice, the dedication or GAME OVER */
     static const int list[3] = { PVR_LIST_OP_POLY, PVR_LIST_PT_POLY, PVR_LIST_TR_POLY };
-    crash_watchdog(10); do_sound(NULL, 0, 0);
+    disc_check(); crash_watchdog(10); do_sound(NULL, 0, 0);
     wait_pvr(); pvr_scene_begin(); pvr_dr_init(&dr);
     for(int l = 0; l < 3; l++) {
         pvr_list_begin(list[l]);
@@ -1680,6 +1726,7 @@ static void run_notices(int from, int to) {
     pad_press(NULL);
 }
 static void run_over(void) {                            /* 0x24D20, 0x24D60: 120 steps, then the menu */
+    if(quit_all) return;
     crash_stage("game over");
     wait_pvr(); pvr_set_bg_color(0, 0, 0);
     if(!ui_load_file(UI_SET_OVER, "/cd/over.pak")) return;
@@ -1705,6 +1752,7 @@ static void ending_close(void) {                        /* the replay is over or
         uint64_t last = timer_us_gettime64();
         while(show.state != END_SHOW_OVER) {
             int start = (pad_press(NULL) & CONT_START) != 0;
+            if(quit_all) break;
             for(int n = menu_steps(&last); n > 0; n--, start = 0) { progress(1); end_show_step(&show, start); }
             end_scene(NULL, &show, -1);
         }
@@ -1748,6 +1796,24 @@ static int stage_over_draw(void) {
 static void diag_tick(void) { crash_watchdog(10); do_sound(NULL, 0, 0); progress(1); }
 static void diag_mute(int on) { sound_volume(on ? 0 : prog_volume(PROG_VOL_MUSIC), prog_volume(PROG_VOL_SE), prog_volume(PROG_VOL_VOICE)); }
 
+/* KallistiOS always starts with 60 Hz, a European console too, like the 60 Hz choice of its games. For a television that cannot show it: hold B while starting */
+#ifdef _arch_dreamcast
+#include <dc/flashrom.h>
+static void choose_50hz(void) {
+    int b = 0;
+    if(vid_check_cable() == CT_VGA || flashrom_get_region() != FLASHROM_REGION_EUROPE) return;
+    for(int k = 0; k < 10; k++) {
+        thd_sleep(20);
+        MAPLE_FOREACH_BEGIN(MAPLE_FUNC_CONTROLLER, cont_state_t, c)
+            b |= c->buttons;
+        MAPLE_FOREACH_END()
+    }
+    if(b & CONT_B) vid_set_mode(DM_640x480_PAL_IL, PM_RGB565);
+}
+#else
+static void choose_50hz(void) { }
+#endif
+
 /* ---------------------------------------------------------------- main */
 int main(void) {
     static const char *city[3] = { "ac", "lv", "sa" };
@@ -1757,6 +1823,8 @@ int main(void) {
     float t = 0, yaw = 0, roll = 0;
     int menus = 1, attract = 0, paused = 0;
 
+    choose_50hz();
+
     diag_start();
     diag_boot("GRAPHICS"); pvr_init(&pp);
     crash_init(); diag_boot("THREADS");
@@ -1764,6 +1832,7 @@ int main(void) {
     pvr_set_zclip(1e-9f);                               /* the sea reaches past w = 10000 */
     note_tex = pvr_mem_malloc(512 * 32 * 2);
     note_text("LOADING");
+    disc_init(disc_show, leave_game);
     sem_init(&io_sem, 0);
     diag_thread(thd_create(true, io_thread, NULL), "disc");
     diag_boot("SOUND FILES"); sound_init();
@@ -1799,6 +1868,11 @@ int main(void) {
 new_round:
     rumble_stop();
     record_stop();
+    if(quit_all) {
+        if(!menus) leave_game();
+        if(showing) sound_quiet();
+        quit_all = 0; showing = 0; attract = 1; cx_now = -1; clr_on = stage_dropped = 0; open_main = open_stages = open_replays = 0;
+    }
     if(rp && !attract && !showing) open_replays = menus;
     if(menus && !showing) replay_close();
 bench:
@@ -1813,6 +1887,7 @@ bench:
         attract = 0; demo = 1; tseed = 1; open_replays = 0; self_replay = -1;
         memset(&play, 0, sizeof(play)); play.city = ci = c; play.driver = 8; cx_now = x;
     }
+    if(quit_all) goto new_round;
     if(attract) {                                       /* the original cuts two of them short (docs/MOVIE.md) */
         static const char *fn[3] = { "/cd/ac.ctm", "/cd/lv.ctm", "/cd/sa.ctm" };
         static const int frames[3] = { 0, 516, 468 };
@@ -1853,6 +1928,7 @@ load_failed:
     if(cx_now >= 0 && !rp && !end_load_file(END_STAGE, "/cd/stage.pak")) printf("CT3DC: no stage.pak, VRAM free %lu\n", (unsigned long)pvr_mem_available());
     clr_on = 0;
     seg = 0; t = 0; paused = 0; acc = rp ? 0 : 1; stuck = 0;                   /* one step before the first picture: it places the camera and fills the display */
+    want_pause = 0;
     if(mode == 0) start_game(0, cam);
     if(mode) { replay_close(); showing = 0; }
     if(rp) have_game = 0; else if(mode == 0 && !attract && !nscript) record_start();
@@ -1875,6 +1951,7 @@ load_failed:
         if(dt > 0.1f) dt = 0.1f;
 
         press = pad_press(&in);
+        if(quit_all) goto new_round;
         if(diag_jump) { demo = 1; goto new_round; }
         if(diag_bench_on()) demo = 1;
         if(attract && (press & (CONT_START | CONT_A))) goto new_round;
@@ -1884,6 +1961,10 @@ load_failed:
         if(paused && !mode && (press & CONT_B) && menus) { open_main = 1; goto new_round; }
         if(press & CONT_X && !rp && (mode || paused)) { mode = mode == 1 ? 2 : 1; yaw = atan2f(fwd[0], fwd[2]); }      /* view along the route, free view */
         if(press & (CONT_START | CONT_X) && !showing && !asking()) note_text(mode ? "" : paused && rp ? "PAUSE  START:RETURN B:MENU" : paused ? "PAUSE  START:RETURN B:TITLE X:VIEW" : "");
+        if(want_pause) {
+            if(mode == 0 && !paused && !attract && !showing && !asking()) { paused = 1; note_text(want_pause == 2 ? "PAUSE  START:RETURN B:TITLE X:VIEW" : "CONTROLLER REMOVED  START:RETURN B:TITLE"); }
+            want_pause = 0;
+        }
         { static float t60; t60 += dt * 60.0f; int n = (int)t60; t60 -= n; progress(n); }
         if(mode == 0 && paused) { in = (cont_state_t){ 0 }; dt = 0; }
         if(mode && (press & CONT_Y)) cull_mode = cull_mode == 3 ? 0 : cull_mode == 0 ? 2 : 3;   /* 3 = fronts are counter-clockwise on screen */

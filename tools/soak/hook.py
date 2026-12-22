@@ -13,6 +13,7 @@ c = ' cx_step2(&cxg, &in, &cc, &go, &cx);' if 'cx_step2(' in s else ' cx_step(&c
 r(c, POKE + c)
 r('else { game_step(&game, &in, &go);', 'else { if(host_time >= 0) { game.time = host_time * 60; host_time = -1; } game_step(&game, &in, &go);')
 r('    while(n-- > 0) ev |= prog_step();\n', '    if(host_unlock) { prog_unlock_all(); host_unlock = 0; }\n    while(n-- > 0) ev |= prog_step();\n')
+if 'ask_frame += frames;' in s: r('    ask_frame += frames;', '    if(!ask_frame) printf("STAGE ask\\n");\n    ask_frame += frames;')
 if kind == 'dc':
     r('#define VBUF_BYTES ', '#include "dcscript.h"\n#define VBUF_BYTES ')
     r('    MAPLE_FOREACH_END()\n    uint32_t b = ', '    MAPLE_FOREACH_END()\n    soak_input(&in);\n    uint32_t b = ')

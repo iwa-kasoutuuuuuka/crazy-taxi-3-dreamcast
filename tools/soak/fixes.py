@@ -10,7 +10,7 @@ for n, ed in FIX.items():
         if t[f][1].count(a) != 1: bad = f'{f}: {t[f][1].count(a)} x {a[:60]!r}'; break
         t[f] = [t[f][0], t[f][1].replace(a, b)]
     p = os.path.join(O, n + '.diff')
-    if bad: print('--', n, bad); os.path.exists(p) and os.remove(p); continue
+    if bad: print('--', n, bad); continue
     with open(p, 'w', encoding='utf8', newline='') as g:
         for f, (a, b) in t.items(): g.writelines(difflib.unified_diff(a.splitlines(True), b.splitlines(True), 'a/' + f, 'b/' + f))
     print('ok', n)

@@ -105,3 +105,11 @@ fix('11_traffic_no_memory',              # ttx = NULL with ttexn still set when 
     (V, '''        for(uint32_t i = 0; i < ttexn; i++) if(ttx[i]) pvr_mem_free(ttx[i]);
         ttexn = 0; free(tcar);''', '''        for(uint32_t i = 0; ttx && i < ttexn; i++) if(ttx[i]) pvr_mem_free(ttx[i]);
         ttexn = 0; free(tcar);'''))
+fix('12_view_keys_stay_on',              # pause, X, Y, Y, START: only the back sides of the city are drawn from then on, in every round until the console is switched off
+    (V, 'if(mode) { mode = colbuf ? 0 : 1; paused = 0; }', 'if(mode) { mode = colbuf ? 0 : 1; paused = 0; cull_mode = 3; far_dist = hd.draw_distance; }      /* Y and B of the view */'),
+    (V, '    far_dist = hd.draw_distance;\n    printf("CT3DC: %s loaded', '    far_dist = hd.draw_distance; cull_mode = 3;\n    printf("CT3DC: %s loaded'))
+fix('13_retry_other_packs',              # the retry of 07 for the packs read elsewhere: options, stage ending, sky and sea, effects
+    ('dc/ending.c', 'if(b && fs_read(f, b, n) == (ssize_t)n) ok = end_load_mem(set, b, n);', 'for(int k = 0; b && k < 3; k++) if(fs_seek(f, 0, SEEK_SET) == 0 && fs_read(f, b, n) == (ssize_t)n) { ok = end_load_mem(set, b, n); break; }'),
+    ('dc/options.c', 'if(b && fs_read(f, b, n) == (ssize_t)n) ok = opt_load_mem(b, n);', 'for(int k = 0; b && k < 3; k++) if(fs_seek(f, 0, SEEK_SET) == 0 && fs_read(f, b, n) == (ssize_t)n) { ok = opt_load_mem(b, n); break; }'),
+    ('dc/scenery.c', 'return fs_seek(s->fd, off, SEEK_SET) == (off_t)off && fs_read(s->fd, dst, n) == (ssize_t)n;', 'for(int k = 0; k < 3; k++) if(fs_seek(s->fd, off, SEEK_SET) == (off_t)off && fs_read(s->fd, dst, n) == (ssize_t)n) return 1;\n    return 0;'),
+    ('dc/fx.c', 'while(got < n) { ssize_t k = fs_read(f, buf + got, n - got); if(k <= 0) break; got += (size_t)k; }', 'for(int bad = 0; got < n; ) { ssize_t k = fs_read(f, buf + got, n - got); if(k > 0) got += (size_t)k; else if(++bad >= 3 || fs_seek(f, (off_t)got, SEEK_SET) != (off_t)got) break; }'))
