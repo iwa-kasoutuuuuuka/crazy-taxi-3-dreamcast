@@ -43,6 +43,10 @@
 | `io_chunk`、`land_ask` | main が頼み、disc が -1 に戻す | -1 以外の間、main は触らない |
 | `say_want`、`long_want` | main → disc | volatile。頼みが重なると古い方が消えることがある |
 | `vo.job` | main ↔ disc | volatile。切り替えの前に `pass_wait` |
+| `land_buf`、`land_got` | disc → main | `land_ask` が -1 の間だけ main が読む。読めなかった時は `land_got` を -1 にして、main がもう一度頼む |
+| チャンクの `slot[i].state` | main が 1、disc が 2 か 3 | データの後に書く。CPU が 1 個なので、普通の int で足りる |
+| `V[].on`,`slot`、`VS[]` (せりふの置き場) | main ↔ disc | 選ぶ所は `irq_disable`。RAM に置いた行は main、ほかは disc が読む (`filling[2]`) |
+| `replay_card.c` の `B` | main ↔ card | `st` が 1 の間は card だけが触る (`done` と `cancel` を除く) |
 | `lost` | 割り込み、disc → main | main だけが `disc_wait` で 0 に戻す |
 
 ## 守ること
@@ -58,4 +62,28 @@
 
 - `build.sh 名前 ソース [オプション]`、`run.sh 名前 場面`。場面: `speech` `lid` `bad` `wait` `skip` `filmlid` `soak`
 - `speech_low()` と `FIFO` の確認を両方とも外すと、`speech` で観客のストリームの停止が再現する。
-- 模型なので、実機の速さや音の質は確かめられない。card スレッドと `read_land` は入っていない。
+- 模型なので、実機の速さや音の質は確かめられない。
+
+`build/work_threads/full`: 本物の viewer.c とゲーム全体、card スレッド、KOS の vmufs.c を pthread で動かす。カード、ふた、ドライブ、コントローラー、絵を出す所は模型。
+
+- `b.sh 名前 ソース [オプション]`、`camp.sh 記録名 < 一覧` (4 本ずつ)。曲の順番は `songs.py`、カードだけの試験は `cards.sh`、TSan は `tsan3.sh` と `races.py`。
+- 行き先の絵は `LANDLID=n`、`LANDBAD=n` で、読む瞬間にふたを開けたり、読めなくしたりできる。
+- わざと壊したソース (`mut.sh`: 曲を 1 つ飛ばす) を曲の検査が見つけることを確かめた。
+
+## ThreadSanitizer の報告
+
+TSan は `__sync_synchronize` と「CPU が 1 個」を知らないので、正しい所も報告する。`volatile` を `_Atomic` にした写しで出た報告は次の組だけ。下の旗もアトミックにすると、`sound_ms` (記録に出す数字だけ) と試験の道具の分しか残らない。
+
+| 組 | 判断 |
+|---|---|
+| チャンクの中身と `slot[].state` | state は中身の後。CPU 1 個なら順番どおり見える |
+| `aud_stream_ms`、`aud_stream_left_ms` と `pump`、`put_frame`、`aud_stream_fill` | 数フレームのずれ。早く起こすか、少し早く次の曲を開くだけ |
+| `song_over` (main) と `open_song` (`cur`、`tries`) | main では disc を起こすかどうかだけに使う。決めるのはロックの中 |
+| `aud_vox_load` と `vstop`、`slot_of` | 止まりかけの声の場所を「使用中」と見るだけ |
+| `have_pass` と `read_pass` | `pass_wait` で仕事が無いことを確かめてから変える |
+| `dev()` とカードの抜き差し | KOS の `valid`。構造体は解放されない |
+
+## 直せない所 (KOS の動き)
+
+`vmu_block_write` は失敗すると、中で 4 回まで書き直す (模型では 0.7〜0.9 秒)。その間にカードを抜いて別のカードを差すと、1 ブロックが別のカードに書かれ、ほかのゲームのファイルを壊すことがある。
+`replay_card.c` の `same()` は次のブロックから先を止めるが、この 1 ブロックは防げない。模型では、差し替えが 0.3〜0.6 秒だと起き (0.47〜0.73 秒後の書き込み)、1 秒以上なら約 5400 回の抜き差しで 0 件。

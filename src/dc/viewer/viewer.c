@@ -1335,15 +1335,18 @@ static void hud_view(void) {
 }
 static void read_land(void) {                           /* disc thread */
     static const char *fn[3] = { "/cd/land_ac.bin", "/cd/land_lv.bin", "/cd/land_sa.bin" };
-    int n = land_ask;
+    static int bad;
+    int n = land_ask, ok = 0;
     if(n < 0) return;
     file_t f = fs_open(fn[play.city], O_RDONLY);
     if(f != FILEHND_INVALID) {
         fs_seek(f, n * UI_LAND_SIZE, SEEK_SET);
-        if(fs_read(f, land_buf, UI_LAND_SIZE) != UI_LAND_SIZE) memset(land_buf, 0, sizeof(land_buf));
+        ok = fs_read(f, land_buf, UI_LAND_SIZE) == UI_LAND_SIZE;
         fs_close(f);
     }
-    land_got = n; land_ask = -1;
+    if(!ok) memset(land_buf, 0, sizeof(land_buf));
+    bad = ok ? 0 : bad + !disc_lost();
+    land_got = ok || bad > 3 ? n : -1; land_ask = -1;       /* the disc was away or a read error: asked for again; a file that is never readable stays black */
 }
 
 /* waiting customers, destination; heights of a ring are looked up once per customer */
