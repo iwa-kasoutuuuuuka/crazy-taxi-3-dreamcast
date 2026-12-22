@@ -1,5 +1,5 @@
 """日本語の案内文・説明・警告の絵 (docs/SMALL.md A)。元は文字の列ではなく、1文ずつの絵 (tSprites, pfont 9..48, gmcSprites 18/20/22/24)。
-出力: ja_menu.pak、ja_hud.pak、ja_card.pak (VQ ARGB4444、乗算済み。色表は使わない) と ja_data.h (位置と英文の表。JA_DATA_ID が pak と同じ)。
+出力: ja_menu.pak、ja_hud.pak、ja_card.pak、ja_load.pak (読み込み中の助言。これだけは英語の絵も入る) (VQ ARGB4444、乗算済み。色表は使わない) と ja_data.h (位置と英文の表。JA_DATA_ID が pak と同じ)。
 card と NOTE (1画素2ビット、プログラムの中) は元の絵の白い所だけの型。元に無い文は ja_own.png (ja_own.py、docs/DEST.md)
 usage: convert_ja.py OUTDIR [--png DIR]   (既存の ui_data.h と ui/*.pak には触らない)"""
 import os, sys, re, struct, zlib, argparse
@@ -27,7 +27,7 @@ def cat(*ps, gap=0):                          # 横に並べる。各部品は (
     fs = [f[:, a:b] for f, a, b in ps]; h = max(f.shape[0] for f in fs); o = np.zeros((h, sum(f.shape[1] for f in fs) + gap * (len(fs) - 1), 4)); x = 0
     for f in fs: o[:f.shape[0], x:x+f.shape[1]] = f; x += f.shape[1] + gap
     return o
-PIC = {"menu": [], "hud": [], "card": []}; INDEX = {}      # 組 -> [(名前, 絵, dx, dy)]
+PIC = {"menu": [], "hud": [], "card": [], "load": []}; INDEX = {}      # 組 -> [(名前, 絵, dx, dy)]
 def add(s, nm, f, base=(0, 0), keep=False, th=8):
     if keep: x = y = 0
     else: f, x, y = crop(f, th)
@@ -101,6 +101,12 @@ def main():
     # ---- 文。元の文の並べ方 (0x87a90: 絵40の切り出し + 絵9..14) に合わせる
     P = lambda i: pm(up_("pfont", i)); game = (P(40), 0, 0x2e); full = lambda i: (P(i), 0, P(i).shape[1])
     f9 = P(9)
+    add("menu", "LOADING", cat(game, full(13))); add("menu", "FREE", P(47))        # SAVE & LOAD の画面
+    # ---- 読み込み中の助言 0x5e150。日本語は pfont 45、46、英語は書体 15 (0x1bf7e8 の 0 番目と 2 番目)。どちらも 1.25 倍
+    for l, nm in ((5, "HINTJ"), (0, "HINTE")):
+        mem[0x2ba39c] = l; S = draw(0x5e150, 0, ecx=0x21cc84)
+        for k in (0, 1): add("load", f"{nm}{k}", bake([s for s in S if (s["y"] >= 240) == k]))
+    mem[0x2ba39c] = 5
     add("menu", "SAVING", cat(game, (f9, 0, CUT9[0]), (f9, CUT9[1], f9.shape[1])))
     add("menu", "SAVEFAIL", cat(game, full(10))); add("menu", "LOADFAIL", cat(game, full(14)))
     for nm, i in (("NOSAVE", 12), ("FULL", 20), ("DAMAGED", 16), ("CANSAVE", 26), ("SAVERUN", 27), ("WATCHRUN", 28), ("TOMENU", 29), ("DELSAVE", 34), ("DELETEQ", 35), ("WATCH", 36), ("DELETE", 37), ("TOMENUQ", 38), ("YES", 43), ("NO", 44), ("RPFULL", 21), ("RPFAIL", 39)): add("menu", nm, P(i))
@@ -119,7 +125,7 @@ def main():
     assert len(ids) <= 127
     # ---- 書き出し
     H = ["/* build/work_small の convert_ja.py が作る。手で直さない。ja.c 用 */", "typedef struct { uint8_t set, tex; uint16_t x, y, w, h; int16_t dx, dy; } ja_pic_t;"]; N = {}; rows = []; files = {}
-    for si, (s, W, Hs) in enumerate((("menu", 1024, (256, 128)), ("hud", 512, (64,)), ("card", 1024, (256,)))):
+    for si, (s, W, Hs) in enumerate((("menu", 1024, (256, 128)), ("hud", 512, (64,)), ("card", 1024, (256,)), ("load", 1024, (64,)))):
         L = atlas(PIC[s], W, Hs); tex = []; print(s, [(n, f.shape[:2], dx, dy) for n, f, dx, dy in PIC[s]] if s == "hud" else "")
         for t, (V, ps, used) in enumerate(L):
             hh = V.shape[0]

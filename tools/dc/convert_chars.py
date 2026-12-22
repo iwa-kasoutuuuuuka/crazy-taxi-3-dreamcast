@@ -220,9 +220,13 @@ def lite(T):
     r = T["drive"][:2] + [0x27048] + T["drive"][4:]                          # driver complete
     for k, n in (("wait", 3), ("wave", 1), ("evade", 1), ("run", 6), ("board", 20), ("sit", 3), ("point", 8), ("scared", 2), ("lookback", 1), ("gesture", 1), ("exit", 0), ("after", 6), ("timeup", 5), ("leave", 2)): r += T[k][:n]
     return r + [0x1955D8, 0x1968F0, 0x202A0, 0x20948]
+def select_motions():
+    """choice of the driver: the dance (0x1D1030, stride 8) and the gesture after the choice (0x1A3C84), by figure type 13..24. menu.mot, src/dc/figure.c"""
+    return [u1(0x1D1030 + 8 * t) for t in range(13, 25)] + [u1(0x1A3C84 + 4 * t) for t in range(13, 25)]
 def do_motions():
     T = situations(); rows = []; w = lambda n, L, src: rows.append((n, len(set(L)), sum(rec(s)[i].end - rec(s)[i].off for i, s in set(L)), write_motions(os.path.join(OUT, n + ".mot"), L)))
     for s, f in SETS: w("all_" + s, [(i, s) for i in rec(s)], f)
+    w("menu", [(i, "sel") for i in select_motions()], 0)
     w("lite", [(i, "com") for i in lite(T)], 0); w("solo", gather(SOLO + ["ped"]), 0); w("drive", gather(SOLO + GROUP + ["ped"]), 0)
     have = {i for i, _ in gather(SOLO + GROUP + ["ped"])}; CT = city_types(); tz = []
     for c in CT:                                                         # tNN.mot: what passenger type NN needs on top of drive.mot

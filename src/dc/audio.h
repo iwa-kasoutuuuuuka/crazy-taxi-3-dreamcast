@@ -42,6 +42,7 @@ int  aud_playing(int h);
 int  aud_stream_open(int s, aud_read_fn rd, void *user, int vol); /* I/O thread; starts by itself when enough is buffered */
 int  aud_stream_fill(int s);    /* I/O thread: at most one read of <= AUD_READ_MAX. 1 = read, 0 = nothing to do, -1 = error */
 int  aud_stream_ms(int s);      /* buffered time in ms; let the city streamer go first only while this is high */
+int  aud_stream_turn(int s);    /* place in the part that repeats, 0..65535; -1 = not playing or no such part. By the clock since the last aud_update */
 int  aud_stream_left_ms(int s); /* time until the end of the file, 0x7fffffff for one that repeats, 0 = closed */
 void aud_stream_volume(int s, int vol);
 void aud_stream_pan(int s, int pan);     /* one-channel streams; opening sets the middle */

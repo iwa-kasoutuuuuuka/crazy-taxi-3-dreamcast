@@ -255,6 +255,9 @@ void sound_hush(void) {
     mutex_unlock(&lock);
 }
 int sound_talking(void) { return on && (say_want || say_got || long_want || aud_playing(say_h) || (speech != FILEHND_INVALID && long_hold <= 0 && aud_stream_active(1))); }
+void sound_also(unsigned id) { if(on) aud_play(say, id, CARSOUND_2D, 128, 256, AUD_STEAL); }
+void sound_cheer(int want) { if(!on || (!want && !extra)) return; aud_bank_free(extra); extra = want ? bank("/cd/ride.snd") : NULL; if(want && !extra) printf("CT3DC: no ride.snd\n"); }
+int sound_turn(void) { return on && nlist ? aud_stream_turn(SONG[cur]) : -1; }
 void sound_spin(int want) { if(!on || !want == !spin) return; if(want) spin = aud_play(drive, 0x50001, CARSOUND_2D, 128, 256, AUD_STEAL); else { aud_stop(spin); spin = 0; } }
 void sound_result(int want) { if(!on) return; aud_bank_free(extra); extra = want ? bank("/cd/result.snd") : NULL; if(want && !extra) printf("CT3DC: no result.snd\n"); }
 /* 0x2FAB0 ac, 0x30360 lv: 0x90002 without a place; 0x30D20 sa: 0x90000 at the nearest of four. Up to 2000 away, height does not count; volume 1 - (d/2000)^2 */

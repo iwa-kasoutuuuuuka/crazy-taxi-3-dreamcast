@@ -1,5 +1,5 @@
 TARGET = viewer.elf
-OBJS = viewer.o fastmath.o water.o ui.o ja.o crash.o diag.o citydraw.o light.o drive.o chars.o ride.o scenery.o audio.o carsound.o sound.o stage_sound.o bigscreen.o rumble.o fx.o game_ref.o crazyx_cars.o crazyx_ref.o crazyx_obj.o replay_ref.o replay_act.o passenger.o voice.o driver_ref.o pass_cam.o passenger_ref.o passenger_voice.o prp_ground.o gdrom.o disc.o pads.o peds_ref.o props_ref.o movie.o options.o ending.o window.o dest.o progress.o replay_card.o replay_menu.o save.o save_ref.o
+OBJS = viewer.o fastmath.o water.o ui.o ja.o crash.o diag.o citydraw.o light.o drive.o chars.o ride.o scenery.o audio.o carsound.o sound.o stage_sound.o bigscreen.o rumble.o fx.o game_ref.o crazyx_cars.o crazyx_ref.o crazyx_obj.o replay_ref.o replay_act.o passenger.o voice.o driver_ref.o pass_cam.o passenger_ref.o passenger_voice.o prp_ground.o gdrom.o disc.o pads.o peds_ref.o props_ref.o movie.o options.o ending.o window.o dest.o figure.o progress.o replay_card.o replay_menu.o save.o save_ref.o
 KOS_CFLAGS += -O3 -ffast-math -Wall -Wextra -std=gnu11 -DCT3_COL2
 # src/dc/diag.c looks over the shoulder of these
 DIAG_WRAP = $(foreach f,fs_iso9660_init vmu_fs_init maple_wait_scan malloc calloc memalign arch_panic arch_abort arch_exit_handler,-Wl,--wrap=$(f))
@@ -30,6 +30,7 @@ stage_sound.o viewer.o: stage_sound.h crazyx_ref.h crazyx_obj.h
 fx.o: fx.h ctpack.h
 movie.o viewer.o: movie.h audio.h
 window.o ui.o viewer.o: window.h window_data.h ui.h
+figure.o ui.o viewer.o: figure.h chars.h ctpack.h ui.h readahead.h
 dest.o ui.o viewer.o: dest.h dest_data.h ui.h
 ending.o viewer.o: ending.h ending_data.h ui.h progress.h save_ref.h game_ref.h
 options.o viewer.o: options.h options_data.h ui.h progress.h

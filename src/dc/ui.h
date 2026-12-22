@@ -91,6 +91,7 @@ typedef struct {
     const char *const *stages; int nstages, stage;                /* クレイジーX: 呼ぶ側が menu_init の後に名前を入れる。stage = 選んだ番号、-1 = 街 */
     const char *const *replays; int nreplays, kind;               /* リプレイの一覧。MENU_STAGES の画面を kind = 1 で使い、選ぶと stage = 番号で MENU_EV_REPLAY */
     int wait, waited;                                             /* 規則か運転手を決めた後、次へ進むまでのステップ数 (0 = 待っていない) と過ぎた数。その間ボタンは効かない */
+    int talking, gesture;                                         /* talking = 案内の声が続いている (呼ぶ側が毎ステップ入れる)。gesture = 決めた運転手の身振りが始まってからのステップ数、0 = まだ */
 } menu_t;
 void menu_open_replays(menu_t *m, int cursor);
 void menu_open_stages(menu_t *m, int cursor);                     /* 題名を飛ばしてステージ選択から始める */
@@ -101,6 +102,7 @@ int  menu_fast(const menu_t *m);                                  /* 1 = 一覧:
 int  menu_ready(const menu_t *m);                                 /* 0 = 行や車が滑っている間。元はボタンを見ない (0x3FF20) */
 int  menu_step(menu_t *m, uint32_t pressed);                      /* 1/60秒ごと。pressed = 今押された UI_BTN_*。戻り値 MENU_EV_* */
 void menu_draw(const menu_t *m);
+int  menu_person(const menu_t *m);                                /* 見せる運転手 (画面の並び 0..11 = dNN.pak)、-1 = いない。規則を決めた後の待ちの間は、次の画面の最初の 1 人 */
 int  menu_sets(int screen);                                       /* その画面に必要な素材のビット (1 << UI_SET_*) */
 
 /* ---- 結果。UI_SET_MENU と UI_SET_RESULT。3つのリストすべてで呼ぶ */

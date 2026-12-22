@@ -54,6 +54,7 @@
 #include "ending.h"
 #include "window.h"
 #include "dest.h"
+#include "figure.h"
 #include "crazyx_ref.h"
 #include "props_ref.h"
 #include <malloc.h>
@@ -211,20 +212,35 @@ static void load_open(int keep) {                       /* keep = 1: only read t
     if(!load_buf && (load_buf = whole_file("/cd/load.ctm", &n))) len = n;
     if(!keep && load_buf && !load_mv) load_mv = movie_open_mem(load_buf, len);
 }
+static int hints;                                       /* the two lines of advice (0x5E150): 0 = still to be loaded. In the order of the read ahead, never a read of its own */
+static void hint_put(uint32_t tcw, uint32_t tsp, float x, float y, float w, float h, float sx, float sy, float sw, float sh, uint32_t c) {
+    float u = 1.0f / (float)(8 << (tsp >> 3 & 7)), v = 1.0f / (float)(8 << (tsp & 7));
+    uint32_t *d = (uint32_t *)pvr_dr_target(dr);
+    d[0] = 0x828C000A; d[1] = 6u << 29 | 1u << 25 | 1u << 23; d[2] = 1u << 29 | 5u << 26 | 2u << 22 | 1u << 20 | 3u << 15 | 1u << 13 | 3u << 6 | tsp; d[3] = tcw; d[4] = d[5] = d[6] = d[7] = 0;
+    pvr_dr_commit(d);
+    for(int i = 0; i < 4; i++) {
+        pvr_vertex_t *o = pvr_dr_target(dr);
+        o->flags = i == 3 ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX; o->x = i & 2 ? x + w : x; o->y = i & 1 ? y : y + h; o->z = 1;
+        o->u = (i & 2 ? sx + sw : sx) * u; o->v = (i & 1 ? sy : sy + sh) * v; o->argb = c; o->oargb = 0;
+        pvr_dr_commit(o);
+    }
+}
 static void load_tick(void) {
     static uint64_t was;
     uint64_t now = timer_us_gettime64();
     crash_watchdog(60);                                 /* it goes on: a slow card must not look like a stop */
     if(!load_mv || now - was < 50000) return;
     was = now; wait_pvr();
+    if(!hints && (ra_ready("ja_load.pak", 0, 0) || !ra_want("ja_load.pak", 0, 0, RA_CITY))) hints = ja_load(JA_LOAD) ? 1 : -1;
     if(movie_frame(load_mv)) return;
     pvr_scene_begin(); pvr_dr_init(&dr);
     pvr_list_begin(PVR_LIST_OP_POLY); movie_draw(load_mv, 261, 179, 128, 128, 1, 0xffffffff); pvr_list_finish();
-    pvr_list_begin(PVR_LIST_TR_POLY); if(now / 16667 % 50 < 30) loading_draw(&dr); pvr_list_finish();
+    pvr_list_begin(PVR_LIST_TR_POLY); if(now / 16667 % 50 < 30) loading_draw(&dr);
+    ja_hints(hint_put); pvr_list_finish();
     pvr_dr_finish(); pvr_scene_finish();
 }
 static void load_close(void) {
-    if(load_mv) { idle_pvr(); movie_close(load_mv); load_mv = NULL; }
+    if(load_mv) { idle_pvr(); movie_close(load_mv); load_mv = NULL; ja_free(JA_LOAD); hints = 0; }
     free(load_buf); load_buf = NULL;
 }
 
@@ -339,7 +355,8 @@ static int load_man(int n) {                            /* driver 0..11, the num
     if(!map) { map = chars_map(); nm = chars_n; }
     if(!mot) if(!(mot = whole_file("/cd/man.mot", &nt))) mot = whole_file("/cd/lite.mot", &nt);
     sprintf(name, "d%02d", ct_person(n)); sprintf(fn, "/cd/%s.pak", name);
-    uint8_t *pak = man_pak = whole_file(fn, &np);
+    uint8_t *pak = man_pak = fig_take(ct_person(n), &np);       /* the menu has it already */
+    if(!pak) pak = man_pak = whole_file(fn, &np);
     const ct_figure *f = map ? ct_figure_find(map, nm, name) : NULL;
     const ctpk_header_t *h = (const ctpk_header_t *)pak;
     if(!f || !mot || !pak || !ct_motions_open(&mots, mot, nt) || ct_char_open(&man, f, pak, np) <= 0) { printf("CT3DC: no driver\n"); return 0; }
@@ -1661,6 +1678,7 @@ static void ahead_round(int place, int car, int start) {     /* car = vehicle * 
         const CxStage *s = place < 3 ? NULL : cx_stage(place - 3);
         if(!again && !s) ra_want("pass.vox", 0, 919 * 1024, RA_CITY);     /* table and the lines sound_voices keeps. In the order of the files on the disc, tools/load/order.sh */
         for(int i = s && s->city < 0 ? 2 : 0; i < (again ? 2 : 6); i++) if(!ra_want(common[i], 0, 0, RA_CITY) && i == 3) ra_want("lite.mot", 0, 0, RA_CITY);
+        ra_want("ja_load.pak", 0, 0, RA_CITY);
         for(unsigned i = 0; i < sizeof(part) / sizeof(part[0]); i++) { snprintf(fn, sizeof(fn), part[i], ahead_file()); ra_want(fn, 0, 0, RA_CITY); }
         int c = s ? s->city : place;
         if(c >= 0 && start && prog_opt()->bgm[c] < SOUND_SHUFFLE) { snprintf(fn, sizeof(fn), "bgm%02d.str", prog_opt()->bgm[c] * 5 + 2); ra_want(fn, 0, 260 * 1024, RA_CITY); }      /* the first seconds of the song: drive_song */
@@ -1674,7 +1692,7 @@ static void ahead_round(int place, int car, int start) {     /* car = vehicle * 
     if(car >= 0 && car != ahead_car) {
         ra_drop(RA_DRIVER); ahead_car = car;
         snprintf(fn, sizeof(fn), "car%02d.pak", car >> 4); ra_want(fn, 0, 0, RA_DRIVER);
-        snprintf(fn, sizeof(fn), "d%02d.pak", car & 15); ra_want(fn, 0, 0, RA_DRIVER);
+        snprintf(fn, sizeof(fn), "d%02d.pak", ct_person(car & 15)); if(!fig_has(ct_person(car & 15))) ra_want(fn, 0, 0, RA_DRIVER);
         if(carsound_bank(car >> 4)) ra_want(carsound_bank(car >> 4), 0, 0, RA_DRIVER);
         ra_want(vo_driver_file[(car & 15) % 12], 0, 4096, RA_DRIVER);
     }
@@ -1900,7 +1918,7 @@ static void replay_car(int n) {                         /* the demonstrations ch
     while(io_chunk >= 0) thd_sleep(1);                  /* both read through fd */
     file_t city = fd;
     idle_pvr(); replay_who(n);
-    { char fn[16]; snprintf(fn, sizeof(fn), "car%02d.pak", n); ahead_wait(fn); snprintf(fn, sizeof(fn), "d%02d.pak", play.driver & 15); ahead_wait(fn); }
+    { char fn[16]; snprintf(fn, sizeof(fn), "car%02d.pak", n); ahead_wait(fn); snprintf(fn, sizeof(fn), "d%02d.pak", ct_person(play.driver & 15)); ahead_wait(fn); }
     load_ride(n);
     have_man = load_car(n) && load_man(play.driver);
     if(!have_man) printf("REPLAY no car %d\n", n);
@@ -1934,7 +1952,7 @@ static void ahead_scenes(void) {
         else r += 300.0f;                                                       /* the camera is somewhere around the car */
         if(b->car >= 0 && b->car < 15 && b->car != car) {                      /* as replay_car */
             car = b->car; snprintf(fn, sizeof(fn), "car%02d.pak", b->car); ra_want(fn, 0, 0, RA_SCENE);
-            replay_who(b->car); snprintf(fn, sizeof(fn), "d%02d.pak", play.driver & 15); ra_want(fn, 0, 0, RA_SCENE);
+            replay_who(b->car); snprintf(fn, sizeof(fn), "d%02d.pak", ct_person(play.driver & 15)); ra_want(fn, 0, 0, RA_SCENE);
             if(carsound_bank(b->car)) ra_want(carsound_bank(b->car), 0, 0, RA_SCENE);
             play.ride = ride; play.driver = driver;
         }
@@ -2006,6 +2024,23 @@ static void menu_land(menu_t *m) {                      /* the picture of the pl
     if(play.city == m->city && land_got == d) { idle_pvr(); if(hud_landmark(0, DEST_PHOTO(m->city, d), land_buf)) m->photo = DEST_PHOTO(m->city, d); }
     else { play.city = m->city; land_shown = -1; land_ask = d; sem_signal(&io_sem); }
 }
+static int cheer;                                       /* ride.snd is loaded */
+static void cheer_off(void) { if(cheer) { cheer = 0; sound_cheer(0); } }
+/* the driver himself after the choice, and the call of the vehicle once there is a choice of them (0x6F05E). Both lines are read while the announcer says the name: three lines fit in the sound memory */
+static void menu_figure_voice(const menu_t *m) {
+    static const uint8_t at[12] = { 36, 11, 14, 10, 20, 70, 20, 40, 11, 20, 1, 20 };       /* 0x1CDF18: time of the gesture, which itself begins after 5 steps */
+    static const uint32_t call[4] = { 0x1010039, 0x30000, 0x30006, 0x30007 };       /* 0x1CDEA8 */
+    int d = m->driver % 12, r = m->ride & 3;
+    if(m->screen != MENU_DRIVER) { cheer_off(); return; }
+    if(r && !cheer && (ra_ready("ride.snd", 0, 0) || !ra_want("ride.snd", 0, 0, RA_DRIVER))) { cheer = 1; sound_cheer(1); }
+    if(!m->wait) return;
+    if(m->waited == 8) sound_ready(0x1000000 | d);
+    if(m->waited == 24 && m->rides && !r) sound_ready(call[0]);
+    if(m->gesture != at[d] + 5) return;
+    printf("MENU line %d vehicle %d\n", d, m->rides ? r : -1);
+    sound_begin(0x1000000 | d);
+    if(m->rides) { if(r) sound_play(call[r]); else sound_also(call[0]); }
+}
 /* the announcer in the menus; was = the screen before this step */
 static void menu_voice(const menu_t *m, int was, int ev) {
     static const uint8_t name[12] = { 0x5f, 0x60, 0x62, 0x61, 0x83, 0x84, 0x85, 0x86, 0x1d, 0x1e, 0x1f, 0x20 };        /* 0x1CDEE8 */
@@ -2016,10 +2051,16 @@ static void menu_voice(const menu_t *m, int was, int ev) {
     if(m->screen == MENU_DRIVER && was == MENU_RULES) wait = 45;
     if(m->screen != MENU_DRIVER) wait = 0; else if(wait && !--wait) sound_say(0x101005e);       /* 0x6AF6C: with the next screen, on top of the end of the line before; here after it, there is one voice */
     if(m->screen == MENU_DRIVER && m->wait && !m->waited) { wait = 0; sound_say(0x1010000 | name[m->driver % 12]); }      /* 0x6EA27 */
+    menu_figure_voice(m);
     if(ev == MENU_EV_START && m->stage >= 0) sound_say_now(0x1010000 | stage[m->stage % 25]);      /* 0x6C91E */
     if(ev == MENU_EV_REPLAY) sound_say_now(0x101007c);      /* 0x6FF98 */
 }
 
+static void menu_figure(const menu_t *m) {
+    static int have;                                    /* chars.map, 11 KB, stays */
+    if(!have && m->screen >= MENU_RULES) have = ra_ready("chars.map", 0, 0) || !ra_want("chars.map", 0, 0, RA_CITY);
+    if(have) fig_menu(m, chars_map(), chars_n);
+}
 static int run_menu(void) {
     static const uint8_t number[12] = { 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3 };        /* place in the menu -> original driver number */
     static menu_t m;
@@ -2068,8 +2109,9 @@ static int run_menu(void) {
                 if(m.frame == 200) p |= m.screen == MENU_TITLE ? UI_BTN_START : UI_BTN_A;
             }
             progress(1); m.unlock_day = prog_unlock_day(); m.all_drivers = prog_unlock_drivers(); m.pad_b = prog_opt()->pad_layout == 1;
-            m.open = prog_open_stages(); m.cleared = prog_cleared_stages(); m.rides = prog_free_rides(); m.dest = prog_dest_map() && dest_loaded(); m.held = ui_buttons(pad_old);
+            m.open = prog_open_stages(); m.cleared = prog_cleared_stages(); m.rides = prog_free_rides(); m.dest = prog_dest_map() && dest_loaded(); m.held = ui_buttons(pad_old); m.talking = sound_talking();
             int ev = menu_step(&m, p);
+            fig_step(&m, sound_turn());
             if(auto_menu && m.screen == MENU_MODE && m.frame == 60 && shown_options < 2) ev = shown_options++ ? MENU_EV_RECORDS : MENU_EV_OPTIONS;
             if(m.screen != MENU_TITLE) hello = 0;
             if(hello && m.frame == 30) sound_say(END_SAY_TITLE);
@@ -2103,7 +2145,7 @@ static int run_menu(void) {
             if(!ui_loaded(UI_SET_SELECT) && (m.screen == MENU_DRIVER || ra_ready("select.pak", 0, 0))) { ahead_wait("select.pak"); ra_want("select.pak", 0, 0, RA_MENU); ui_load_file(UI_SET_SELECT, "/cd/select.pak"); last = timer_us_gettime64(); }
             seen = m.screen;
         }
-        ahead_menu(&m, number);
+        ahead_menu(&m, number); menu_figure(&m);
         ui_frame(&m, NULL);
     }
 }
@@ -2452,7 +2494,7 @@ bench:
         replay_open(ci);                                /* the original shows these; without the file our own driver takes over */
     }
     for(int i = 0; i < UI_SETS; i++) if(i != UI_SET_TITLE) ui_free(i);
-    win_free(WIN_MAP); dest_free();
+    win_free(WIN_MAP); dest_free(); cheer_off(); fig_end(rp || attract ? -1 : ct_person(play.driver));
     if(!menus) note_frame("LOADING");
     load_open(0); load_tick();
     if(menus && !attract) sound_quiet();                /* nobody feeds the sound chip while loading */

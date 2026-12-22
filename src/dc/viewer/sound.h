@@ -31,6 +31,9 @@ static inline int sound_say(unsigned id) { (void)id; return 0; }
 #define sound_begin(id) ((void)(id))
 #define sound_hush() ((void)0)
 #define sound_talking() 0
+#define sound_also(id) ((void)(id))
+#define sound_cheer(n) ((void)(n))
+#define sound_turn() (-1)
 #define sound_spin(n) ((void)(n))
 #define sound_result(n) ((void)(n))
 #define sound_fountain(c, l, p, r) ((void)(c), (void)(l), (void)(p), (void)(r))
@@ -68,6 +71,9 @@ void sound_ready(unsigned id);      /* the class on the result screen: brings th
 void sound_begin(unsigned id);      /* says it; without sound_ready a little later */
 void sound_hush(void);              /* 0x82360(4): stops the announcer */
 int  sound_talking(void);           /* 1 = he speaks or is about to */
+void sound_also(unsigned id);       /* a line sound_ready has brought in, at once and together with another one */
+void sound_cheer(int on);           /* loads or frees ride.snd, 51 KB, for sound_play: the calls of the vehicles in the menu. Like sound_result beside traf.snd, in the room of the engine */
+int  sound_turn(void);              /* place in the loop of the song, 0..65535, -1 = silence */
 void sound_spin(int on);            /* 0x50001, the wheels of TOTAL EARNED: a loop */
 void sound_result(int on);          /* loads or frees result.snd, 29 KB, for sound_play. Fits beside traf.snd and any engine */
 void sound_fountain(int city, int layer, const float ear[3], float rot[3][3]);     /* every frame: the water of 0 ac, 1 lv, 2 sa near the car; -1 = silence. layer: 0x223590, only sa */

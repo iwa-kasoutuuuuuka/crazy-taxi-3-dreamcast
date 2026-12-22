@@ -3,8 +3,9 @@
  traf.snd          0x20013..1D: hits against other cars
  eng_{bicycle,babycar,horse}.snd  + the cheer of the vehicle (0x30000, 0x30005, 0x30007): sound_play looks there too
  result.snd        result screen: 0x40004 0x40005 0x40006 0x4000E 0x40013, from menu.snd
+ ride.snd          0x30000 0x30006 0x30007: the vehicles call when they are chosen (0x1CDEA8)
  crazy1d.snd       0x3010003 of crazyx.snd: the tornado of stage 1-D, where traf.snd has to fit too
- say.vox           + announcer lines of the menus, the countdown, the time bonus, Crazy X and the result screen
+ say.vox           + the twelve lines of the drivers at the choice (0x1CDF18) and announcer lines of the menus, the countdown, the time bonus, Crazy X and the result screen
 Reads build/data/audio and build/work_end/out/say.vox, writes to OUT (default build/work_snd2/out). A sound that is there already is not changed."""
 import os, struct, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import convert_audio as A
@@ -26,6 +27,6 @@ def main():
     for f, ids in (("hud.snd", (0x30002, 0x3001d, 0x3001f)), ("eng_bicycle.snd", (0x30000,)), ("eng_babycar.snd", (0x30005,)), ("eng_horse.snd", (0x30007,))):
         h, E = read(D + f); E.update({k: new(k) for k in ids if k not in E}); write(out + f, h, E)
     write(out + "traf.snd", h, {k: new(k) for k in range(0x20013, 0x2001e)})
-    for f, g, ids in (("result.snd", "menu.snd", (0x40004, 0x40005, 0x40006, 0x4000e, 0x40013)), ("crazy1d.snd", "crazyx.snd", (0x3010003,))): h, E = read(D + g); write(out + f, h, {k: E[k] for k in ids})
-    _, S = read(D + "speech.vox"); h, E = read(R + "/build/work_end/out/say.vox"); E.update({0x1010000 + k: S[0x1010000 + k] for k in SAY if 0x1010000 + k not in E}); write(out + "say.vox", h, E)
+    for f, g, ids in (("result.snd", "menu.snd", (0x40004, 0x40005, 0x40006, 0x4000e, 0x40013)), ("crazy1d.snd", "crazyx.snd", (0x3010003,)), ("ride.snd", "menu.snd", (0x30000, 0x30006, 0x30007))): h, E = read(D + g); write(out + f, h, {k: E[k] for k in ids})
+    _, S = read(D + "speech.vox"); h, E = read(R + "/build/work_end/out/say.vox"); E.update({k: S[k] for k in [0x1000000 + d for d in range(12)] + [0x1010000 + k for k in SAY] if k not in E}); write(out + "say.vox", h, E)
 if __name__ == "__main__": main()
