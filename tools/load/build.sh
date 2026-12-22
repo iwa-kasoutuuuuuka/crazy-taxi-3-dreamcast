@@ -1,0 +1,18 @@
+#!/bin/bash
+# WSL: tools/load/build.sh SRC_TREE NAME DRIVE LETTERS   (SRC_TREE holds src/ ; DRIVE see trace.c, "off" = without trace.c ; LETTERS of start.txt)
+# SPEED=n: flies along the route with n units (0.1 m) a second and somebody talks all the time
+# compiles in ~/dc/load/NAME, writes build/disc/load_NAME/ct3dc.gdi. The first call collects the files of the disc in ~/dc/load/root. SORT=1: files in the order of order.sh
+P="/mnt/g/Crazy Taxi 3"; T=$1; N=$2; D=$3; L=$4; . ~/dc/kos/environ.sh; W=~/dc/load; mkdir -p $W; V=$W/$N; rm -rf $V; mkdir -p $V
+S=$T/src; cp "$S"/dc/viewer/* "$S"/dc/*.[ch] "$S"/dc/render_opt/{citydraw.c,citydraw.h,ctpack2.h} "$S"/reference/*.[ch] $V/; rm -f $V/{diag,ending}.c
+sed -i 's#"../reference/#"#' $V/{passenger,voice}.[ch]; cd $V
+if [ "$D" != off ]; then cp "$P/tools/load/trace.c" .; sed -i 's/^OBJS = /OBJS = trace.o /; s/^KOS_CFLAGS += /KOS_CFLAGS += -DDRIVE='$D' /; s/-Wl,--wrap=cdrom_read_toc/-Wl,--wrap=cdrom_read_toc,--wrap=crash_stage/' Makefile; sed -i 's/__real_cdrom_read_sectors_ex(buf, sector/trace_read(buf, sector/; s/= __real_fs_open(/= trace_open(/; s/^file_t __real_fs_open(.*/&\nfile_t trace_open(const char *fn, int mode); int trace_read(void *buf, int sector, int n, int mode);/' gdrom.c
+  sed -i 's/^static int stream(void) {/void trace_near(float d, float ahead);\n&/; s/^        float d = chunk_dist(i);$/&\n        if(slot[i].state != 2) trace_near(d, (dir[i].origin[0] - eye[0]) * fwd[0] + (dir[i].origin[2] - eye[2]) * fwd[2] + dir[i].radius);/' viewer.c
+  if [ -n "$SPEED" ]; then sed -i "s/mode = have_car \&\& have_col ? 0 : 1;/mode = 1;/; s/t += 300.0f \* dt/t += $SPEED.0f * dt/" viewer.c; sed -i 's/-DDRIVE=/-DVOICE=1 &/' Makefile; fi; fi
+make 2>&1 | grep -v '^kos-cc' ; [ -f viewer.elf ] || exit 1
+H=~/dc/host; export LD_LIBRARY_PATH="$(dirname "$(find $H -name 'libisofs.so*' | head -1)")"; G=$(find $H -name genisoimage -type f -perm -u+x | head -1)
+R=$W/root; if [ ! -d $R ]; then mkdir -p $R.x; eval "$(grep '^rm -f root' "$P/tools/setup/build_disc.sh" | sed 's/^rm -f [^;]*; //; s# root/ || exit 1# '$R.x/' || exit 1#')"; mv $R.x/dash.bin $R.x/pad.bin; mv $R.x $R; fi
+rm -rf $V/gd; mkdir $V/gd; ln $R/* $V/gd/; M=--START-MARK----; printf -- '%s' "$L${M:${#L}}" > $V/gd/start.txt; sh-elf-objcopy -O binary viewer.elf $V/gd/1ST_READ.BIN
+bash "$P/tools/load/order.sh" gd > order.txt
+"$G" -quiet -V CT3DC -C 0,45000 -G "$P/build/disc/IP.BIN" ${SORT:+-sort order.txt} -joliet -rock -l -o gd.iso gd || exit 1
+O="$P/build/disc/load_$N"; mkdir -p "$O"; cp gd.iso "$O/track03.iso"; echo x > low.txt; head -c 614400 /dev/zero > "$O/track01.iso"; head -c 705600 /dev/zero > "$O/track02.raw"
+printf '3\n1 0 4 2048 track01.iso 0\n2 42000 0 2352 track02.raw 0\n3 45000 4 2048 track03.iso 0\n' > "$O/ct3dc.gdi"; rm gd.iso; ls -la "$O/track03.iso"

@@ -1,0 +1,68 @@
+#ifndef DRIVE_H
+#define DRIVE_H
+#include <stdint.h>
+#include <stddef.h>
+#include "ride.h"
+#ifdef CT3_COL2
+#define DRIVE_HEAD 192
+#define DRIVE_EXT "cl2"
+#else
+#define DRIVE_HEAD 160
+#define DRIVE_EXT "col"
+#endif
+/* Player car: original physics (src/reference/physics_ref.c) at 60 steps/s. */
+int  drive_load(void *file, size_t cap, size_t len);        /* file must have room for drive_need() bytes */
+size_t drive_need(const void *head);                        /* buffer size, from the first DRIVE_HEAD bytes; 0 = wrong file */
+int  drive_walls(const void *file, size_t len);              /* .wal file, stays in memory; 0 = wrong file */
+int  drive_hits(void);                                      /* steps with a wall or pole hit since the start */
+void drive_camera(float eye[3], float target[3], float *roll);  /* original chase camera (docs/CAMERA.md), 60 degrees vertical */
+/* other cars (src/reference/traffic_ref.c): moved by drive_step, hit the player */
+int  drive_traffic(const void *trf, size_t len, uint32_t seed);     /* .trf file, stays in memory; NULL = no traffic; again = start over */
+const void *drive_cars(void);                               /* const Traffic *, or NULL */
+/* people and street furniture (src/reference/{peds,props}_ref.c), table from a .prp file, stays in memory; NULL = none. After drive_walls. */
+int  drive_people(const void *table, size_t len, void *wal);
+int  drive_ped_view(void *out, int max);                    /* PedDraw[] / PropDraw[] of this moment */
+int  drive_prop_view(void *out, int max, const float eye[3]);
+const float *drive_sound_pos(void);                         /* of the last drive_sound() if that was a line of a pedestrian (0x01......) */
+unsigned drive_sound(void);                                 /* next sound of a prop or a pedestrian since the last step, 0 = no more */
+/* Crazy X, second group (docs/CRAZYX2.md). In place of the traffic, like drive_rush: falling cars of 1-D; parked cars of 3-A, 3-B, S-S, after drive_traffic */
+int  drive_fall(uint32_t seed);
+void drive_fall_clock(int c);                               /* CxOut.clock, every step */
+int  drive_placed(int city);
+void drive_traffic_ease(int n);                             /* CxOut.dens */
+void drive_slow(void);                                      /* CxOut.slow: hit by a log */
+void drive_floor(const uint8_t on[4], const float push[4][2]);      /* CxOut.on, .push: moving floors, used by the next step */
+int  drive_ground_n(void *unused, const float p[3], float tol, float *y, float n[3]);    /* these two are the CxWorld of cx_bind */
+unsigned drive_sweep(void *unused, float p[3], float d[3], float radius);
+void drive_props_far(float make, float drop, float draw);   /* distances of the street furniture until the next drive_people */
+int  drive_pin(void);                                       /* 2-F: number of a pin that fell in the last step, -1 = no more */
+int  drive_rush(uint32_t seed);                             /* oncoming cars of Crazy X 1-F instead of the city traffic; drive_traffic(NULL,0,0) ends it */
+void drive_traffic_level(const int v[4]);                   /* prog_traffic(): how the gaps between cars shrink with time */
+const char *drive_profile(void);                            /* microseconds per step since the last call: car, groups, people, traffic, hits, moves, and cells unpacked */
+int  drive_passed(float *closing);                          /* since the last call: 1 = near miss (its speed), -1 = crash that ends a combo, 0 */
+void drive_start(int car, const float pos[3], const float ahead[3]);
+int  drive_step(int steer, int accel, int brake, int d, int r, int hop);  /* 0..255, held buttons; 1 = fell out, was put back */
+void drive_pose(float pos[3], float rot[3][3]);             /* v_world = v * rot + pos */
+void drive_ride(ride_in *in);                                /* vehicles 12..14: everything but customer, boarding, lamps */
+void drive_wheel(int i, float pos[3], float rot[3][3]);     /* wheel centre in world space */
+/* everything effects, rules and sounds want to know about the car after a step */
+typedef struct {
+    float pos[3], vel[3], speed, rpm, accel, brake, slip[2], ground_y, contact[4][3];   /* slip: front, rear axle; contact: under each wheel */
+    int state, heading, rot[3], yaw_rate, steer, gear, dash, dash_left, hop, grounded, has_ground, attr[4];
+    unsigned hit;                                           /* this step: bit 31 wall, 30 pole, 1..23 vehicle types */
+} drive_info_t;
+void drive_info(drive_info_t *d);
+unsigned drive_touch(void);                                 /* this step: bit n = the body touched ground or walls of attribute n, bit 31 = another car rubs along the side (rumble.h) */
+void drive_hold(int on);                                    /* 1 = the car must stand still (countdown, customer getting in) */
+int  drive_ground(float x, float y, float z, float *out);   /* ground at or near y; 0 = none */
+void *drive_col2(void);                                     /* Col2 * for prpGroundCol2 */
+int  drive_ray(void *unused, const float from[3], const float d[3]);        /* 1 = a wall or ground between from and from + d */
+float drive_kmh(void);
+float drive_speed(void);
+int  drive_steer(void);                                     /* 65536 = full turn */
+int  drive_reverse(void);
+int  drive_gear(void);                                      /* 0 reverse, 1..5 */
+int  drive_state(void);                                     /* 2 dash, 4 drift */
+int  drive_grounded(void);
+int  drive_attr(void);
+#endif

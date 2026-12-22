@@ -1,0 +1,90 @@
+/* ui.h - 画面表示: HUD、題名、選択画面、結果。元の座標と根拠は docs/UI.md、素材は tools/dc/convert_ui.py。
+ * 座標は 640x480 の画素、色は ARGB(乗算前)、1ステップ = 1/60秒、お金はセント、角度は 65536 で1周。 */
+#ifndef UI_H
+#define UI_H
+#include <kos.h>
+#include <stddef.h>
+#include <stdint.h>
+
+/* ---- 素材。pak ごとに読み込み、解放する。解放と差し替えは描画中のフレームが終わってから (pvr_wait_ready の後、リストの外) */
+enum { UI_SET_HUD, UI_SET_OVER, UI_SET_MENU, UI_SET_TITLE, UI_SET_SELECT, UI_SET_RESULT, UI_SETS };
+int  ui_load_file(int set, const char *fn);                       /* 1=成功。0 なら何も残らない */
+int  ui_load_mem(int set, const void *image, size_t size);        /* 32バイト境界。読み込み後は捨ててよい */
+void ui_free(int set);
+int  ui_loaded(int set);
+void ui_palette(void);                                            /* 色表を書き直す。ほかの処理が色表を壊した時だけ */
+
+/* ---- 描画の土台。リストを開いてから ui_begin、閉じる前に ui_end */
+enum { UI_OP, UI_PT, UI_TR };                                     /* PVR_LIST_OP_POLY / PT / TR に対応 */
+void ui_begin(pvr_dr_state_t *dr, int list);
+int  ui_end(void);                                                /* 送ったバイト数 (頂点バッファの見積もり用) */
+enum { UI_LEFT, UI_CENTER, UI_RIGHT };
+enum { UI_F_SMALL = 9, UI_F_BIG = 14 };                         /* HUD の素材に入っている字 (F_9, F_14) */
+int  ui_text_width(int font, const char *s, float scale, float spacing);
+void ui_text(int font, float x, float y, int align, float scale, float spacing, uint32_t top, uint32_t bottom, const char *s);
+extern int ui_missing;                                            /* 素材が未読込で描けなかった数 (検査用) */
+
+/* ---- HUD。半透明リストだけを使う */
+enum { HUD_WARN_NONE, HUD_WARN_PICKUP, HUD_WARN_WRONGWAY, HUD_WARN_EXIT, HUD_WARN_BRAKE };          /* 1,2 は GameOut.hint と同じ */
+enum { HUD_RATE_NONE = -1, HUD_RATE_BAD = -2, HUD_RATE_SLOW = 0, HUD_RATE_NORMAL, HUD_RATE_SPEEDY };  /* GameOut.rating と同じ */
+enum { HUD_MSG_NONE, HUD_MSG_GO, HUD_MSG_TIMEUP, HUD_MSG_GAMEOVER, HUD_MSG_CLASS };                  /* TIMEUP 以降は UI_SET_OVER が要る */
+typedef struct {
+    int   time;                     /* 残りフレーム。999秒で頭打ち、負は0 */
+    int   clock_mode;               /* 0 = 秒 (通常)、1 = 秒"1/100 (3/5/10分営業など) */
+    int   total;                    /* 合計。0..99,999,999。負 = 出さない */
+    int   fare_on, fare;            /* 運賃機械を出すか、運賃。0..9,999,999 */
+    int   ranking;                  /* 0 = 出さない、1..99 */
+    int   tip, combo, tip_kind;     /* このステップに発生したチップ(0=なし)、その時のコンボ、0 すり抜け 1 ジャンプ 2 ドリフト 3 Finish -1 言葉なし */
+    int   rating;                   /* このステップに出た評価。HUD_RATE_* */
+    int   cust_on, cust_time;       /* 客の残り時間(フレーム)を出すか */
+    int   cust_fast, cust_slow;     /* 色の境目 (Game.fast, Game.slow) */
+    float cust_x, cust_y;           /* 表示の基準点 = 客か車を画面に投影した点。両方0なら (420,250) */
+    int   arrow_on, arrow_yaw;      /* 矢印。カメラから見た向き = 目標の向き - カメラの向き (0 = 奥) */
+    float arrow_scale;              /* 0 = 自動 (遠い時 2.8、1800 未満は 3.8 +- 1 で脈打つ)。GameOut.arrow_scale を渡せる */
+    float arrow_rgb[3];             /* 0..1。3つとも0なら距離から決める */
+    int   city, ndest, dest[4];     /* 0 AC 1 LV 2 SA。候補 0..4 件と目的地番号 */
+    float dist[4];                  /* 目的地までの距離(ワールド単位、約10で1m) */
+    int   chosen;                   /* 1 = dest[0] に決まった: 大きな名前を180ステップ出す */
+    int   gear;                     /* 1 = D、0 = R、-1 = 出さない */
+    int   speed;                    /* km/h。0以上で右下に数字を出す。元のアーケードHUDには無いので普段は -1 */
+    int   warn, msg, cls;           /* HUD_WARN_*、HUD_MSG_*、cls = GameOut.rank (0..10) */
+} hud_state_t;
+void hud_reset(void);                                             /* 営業開始の時 */
+void hud_step(const hud_state_t *s);                              /* 1/60秒ごとに1回。出来事 (tip, rating, chosen) はここで受け取る */
+void hud_draw(const hud_state_t *s);                              /* 描画フレームごとに1回。ui_begin(dr, UI_TR) の後 */
+uint32_t hud_arrow_color(float dist, float rgb[3]);               /* 元の距離と色の表 */
+/* 目的地の写真。land_{ac,lv,sa}.bin の 目的地番号*UI_LAND_SIZE から UI_LAND_SIZE バイト (CDの3セクター)。slot 0..3 は hud_state_t.dest の並び */
+#define UI_LAND_SIZE 6144
+int  hud_landmark(int slot, int dest, const void *data);          /* 32バイト境界。1=成功。リストの外で呼ぶ。dest が違う写真は表示されない */
+
+/* ---- メニュー。3つのリストすべてで menu_draw を呼ぶ */
+#define UI_BTN_UP    1u
+#define UI_BTN_DOWN  2u
+#define UI_BTN_LEFT  4u
+#define UI_BTN_RIGHT 8u
+#define UI_BTN_A     16u
+#define UI_BTN_B     32u
+#define UI_BTN_START 64u
+#define UI_BTN_X     128u
+enum { MENU_TITLE, MENU_MODE, MENU_RULES, MENU_DRIVER, MENU_LOADING, MENU_STAGES };
+enum { MENU_EV_NONE, MENU_EV_START, MENU_EV_CRAZYX, MENU_EV_REPLAY, MENU_EV_OPTIONS, MENU_EV_RECORDS };   /* START 以外は行き先が未実装。画面はそのまま */
+enum { MENU_SND_NONE, MENU_SND_MOVE, MENU_SND_OK, MENU_SND_CANCEL };
+typedef struct {
+    int city, mode, minutes, another_day, driver, ride;                 /* 答え。city 0 AC 1 LV 2 SA、mode 0 通常ルール 1 時間制(minutes=3/5/10)、driver 0..11 (AC 0-3, SA 4-7, LV 8-11) */
+    int screen, cursor, frame, all_drivers, unlock_day, sound;    /* sound = このステップで鳴らす音 */
+    float car_x, car_v, name_x;
+    const char *const *stages; int nstages, stage;                /* クレイジーX: 呼ぶ側が menu_init の後に名前を入れる。stage = 選んだ番号、-1 = 街 */
+    const char *const *replays; int nreplays, kind;               /* リプレイの一覧。MENU_STAGES の画面を kind = 1 で使い、選ぶと stage = 番号で MENU_EV_REPLAY */
+} menu_t;
+void menu_open_replays(menu_t *m, int cursor);
+void menu_open_stages(menu_t *m, int cursor);                     /* 題名を飛ばしてステージ選択から始める */
+void stage_result_draw(const char *name, const char *line1, const char *line2, int cursor, int frame);      /* 独自の画面。UI_SET_MENU と UI_SET_RESULT。行は RETRY / STAGE SELECTION / EXIT */
+void menu_init(menu_t *m, int unlock_day, int all_drivers);       /* unlock_day: ANOTHER DAY を出す、all_drivers: 12人から選ぶ */
+int  menu_step(menu_t *m, uint32_t pressed);                      /* 1/60秒ごと。pressed = 今押された UI_BTN_*。戻り値 MENU_EV_* */
+void menu_draw(const menu_t *m);
+int  menu_sets(int screen);                                       /* その画面に必要な素材のビット (1 << UI_SET_*) */
+
+/* ---- 結果。UI_SET_MENU と UI_SET_RESULT。3つのリストすべてで呼ぶ */
+typedef struct { int total, customers, cls, ranking, driver, frame; } result_t;   /* cls 0..10 (GameOut.rank)、ranking 0 = 圏外、frame は呼ぶ側が増やす */
+void result_draw(const result_t *r);
+#endif

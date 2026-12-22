@@ -1,0 +1,19 @@
+# ソース、ツール、文書だけを入れる。元のISO、展開したデータ、変換済みデータ、ディスクイメージは入れない
+/*
+!/.gitignore
+!/src/
+!/tools/
+!/docs/
+!/emulator/
+/emulator/*
+!/emulator/check.sh
+!/emulator/run.sh
+!/emulator/run.ps1
+__pycache__/
+*.pyc
+*.orig
+*.rej
+*.iso
+*.bin
+*.cdi
+*.gdi

@@ -1,0 +1,213 @@
+/* passenger.c - see passenger.h and docs/PASSENGER.md */
+#include <math.h>
+#include <string.h>
+#include "passenger.h"
+
+#define FAR_ON 600.f                    /* groups farther than this are not made; the game removes customers at 750 */
+#define FAR_DRAW 550.f
+#define KEEP 3                          /* frames a texture may still be on its way to the screen */
+#define SIT 0x4BA50u                    /* standing still: in pw.mot */
+
+static float dist2(const float *a, const float *b) { float x = a[0] - b[0], y = a[1] - b[1], z = a[2] - b[2]; return x * x + y * y + z * z; }
+static uint32_t up32(uint32_t n) { return (n + 31) & ~31u; }
+
+int pasInit(Pas *p, const PasIo *io, void *ram, uintptr_t vram, uint32_t vram_n, const void *map, size_t map_n, int city, int taxi, uint32_t seed, PrpGround ground, PgRay ray, void *user) {
+    float seat[6][3]; int i;
+    memset(p, 0, sizeof *p);
+    if (!ram || (uintptr_t)ram & 31 || vram & 31 || !map || city < 0 || city > 2 || taxi < 0 || taxi > 11) return 1;
+    p->io = *io; p->ram = ram; p->vram = (uint32_t)vram; p->vram_n = vram_n & ~31u; p->map = map; p->map_n = map_n; p->city = city; p->driver = taxi;
+    for (i = 0; i < 6; i++) { ct_mtx m; ct_passenger_seat(taxi, i, m); memcpy(seat[i], m[3], 12); }
+    pgInit(&p->w, city, taxi, seed, (const float (*)[3])seat, ground, ray, user);
+    for (i = 0; i < PAS_GROUPS; i++) p->grp[i].idx = -1;
+    return 0;
+}
+
+/* ---- figure files. Name: cNN, or cNNa..d when the four people of a party differ (the variant is the place in the party, 0x99620) */
+static void figName(char *s, int type, int c) { int k = 0; s[k++] = 'c'; if (type > 99) s[k++] = (char)('0' + type / 100); s[k++] = (char)('0' + type / 10 % 10); s[k++] = (char)('0' + type % 10); if (c) s[k++] = (char)c; s[k] = 0; }
+static const ct_figure *figOf(const Pas *p, int type, int who) {
+    char s[8]; const ct_figure *f; int i;
+    figName(s, type, 0); if ((f = ct_figure_find(p->map, p->map_n, s)) != NULL) return f;
+    for (i = 0; i < 4; i++) { figName(s, type, 'a' + i); if ((f = ct_figure_find(p->map, p->map_n, s)) != NULL && f->variants >> (who & 3) & 1) return f; }
+    return NULL;
+}
+static PasModel *modelOf(Pas *p, const ct_figure *f) { int i; for (i = 0; i < PAS_MODELS; i++) if (p->model[i].state && p->model[i].fig == f) return &p->model[i]; return NULL; }
+
+/* first gap of n bytes in a block; the models are its only users. field 0 = RAM, 1 = VRAM */
+static uint32_t gap(const Pas *p, int field, uint32_t n, uint32_t size) {
+    uint32_t at = 0; int i, again;
+    do for (again = i = 0; i < PAS_MODELS; i++) {
+        const PasModel *m = &p->model[i]; uint32_t a = field ? m->vram : m->ram, b = a + (field ? m->vram_n : m->ram_n);
+        if (m->state == 2 && at < b && a < at + n) { at = b; again = 1; }
+    } while (again);
+    return at + n <= size ? at : 0xFFFFFFFFu;
+}
+static int idle(const Pas *p, const PasModel *m) { return m->state != 1 && (!m->state || p->frame - m->used > KEEP); }
+static PasModel *oldest(Pas *p) { PasModel *r = NULL; int i; for (i = 0; i < PAS_MODELS; i++) { PasModel *m = &p->model[i]; if (m->state == 2 && idle(p, m) && (!r || m->used < r->used)) r = m; } return r; }
+
+static int modelIn(Pas *p, PasModel *m, uint32_t size) {
+    uint8_t *f = p->ram + PAS_RAM_WAIT + PAS_RAM_RIDE + PAS_RAM_GEOM; const ctpk_header_t *h = (const void *)f; const ctpk_texture_t *t; uint32_t i, vn = 0, a, b, geo;
+    if (size < sizeof *h || h->magic != CTPK_MAGIC || h->version != CTPK_VERSION) return 0;
+    geo = h->file_size; if (geo > size || geo & 31 || geo != h->texture_data_offset || h->texture_count > PAS_TEX || (h->texture_dir_offset | h->chunk_dir_offset) & 3 || h->texture_dir_offset > geo || h->texture_count * sizeof *t > geo - h->texture_dir_offset) return 0;
+    t = (const void *)(f + h->texture_dir_offset);
+    for (i = 0; i < h->texture_count; i++) { if (t[i].offset & 31 || t[i].offset > size - geo || up32(t[i].size) > size - geo - t[i].offset || t[i].size > size) return 0; vn += up32(t[i].size); }
+    if (geo > PAS_RAM_GEOM || vn > p->vram_n) return 0;
+    for (;;) {
+        PasModel *o; a = gap(p, 0, geo, PAS_RAM_GEOM); b = gap(p, 1, vn, p->vram_n); if (a != 0xFFFFFFFFu && b != 0xFFFFFFFFu) break;
+        if (!(o = oldest(p))) { p->full = 1; return -1; }
+        o->state = 0; p->st_evict++;
+    }
+    { uint8_t *g = p->ram + PAS_RAM_WAIT + PAS_RAM_RIDE + a; memcpy(g, f, geo); m->tex = (const void *)(g + h->texture_dir_offset); if (ct_char_open(&m->ch, m->fig, g, geo) <= 0) return 0; }
+    m->ram = a; m->ram_n = geo; m->vram = b; m->vram_n = vn;
+    for (i = 0; i < h->texture_count; i++) { uint32_t n = up32(t[i].size), v = p->vram + b; m->addr[i] = (void *)(uintptr_t)v; p->io.texture(p->io.user, v, f + geo + t[i].offset, n); b += n; }
+    return 1;
+}
+
+static uint32_t rideSize(const Pas *p) { return p->mot[1].count ? up32(((const ct_mot_header *)(const void *)p->mot[1].base)->size) : 0; }
+void pasLoaded(Pas *p, uint32_t bytes) {
+    int j = p->job; p->job = 0; if (!j || bytes > p->job_max) bytes = 0;
+    if (!j) return;
+    if (!bytes && p->again++ < 5) { if (j <= 3) p->mot_state[j - 1] = 0; else p->model[j - 4].state = 0; return; }     /* read error: ask again */
+    if (j <= 3) {
+        const uint8_t *at = p->ram; if (j > 1) at += PAS_RAM_WAIT; if (j > 2) at += rideSize(p);
+        p->mot_state[j - 1] = bytes && ct_motions_open(&p->mot[j - 1], at, bytes) ? 2 : 3; if (p->mot_state[j - 1] == 3) { p->mot[j - 1].count = 0; if (p->again++ < 5) p->mot_state[j - 1] = 0; else p->st_fail++; } else p->again = 0;
+        return;
+    }
+    p->again = 0;
+    { PasModel *m = &p->model[j - 4]; int r = bytes ? modelIn(p, m, bytes) : 0; m->state = r > 0 ? 2 : r ? 0 : 3; if (!r) p->st_fail++; }
+}
+
+static int ask(Pas *p, int job, const char *file, void *dst, uint32_t max) { p->job = job; p->job_max = max; if (p->io.load(p->io.user, file, dst, max)) return 1; p->job = 0; return 0; }
+
+static void wantModels(Pas *p, PasGroup *q) {
+    int i; char fn[16];
+    for (i = 0; i < q->g.first; i++) {
+        const ct_figure *f = q->fig[i]; PasModel *m; int k; if (!f) continue;
+        if ((m = modelOf(p, f)) != NULL) { m->used = p->frame; continue; }
+        if (p->job) continue;
+        for (m = NULL, k = 0; k < PAS_MODELS && !m; k++) if (!p->model[k].state) m = &p->model[k];
+        for (k = 0; k < PAS_MODELS && !m; k++) if (p->model[k].state == 3 && idle(p, &p->model[k])) m = &p->model[k];
+        if (!m) { if (!(m = oldest(p))) { p->full = 1; continue; } p->st_evict++; }
+        memset(m, 0, sizeof *m); m->fig = f; m->type = (int16_t)q->g.p[i].type; memcpy(m->name, f->pack, 8); m->used = p->frame;
+        memcpy(fn, f->pack, 8); fn[8] = 0; strcat(fn, ".pak"); m->state = 1;
+        if (!ask(p, 4 + (int)(m - p->model), fn, p->ram + PAS_RAM_WAIT + PAS_RAM_RIDE + PAS_RAM_GEOM, PAS_RAM_READ)) m->state = 0;
+    }
+}
+
+static void drop(Pas *p, PasGroup *q) { if (p->w.aboard == &q->g) p->w.aboard = NULL; if (p->cur == q) p->cur = NULL; q->use = 0; q->idx = -1; q->want = 0; }
+static void requests(Pas *p) {
+    PasGroup *q[PAS_GROUPS], *t; int n = 0, i, j; char fn[12];
+    if (!p->job && !p->mot_state[0]) { p->mot_state[0] = 1; if (!ask(p, 1, "pw.mot", p->ram, PAS_RAM_WAIT)) p->mot_state[0] = 0; }
+    if (p->cur && p->cur->want) {           /* the ride: ps for one person, pg and gNN for a party */
+        int ty = p->cur->g.p[0].type;
+        if (p->mot_state[1] != 1 && p->mot_state[2] != 1 && (p->ride_kind != p->cur->want || (p->cur->want == 2 && ty != p->ride_type))) {
+            if (p->ride_kind != p->cur->want) { p->mot_state[1] = 0; p->mot[1].count = 0; }
+            p->mot_state[2] = p->cur->want == 2 && ty >= 60 && ty <= 106 ? 0 : 3; p->mot[2].count = 0; p->ride_kind = p->cur->want; p->ride_type = ty;
+        }
+        if (!p->job && !p->mot_state[1]) { p->mot_state[1] = 1; if (!ask(p, 2, p->ride_kind == 1 ? "ps.mot" : "pg.mot", p->ram + PAS_RAM_WAIT, PAS_RAM_RIDE)) p->mot_state[1] = 0; }
+        if (!p->job && p->mot_state[1] == 2 && !p->mot_state[2]) {
+            uint32_t o = rideSize(p); figName(fn, ty, 0); fn[0] = 'g'; strcat(fn, ".mot");
+            p->mot_state[2] = 1; if (!ask(p, 3, fn, p->ram + PAS_RAM_WAIT + o, PAS_RAM_RIDE - o)) p->mot_state[2] = 0;
+        }
+    }
+    for (i = 0; i < PAS_GROUPS; i++) if (p->grp[i].use) q[n++] = &p->grp[i];
+    for (i = 1; i < n; i++) for (j = i; j > 0 && (q[j] == p->cur || (q[j - 1] != p->cur && q[j]->dist < q[j - 1]->dist)); j--) { t = q[j]; q[j] = q[j - 1]; q[j - 1] = t; }
+    if (p->full) {                          /* no room: the last group in the order gives way, and no new one comes for two seconds */
+        p->full = 0; p->hold = 120; if (n && q[n - 1] != p->cur) drop(p, q[--n]);
+    }
+    for (i = 0; i < n; i++) wantModels(p, q[i]);
+}
+
+/* ---- which groups exist */
+static PasGroup *place(Pas *p, const Game *g, int idx, float d, int force) {
+    const GCust *c = &g->d.cust[g->cfg.variant][idx]; PasGroup *q = NULL, *far = NULL; int i, s = g->slot[idx] >> 4 & 3; if (s > 2) s = 0;
+    for (i = 0; i < PAS_GROUPS && !q; i++) if (!p->grp[i].use) q = &p->grp[i];
+    if (!q) {
+        for (i = 0; i < PAS_GROUPS; i++) if (p->grp[i].use == 1 && (!far || p->grp[i].dist > far->dist)) far = &p->grp[i];
+        if (far && (force || far->dist > d + 60.f)) q = far;
+        else if (force) for (i = 0; i < PAS_GROUPS; i++) if (p->grp[i].use == 3) q = &p->grp[i];
+        if (!q) return NULL;
+        drop(p, q);
+    }
+    pgPlace(&p->w, &q->g, 45 + c->type, force ? g->party : c->nd[s], c->pos, 1); for (i = 0; i < PG_PARTY; i++) q->fig[i] = figOf(p, q->g.p[i].type, i);
+    q->idx = idx; q->slot = s; q->use = 1; q->dist = d; q->seen = 1; return q;
+}
+static PasGroup *byIdx(Pas *p, int idx) { int i; for (i = 0; i < PAS_GROUPS; i++) if ((p->grp[i].use == 1 || p->grp[i].use == 2) && p->grp[i].idx == idx) return &p->grp[i]; return NULL; }
+
+void pasStep(Pas *p, const PgCar *car, const Game *g, const GameOut *o, GameIn *in) {
+    PgWorld *w = &p->w; int i, k, best = -1; float bd = FAR_ON; PasGroup *q;
+    p->frame++; if (p->hold) p->hold--; pgFrame(w, car); in->board_done = in->alight_done = 0;
+    for (i = 0; i < PAS_GROUPS; i++) p->grp[i].seen = 0;
+    for (i = 0; i < o->near_n; i++) {
+        const GNear *a = &o->near_[i]; if ((q = byIdx(p, a->idx)) != NULL) { q->seen = 1; q->dist = a->dist; }
+        else if (a->state == 1 && a->dist < bd) { bd = a->dist; best = a->idx; }
+    }
+    for (i = 0; i < PAS_GROUPS; i++) if (p->grp[i].use == 1 && !p->grp[i].seen && p->grp[i].idx != g->cust) drop(p, &p->grp[i]);
+    /* boarding */
+    if (g->cust >= 0 && g->cstate == 1 && (!p->cur || p->cur->idx != g->cust || p->cur->use != 2)) {
+        if ((q = p->cur) != NULL) { q->use = 3; p->cur = NULL; }
+        if (!(q = byIdx(p, g->cust))) q = place(p, g, g->cust, 0, 1);
+        if (w->aboard && (!q || w->aboard != &q->g)) for (i = 0; i < PAS_GROUPS; i++) if (w->aboard == &p->grp[i].g) drop(p, &p->grp[i]);
+        if (q) { q->use = 2; q->want = q->g.count > 1 ? 2 : 1; q->dist = 0; p->cur = q; pgBoard(w, &q->g, g->cdest[g->cur & 3]); }
+        for (i = 0; i < PAS_GROUPS; i++) if (p->grp[i].use == 3 && p->ride_kind != (q ? q->want : 0)) drop(p, &p->grp[i]);     /* their motions go */
+        p->watch = 0;
+    } else if (best >= 0 && !p->hold) place(p, g, best, bd, 0);
+    q = p->cur;
+    if (q && q->use == 2) {
+        if (o->rating >= 0 && g->cstate == 4) {
+            float d = 1e30f; int next = -1;
+            for (k = 0; k < g->party && k < 4; k++) if (g->alive[k]) { const float *c = g->d.dest[g->cdest[k]].c; float e = dist2(c, car->pos); if (e < d) { d = e; next = g->cdest[k]; } }
+            pgAlight(w, &q->g, o->rating, g->cdest[g->cur & 3], next); p->watch = 0;
+        } else if (o->rating == -2) { pgFlee(w, &q->g); p->watch = 0; }
+        if (o->tip_now > 0) pgTip(w, o->tip_combo > 0 ? o->tip_now / (o->tip_combo * 25) - 1 : 0, o->tip_combo);
+    }
+    for (i = 0; i < PAS_GROUPS; i++) if (p->grp[i].use) {
+        q = &p->grp[i]; pgStep(w, &q->g); if (q->use > 1) q->dist = sqrtf(dist2(q->g.p[q->g.who[0]].hip, car->pos));
+        if (q->use == 3 && (!pgWalking(&q->g) || q->dist > FAR_ON)) drop(p, q);
+    }
+    /* answers for the game */
+    q = p->cur; p->watch++;
+    if (g->cust >= 0 && (g->cstate == 1 || g->cstate == 3 || g->cstate == 4)) {
+        int done = q && q->use == 2 ? q->g.done : 1; if (p->watch > 900) done = 1;       /* never hold the game up */
+        if (g->cstate == 1) in->board_done = (uint8_t)(done && p->watch > 1); else in->alight_done = (uint8_t)(done && p->watch > 1);
+    } else if (g->cust < 0 && q && q->use == 2) { q->use = 3; p->cur = NULL; if (w->aboard == &q->g) w->aboard = NULL; }
+    requests(p);
+}
+
+/* ---- poses */
+static const ct_motions *setOf(Pas *p, uint32_t id, const ct_motion **m) { int i; for (i = 0; i < 3; i++) if (p->mot[i].count && (*m = ct_motion_find(&p->mot[i], id)) != NULL) return &p->mot[i]; *m = NULL; p->miss_id = id; return NULL; }
+static int poseOne(Pas *p, const PgPose *o, ct_mtx node[CT_NODES], uint8_t sel[2]) {
+    static const uint32_t STAND[2] = { SIT, 0x8D1C }; float a[CT_MAX_CH], b[CT_MAX_CH]; const ct_motion *m, *m2; const ct_motions *s = setOf(p, o->motion, &m), *s2; int n, n2, rig, i;
+    if (!s) { p->st_miss++; if (!(s = setOf(p, STAND[o->in_car != 0], &m)) && !(s = setOf(p, SIT, &m))) return 0; }
+    n = ct_motion_eval(s, m, o->time, CT_MAX_CH, a); if (n < 30) return 0;
+    rig = m->rig;
+    if (o->next != 0xFFFFFFFFu && o->blend > 0) {
+        if ((s2 = setOf(p, o->next, &m2)) != NULL && (m2->rig == CT_RIG_FK39) == (rig == CT_RIG_FK39) && (n2 = ct_motion_eval(s2, m2, o->next_time, CT_MAX_CH, b)) >= 30) {
+            ct_motion_blend(a, b, o->blend, n < n2 ? n : n2, rig);                         /* 95940: the channels both have, the others become 0 */
+            if (n2 > n) { i = n; n = n2; n2 = i; rig = m2->rig; }
+            for (i = n2; i < n; i++) a[i] = 0;
+        } else p->st_miss++;
+    }
+    for (i = 0; i < 3; i++) a[i] += o->off[i];
+    a[7] += (float)o->rot[0] * (360.f / 65536); a[8] += (float)o->rot[1] * (360.f / 65536); a[11] += (float)o->rot[2] * (360.f / 65536);
+    ct_pose(a, n, rig, (const ct_mtx *)&o->root, node); ct_hands(a, n, sel); return 1;
+}
+int pasPose(Pas *p, const float eye[3], const float fwd[3]) {
+    struct { const PgPerson *q; const PasModel *m; float d; } L[PAS_GROUPS * PG_PARTY], t; int n = 0, i, j, k;
+    p->ndraw = p->st_hidden = 0; if (p->mot_state[0] != 2) return 0;
+    for (i = 0; i < PAS_GROUPS; i++) if (p->grp[i].use) for (k = 0; k < p->grp[i].g.first; k++) {
+        const PgPerson *q = &p->grp[i].g.p[k]; const float *c = q->pose.root[3]; float d[3], z; const ct_figure *f; PasModel *m;
+        if (!q->pose.shown) continue;
+        d[0] = c[0] - eye[0]; d[1] = c[1] - eye[1]; d[2] = c[2] - eye[2]; z = d[0] * fwd[0] + d[1] * fwd[1] + d[2] * fwd[2]; if (z < -25.f) continue;
+        t.d = dist2(c, eye); if (!(t.d < FAR_DRAW * FAR_DRAW)) continue;
+        if (!(f = p->grp[i].fig[k]) || !(m = modelOf(p, f)) || m->state != 2) { p->st_hidden++; continue; }
+        if (p->grp[i].use == 2) t.d *= .01f;        /* the customer first */
+        t.q = q; t.m = m; for (j = n++; j > 0 && L[j - 1].d > t.d; j--) L[j] = L[j - 1]; L[j] = t;
+    }
+    for (i = 0; i < n; i++) {
+        PasDraw *o = &p->draw[p->ndraw]; uint8_t sel[2];
+        if (p->ndraw == PAS_PEOPLE) { p->st_hidden += n - i; break; }
+        if (!poseOne(p, &L[i].q->pose, p->node[p->ndraw], sel)) continue;
+        o->model = L[i].m; if ((o->n = ct_char_parts(&L[i].m->ch, (const ct_mtx *)p->node[p->ndraw], sel, 0xffff, o->part)) > 0) p->ndraw++;
+    }
+    return p->ndraw;
+}

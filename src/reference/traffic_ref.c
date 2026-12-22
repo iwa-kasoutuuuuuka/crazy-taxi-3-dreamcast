@@ -1,0 +1,608 @@
+/* Crazy Taxi 3 (Xbox default.xbe) 一般車の参照実装: 出現・線に沿った運転・車線変更・分岐・停止・消滅。
+ * 番地は元コード、定数は元コードの値。検証: tools/traf_check.py。説明: docs/TRAFFIC.md
+ *
+ * 1フレーム(0x246F0 から): 占有表の作成 0x19D70 → 出現 0x86DE0 → 衝突 0x272A0(hit_ref.c) → 車の更新 0x884C0(0x77820 / 0x78020)
+ * 省いたもの: 音、すれ違いボーナス 0x75EF0、置かれた車(PEV) 0x86690、CRAZY X 用 0x76580、直線の列車など 0x4CEF0、0x75740。
+ * 荷台(0x4BA90)は、連結点に引かれて付いて行くだけに簡略化してある。
+ */
+#include <math.h>
+#include <string.h>
+#include "traffic_ref.h"
+
+#define A2R 9.58738e-05f
+#define R2A 10430.378f
+#define BIG 3.402823466e38f
+
+/* ---- 表 */
+/* 0x12BA98 + 種類*0x94 のうち使う欄 */
+static const struct { float mass, axle; uint8_t hull, nVar; const char *pal; } tfType[TF_TYPES] = {
+    {1800,14.5f,2,4,"3"},{1800,14.5f,2,4,"3"},{1800,15,3,4,"4"},{2000,15,4,4,"1"},{2000,14.5f,6,4,"4"},
+    {1800,14.5f,2,3,"012345"},{1800,15,3,3,"012345"},{2000,15,4,3,"012345"},{2000,14.5f,6,3,"012345"},
+    {1600,13.5f,1,0,"012345678"},{1800,14.5f,2,0,"0124567"},{1800,15,3,0,"2356"},{2000,15,4,0,"0234567"},{1800,15,5,0,"01234567"},{2000,14.5f,6,0,"012356"},
+    {2300,15.5f,7,3,"012"},{2300,15.5f,8,0,""},{2300,15.5f,9,4,"0123"},{2200,30,10,0,"01235"},
+    {8000,36,14,5,""},{8000,33.3f,14,0,""},{8000,28.2f,16,0,""},{8000,33.3f,14,0,""},{8000,42,15,0,""},{10000,32,11,0,"0123"},
+    {10000,40,12,0,""},{10000,40,13,0,""}};
+static const char *const tfPal15[3] = {"012","014","123"};
+/* 0x1BFE50 {半幅, 高さ, 前, 後} */
+static const float tfHull[17][4] = {{10,11,23.5f,-30},{7.5f,14,20,-19.5f},{8.5f,14.5f,23,-24},{9.5f,14.5f,26,-26},{8.5f,17,23,-24},{8.5f,15.5f,21.5f,-24},{9.5f,18,23,-25},{10,23,20,-28},
+    {11,27,27,-30},{12,28,34.5f,-40},{9.5f,14.5f,41,-41},{15,43,43.5f,-45},{16,45,111,-24},{17,41,111,-24},{14.5f,33.4f,55,-71},{14.7f,45.5f,71,-68},{15,39.4f,40,-55}};
+static const float tfSpeed[16] = {.8333333f,1.157407f,1.851852f,2.777778f,3.472222f,4.166667f,4.62963f,5.555555f,6.481482f,7.407407f,8.333333f};     /* 0x18A780 */
+static const uint8_t tfDens[16] = {100,70,50,40,30,20,15,10,7,5,4};     /* 0x18A7AC */
+static const uint8_t tfCat[20][2] = {{1,24},{9,10},{19,1},{20,1},{21,1},{22,1},{23,1},{24,1},{9,6},{15,4},{10,5},{9,9},{13,2},{13,5},{9,6},{1,4},{5,4},{27,5},{32,3},{1,1}};     /* 0x12AA10 {先頭, 数} */
+static const uint8_t tfMix[3][10][16] = {       /* 0x1C659C */
+    {{1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1},{2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2},{1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2},{1,1,1,1,1,1,2,2,2,2,7,7,7,7,7,7},{1,1,2,2,2,2,2,2,7,7,7,7,7,7,7,7},{15,15,15,15,8,8,8,8,8,8,8,8,8,8,8,8}},
+    {{16,16,16,8,8,8,8,8,8,8,8,8,8,9,9,9},{16,16,16,8,8,8,8,8,8,8,8,9,9,4,4,4},{11,11,11,11,11,11,11,11,11,11,7,7,7,7,7,7},{10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10},{12,12,12,12,12,12,12,12,12,12,3,3,3,3,3,3},{10,10,10,10,10,10,10,10,10,10,10,10,3,3,3,3},{10,10,10,10,10,10,10,10,10,10,7,7,7,7,7,7}},
+    {{15,15,15,15,8,8,8,8,8,8,8,8,9,9,9,9},{15,15,15,15,15,15,15,8,8,8,8,8,9,9,9,5},{15,15,15,15,15,15,15,8,8,8,8,8,9,9,9,6},{15,15,15,15,15,8,8,8,8,8,9,9,5,5,6,6},{15,15,15,15,15,15,8,8,8,8,8,8,9,9,5,5},{15,15,15,15,15,15,15,8,8,8,9,5,5,5,6,6},{15,15,15,15,15,15,8,8,8,8,8,8,8,8,9,9},{15,15,15,15,15,15,15,15,8,8,8,9,9,9,5,6},{15,15,15,15,15,15,15,15,8,8,8,9,9,9,6,6},{5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5}}};
+static const TfVec tfNoPark[3] = {{14374.5f,-1200,11853},{-8133.81f,34.99261f,-8273.8975f},{3047,2,-5497}};     /* 0x1C6440 の先頭。元コードは先頭しか比べない */
+
+/* ---- 計算 */
+static TfVec vv(float x, float y, float z) { TfVec v; v.x = x; v.y = y; v.z = z; return v; }
+static TfVec vadd(TfVec a, TfVec b) { return vv(a.x+b.x, a.y+b.y, a.z+b.z); }
+static TfVec vsub(TfVec a, TfVec b) { return vv(a.x-b.x, a.y-b.y, a.z-b.z); }
+static TfVec vmul(TfVec a, float s) { return vv(a.x*s, a.y*s, a.z*s); }
+static float vdot(TfVec a, TfVec b) { return a.x*b.x + a.y*b.y + a.z*b.z; }
+static TfVec vcross(TfVec a, TfVec b) { return vv(a.y*b.z - a.z*b.y, a.z*b.x - a.x*b.z, a.x*b.y - a.y*b.x); }
+static TfVec vnorm(TfVec a) { float d = vdot(a, a); return d > 0 ? vmul(a, 1.f/sqrtf(d)) : a; }
+static TfVec vmix(TfVec a, float s, TfVec b, float t) { return vadd(vmul(a, s), vmul(b, t)); }
+static float ang(int a) { return (float)(a & 0xffff) * A2R; }
+static int rnd(Traffic *t) { t->seed = t->seed*0x41c64e6du + 0x3039u; return (int)(t->seed >> 16 & 0x7fff); }    /* 0x50120 */
+static int isgn(int a) { return a > 0 ? 1 : a < 0 ? -1 : 0; }
+static int angStep(int a, int b, float k) {     /* 0x501A0: a から b へ近い方向で k 倍 */
+    int d = b - a; if (d >= 0x8000 || d <= -0x8000) d += b > a ? -0x10000 : 0x10000; return (int)((float)d * k);
+}
+static void spin(TfVec *a, TfVec *b, float s, float c) { TfVec o = *a; *a = vmix(o, c, *b, s); *b = vmix(*b, c, o, -s); }   /* a を b の側へ回す */
+static void rotX(TfOrient *o, int a) { spin(&o->up, &o->fwd, sinf(ang(a)), cosf(ang(a))); }
+static void rotY(TfOrient *o, int a) { TfVec r = vcross(o->up, o->fwd); spin(&o->fwd, &r, sinf(ang(a)), cosf(ang(a))); }
+static void rotZ(TfOrient *o, int a) { TfVec r = vcross(o->up, o->fwd); spin(&r, &o->up, sinf(ang(a)), cosf(ang(a))); }
+static TfVec toLocal(const TfOrient *o, TfVec v) { return vv(vdot(vcross(o->up, o->fwd), v), vdot(o->up, v), vdot(o->fwd, v)); }
+static TfVec toWorld(const TfOrient *o, TfVec v) { return vadd(vmul(vcross(o->up, o->fwd), v.x), vmix(o->up, v.y, o->fwd, v.z)); }
+
+/* ---- 線 */
+static TfVec pt(const Traffic *t, int line, int i) {
+    const TfLine *l = &t->line[line]; const int16_t *p = t->pt + 3*(l->first + (uint32_t)i);
+    return vv(l->org[0] + p[0]*l->scale, l->org[1] + p[1]*l->scale, l->org[2] + p[2]*l->scale);
+}
+static float dist2(const Traffic *t, int line, int i, TfVec p) { TfVec d = vsub(p, pt(t, line, i)); return vdot(d, d); }
+void tfPoint(const Traffic *t, int line, int i, TfVec *out) { *out = pt(t, line, i); }
+float tfHalfLength(int type) { const float *h = tfHull[tfType[type].hull]; return (h[2] - h[3])*.5f; }
+
+static void norm(const Traffic *t, int *line, int *idx, int alt) {     /* 0x3B1E0 */
+    const TfLine *l = &t->line[*line]; int k = alt;
+    if (*idx < 0) { do { if (!l->link[2]) { *idx = 0; return; } *line = l->link[2]; l = &t->line[*line]; *idx += l->n; } while (*idx < 0); return; }
+    while (*idx >= l->n) {
+        *idx -= l->n; *line = l->link[k & 3];
+        if (!*line) { *line = l->link[(alt + 1) & 1]; alt++; k++; }
+        l = &t->line[*line];
+    }
+}
+static float nearest(const Traffic *t, int mode, int line, int32_t *idx, TfVec p) {     /* 0x3A7A0。距離の2乗 */
+    int n = t->line[line].n, i, f, b; float d, df, db;
+    if (mode == 0) {
+        for (d = BIG, f = i = 0; i < n; i++) if ((df = dist2(t, line, i, p)) < d) { d = df; f = i; }
+        *idx = f; return d;
+    }
+    f = b = *idx; df = db = dist2(t, line, f, p);
+    if (mode == 2) for (;;) { i = b - 1 < 0 ? n - 1 : b - 1; if (!(db > (d = dist2(t, line, i, p)))) break; db = d; b = i; }
+    for (;;) { i = f + 1 < n ? f + 1 : 0; if (!(df > (d = dist2(t, line, i, p)))) break; df = d; f = i; }
+    if (mode == 2 && db < df) { *idx = b; return db; }
+    *idx = f; return df;
+}
+static void track(const Traffic *t, int mode, int alt, int32_t *line, int32_t *idx, TfVec p) {     /* 0x3AF70 の mode 1, 2 */
+    float best = nearest(t, mode, *line, idx, p), d; int32_t j; int l = *line, i = *idx, k = alt, old, guard = 0;
+    if (mode == 2) while (i == 0 && guard++ < 8) {
+        old = l; l = t->line[l].link[2]; if (l == old || !l) { l = old; break; }
+        j = t->line[l].n - 1; d = nearest(t, mode, l, &j, p);
+        if (best > d) { best = d; *line = l; *idx = j; }
+        i = j;
+    }
+    while (i == t->line[l].n - 1 && guard++ < 16) {
+        old = l; l = t->line[old].link[k & 3];
+        if (!l) { l = t->line[old].link[(alt + 1) & 1]; alt++; k++; }
+        if (l == old) break;
+        j = 0; d = nearest(t, mode, l, &j, p);
+        if (best > d) { best = d; *line = l; *idx = j; }
+        i = j;
+    }
+}
+static void mark(Traffic *t, int line, int i) { t->occ[t->line[line].occ + (i >> 5)] |= 1u << (i & 31); }      /* 0x85FE0 */
+static uint32_t occupied(const Traffic *t, int line, int i, int alt, int count) {      /* 0x86010 */
+    int n = count < 0 ? -count : count, sh = n >> 5, k, a = alt, l2; uint32_t r = 0; const TfLine *l = &t->line[line]; const uint32_t *o = t->occ + l->occ;
+    for (k = 0; k <= n; k++) {
+        if (o[i >> 5] >> (i & 31) & 1) r |= 1u << ((k ? ((k - 1) >> sh) + 1 : 0) & 31);
+        if (count >= 0) {
+            if (++i < l->n) continue;
+            l2 = l->link[a & 3]; if (!l2) { alt++; a++; l2 = l->link[alt & 1]; }
+            i = 0;
+        } else { if (--i >= 0) continue; l2 = l->link[2]; if (!l2) break; i = t->line[l2].n - 1; }
+        l = &t->line[l2]; o = t->occ + l->occ;
+    }
+    return r;
+}
+
+/* ---- 地面 */
+static int ground(Traffic *t, TfCar *c, TfVec p, float tol, float *y, TfVec *n) {
+    TfVec a, b, d; int l, i; float q, w;
+    t->groundCalls++;
+    if (t->ground) return t->ground(t->user, &p, tol, y, n);
+    l = c->line; i = c->idx + 1; norm(t, &l, &i, (c->flags & TF_NEXT1) != 0);       /* 線の高さと前後の傾きだけを使う */
+    a = pt(t, c->line, c->idx); b = pt(t, l, i); d = vsub(b, a); w = d.x*d.x + d.z*d.z;
+    if (w < .01f) { *y = a.y; *n = vv(0, 1, 0); return 0; }
+    q = ((p.x - a.x)*d.x + (p.z - a.z)*d.z) / w; *y = a.y + d.y*(q < -1.f ? -1.f : q > 1.5f ? 1.5f : q);
+    *n = vnorm(vv(-d.x*d.y, w, -d.z*d.y)); return 0;
+}
+static void align(TfCar *c) {       /* 0x17F20: 上を地面の法線に合わせ、前は面に沿わせる */
+    TfVec r = vnorm(vcross(c->normal, c->o.fwd)); c->o.fwd = vcross(r, c->normal); c->o.up = c->normal;
+}
+
+/* ---- 出現 */
+static TfCar *carNew(Traffic *t, int type, int line, TfVec pos) {      /* 0x76090 */
+    TfCar *c; int id, r, k; const char *p;
+    if (t->count >= t->maxCars || !t->nFree) return 0;
+    id = t->freeList[--t->nFree]; t->order[t->count++] = (uint8_t)id; c = &t->car[id]; memset(c, 0, sizeof *c);
+    c->serial = t->serial++; c->type = type; c->line = line; c->pos = pos; c->pos.y += 1.f; c->color = c->variant = -1; c->owner = -1;
+    p = type == 15 ? tfPal15[t->city] : tfType[type].pal; k = tfType[type].nVar;
+    r = -1;
+    if (*p || type == 15 || type == 17) {
+        int q; r = rnd(t); q = r & 31; if (type == 15 && t->city == 2 && q >= 30) c->color = q - 30; else if (*p) c->color = p[q % (int)strlen(p)] - '0';
+        if (type == 15) c->variant = q % 3 + t->city*3; else if (type == 17) c->variant = q % k;
+    }
+    if (k && type != 15 && type != 17) c->variant = rnd(t) % k;
+    c->mass = tfType[type].mass; c->dir = 1; c->normal = c->o.up = vv(0, 1, 0); c->o.fwd = vv(0, 0, 1); c->flags = TF_ALIVE | TF_DYNAMIC | TF_INHIT;
+    c->laneTimer = rnd(t) & 0x7ff; c->maxAccel = 0;
+    if (type <= 5 && (!(rnd(t) & 15) || !type)) c->flags |= TF_FAST;
+    c->hit.type = tfType[type].hull; c->hit.o = &c->o; c->hit.pos = c->pos;
+    if (line) nearest(t, 0, line, &c->idx, c->pos);
+    return c;
+}
+static void carFree(Traffic *t, int k) {    /* k = order の位置 */
+    t->freeList[t->nFree++] = t->order[k]; memmove(t->order + k, t->order + k + 1, (size_t)(t->count - k - 1)); t->count--;
+}
+static void place(Traffic *t, TfCar *c, const int *yaw) {      /* 0x76430 */
+    float y; TfVec n; int a = ground(t, c, c->pos, 30.f, &y, &n);
+    if (a == -1 || a == 12) c->flags &= ~TF_ALIVE; else { c->normal = n; c->contacts = 5; c->groundY = y; }
+    if (yaw) c->o.fwd = vv(sinf(ang(*yaw)), 0, cosf(ang(*yaw)));
+    align(c);
+}
+static void carReady(Traffic *t, TfCar *c) {
+    if (t->city == 1 || t->city == 2) c->flags |= TF_LIGHTS;
+    c->maxAccel = 1000.f/c->mass*.01f + .06f;
+}
+static void trailer(Traffic *t, TfCar *c) {     /* 0x4CA40 */
+    TfCar *a = carNew(t, 25 + (rnd(t) & 1), c->line, vadd(c->pos, vmul(c->o.fwd, -132.f)));
+    if (!a) return;
+    a->owner = (int)(c - t->car); a->o = c->o; a->normal = c->normal; a->vel = c->vel; a->idx = c->idx; a->flags |= TF_TRAILER;
+    mark(t, a->line, a->idx);
+}
+static void spawn(Traffic *t, int type, int line, TfVec pos) {     /* 0x77BF0 */
+    TfCar *c = carNew(t, type, line, pos); int l = line, i; float s;
+    if (!c) return;
+    carReady(t, c); i = c->idx + 3; norm(t, &l, &i, 0); c->target = pt(t, l, i);
+    c->o.fwd = vnorm(vsub(c->target, c->pos));
+    s = tfSpeed[t->line[line].flags & 15]; if (c->idx > t->line[line].n - 6) s *= .1f;
+    c->vel = vmul(c->o.fwd, s*.7f); c->accel += .001f;
+    place(t, c, 0); c->flags |= TF_ALIVE; c->hit.pos = c->pos; c->hit.disp = c->vel;
+    mark(t, c->line, c->idx);
+    if (type == 23) c->flags |= TF_TRAILER;     /* 元コードはここで後ろの部品6個(0x4CC40)も作る。未移植 */
+#ifndef TF_NO_TRAILER
+    if (type == 24) trailer(t, c);
+#endif
+}
+static void park(Traffic *t, int line, TfVec pos) {        /* 0x85E70, 0x78470: 道端に止まっている車 */
+    TfCar *c; TfVec d; int l, i, yaw;
+    if (!(t->line[line].flags & 0x2000) || !(t->serial & 0x18)) return;
+    d = vsub(pos, tfNoPark[t->city]); if (vdot(d, d) < 100.f) return;
+    c = carNew(t, 9 + rnd(t) % 10, line, pos); if (!c) return;
+    c->flags |= TF_PARKED; c->brake = .01f;
+    l = line; i = c->idx + 3; norm(t, &l, &i, 0); c->target = pt(t, l, i);
+    yaw = (int)(atan2f(c->target.x - c->pos.x, c->target.z - c->pos.z) * R2A);
+    d = vv(-50.f*cosf(ang(yaw)), 0, 50.f*sinf(ang(yaw))); c->pos = vadd(c->pos, d); c->target = vadd(c->target, d);
+    if ((rnd(t) & 3) && c->type < 15) yaw += 0x1800; else c->flags |= TF_LANE;
+    place(t, c, &yaw); c->pos.y = c->groundY; c->hit.pos = c->pos;
+    if (!(c->flags & TF_ALIVE)) carFree(t, t->count - 1);
+}
+static int pickType(Traffic *t, int line) {
+    int k = tfMix[t->city][(t->line[line].flags >> 4 & 15) % 10][rnd(t) & 15]; return rnd(t) % tfCat[k][1] + tfCat[k][0];
+}
+static int trySpawn(Traffic *t, int mode, int line, int i, int gap, int *step, int side, int *left) {      /* 0x86470 */
+    int type, from, n = t->line[line].n, cnt; uint32_t o; TfVec p, d;
+    if (t->count >= t->maxCars) return 0;
+    type = pickType(t, line); if (type >= 19) *step += 6;
+    if (mode) {
+        cnt = *step + 10; from = i > 10 ? i - 10 : 0;
+        if (mode == 2) { int c = 0, k; o = occupied(t, line, n - 20 < 0 ? 0 : n - 20, 0, 20); for (k = 0; k < 20; k++) c += o >> k & 1; if (c >= 5) return 0; }
+    } else { from = i + 10 <= n - 1 ? i + 10 : n - 1; cnt = -10 - *step; }
+    if (occupied(t, line, from, 0, cnt)) return 0;
+    p = pt(t, line, i);
+    if (mode == 2) { d = vsub(t->player, p); if (t->radius*t->radius*.25f > vdot(d, d)) return 0; }
+    if (!*left) *step = gap; else --*left;
+    if ((!*left || !side) && i < n - 2) spawn(t, type, line, p);
+    if (mode != 2 && (!*left || side == 1) && i > 4) park(t, line, p);
+    return 1;
+}
+static void spawnAll(Traffic *t) {     /* 0x86DE0: 点15個ごとの区間が半径に入った所へ車を置く */
+    uint32_t (*now)[5], (*was)[5]; float r2 = t->radius*t->radius; int line, k;
+    t->parity ^= 1; now = t->seg[t->parity]; was = t->seg[t->parity ^ 1];
+    for (line = 1; line < t->lines; line++) {
+        const TfLine *l = &t->line[line]; const int16_t *p = t->pt + 3*l->first; uint32_t *b = now[line]; float rr = t->radius + l->radius + 1.f, s = l->scale, x, y, z;
+        b[0] = b[1] = b[2] = b[3] = b[4] = 0;
+        x = l->org[0] - t->center.x; y = l->org[1] - t->center.y; z = l->org[2] - t->center.z;
+        if (x*x + y*y + z*z > rr*rr) continue;      /* 元コードに無い早期判定。結果は同じ */
+        if (l->n < 150 && dist2(t, line, 0, t->center) > r2*50.f) continue;
+        for (k = 0; k*15 < l->n && k < 160; k++, p += 45) {
+            float dx = x + p[0]*s, dy = y + p[1]*s, dz = z + p[2]*s; if (dx*dx + dy*dy + dz*dz < r2) b[k >> 5] |= 1u << (k & 31);
+        }
+    }
+    for (line = 1; line < t->lines; line++) {
+        const TfLine *l = &t->line[line]; int n = l->n, gap, base, i, step, left, side, pl, pb;
+        if (!(now[line][0] | now[line][1] | now[line][2] | now[line][3] | now[line][4])) continue;
+        gap = tfDens[l->flags >> 8 & 15]*(t->city == 1 ? 6 : 2); if (gap > 8) { gap -= t->dens; if (gap < 8) gap = 8; }
+        if (l->flags & 0x1000) gap <<= 1;
+        for (k = base = 0; base < n && k < 160; k++, base += 15) {
+            if (!(now[line][k >> 5] >> (k & 31) & 1)) continue;
+            if (k) { pl = line; pb = k - 1; } else { pl = l->link[2]; pb = pl ? (t->line[pl].n/15 >> 5)*32 + ((t->line[pl].n - 1)/15 & 31) : 0; if (pb > 159) pb = 159; }
+#define SEEN (now[pl][pb >> 5] >> (pb & 31) & 1)
+            if (was[line][k >> 5] >> (k & 31) & 1) {       /* 前から見えている区間: 線の上流の端なら、遠い時だけ補充 */
+                if (!SEEN) { step = gap; left = 0; trySpawn(t, 2, line, base, gap, &step, 0, &left); }
+                continue;
+            }
+            if (SEEN) {        /* 0x87353: 進行方向の奥に現れた区間 */
+                i = base - 14 > 0 ? 14 : base - 1; step = gap; left = 0;
+                if (!(rnd(t) & 15)) { step = 3; left = rnd(t) % 3; }
+                side = rnd(t) & 1;
+                for (; i >= 0; i--) if (base - i >= n - step || trySpawn(t, 0, line, base - i, gap, &step, side, &left)) i -= step;
+            } else {            /* 0x87156 */
+                i = base + 14 < n ? 14 : n - 1 - base; step = gap; left = 0;
+                if (!(rnd(t) & 15)) { step = 3; left = rnd(t) % 3; }
+                side = rnd(t) & 1;
+                for (; i >= 0; i--) {
+                    int q = base + i, type; TfVec p;
+                    if (q < n - step) {
+                        if (t->count >= t->maxCars) continue;
+                        type = pickType(t, line); if (type >= 19) step += 6;
+                        if (occupied(t, line, q > 10 ? q - 10 : 0, 0, step + 10)) continue;
+                        p = pt(t, line, q);
+                        if (!left) step = gap; else left--;
+                        if ((!left || !side) && q < n - 2) spawn(t, type, line, p);
+                        if ((!left || side == 1) && q > 4) park(t, line, p);
+                    }
+                    i -= step;
+                }
+            }
+        }
+    }
+}
+
+/* ---- 運転 */
+static void chooseWay(Traffic *t, TfCar *c) {      /* 0x75460 */
+    const TfLine *l = &t->line[c->line]; int lim = l->n - 14, turn;
+    if (lim < 2) lim = 2;
+    if (c->idx < lim && c->idx > 0) { c->flags &= ~(TF_CHOSEN | TF_NEXT1 | TF_BLINK1 | TF_BLINK2); return; }
+    if (c->flags & TF_CHOSEN) return;
+    c->flags = (c->flags & ~TF_LANE) | TF_CHOSEN; turn = l->flags >> 16 & 3;
+    if (l->link[1] && (rnd(t) & 1)) { c->flags |= TF_NEXT1; turn = l->flags >> 18 & 3; }
+    if (turn == 2) c->flags |= TF_BLINK2; else if (turn == 1) c->flags |= TF_BLINK1;
+}
+static int sideFree(Traffic *t, const TfCar *c, int side, int *out) {
+    int32_t i = c->idx; if (i >= t->line[side].n) i = t->line[side].n - 1;   /* 元コードは範囲を調べない */
+    nearest(t, 2, side, &i, c->pos); *out = i; return !occupied(t, side, i > 2 ? i - 2 : 0, 0, 8);
+}
+static void changeLane(Traffic *t, TfCar *c) {     /* 0x75520 */
+    const TfLine *l = &t->line[c->line]; int side = l->link[3], i, inside = c->idx > 23 && c->idx < l->n - 23;
+    if (!(c->flags & TF_LANE)) {
+        if (!side) return;
+        if (c->flags & TF_FAST) { if (!(c->flags & TF_BRAKE)) return; }
+        else { if (c->laneTimer) c->laneTimer--; if (c->laneTimer) return; }
+        if (!inside || !sideFree(t, c, side, &i)) return;
+        c->flags |= l->flags & 0x4000 ? TF_LANE_R : TF_LANE_L; c->laneTimer = c->flags & TF_FAST ? 360 : 450;
+        return;
+    }
+    if (c->laneTimer) c->laneTimer--;
+    if (c->laneTimer == 150) c->laneTimer = 0;
+    else if (c->laneTimer < 330 && c->laneTimer > 150 && inside && sideFree(t, c, side, &i)) { c->line = side; c->idx = i; c->laneTimer = 150; }
+    if (c->flags & TF_FAST ? c->laneTimer != 0 : c->laneTimer && c->speed >= .462963f) return;
+    c->flags &= ~TF_LANE; c->laneTimer = rnd(t) & 0x7ff;
+}
+static int steerTo(TfCar *c, int *angle) {     /* 0x16CC0 */
+    TfVec l = toLocal(&c->o, vsub(c->target, c->pos)); int a = (int)(atan2f(l.x, l.z) * R2A), w; *angle = a;
+    w = (int)((float)a * .6f); w = w < -0x1800 ? -0x1800 : w > 0x1800 ? 0x1800 : w; w -= c->steer;
+    w = (int)((float)w * (isgn(c->steer) == isgn(w) ? .4f : .5f)); return w < -64 ? -64 : w > 64 ? 64 : w;
+}
+static void drive(Traffic *t, TfCar *c) {      /* 0x76B30 */
+    int alt, l, i, a, reason = 0; float s, d;
+    chooseWay(t, c); alt = (c->flags & TF_NEXT1) != 0;
+    if (!(c->flags & TF_CHOSEN)) changeLane(t, c);
+    track(t, c->idx ? 2 : 1, alt, &c->line, &c->idx, c->pos);
+    l = c->line; i = c->idx + 3; if ((c->flags & TF_LANE) && c->laneTimer < 150) i += c->laneTimer >> 4;
+    norm(t, &l, &i, alt);
+    if (c->dir > 0 && c->stuck >= 0) {
+        const TfLine *cl = &t->line[c->line];
+        if (i < 1) c->target = pt(t, c->line, cl->n - 1);
+        else if (i < 3) {      /* 線と線の間を曲線でつなぐ */
+            TfVec e = pt(t, c->line, cl->n - 1), e0 = pt(t, c->line, cl->n - 2), p0 = pt(t, l, 0), p1 = pt(t, l, 1), gap = vsub(p0, e), run = e, b, c1, c2; float k = sqrtf(vdot(gap, gap))*.008333334f, best = BIG, u = .2f, v; int j;
+            gap = vmul(gap, .125f); c1 = vadd(e, vmul(vsub(e, e0), k)); c2 = vadd(p0, vmul(vsub(p0, p1), k));
+            for (j = 0; j < 4; j++) { TfVec q; run = vadd(run, gap); q = vsub(c->pos, run); d = vdot(q, q); if (!(d < best)) break; best = d; u += .2f; }
+            v = 1.f - u; b = vadd(vmix(e, v*v*v, c1, 3.f*v*v*u), vmix(c2, 3.f*v*u*u, p0, u*u*u));      /* 0x96600 */
+            c->target = vmix(c->target, .6f, b, .4f);
+        } else c->target = vmix(c->target, .6f, pt(t, l, i), .4f);
+    } else c->target = vmix(c->target, .7f, pt(t, l, i), .3f);
+    c->steer += steerTo(c, &a); c->flags &= ~TF_BRAKE; c->reason = 0;
+    if ((c->hit.hit & 1) && (c->o.lateral > .05f || c->o.lateral < -.1f)) c->hitTimer = 180;       /* 自車に当てられた */
+    if (c->hitTimer > 0) { c->hitTimer--; c->accel = c->brake = 0; return; }
+    if (c->hit.near & 0x10a0001) { c->flags |= TF_BRAKE; reason = 5; }
+    else {
+        int k = c->type >= 19 ? 9 : 7; uint32_t o = occupied(t, c->line, c->idx, alt, k) >> 1;
+        if (o & ((1u << (k >> 1)) - 1)) { c->flags |= TF_BRAKE; reason = 4; }
+        else if (o) { c->flags |= TF_BRAKE; reason = c->idx != t->line[c->line].n - 1 ? 3 : 2; }
+    }
+    if (!reason) {
+        if (c->dir > 0) {
+            if (c->accel*2.f > fabsf(c->speed)) c->stuck++; else if (c->stuck > 0) c->stuck--; else if (c->stuck < 0) c->stuck++;
+            if (c->stuck > 120) c->dir = -1;
+            if (a < 0) a = -a;
+            if (a > 0x1000) reason = 3; else if (a > 0xd00) reason = 2; else if (a > 0xa00) reason = 1;
+            else {      /* 8点先の線の向きと、目標への向きのずれ */
+                TfVec p, q; l = c->line; i = c->idx + 8; norm(t, &l, &i, 0); p = pt(t, l, i); i--; norm(t, &l, &i, 0); p = vsub(p, pt(t, l, i)); q = vsub(c->target, c->pos);
+                p.y = q.y = 0; d = fabsf(vdot(vnorm(p), vnorm(q))); if (d < .85f) reason = 2; else if (d < .9f) reason = 1;
+            }
+        } else { if (!c->stuck) { c->dir = 1; c->stuck = -180; } c->stuck--; reason = 6; }
+    }
+    c->reason = reason; s = tfSpeed[t->line[c->line].flags & 15]; c->wantSpeed = s;
+    if (reason >= 2 && reason <= 5) c->stuck = 0;
+    switch (reason) {
+    case 1: if (s > 2.083333f) s = 2.083333f; break;
+    case 2: if (s > 1.388889f) s = 1.388889f; break;
+    case 3: s = .6944444f; break;
+    case 4: case 5: s = 0; break;
+    case 6: s = -.6944444f;
+    }
+    if ((c->flags & TF_FAST) && reason <= 1) { s *= 1.5f; if (s > 4.62963f) s = 4.62963f; }
+    d = fabsf(s - c->speed); c->brake = 0;
+    {
+        float m = c->maxAccel, inc = m*.03f; if (inc > .0015f) inc = .0015f;
+        if (s == 0) { c->accel = 0; c->brake = d > 1.388889f ? m + m : m; }
+        else if (s > 0) {
+            if (s >= c->speed) { if (m + m > c->accel) c->accel += inc; }
+            else if (d < .6944444f) c->accel *= .5f;
+            else { c->accel = 0; if (d > 1.388889f) c->brake = m*.5f; }
+            if (m + m < c->accel) c->accel = m;
+        } else if (d < .6944444f) c->accel -= inc; else c->accel = 0;
+    }
+}
+
+/* ---- 動き */
+static void rollOn(TfCar *c) {     /* 0x16E30: 後輪の軸を中心に向きを変え、加速する */
+    if (c->steer) {
+        float ax = tfType[c->type].axle, r = ax / tanf(ang(c->steer)), s, k; int w = (int)(atan2f(c->speed, fabsf(r)) * R2A); TfVec d;
+        if (r < 0) w = -w;
+        s = sinf(ang(w)); k = cosf(ang(w)); d = vadd(vmul(vcross(c->o.up, c->o.fwd), ax*s), vmul(c->o.fwd, ax*k - ax));
+        c->pos = vadd(c->pos, d); c->vel = vadd(c->vel, vmul(d, c->speed < 0 ? .1f : -.1f)); rotY(&c->o, w);
+    }
+    c->vel = vadd(c->vel, vmul(c->o.fwd, c->accel));
+}
+static void bounce(TfCar *c) {     /* 0x177A0 */
+    if (c->normal.y > .99999f) c->vel.y *= -.3f; else c->vel = vsub(c->vel, vmul(c->normal, 1.3f*vdot(c->vel, c->normal)));
+}
+static TfVec turnAbout(TfVec v, TfVec a, float s, float k) { return vadd(vmix(v, k, vcross(a, v), s), vmul(a, vdot(a, v)*(1.f - k))); }
+static void tumble(Traffic *t, TfCar *c) {     /* 0x18D73 から: 当てられて転がっている間。箱の8つの角と地面 */
+    const float *h = tfHull[tfType[c->type].hull]; float cy = h[1]*.5f, pen = 0, y; TfVec mid = vadd(c->pos, vmul(c->o.up, cy)), sum = vv(0, 0, 0), v, j, n; int i, cnt = 0; uint32_t mask = 0;
+    for (i = 0; i < 8; i++) {
+        int top = !(i & 2); TfVec p = vv(i < 4 ? h[0] : -h[0], (top ? h[1] : 0) - cy, i & 1 ? h[3] : h[2]);
+        if (top) { p.x *= .95f; p.z *= .8f; }
+        p = toWorld(&c->o, p); if (p.y > 0 && c->normal.y > .999f) continue;
+        p = vadd(p, mid); if (ground(t, c, p, 10.f, &y, &n) == -1 || p.y - y >= 0) continue;
+        if (p.y - y < pen) pen = p.y - y;
+        sum = vadd(sum, p); c->normal = n; mask |= 1u << (8 - i); cnt++;
+    }
+    if (cnt) {
+        sum = vsub(vmul(sum, 1.f/(float)cnt), mid); c->pos.y -= pen;
+        v = vadd(vcross(c->o.angVel, sum), c->vel); y = -vdot(v, c->normal);
+        if (y > 0) {
+            j = y > .01f ? vmul(v, .2f) : v; c->vel = vsub(c->vel, j);
+            c->o.angVel = vadd(c->o.angVel, vcross(sum, vmul(v, -.33333331f/c->mass)));
+            if (cnt > 2 || (cnt == 2 && c->cornerMask != mask)) c->o.angVel = vmul(c->o.angVel, .8f);
+        }
+    }
+    c->cornerMask = mask; c->contacts = cnt;
+}
+static int onGround(Traffic *t, TfCar *c) {        /* 0x18BB0。0=落ちて消える */
+    float w = sqrtf(vdot(c->o.angVel, c->o.angVel)), y; TfVec n; int a;
+    if (w > 0) {
+        TfVec ax = vmul(c->o.angVel, 1.f/w); float s = sinf(w), k = cosf(w);
+        c->o.fwd = turnAbout(c->o.fwd, ax, s, k); c->o.up = turnAbout(c->o.up, ax, s, k);
+    }
+    a = ground(t, c, c->pos, 30.f, &y, &n);
+    if (a != -1) {
+        c->normal = n; c->groundY = y;
+        if (c->type >= 19 && c->type <= 23) {      /* 0x17530: 長い車は前後の軸の平均 */
+            float ax = tfType[c->type].axle;
+            if (ground(t, c, vsub(c->pos, vmul(c->o.fwd, ax)), 10.f, &y, &n) != -1) { c->normal = n; c->groundY = y; }
+            if (ground(t, c, vadd(c->pos, vmul(c->o.fwd, ax)), 10.f, &y, &n) != -1) { c->normal = vmix(c->normal, .5f, n, .5f); c->groundY = (c->groundY + y)*.5f; }
+        }
+        if (c->pos.y > c->groundY) { if (c->contacts > 0) c->contacts--; }
+        else if (!(c->flags & TF_TUMBLE)) { c->pos.y = c->groundY; bounce(c); c->contacts = c->contacts + 3 > 5 ? 5 : c->contacts + 3; }
+    } else if (c->pos.y < -35000.f) return 0;
+    if (c->flags & TF_TUMBLE) tumble(t, c);
+    return 1;
+}
+static void grip(TfCar *c) {       /* 0x171A0: 横すべり、ブレーキ、転がり抵抗 */
+    TfVec l = toLocal(&c->o, c->vel), f = vv(0, 0, 0); float v2 = vdot(l, l), k = .015f, ax, lim;
+    if (v2 <= 0) return;
+    if (!(c->flags & TF_TILTED)) {
+        if (v2 < .0001f) { f = l; l = vv(0, 0, 0); }
+        else if (c->brake != 0) { if (c->brake*c->brake < v2) f = vmul(l, c->brake/sqrtf(v2)); else { f = l; l = vv(0, 0, 0); } }
+        ax = fabsf(l.x); lim = c->mass < 5000.f ? .5f : 1.f;
+        if (ax < lim) f.x += l.x*.9f; else { ax *= .4f; if (ax > .1f) ax = .1f; f.x += l.x > 0 ? ax : l.x < 0 ? -ax : 0; }
+        c->o.angVel = vmul(c->o.angVel, .99f);
+    } else {
+        if (vdot(c->o.angVel, c->o.angVel) < 1e-6f && v2 < .16f) { f = l; l = vv(0, 0, 0); }
+        k = .03f;
+    }
+    f.x += l.x*k; f.z += l.z*k; c->vel = vsub(c->vel, toWorld(&c->o, f));
+}
+static int sway(int a, int add, int lim) {
+    a = (a + add) & 0xffff; a += angStep(a, 0, .1f);
+    if (a < 0x8000) { if (a > lim) a = lim; } else if (a < 0x10000 - lim) a = 0x10000 - lim;
+    return a;
+}
+static void settle(TfCar *c, TfVec dv) {       /* 0x17A60: 車体を地面の傾きへ寄せる。加減速による揺れ */
+    TfVec n = toLocal(&c->o, c->normal); int p = (int)(atan2f(n.z, n.y) * -R2A), r = (int)(atan2f(n.x, n.y) * R2A);
+    dv = toLocal(&c->o, dv);
+    if (!(c->flags & TF_TUMBLE)) {
+        if (c->contacts) { rotX(&c->o, angStep(p, 0, .35f)); rotZ(&c->o, angStep(r, 0, .35f)); }
+        else if (p < 0x3000 || p > 0xd000) rotX(&c->o, 64);
+    }
+    c->swayRoll = sway(c->swayRoll, (int)(dv.x*.2f*R2A), 0x400); c->swayPitch = sway(c->swayPitch, (int)(dv.z*.05f*-R2A), 0x300);
+}
+static void status(Traffic *t, TfCar *c) {     /* 0x75A90 */
+    TfVec d = vsub(t->center, c->pos); float w = vdot(c->o.angVel, c->o.angVel), r = t->radius + 30.f; const TfVec o = {0, 0, 0}; int sp;
+    if (vdot(d, d) < r*r) c->flags |= TF_ALIVE | TF_DYNAMIC | TF_INHIT; else if (!(c->flags & TF_KEEP)) c->flags &= ~(TF_ALIVE | TF_DYNAMIC | TF_INHIT);
+    if (c->hit.hit) c->contacts = 0;
+    if (c->flags & TF_TUMBLE) {
+        if (vdot(c->normal, c->o.up) > .99f) c->flags &= ~TF_TILTED; else c->flags |= TF_TILTED;
+        if (w <= 1e-6f && c->contacts >= 3) {
+            if (!(c->flags & TF_TILTED)) c->flags &= ~(TF_TUMBLE | TF_TILTED);
+            c->o.angVel = c->hit.disp = c->vel = o; c->accel = c->speed = 0; w = 0;
+        }
+    } else if (w > 9e-6f) { c->flags |= TF_TUMBLE; c->contacts = 0; }
+    sp = (int16_t)c->swayPitch;
+    if (c->accel == 0 && fabsf(c->speed) < .002f && sp < 16 && sp > -16 && w <= 1e-6f && c->contacts >= 3 && fabsf(c->vel.y) < .1143333f) {
+        c->flags &= ~TF_DYNAMIC; c->o.angVel = c->hit.disp = c->vel = o; c->hit.group = 2;     /* 止まっている間は物理を休む */
+    } else { c->hit.group = 0; c->flags |= TF_DYNAMIC; }
+}
+static void pullOut(Traffic *t, TfCar *c) {        /* 0x77A90: 道端から走り出す */
+    int m = c->flags & TF_LANE, i;
+    if (m != TF_LANE_L && m != TF_LANE_R) {
+        if (c->laneTimer) { c->laneTimer--; return; }
+        c->flags = (c->flags & ~TF_LANE) | (t->line[c->line].flags & 0x4000 ? TF_LANE_R : TF_LANE_L); c->laneTimer = 270; return;
+    }
+    if (c->laneTimer > 150) { c->laneTimer--; return; }
+    track(t, 2, 0, &c->line, &c->idx, c->pos); i = c->idx - 2;
+    if (occupied(t, c->line, i < 0 ? 0 : i, 0, 8)) return;
+    c->flags &= ~TF_PARKED; carReady(t, c);
+}
+static int moveCar(Traffic *t, TfCar *c) {     /* 0x77820、道端の車は 0x78020。0=消す */
+    TfVec v0 = c->vel;
+    status(t, c); if (!(c->flags & TF_ALIVE)) return 0;
+    if (c->flags & TF_PARKED) pullOut(t, c); else if (!(c->flags & TF_TUMBLE)) drive(t, c);
+    c->pos = c->hit.pos; c->vel = c->hit.disp;      /* 衝突処理が書き換えた値を受け取る */
+    if (c->flags & TF_DYNAMIC) {
+        c->vel.y -= .1143333f;
+        if (!(c->flags & (TF_TUMBLE | TF_PARKED)) && c->contacts > 0) rollOn(c);
+        c->pos = vadd(c->pos, c->vel);
+        if (!onGround(t, c)) return 0;
+        if (c->contacts > 0) grip(c);
+        c->vel = vmul(c->vel, .9998f); settle(c, vsub(c->vel, v0));
+    }
+    c->speed = vdot(c->vel, c->o.fwd); c->wheel += c->speed*.2f; if (c->wheel > 6.2831853f) c->wheel -= 6.2831853f; else if (c->wheel < 0) c->wheel += 6.2831853f;
+    c->hit.pos = c->pos; c->hit.disp = c->vel; c->o.near50 = 0;
+    return 1;
+}
+static int moveTrailer(Traffic *t, TfCar *c) {     /* 0x4BA90 の簡略版。連結点は牽引車の後方32、荷台の長さ100 */
+    TfCar *a = &t->car[c->owner]; TfVec h, d; float y; TfVec n;
+    if (!(a->flags & TF_ALIVE) || a->type != 24) return 0;
+    h = vadd(a->pos, vmul(a->o.fwd, -32.f)); d = c->pos; c->o.angVel = vv(0, 0, 0);
+    if (ground(t, c, d, 30.f, &y, &n) != -1) { d.y = y; c->normal = n; c->groundY = y; }
+    c->o.fwd = vnorm(vsub(h, d)); d = vsub(vsub(h, vmul(c->o.fwd, 100.f)), c->pos); c->vel = d; c->pos = vadd(c->pos, d);
+    { TfVec r = vnorm(vcross(c->normal, c->o.fwd)); c->o.up = vcross(c->o.fwd, r); }
+    c->speed = a->speed; c->wheel = a->wheel; c->flags = (c->flags & ~(TF_BRAKE | TF_BLINK1 | TF_BLINK2)) | (a->flags & (TF_BRAKE | TF_BLINK1 | TF_BLINK2));
+    c->line = a->line; c->idx = a->idx; track(t, 2, 0, &c->line, &c->idx, c->pos);
+    c->hit.pos = c->pos; c->hit.disp = c->vel; return 1;
+}
+
+/* ---- 入口 */
+int tfInit(Traffic *t, const void *trf, size_t len, TfGround ground, void *user, uint32_t seed) {
+    const TfHead *h = (const TfHead *)trf; const TfLine *l; int i, k; size_t need; uint32_t words = 0;
+    memset(t, 0, sizeof *t);
+    if (len < sizeof *h || memcmp(h->magic, "CTRF", 4) || h->size != len || h->city < 0 || h->city > 2 || h->lines < 2 || h->lines > TF_MAX_LINES || h->points < 1) return 0;
+    need = (size_t)h->lines*sizeof(TfLine); if (h->lineOff & 3 || h->lineOff > len || need > len - h->lineOff) return 0;
+    if (h->pointOff & 1 || h->pointOff > len || (size_t)h->points > (len - h->pointOff)/6) return 0;
+    l = (const TfLine *)((const char *)trf + h->lineOff);
+    for (i = 1; i < h->lines; i++) {
+        if (l[i].n < 2 || l[i].first > (uint32_t)h->points || l[i].n > (uint32_t)h->points - l[i].first || l[i].occ != words || !l[i].link[0]) return 0;
+        for (k = 0; k < 4; k++) if (l[i].link[k] >= h->lines) return 0;
+        words += (l[i].n + 31u) >> 5; if (words > TF_MAX_OCC) return 0;
+    }
+    t->h = h; t->line = l; t->pt = (const int16_t *)((const char *)trf + h->pointOff); t->city = h->city; t->lines = h->lines; t->occWords = (int)words;
+    t->ground = ground; t->user = user; t->seed = seed; t->radius = 1300.f; t->maxCars = TF_MAX;
+    t->densMin = 3; t->dens = 3; t->densMax = 18; t->densPeriod = 900;      /* 既定の難易度3 */
+    for (i = 0; i < TF_MAX; i++) t->freeList[i] = (uint8_t)(TF_MAX - 1 - i);
+    t->nFree = TF_MAX; return 1;
+}
+void tfSpawn(Traffic *t, const float pos[3], const float vel[3], int yaw) {
+    int k; (void)vel;
+    if (!t->frame) t->player = t->center = vv(pos[0], pos[1], pos[2]);
+    memset(t->occ, 0, (size_t)t->occWords*4);
+    for (k = 0; k < t->count; k++) {       /* 0x19D70 の先頭 */
+        const TfCar *c = &t->car[t->order[k]]; int l = c->line, i = c->idx;
+        if (c->flags & TF_PARKED) continue;
+        mark(t, l, i); if (c->type >= 17) { i--; norm(t, &l, &i, 0); mark(t, l, i); }
+    }
+    if (++t->densStep > t->densPeriod) { t->densStep = 0; if (t->dens < t->densMax - 1) t->dens++; }       /* 0x86340 */
+    if (t->frame & 2) spawnAll(t);
+    t->frame++;
+    t->player = vv(pos[0], pos[1], pos[2]); t->center = vv(pos[0] + 225.f*sinf(ang(yaw)), pos[1], pos[2] + 225.f*cosf(ang(yaw)));
+}
+void tfMove(Traffic *t) {
+    int k;
+    for (k = 0; k < t->count; ) {
+        TfCar *c = &t->car[t->order[k]];
+        if (c->owner >= 0 ? moveTrailer(t, c) : moveCar(t, c)) k++; else { c->flags &= ~TF_ALIVE; carFree(t, k); }
+    }
+}
+void tfStep(Traffic *t, const float pos[3], const float vel[3], int yaw) { tfSpawn(t, pos, vel, yaw); tfMove(t); }
+
+/* ---- 描画する部品(0x193A0)。モデル番号は trafcar.pak の dir.id: 上位8ビット=バンク(7, 70, 71, 72)、下位=バンク内の番号 */
+static const struct { uint32_t near, far, shadow, wheel[4]; float at[7]; uint32_t var[9]; } tfMesh[TF_TYPES] = {
+    {0x7000122,0x7000131,0x700012F, {0x7000125,0x7000126,0x7000132,0}, {6.5f,3,14.5f,3,-14.5f,0,0}, {0x7000137,0x7000138,0x7000139,0x700013A}},
+    {0x7000122,0x7000131,0x700012F, {0x7000125,0x7000126,0x7000132,0}, {6.5f,3,14.5f,3,-14.5f,0,0}, {0x7000137,0x7000138,0x7000139,0x700013A}},
+    {0x700013F,0x700014F,0x700014C, {0x7000142,0x7000143,0x7000150,0}, {7,3,15,3,-15,0,0}, {0x7000155,0x7000156,0x7000157,0x7000158}},
+    {0x70000E5,0x70000F5,0x70000F2, {0x70000E8,0x70000E9,0x70000F6,0}, {6.3f,3,15,3,-15,0,0}, {0x70000FB,0x70000FC,0x70000FD,0x70000FE}},
+    {0x700015D,0x700016D,0x700016A, {0x7000160,0x7000161,0x700016E,0}, {6.8f,3.5f,14.5f,3.5f,-14.5f,0,0}, {0x7000173,0x7000174,0x7000175,0x7000176}},
+    {0x48000009,0x4800000D,0x700012F, {0x7000125,0x7000126,0x7000132,0}, {6.5f,3,14.5f,3,-14.5f,0,0}, {0x7000137,0x7000138,0x7000139}},
+    {0x4800000E,0x48000012,0x700014C, {0x7000142,0x7000143,0x7000150,0}, {7,3,15,3,-15,0,0}, {0x7000155,0x7000156,0x7000157}},
+    {0x48000004,0x48000008,0x70000F2, {0x70000E8,0x70000E9,0x70000F6,0}, {6.3f,3,15,3,-15,0,0}, {0x70000FB,0x70000FC,0x70000FD}},
+    {0x48000013,0x48000017,0x700016A, {0x7000160,0x7000161,0x700016E,0}, {6.8f,3.5f,14.5f,3.5f,-14.5f,0,0}, {0x7000173,0x7000174,0x7000175}},
+    {0x7000097,0x70000A7,0x70000A4, {0x700009A,0x700009B,0x70000A8,0}, {5.5f,2.7f,13.5f,2.7f,-13.5f,0,0}, {0}},
+    {0x7000122,0x7000131,0x700012F, {0x7000125,0x7000126,0x7000132,0}, {6.5f,3,14.5f,3,-14.5f,0,0}, {0}},
+    {0x700013F,0x700014F,0x700014C, {0x7000142,0x7000143,0x7000150,0}, {7,3,15,3,-15,0,0}, {0}},
+    {0x70000E5,0x70000F5,0x70000F2, {0x70000E8,0x70000E9,0x70000F6,0}, {6.3f,3,15,3,-15,0,0}, {0}},
+    {0x7000103,0x7000113,0x7000110, {0x7000106,0x7000107,0x7000114,0}, {6,3.2f,15,3.2f,-15,0,0}, {0}},
+    {0x700015D,0x700016D,0x700016A, {0x7000160,0x7000161,0x700016E,0}, {6.8f,3.5f,14.5f,3.5f,-14.5f,0,0}, {0}},
+    {0x7000057,0x7000070,0x7000064, {0x700005A,0x700005B,0x7000071,0}, {7,3,15.5f,3,-15.5f,0,0}, {0x700006C,0x700006D,0x700006B,0x7000069,0x700006A,0x7000068,0x7000065,0x7000067,0x7000066}},
+    {0x70000B2,0x70000C1,0x70000BF, {0x70000B5,0x70000B6,0x70000C2,0}, {7.4f,3.7f,21.5f,3.7f,-21.5f,0,0}, {0}},
+    {0x700007A,0x700008D,0x7000087, {0x700007D,0x700007E,0x700008E,0}, {7.5f,3.3f,24.5f,3.3f,-24.5f,0,0}, {0x7000088,0x7000089,0x700008A,0x700008B}},
+    {0x70000CB,0x70000DB,0x70000D8, {0x70000CE,0x70000CF,0x70000DC,0}, {7,3,30,3,-30,0,0}, {0}},
+    {0x46000000,0x46000007,0x46000005, {0x46000003,0x46000004,0x46000008,0}, {8.8f,5.4f,36,5.4f,-36,0,0}, {0x700017B,0x700017C,0x700017D,0x700017E,0x700017F}},
+    {0x48000018,0x48000027,0x48000025, {0x4800001B,0x4800001C,0x48000028,0}, {9.4f,5.4f,33.3f,5.4f,-33.3f,0,0}, {0}},
+    {0x4800002A,0x4800003A,0x48000037, {0x4800002D,0x4800002E,0x4800003B,0}, {10.5f,4.5f,28.2f,4.5f,-28.2f,0,0}, {0}},
+    {0x47000012,0x47000022,0x47000020, {0x47000015,0x47000016,0x47000023,0}, {10.2f,5.4f,33.3f,5.4f,-33.3f,0,0}, {0}},
+    {0x47000000,0x4700000F,0x4700000D, {0x47000003,0x47000004,0x47000010,0x47000010}, {9.4f,5.4f,42,5.4f,-42,5.4f,-24.7f}, {0}},
+    {0x700002D,0x700003B,0x7000038, {0x700002E,0x700002F,0x700003C,0x700003C}, {12,5.5f,32,5.5f,-26,5.5f,-38}, {0}},
+    {0x700001A,0x7000021,0x700001F, {0,0,0x700003C,0x700003C}, {0,0,0,5.5f,6,5.5f,-6}, {0}},
+    {0x700002A,0x700002C,0x700001F, {0,0,0x700003C,0x700003C}, {0,0,0,5.5f,6,5.5f,-6}, {0}}};
+/* pak に残した車体色の枠。convert_traffic.py の palettes と同じ規則 */
+int tfColorSlot(int type, int color) {
+    if (color < 0 || type < 5) return 0;
+    return 1 + color % (type <= 8 || type == 24 ? 2 : 3);     /* 0 = タクシーの色か色なし、1.. = それ以外の色。種類 18 は色が4枠の画像と3枠の画像を両方使うので、枠の数は描く側で見る */
+}
+static TfPart *part(TfPart *p, uint32_t id, const TfOrient *o, TfVec at, int slot) {
+    TfVec r = vcross(o->up, o->fwd); p->id = id; p->slot = slot;
+    p->m[0][0] = r.x; p->m[0][1] = r.y; p->m[0][2] = r.z; p->m[1][0] = o->up.x; p->m[1][1] = o->up.y; p->m[1][2] = o->up.z;
+    p->m[2][0] = o->fwd.x; p->m[2][1] = o->fwd.y; p->m[2][2] = o->fwd.z; p->m[3][0] = at.x; p->m[3][1] = at.y; p->m[3][2] = at.z; return p + 1;
+}
+int tfParts(const TfCar *c, int far, TfPart out[TF_PARTS]) {
+    TfPart *p = out; TfOrient b = c->o, w; const float *a = tfMesh[c->type].at; const uint32_t *id = tfMesh[c->type].wheel; int slot = tfColorSlot(c->type, c->color), s = (int)((float)c->steer*1.4f), k;
+    if (!(c->flags & TF_TUMBLE)) {      /* 影は地面に沿わせる。元の 0x18050 / 0x18620 は未移植 */
+        TfOrient g = c->o; TfVec r = vnorm(vcross(c->normal, g.fwd)); g.up = c->normal; g.fwd = vcross(r, c->normal); p = part(p, tfMesh[c->type].shadow, &g, vv(c->pos.x, c->groundY + .2f, c->pos.z), 0);
+    }
+    rotX(&b, c->swayPitch); rotZ(&b, c->swayRoll); p = part(p, far ? tfMesh[c->type].far : tfMesh[c->type].near, &b, c->pos, slot);
+    if (c->variant >= 0) p = part(p, tfMesh[c->type].var[c->variant], &b, c->pos, 0);
+    if (far) return (int)(p - out);     /* 遠い用のモデルには車輪が付いている */
+    s = s < -0x2400 ? -0x2400 : s > 0x2400 ? 0x2400 : s;
+    for (k = 0; k < 4; k++) if (id[k]) {
+        TfVec at = k < 2 ? vv(k ? -a[0] : a[0], a[1], a[2]) : k == 2 ? vv(0, a[3], a[4]) : vv(0, a[5], a[6]);
+        w = b; if (k < 2) rotY(&w, s);
+        rotX(&w, (int)(c->wheel*R2A)); p = part(p, id[k], &w, vadd(c->pos, toWorld(&b, at)), 0);
+    }
+    return (int)(p - out);
+}

@@ -1,0 +1,251 @@
+#include <stdio.h>
+#ifdef CT3_COL2                 /* compact collision; without it: the plain .col format, used by the PC comparison tools */
+#include "physics_col2.c"
+#include "hit_gen.c"
+#include "camera_gen.c"
+#include "crazyx_cars.h"
+#include "peds_ref.h"
+#include "props_ref.h"
+#define CT3_HIT
+#else
+#include "physics_ref.c"
+#endif
+#include "drive.h"
+#ifdef CT3_HIT
+/* walls, poles and respawn points (.wal, tools/dc/convert_walls.py); the file stays in memory */
+static Ikenai walls; static const int16_t *spot; static int nSpot, hits; static Cam cam; static Chase chase;
+int drive_walls(const void *file, size_t len) {
+    const int32_t *h = file; const uint8_t *b = file; size_t need;
+    walls.count = nSpot = 0;
+    if (len < 40 || memcmp(b, "CTWL", 4)) return 0;
+    need = 40 + (size_t)h[6]*32 + (size_t)h[7]*28 + (size_t)h[9]*6 + (size_t)h[4]*2 + (size_t)h[8]*2; if (need != len) return 0;
+    walls.minx = h[1]; walls.minz = h[2]; walls.nx = h[3]; memcpy(&walls.size, h + 5, 4);
+    b += 40; walls.wall = (const void *)b; b += h[6]*32; walls.pole = (const void *)b; b += h[7]*28; spot = (const void *)b; b += h[9]*6;
+    walls.grid = (const void *)b; b += h[4]*2; walls.list = (const void *)b; nSpot = h[9]; walls.count = h[4]; return 1;
+}
+static Traffic traf; static int haveTraf, scrape, passed; static float passSpeed; static int32_t passState[TF_MAX], passSerial[TF_MAX];
+static int trafGround(void *u, const TfVec *p, float tol, float *y, TfVec *n) {
+    int a = groundAt(u, V(p->x, p->y, p->z), tol, y); if (a != -1) memcpy(n, &groundN, 12); return a;
+}
+static World W; static Car C;             /* defined below */
+static CxCars placed; static int fallClock;
+static uint8_t pinDown[70], pinNew[70]; static int nPin;      /* 2-F */
+static uint8_t floorOn[4]; static float floorPush[4][2];
+static Props props; static Peds peds; static PedInput pin; static int havePeople, nSay; static uint32_t say[PROP_EVENTS + 1];
+_Static_assert(sizeof(PropHit) == sizeof(HitObj) && offsetof(PropHit, cls) == offsetof(HitObj, type) && sizeof(PropOrient) == sizeof(Orient), "prop hit object");
+#ifdef CT3_HOST
+#define timer_us_gettime64() 0ull
+#else
+#include <arch/timer.h>
+#endif
+enum { P_CAR, P_GROUP, P_PED, P_SPAWN, P_HIT, P_MOVE, P_PROP, PARTS };
+static uint32_t prof[PARTS], profN, askN; static uint64_t profT;
+#define LAP(k) do { uint64_t t_ = timer_us_gettime64(); prof[k] += (uint32_t)(t_ - profT); profT = t_; } while (0)
+const char *drive_profile(void) {
+    static char b[120]; uint32_t n = profN ? profN : 1; static uint32_t clk;
+    snprintf(b, sizeof b, "car %lu group %lu ped %lu spawn %lu hit %lu move %lu prop %lu asked %lu", (unsigned long)(prof[0] / n), (unsigned long)(prof[1] / n), (unsigned long)(prof[2] / n), (unsigned long)(prof[3] / n), (unsigned long)(prof[4] / n), (unsigned long)(prof[5] / n), (unsigned long)(prof[6] / n), (unsigned long)(askN / n));
+    (void)clk; memset(prof, 0, sizeof prof); profN = askN = 0; return b;
+}
+/* Most people stand still and ask for the same place every step, all over the neighbourhood: remembering the answers avoids unpacking collision cells again and again. */
+#define ASKED 512
+static struct { PrpVec p; float tol, y; PrpVec n; int32_t a, full; } asked[ASKED];
+static int propGround(void *u, const PrpVec *p, float tol, float *y, PrpVec *n) {
+    uint32_t b[2]; memcpy(b, &p->x, 4); memcpy(b + 1, &p->z, 4); b[0] = (b[0] * 2654435761u ^ b[1] * 2246822519u) >> 23;
+    __typeof__(&asked[0]) e = &asked[b[0]];
+    askN += !e->full || memcmp(&e->p, p, 12) || e->tol != tol;
+    if (!e->full || memcmp(&e->p, p, 12) || e->tol != tol) { e->p = *p; e->tol = tol; e->full = 1; e->a = trafGround(u, (const TfVec *)p, tol, &e->y, (TfVec *)&e->n); }
+    if (e->a != -1) { *y = e->y; *n = e->n; }
+    return e->a;
+}
+static void pedIn(void) {
+    float x = cam.target.x - cam.eye.x, z = cam.target.z - cam.eye.z, k = 1.f / sqrtf(x * x + z * z + 1e-6f);
+    memcpy(&pin.car, &C.pos, 12); pin.yaw = C.rot[1]; pin.heading = C.heading; pin.speed = C.speed; pin.rYaw = C.rYaw; pin.rRoll = C.rRoll; memcpy(&pin.cam, &cam.eye, 12); pin.camFwdX = x * k; pin.camFwdZ = z * k;
+}
+int drive_people(const void *table, size_t len, void *wal) {
+    havePeople = 0; nSay = 0; memset(asked, 0, sizeof asked);
+    if (!table || !propsInit(&props, table, len, propGround, &W, wal ? propsWalls : NULL, wal) || !pedsInit(&peds, table, len, propGround, &W)) return 0;
+    peds.full2 = 180.f * 180.f;                             /* original 300: whole figures are expensive here */
+    return havePeople = 1;
+}
+int drive_ped_view(void *out, int max) { if (!havePeople) return 0; pedIn(); return pedsVisible(&peds, &pin, out, max); }
+int drive_prop_view(void *out, int max, const float e[3]) { PrpVec v = { e[0], e[1], e[2] }; return havePeople ? propsVisible(&props, &v, out, max) : 0; }
+const float *drive_sound_pos(void) { return &peds.soundPos.x; }
+unsigned drive_sound(void) { return nSay > 0 ? say[--nSay] : 0; }
+const void *drive_cars(void) { return haveTraf ? &traf : NULL; }
+int drive_passed(float *v) { int r = passed; *v = passSpeed; passed = 0; passSpeed = 0; return r; }
+static void afterFall(Car *c) {                              /* 0x3B400: nearest route point, 30 above it */
+    float best = FMAX; int i, k = -1;
+    for (i = 0; i < nSpot; i++) { Vec3 e = sub(c->pos, V(spot[i*3], spot[i*3+1], spot[i*3+2])); float d = dot(e, e); if (d < best) { best = d; k = i; } }
+    if (k < 0) return;
+    c->pos = c->prevPos = V(spot[k*3], (float)spot[k*3+1] + 30.f, spot[k*3+2]); c->speed = c->speedRpm = 0; c->vel = c->prevVel = V(0, 0, 0);
+}
+int drive_hits(void) { return hits; }
+void drive_camera(float eye[3], float target[3], float *roll) { memcpy(eye, &cam.eye, 12); memcpy(target, &cam.target, 12); *roll = angf(cam.roll); }
+#endif
+static World W; static Car C; static Tune T; static Pad old; static Vec3 safe; static int32_t safeYaw; static float spin[2];
+#ifdef CT3_COL2
+static Col2 c2;
+size_t drive_need(const void *p) { size_t n = col2_file_size(p); return n ? ((n + 31) & ~(size_t)31) + col2_cache_size(p, COL2_SLOTS) : 0; }
+int drive_load(void *file, size_t cap, size_t len) {
+    size_t n = (col2_file_size(file) + 31) & ~(size_t)31;
+    if (n == 0 || cap < drive_need(file) || !col2_open(&c2, file, len, (uint8_t *)file + n, cap - n)) return 0;
+    W.x0 = c2.x0; W.z0 = c2.z0; W.nx = c2.nx; W.count = c2.count; W.size = c2.size; W.bounce = c2.bounce; W.c2 = &c2;
+    return 1;
+}
+#else
+typedef struct { char magic[4]; int32_t x0, z0, nx, cells, faces, idx; float size, bounce[27]; int32_t pad[5]; } Head;
+_Static_assert(sizeof(Head) == 160, "col header");
+size_t drive_need(const void *p) { const Head *h = p; return 160 + (size_t)h->cells * sizeof(Cell) + (size_t)h->idx * 4 + (size_t)h->faces * sizeof(Face); }
+int drive_load(void *file, size_t cap, size_t len) {
+    Head *h = file; size_t need = 160 + (size_t)h->cells * 12 + (size_t)h->idx * 4 + (size_t)h->faces * 76; uint8_t *b = file; int i;
+    if (memcmp(h->magic, "CTCL", 4) || len < need || cap < drive_need(file)) return 0;
+    size_t grow = (size_t)h->cells * (sizeof(Cell) - 12);    /* 0 on the Dreamcast; on a 64-bit PC the pointers are wider */
+    if (grow) memmove(b + 160 + grow, b + 160, need - 160);
+    int32_t *raw = (int32_t *)(b + 160 + grow); Cell *c = (Cell *)(b + 160); const int32_t *ix = raw + h->cells * 3;
+    for (i = 0; i < h->cells; i++) { int32_t g = raw[i*3], n = raw[i*3+1], f = raw[i*3+2]; c[i].nGround = g; c[i].nAll = n; c[i].face = f < 0 ? NULL : ix + f; }
+    W.x0 = h->x0; W.z0 = h->z0; W.nx = h->nx; W.count = h->cells; W.size = h->size; W.cell = c; W.face = (const Face *)(ix + h->idx); W.bounce = h->bounce;
+    return 1;
+}
+#endif
+#ifdef CT3_HIT
+_Static_assert(sizeof(TfHit) == sizeof(HitObj) && offsetof(TfHit, type) == offsetof(HitObj, type) && sizeof(TfOrient) == sizeof(Orient), "traffic hit object");
+int drive_rush(uint32_t seed) { memset(passState, 0, sizeof passState); passed = 0; return haveTraf = rushInit(&traf, trafGround, &W, seed) ? 2 : 0; }
+int drive_fall(uint32_t seed) { memset(passState, 0, sizeof passState); passed = fallClock = 0; return haveTraf = fallInit(&traf, &placed, trafGround, &W, seed) ? 3 : 0; }
+void drive_fall_clock(int c) { fallClock = c; }
+int drive_placed(int city) { if (haveTraf != 1) return 0; carsInit(&placed, city); return haveTraf = 4; }
+void drive_traffic_ease(int n) {                             /* 0x86300 */
+    if (haveTraf != 1 && haveTraf != 4) return;
+    traf.dens += n; if (traf.dens >= traf.densMax) traf.dens = traf.densMax - 1; if (traf.dens < traf.densMin) traf.dens = traf.densMin; traf.densStep = -180;
+}
+void drive_slow(void) { C.axleF *= .2f; C.axleR *= .2f; C.speed *= .2f; setVelFromHeading(&C); }      /* 0x66e53 */
+void drive_floor(const uint8_t on[4], const float push[4][2]) { memcpy(floorOn, on, sizeof floorOn); memcpy(floorPush, push, sizeof floorPush); }
+int drive_ground_n(void *u, const float p[3], float tol, float *y, float n[3]) { TfVec v = { p[0], p[1], p[2] }, m; (void)u; if (trafGround(&W, &v, tol, y, &m) == -1) return 0; if (n) memcpy(n, &m, 12); return 1; }
+unsigned drive_sweep(void *u, float p[3], float d[3], float radius) { Vec3 a = V(p[0], p[1], p[2]), b = V(d[0], d[1], d[2]); Sweep s = sweep(&W, &a, &b, radius); (void)u; memcpy(p, &a, 12); memcpy(d, &b, 12); return s.mask; }
+void drive_props_far(float make, float drop, float draw) { props.make2 = make * make; props.drop = drop; props.draw = draw; }
+int drive_pin(void) { return nPin > 0 ? pinNew[--nPin] : -1; }
+static void pins(void) {                                     /* 0x80D40, what props_ref.c does not do for type 17 */
+    nPin = 0;
+    for (int i = 0; i < PROP_SLOTS; i++) {
+        Prop *q = &props.prop[i]; PrpVec *v = &q->hit.vel, *o = &q->prev;
+        if (q->state <= 0 || q->type != 17 || q->variant >= 70 || pinDown[q->variant]) continue;
+        float x = v->x - o->x, y = v->y - o->y, z = v->z - o->z;
+        if (x * x + y * y + z * z > 4.f || q->o.up.y < .2f) { pinDown[q->variant] = 1; pinNew[nPin++] = q->variant; v->y *= .2f; } else *o = *v;
+    }
+}
+void drive_traffic_level(const int v[4]) { if (haveTraf == 1) { traf.dens = traf.densMin = v[0]; traf.densMax = v[1]; traf.densPeriod = v[2]; } }
+int drive_traffic(const void *trf, size_t len, uint32_t seed) { memset(passState, 0, sizeof passState); passed = 0; return haveTraf = trf && tfInit(&traf, trf, len, trafGround, &W, seed); }
+#endif
+static void place(Vec3 p, int32_t yaw) {
+#ifdef CT3_HIT
+    if (havePeople) propsReset(&props);
+    memset(pinDown, 0, sizeof pinDown); nPin = 0; memset(floorOn, 0, sizeof floorOn);
+#endif
+    int id = T.id; float y;
+    carInit(&C, &T, id);
+    if (groundAt(&W, V(p.x, p.y + 20.f, p.z), 0, &y) != -1) p.y = y + 5.f;
+    C.pos = C.prevPos = C.colPos = p; C.rot[1] = C.prevRot[1] = C.heading = yaw & 0xffff; C.state = 1; safe = p; safeYaw = yaw;
+#ifdef CT3_HIT
+    hitInit(id); hitStuck = 0; camReset(&cam); camChase(&cam, &chase, &C, &T, &W, 1);
+#endif
+}
+void drive_start(int car, const float p[3], const float a[3]) { T.id = car; memset(&old, 0, sizeof old); place(V(p[0], p[1], p[2]), atanAng(a[0], a[2])); }
+#ifdef CT3_HIT
+/* everybody else for one step, and the hits between all of them; watch = 1: a replay, the player's car is not changed */
+static void others(int watch) {
+    scrape = 0; int k;
+    { static HitObj *list[TF_MAX + 1 + PROP_MAX]; HitObj o; Orient r; int n = 1; list[0] = &o;
+      if (havePeople) { propsGroups(&props, (const PrpVec *)(const void *)&C.pos); LAP(P_GROUP); pedIn(); pedsStep(&peds, &pin); LAP(P_PED); }
+      if (haveTraf) { float p3[3], v3[3]; memcpy(p3, &C.pos, 12); memcpy(v3, &C.vel, 12); if (haveTraf == 2) rushSpawn(&traf, p3, C.rot[1]); else if (haveTraf == 3) fallSpawn(&traf, &placed, p3, v3, C.rot[1], fallClock); else if (haveTraf == 4) carsSpawn(&traf, &placed, p3, v3, C.rot[1]); else tfSpawn(&traf, p3, v3, C.rot[1]); for (k = 0; k < traf.count; k++) list[n++] = (HitObj *)&traf.car[traf.order[k]].hit; }
+      if (havePeople) n += propsHitList(&props, (PropHit **)(void *)&list[n], PROP_MAX);
+      LAP(P_SPAWN);
+      hitFromCar(&C, &o, &r); hitFrame(walls.count ? &walls : NULL, list, n); LAP(P_HIT);
+      if (haveTraf) {
+          for (k = 0; k < traf.count; k++) {
+              int s = traf.order[k], q; const HitObj *h = (const HitObj *)&traf.car[s].hit;
+              if (passSerial[s] != traf.car[s].serial) { passSerial[s] = traf.car[s].serial; passState[s] = 0; }
+              if (h->hit & 1 && h->o->lateral >= -.1f && h->o->lateral <= .05f) scrape = 1;          /* 0x75F2D */
+              q = throughFrame(&passState[s], h); if (q < 0) passed = -1; else if (q > 0 && passed >= 0) { passed = 1; if (h->o->closing > passSpeed) passSpeed = h->o->closing; }
+          }
+          if (haveTraf == 2) { float p3[3], v3[3]; memcpy(p3, &C.pos, 12); memcpy(v3, &C.vel, 12); rushMove(&traf, p3, v3, C.state != 0 && C.state != 3); } else if (haveTraf >= 3) carsMove(&traf, &placed); else tfMove(&traf); LAP(P_MOVE);
+      }
+      if (havePeople) {
+          propsStep(&props, (const PrpVec *)(const void *)&C.pos); pins(); LAP(P_PROP); nSay = 0;
+          for (k = 0; k < props.nEvent && k < PROP_EVENTS; k++) if (props.event[k].kind == PROP_EV_HIT) say[nSay++] = props.event[k].sound;
+          if (peds.sound) say[nSay++] = peds.sound;
+      } if (!watch) { hitToCar(&o, &C); if (o.hit & 0xc0000000u) hits++; } }
+}
+#endif
+int drive_step(int steer, int accel, int brake, int d, int r, int hop) {
+    Pad p; int bad;
+    p.steer = steer; p.accel = accel; p.brake = brake; p.pad = 0; p.d = d; p.r = r; p.hop = hop;
+    p.dPress = d && !old.d; p.rPress = r && !old.r; p.hopPress = hop && !old.hop; p.hopRelease = !hop && old.hop; old = p;
+#ifdef CT3_HIT
+    camApply(&cam);
+#endif
+    profT = timer_us_gettime64(); profN++;
+    bad = carFrame(&C, &T, &W, &p); LAP(P_CAR);
+#ifdef CT3_HIT
+    others(0);
+    if (bad && nSpot) { camChase(&cam, &chase, &C, &T, &W, 0); return 1; }
+#endif
+    if (!(fabsf(C.pos.y) < 20000.f)) bad = 1;
+    if (bad) { place(safe, safeYaw); return 1; }             /* only without respawn points, or if the position is no longer a number */
+    if (C.w[0].attr >= 0 && C.w[1].attr >= 0 && C.w[2].attr >= 0 && C.w[3].attr >= 0 && C.speed > 1.f) { safe = C.prevPos; safeYaw = C.heading; }
+    spin[0] += C.axleF * (6.283185f / 3600.f); spin[1] += C.axleR * (6.283185f / 3600.f);      /* rpm -> rad per 1/60 s */
+    for (int i = 0; i < 2; i++) { if (spin[i] > 6.283185f) spin[i] -= 6.283185f; if (spin[i] < 0) spin[i] += 6.283185f; }
+#ifdef CT3_HIT
+    camChase(&cam, &chase, &C, &T, &W, 0);
+#endif
+    return 0;
+}
+static void out(const Mtx *m, float r[3][3]) { memcpy(r, m->m, 36); }
+void drive_pose(float p[3], float r[3][3]) {                 /* body is drawn 2.3 below the physics origin (0x1A422) */
+    Mtx m = rotm(C.rot[0], C.rot[1], C.rot[2]); Vec3 v = add(C.pos, rot(&m, V(0, RIDE_IS(T.id) ? RIDE_BODY_Y : -2.3f, 0))); p[0] = v.x; p[1] = v.y; p[2] = v.z; out(&m, r);
+}
+void drive_ride(ride_in *in) {
+    Mtx m = rotm(C.rot[0], C.rot[1], C.rot[2]); int i;
+    memset(in, 0, sizeof *in); steerWheels(&C, &T);             /* a replay sets only C.steer */
+    out(&m, in->car); memcpy(in->car[3], &C.pos, 12);
+    for (i = 0; i < 4; i++) { in->sus[i] = C.w[i].sus; in->steer[i] = C.w[i].steer; }
+    in->radius = C.radius; in->rpm[0] = C.axleF; in->rpm[1] = C.axleR; in->speed = C.speed; in->gear = C.gear;
+}
+void drive_wheel(int i, float p[3], float r[3][3]) {
+    Mtx m = rotm(C.rot[0], C.rot[1], C.rot[2]); m.t = C.pos;
+    Vec3 v = xform(&m, V(T.wheel[i].x, C.radius - .7f - C.w[i].sus, T.wheel[i].z)); p[0] = v.x; p[1] = v.y; p[2] = v.z;
+    float s = sinf(spin[i >> 1]), c = cosf(spin[i >> 1]), a = i < 2 ? (float)C.steer * ANG : 0, sy = sinf(a), cy = cosf(a);
+    Vec3 e[3] = { V(cy, 0, -sy), V(s * sy, c, s * cy), V(c * sy, -s, c * cy) };            /* spin about X, then steer about Y */
+    for (int k = 0; k < 3; k++) { Vec3 q = rot(&m, e[k]); r[k][0] = q.x; r[k][1] = q.y; r[k][2] = q.z; }
+}
+int drive_ground(float x, float y, float z, float *o) { return groundAt(&W, V(x, y, z), 5.f, o) != -1; }
+void drive_hold(int on) { if (on) C.state = 0; else if (C.state == 0) C.state = 1; }
+void drive_info(drive_info_t *d) {
+    Mtx m = rotm(C.rot[0], C.rot[1], C.rot[2]); int i;
+    memset(d, 0, sizeof *d); memcpy(d->pos, &C.pos, 12); memcpy(d->vel, &C.vel, 12); memcpy(d->rot, C.rot, 12);
+    d->speed = C.speed; d->rpm = C.rpm; d->accel = C.accel; d->brake = C.brake; d->state = C.state; d->slip[0] = C.slipF; d->slip[1] = C.slipR; d->heading = C.heading; d->yaw_rate = C.rYaw; d->steer = C.steer;
+    d->gear = C.gear; d->dash = C.dash; d->dash_left = C.dashT; d->hop = C.hop; d->grounded = C.grounded; d->hit = C.hitFlags; m.t = C.pos;
+    d->has_ground = !C.grounded && groundAt(&W, C.pos, 5.f, &d->ground_y) != -1;
+    for (i = 0; i < 4; i++) { Vec3 v = xform(&m, V(T.wheel[i].x, -.7f - C.w[i].sus, T.wheel[i].z)); memcpy(d->contact[i], &v, 12); d->attr[i] = C.w[i].attr; }
+}
+unsigned drive_touch(void) { return (C.hitMask & 0x7fffffffu) | (unsigned)scrape << 31; }
+float drive_kmh(void) { return fabsf(C.speed) * 17.28f; }
+float drive_speed(void) { return C.speed; }
+int drive_steer(void) { return C.steer; }
+int drive_reverse(void) { return C.gear == 0 && C.speed < .1f; }    /* the test the driver's animation uses (docs/CHARS.md) */
+int drive_gear(void) { return C.gear; }
+int drive_state(void) { return C.dash; }
+int drive_grounded(void) { return C.grounded; }
+int drive_attr(void) { return C.w[2].attr; }
+#ifdef CT3_COL2
+#include "replay_glue.h"
+/* one 1/60 s of a replay: the recorded car, then everybody else reacting to it */
+void drive_replay_step(const RpyCar *q, int cut) {
+    drive_replay_set(q, cut); profT = timer_us_gettime64(); profN++;
+    if (cut) { hitInit(T.id); if (havePeople) propsReset(&props); }
+    if (C.hitFlags & 0xc0000000u) hits++;
+    others(1);
+}
+#endif
+#ifdef CT3_COL2
+void *drive_col2(void) { return &c2; }
+int drive_ray(void *u, const float from[3], const float d[3]) { float t; (void)u; return cast(&W, V(from[0], from[1], from[2]), V(d[0], d[1], d[2]), 0, &t) != -1; }
+#endif

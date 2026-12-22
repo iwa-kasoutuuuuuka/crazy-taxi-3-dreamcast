@@ -1,0 +1,10 @@
+#!/bin/bash
+# same scripted input on the PC build (after host_viewer.sh or compiled here) -> ~/dc/hostview/dash.log
+P="/mnt/g/Crazy Taxi 3"; W=~/dc/hostview; cd $W; mkdir -p dd "$P/build/host"
+for f in src/dc/{options,progress,save} src/reference/save_ref src/reference/crazyx_ref src/reference/crazyx_obj src/reference/replay_ref src/reference/passenger_ref src/reference/passenger_voice src/reference/prp_ground src/dc/passenger src/dc/voice src/dc/carsound src/host/fakeaud src/host/fakevmu; do gcc -O2 -w -std=gnu11 -I"$P/src/host" -I"$P/src/dc" -I"$P/src/reference" -c "$P/$f.c" -o s2_$(basename $f).o || exit 1; done
+gcc -O2 -w -std=gnu11 -c "$P/src/reference/peds_ref.c" -o peds2.o && gcc -O2 -w -std=gnu11 -c "$P/src/reference/props_ref.c" -o props2.o && 
+gcc -O2 -w -std=gnu11 -DCT3_HOST -I"$P/src/host" -I"$P/src/dc" -c "$P/src/dc/ui.c" -o ui2.o &&
+gcc -O2 -w -std=gnu11 -DCT3_HOST -I"$P/src/host" -I"$P/src/dc" -c "$P/src/dc/render_opt/citydraw.c" -o cd2.o &&
+gcc -O2 -std=gnu11 -w -DCT3_COL2 -DCT3_HOST -Dmain=viewer_main -I"$P/src/host" -I"$P/src/dc" -I"$P/src/dc/render_opt" -I"$P/src/reference" -c "$P/src/dc/viewer/viewer.c" -o v2.o && gcc -O2 -w -std=gnu11 -DCT3_COL2 -DCT3_HOST -I"$P/src/dc" -I"$P/src/reference" -c "$P/src/dc/viewer/drive.c" -o r2.o && gcc -O2 -w -std=gnu11 -I"$P/src/host" -I"$P/src/dc" -c "$P/src/host/host.c" -o h2.o && gcc -O2 -w -std=gnu11 -I"$P/src/dc" -c "$P/src/dc/chars.c" -o c2.o && gcc -O2 -w -std=gnu11 -I"$P/src/host" -I"$P/src/dc" -c "$P/src/dc/scenery.c" -o sc2.o && gcc -O2 -w -std=gnu11 -I"$P/src/host" -I"$P/src/dc" -c "$P/src/dc/fx.c" -o fx2.o && gcc -O2 -w -std=gnu11 -c "$P/src/reference/game_ref.c" -o gm2.o && gcc -O2 -w -std=gnu11 -c "$P/src/reference/crazyx_cars.c" -o tf2.o && gcc v2.o h2.o r2.o c2.o sc2.o fx2.o gm2.o tf2.o cd2.o ui2.o peds2.o props2.o s2_*.o -o vh2 -lm -lpthread || exit 1
+cp "$P"/build/data/ac.{cam,cl2,sky,wal,gam,trf} "$P"/build/data/v2/{ac,car??}.pak "$P"/build/data/chars/{chars.map,lite.mot,d??.pak} dd/; cp "$P/build/disc/dash.bin" dd/pad.bin
+timeout 60 ./vh2 dd "$P/build/host" ac 480 480 > dash.log; grep PHYS dash.log

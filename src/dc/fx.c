@@ -1,0 +1,660 @@
+/* fx.c - effects around the player car, see docs/FX.md for the address behind each number.
+ * Values marked [P] are placeholders: not taken from the original. */
+#include "fx.h"
+#include <math.h>
+#include <string.h>
+
+enum { FX_T_SMOKE, FX_T_FLAME = 4, FX_T_FLASH = 7, FX_T_DROPS, FX_T_SPRAY, FX_T_GRASS, FX_T_RIPPLE, FX_T_STRIP, FX_T_DIRT, FX_T_SKID, FX_T_SHADOW };
+enum { K_SMOKE, K_DRIFT, K_HOP, K_LAND, K_DASH, K_WHEEL, K_PIPE, K_DOT, K_GRASS, K_DUST, K_DIRT, K_DROP, K_SPRAY, K_COUNT };
+enum { MAX_P = 160, MAX_SPARK = 70, MAX_SKID = 112, MAX_RING = 16, MAX_DEST = 4, MAX_BLOB = 24, MAX_POLY = 40 };
+#define NEAR_W 4.0f
+#define TURN (6.2831853f / 65536.0f)
+
+typedef struct { float pos[3], vel[3], size; uint32_t rgb; int16_t life, life0; uint8_t kind, tile, wheel, pad; } part_t;
+typedef struct { float a[3], b[3], v[3]; int life, odd; } spark_t;
+typedef struct { float a[2][3], b[2][3]; int life; } skid_t;
+typedef struct { float drag, dragy, grav; uint8_t add; } kind_t;
+typedef struct { int pixels, sparks, every; float grow; uint8_t front, spray; } level_t;
+
+static const kind_t KIND[K_COUNT] = {
+    [K_SMOKE] = { .95f, .95f, .05f, 0 },    /* 42d30 */
+    [K_DRIFT] = { .95f, .95f, -.03f, 0 },   /* 44150 */
+    [K_HOP]   = { .95f, .95f, .05f, 0 },    /* 448d0; drag [P] */
+    [K_LAND]  = { .95f, .94f, 0, 0 },       /* 45000 */
+    [K_DASH]  = { .8f, .8f, 0, 1 },         /* 43670 */
+    [K_WHEEL] = { 0, 0, 0, 1 },             /* 48790: fixed to the wheel */
+    [K_PIPE]  = { 0, 0, 0, 1 },             /* 44080: fixed to the exhaust */
+    [K_DOT]   = { .94f, .94f, -.0544f, 1 }, /* 43830 */
+    [K_GRASS] = { .98f, .94f, -.0599f, 0 }, /* 45700 */
+    [K_DUST]  = { .98f, .98f, -.0109f, 0 }, /* 461a0 */
+    [K_DIRT]  = { .8f, .8f, 0, 0 },         /* 45e40 */
+    [K_DROP]  = { .95f, .95f, -.1667f, 0 }, /* 48ef0 */
+    [K_SPRAY] = { .8f, .8f, 0, 0 },         /* 46570 */
+};
+/* pixel limit, sparks per contact, puffs every n-th chance, growth of smoke, front wheels too, spray sprites */
+static const level_t LEVEL[3] = { { 60000, 3, 3, .5f, 0, 0 }, { 150000, 5, 2, .7f, 0, 1 }, { 307200, 7, 1, 1.0f, 1, 1 } };
+/* 1c8d60: count (second pipe mirrored), x, y, z */
+static const float PIPE[15][4] = {
+    { 2, 5, 3, -29 }, { 1, 4.6f, 3.3f, -21.8f }, { 1, 0, 2.7f, -26.3f }, { 2, 5.8f, 2.9f, -29.8f }, { 2, 5.8f, 2.8f, -27.5f },
+    { 2, 6, 3, -30 }, { 2, 5.5f, 3, -27 }, { 2, 5.8f, 2.8f, -27.4f }, { 2, 5.5f, 2.9f, -29 }, { 2, 5.5f, 3, -28 },
+    { 1, -5.3f, 3.5f, -26 }, { 2, 5.3f, 3, -26 }, { 1, -5.1f, 3, -21 }, { 1, 6, 3, -13.1f }, { 1, -5.8f, 2.8f, -27.4f } };
+/* 1d2610: spark colour by steps left */
+static const uint32_t SPARK[31] = {
+    0x800000, 0x801000, 0x802000, 0xa03000, 0xc04000, 0xe05000, 0xe06000, 0xe07000, 0xe08008, 0xe09010, 0xe0a018, 0xe0b020, 0xe0c028, 0xe0c030, 0xe0c038,
+    0xe0c040, 0xe0c040, 0xe0c040, 0xe0c040, 0xe0c040, 0xe0c040, 0xe0c040, 0xe0c040, 0xe0c040, 0xe0c040, 0xe0c040, 0xe0c040, 0xe0c040, 0xe0c040, 0xe0c040, 0xe0c040 };
+
+static part_t part[MAX_P];
+static spark_t spark[MAX_SPARK];
+static skid_t skid[MAX_SKID];
+static struct { float left[3], right[3]; int dir, on; } track[4];
+static struct { float pos[3], rx, rz, h; int age, life, water; uint32_t rgb; float sx, cx; } burst[2];     /* 0 landing, 1 water */
+static struct { float pos[3], r; uint32_t c; const float *h; } ring[MAX_RING];
+static struct { const float (*p)[3]; int n; uint32_t frame; } dest[MAX_DEST];
+static struct { float pos[3], fx, fz, w, l; } blob[MAX_BLOB];
+static int nring, ndest, nblob, npart, nspark, nskid, level = 1, started, clock60, dash_t, hop_t, puff_t[4], puff_n[4], prev_dash, prev_hop, prev_dive;
+static fx_car_t car;
+static float ground, last_vel[3];
+static uint32_t seed = 1;
+int fx_pixels, fx_skipped, fx_live, fx_live_max;
+
+static pvr_ptr_t vram[2];
+static uint32_t tex_tcw[2], tex_tsp[2];
+
+/* ---------- loading ---------- */
+void fx_free(void) {
+    for(int i = 0; i < 2; i++) { if(vram[i]) pvr_mem_free(vram[i]); vram[i] = NULL; }
+}
+
+int fx_load_mem(const void *image, size_t size) {
+    const uint32_t *h = image;
+    if(!h || size < 96 || memcmp(h, "CTFX", 4) || h[1] != 1 || h[2] != 2 || h[3] != size) return 0;
+    for(int i = 0; i < 2; i++) {
+        const uint32_t *e = h + 8 + i * 8, w = e[1], ht = e[2];
+        if(w < 8 || w > 256 || ht < 8 || ht > 256 || (w & (w - 1)) || (ht & (ht - 1)) || (e[3] & 31) || e[4] != w * ht * 2 || e[3] > size || e[4] > size - e[3]) return 0;
+    }
+    fx_free();
+    for(int i = 0; i < 2; i++) {
+        const uint32_t *e = h + 8 + i * 8;
+        vram[i] = pvr_mem_malloc(e[4]);
+        if(!vram[i]) { fx_free(); return 0; }
+        pvr_txr_load((const uint8_t *)image + e[3], vram[i], e[4]);
+        tex_tcw[i] = e[0] | (((uint32_t)(uintptr_t)vram[i] & 0x7fffff) >> 3);
+        tex_tsp[i] = (uint32_t)(__builtin_ctz(e[1]) - 3) << 3 | (uint32_t)(__builtin_ctz(e[2]) - 3);
+    }
+    return 1;
+}
+
+int fx_load_file(const char *fn) {
+    static uint8_t buf[42 * 1024] __attribute__((aligned(32)));
+    file_t f = fs_open(fn, O_RDONLY);
+    size_t got = 0, n;
+    if(f == FILEHND_INVALID) return 0;
+    n = fs_total(f);
+    if(n > sizeof buf) n = 0;
+    while(got < n) { ssize_t k = fs_read(f, buf + got, n - got); if(k <= 0) break; got += (size_t)k; }
+    fs_close(f);
+    return n && got == n && fx_load_mem(buf, n);
+}
+
+void fx_quality(int q) { level = q < 0 ? 0 : q > 2 ? 2 : q; }
+
+void fx_reset(void) {
+    npart = nspark = nskid = started = dash_t = hop_t = prev_dash = prev_hop = prev_dive = fx_live = fx_live_max = 0;
+    memset(track, 0, sizeof track); memset(burst, 0, sizeof burst); memset(puff_t, 0, sizeof puff_t); memset(puff_n, 0, sizeof puff_n);
+
+}
+
+/* ---------- simulation ---------- */
+static float rnd(void) { seed = seed * 1103515245u + 12345u; return (float)(seed >> 16 & 0x7fff) * (1.0f / 32768.0f); }
+static float sq(const float *v) { return v[0] * v[0] + v[1] * v[1] + v[2] * v[2]; }
+static int is_water(int a) { return a == 5 || a == 7; }
+static int is_soft(int a) { return a == 3 || a == 23 || a == 8 || a == 9 || a == 14; }
+
+/* a full pool gives up its oldest particle */
+static part_t *emit(int kind, int tile, const float *p, const float *v, float size, int life, uint32_t rgb) {
+    if(npart == MAX_P) { memmove(part, part + 1, sizeof part - sizeof part[0]); npart--; }
+    part_t *q = &part[npart++];
+    memcpy(q->pos, p, 12);
+    if(v) memcpy(q->vel, v, 12); else memset(q->vel, 0, 12);
+    q->size = size; q->rgb = rgb; q->life = q->life0 = (int16_t)life; q->kind = (uint8_t)kind; q->tile = (uint8_t)tile; q->wheel = 0; q->pad = (uint8_t)(rnd() * 255.0f);
+    return q;
+}
+
+static void body(const float l[3], float o[3]) {
+    for(int k = 0; k < 3; k++) o[k] = car.pos[k] + l[0] * car.rot[0][k] + l[1] * car.rot[1][k] + l[2] * car.rot[2][k];
+}
+
+static int smoke_tile(void) { return FX_T_SMOKE + ((int)(rnd() * 4.0f) & 3); }
+
+/* 84d30: count sparks at p, velocity from v, 30 steps, moved at 30 Hz */
+static void sparks(const float *p, const float *v, int count) {
+    float len = sqrtf(sq(v));
+    if(len * .5f < .04f) return;
+    while(count-- > 0) {
+        if(nspark == MAX_SPARK) { memmove(spark, spark + 1, sizeof spark - sizeof spark[0]); nspark--; }
+        spark_t *s = &spark[nspark++];
+        for(int k = 0; k < 3; k++) { s->a[k] = s->b[k] = p[k]; s->v[k] = ((rnd() - .5f) * len + v[k] - v[k] / len) * 3.0f; }
+        s->life = 30; s->odd = clock60 & 1;
+    }
+}
+
+static void step_parts(void) {
+    int n = 0;
+    for(int i = 0; i < npart; i++) {
+        part_t *p = &part[i];
+        const kind_t *k = &KIND[p->kind];
+        if(--p->life <= 0) continue;
+        if(p->kind == K_WHEEL) { memcpy(p->pos, car.w[p->wheel].pos, 12); p->pos[1] += 1.5f; }
+        else if(p->kind == K_PIPE) { float l[3] = { p->vel[0], p->vel[1], p->vel[2] }; body(l, p->pos); }
+        else {
+            for(int j = 0; j < 3; j++) p->pos[j] += p->vel[j];
+            p->vel[0] *= k->drag; p->vel[2] *= k->drag; p->vel[1] = p->vel[1] * k->dragy + (k->grav < 0 ? k->grav : 0);
+            if(k->grav > 0) p->pos[1] += k->grav;
+        }
+        if(p->kind == K_SMOKE) p->size += .45f * LEVEL[level].grow;       /* .09 * 5 */
+        if(p->kind == K_DROP) p->size += .37f;                            /* .08 * .75 * 6.2 */
+        if(p->kind == K_LAND && p->pos[1] < ground + 3.0f) p->pos[1] = ground + 3.0f;
+        if(n != i) part[n] = *p;
+        n++;
+    }
+    npart = n;
+}
+
+static void step_sparks(void) {
+    int n = 0;
+    for(int i = 0; i < nspark; i++) {
+        spark_t *s = &spark[i];
+        if(--s->life < 0) continue;
+        if((clock60 & 1) == s->odd) {                                     /* 84a7f */
+            memcpy(s->a, s->b, 12);
+            for(int k = 0; k < 3; k++) s->b[k] += s->v[k];
+            if(s->b[1] < ground && s->v[1] < 0 && s->a[1] >= ground) { s->b[1] = ground; s->v[1] *= -.8f; }     /* 849f7: v -= 1.8 (v.n) n */
+            s->v[1] -= .287f;
+            for(int k = 0; k < 3; k++) s->v[k] *= .9025f;
+        }
+        else for(int k = 0; k < 3; k++) s->a[k] = (s->a[k] + s->b[k]) * .5f;
+        if(n != i) spark[n] = *s;
+        n++;
+    }
+    nspark = n;
+}
+
+/* 47fc0: marks of the last two steps joined, 28 steps */
+static void step_skids(int drift, int dir) {
+    int n = 0;
+    for(int i = 0; i < nskid; i++) if(--skid[i].life > 0) { if(n != i) skid[n] = skid[i]; n++; }
+    nskid = n;
+    for(int i = 0; i < 4; i++) {
+        int a = car.w[i].attr, ok = drift && (a == 0 || a == 1 || a == 4 || (a >= 10 && a <= 13));
+        if(!ok) { track[i].on = 0; continue; }
+        float s = fsin((float)dir * TURN), c = fcos((float)dir * TURN), l[3], r[3];
+        for(int k = 0; k < 3; k++) l[k] = r[k] = car.w[i].pos[k] + (k == 1 ? .5f : 0);
+        l[0] -= c; l[2] += s; r[0] += c; r[2] -= s;                       /* model A1 is 1 wide, drawn x2 */
+        int turn = (dir - track[i].dir) & 0xffff;
+        if(turn > 0x8000) turn = 0x10000 - turn;
+        if(track[i].on && turn <= 0x800) {
+            if(nskid == MAX_SKID) { memmove(skid, skid + 1, sizeof skid - sizeof skid[0]); nskid--; }
+            skid_t *k = &skid[nskid++];
+            memcpy(k->a[0], track[i].left, 12); memcpy(k->a[1], track[i].right, 12); memcpy(k->b[0], l, 12); memcpy(k->b[1], r, 12); k->life = 28;
+        }
+        memcpy(track[i].left, l, 12); memcpy(track[i].right, r, 12); track[i].dir = dir; track[i].on = 1;
+    }
+}
+
+static void wheel_flame(int i) {                                          /* 48790 */
+    float p[3] = { car.w[i].pos[0], car.w[i].pos[1] + 1.5f, car.w[i].pos[2] };
+    int c = 48 + (int)(rnd() * 207.0f);
+    emit(K_WHEEL, FX_T_FLAME + (int)(rnd() * 2.99f), p, NULL, 4.5f, 13, (uint32_t)c << 16 | (uint32_t)c | 0xc000)->wheel = (uint8_t)i;
+}
+
+void fx_step(const fx_car_t *c) {
+    const level_t *L = &LEVEL[level];
+    car = *c;
+    clock60++;
+    float v2 = sq(car.vel), sp = car.speed;
+    int dir = car.heading & 0xffff, diff = (car.heading - car.yaw) & 0xffff, ad = diff > 0x8000 ? 0x10000 - diff : diff;
+    int ro = car.roll & 0xffff, flat, down = 0, wet = 0, land;
+    if(ro > 0x8000) ro = 0x10000 - ro;
+    flat = ro < 0x800;
+    if(car.has_ground) ground = car.ground_y;
+    float gy = 0;
+    for(int i = 0; i < 4; i++) if(car.w[i].attr >= 0) { gy += car.w[i].pos[1]; down++; wet += is_water(car.w[i].attr); }
+    if(down) ground = gy / (float)down;
+    else if(!started && !car.has_ground) ground = car.pos[1];
+    int drift = v2 > 2.0f && flat && ad > 0x1000;                         /* 48c40, 47fc0 */
+
+    step_parts();
+    step_sparks();
+    step_skids(drift, dir);
+    for(int i = 0; i < 2; i++) if(burst[i].life && ++burst[i].age >= burst[i].life) burst[i].life = 0;
+
+    /* dash: exhaust burst, sparks, flames at the rear wheels (47df0) */
+    if(car.dash == 2) {
+        const float *pp = PIPE[car.car < 0 || car.car > 14 ? 0 : car.car];
+        if(prev_dash != 2) dash_t = 0;
+        for(int j = 0; j < (int)pp[0]; j++) {
+            float l[3] = { j ? -pp[1] : pp[1], pp[2], pp[3] }, p[3];
+            body(l, p);
+            if(dash_t == 0) emit(K_PIPE, FX_T_FLASH, p, l, 1.6f, 14, 0xffffff);
+            if(dash_t == 7 || dash_t == 8) for(int n = 0; n < 4; n++) {
+                float v[3];
+                for(int k = 0; k < 3; k++) v[k] = car.vel[k] - 3.0f * car.rot[2][k] + (rnd() - .5f) * 3.3f;    /* cone of .589 rad */
+                emit(K_DOT, FX_T_FLASH, p, v, .6f, 24, 0xffd040);
+            }
+        }
+        if(prev_dash != 2) for(int i = 0; i < 4; i++) if(car.w[i].attr >= 0) wheel_flame(i);
+        if(dash_t >= 7 && dash_t <= 51 && dash_t % L->every == 0) for(int i = 2; i < 4; i++) {
+            int a = car.w[i].attr;
+            if(a < 0 || is_water(a)) continue;
+            for(int n = 0; n < (level == 2 ? 3 : 1); n++) {
+                float p[3], sz = ((rnd() * 1.5f - .3f) * (sp / 15.0f + .6f)) * .9f, col = 255.0f - rnd() * sp * sp / 144.0f * 255.0f;
+                for(int k = 0; k < 3; k++) p[k] = car.w[i].pos[k] - car.vel[k] * (float)n * (1.0f / 3.0f);
+                if(col < 48.0f) col = 48.0f;
+                p[1] -= 2.0f;
+                emit(K_DASH, FX_T_FLAME + (int)(rnd() * 2.99f), p, car.vel, (sz * .6f + 1.2f) * 3.6f, 16, (uint32_t)col << 16 | 0xe000 | (uint32_t)col);
+            }
+        }
+        dash_t++;
+    }
+
+    /* drift: flames at the wheels, light smoke from the outer wheels (48c40, 44530) */
+    if(drift && clock60 % (2 * L->every) == 0) for(int i = 0; i < 4; i++) if(car.w[i].attr >= 0 && (L->front || i > 1)) wheel_flame(i);
+    if(ad > 0x1000 && v2 > .01f && clock60 % 3 && (L->every == 1 || clock60 % 2 == 0)) for(int i = diff < 0x8000 ? 0 : 1; i < 4; i += 2) {
+        if(car.w[i].attr < 0 || (!L->front && i < 2)) continue;
+        float p[3] = { car.w[i].pos[0], car.w[i].pos[1] + 5.0f, car.w[i].pos[2] };
+        emit(K_DRIFT, smoke_tile(), p, car.vel, 5.0f, 24, 0xf0f0ff);
+    }
+
+    for(int i = 0; i < 4; i++) {
+        const fx_wheel_t *w = &car.w[i];
+        int a = w->attr;
+        /* tyre smoke (47900): the counter runs while the wheel slips, one puff per 6 steps */
+        int slip = a >= 0 && (w->slip > (i < 2 ? .6f : .4f) || (ad > 0x1000 && fabsf(sp) > 1.0f) || (is_soft(a) && fabsf(sp) > 1.0f));
+        puff_t[i] = slip ? puff_t[i] + 1 : 0;
+        if(puff_t[i] > 5) {
+            puff_t[i] = 0;
+            if(!is_water(a) && (L->front || i > 1 || is_soft(a)) && ++puff_n[i] % (level ? 1 : 2) == 0) {
+                float p[3] = { w->pos[0], w->pos[1] + 1.0f, w->pos[2] };  /* original: 2 below, with a depth offset */
+                emit(K_SMOKE, smoke_tile(), p, car.vel, (rnd() + 1.0f) * 1.0f, 30, is_soft(a) ? 0xcc994c : 0xffffff)->wheel = is_soft(a);
+            }
+        }
+        if(a < 0) continue;
+        if((a == 3 || a == 23) && (ad > 0x1000 || (car.dash == 2 && car.dash_left > 10 && i > 1)) && v2 > .25f && clock60 % L->every == 0) {   /* 45b90 */
+            float f = fabsf(sp) * .05f + .4f, v[3];
+            f = f > 1.0f ? 1.0f : f < .5f ? .5f : f;
+            v[0] = (car.vel[0] + rnd() * 1.5f - .75f) * f; v[1] = (car.vel[1] + rnd() * 1.5f + .5f) * f; v[2] = (car.vel[2] + rnd() * 1.5f - .75f) * f;
+            emit(K_GRASS, FX_T_GRASS, w->pos, v, 1.3f, 30, 0xffffff);
+        }
+        if(a == 9) {
+            if(car.dash == 2 && car.dash_left > 20 && clock60 % (2 * L->every) == 0) emit(K_DIRT, FX_T_DIRT, w->pos, car.vel, 6.0f, 12, 0xffffff);  /* 46100 */
+            if(fabsf(sp) > 1.0f && clock60 % (4 * L->every) == 0 && (i > 1 || rnd() < .33f)) emit(K_DUST, smoke_tile(), w->pos, car.vel, 5.0f, 60, 0x937452);     /* 464d0 */
+        }
+        if(is_water(a) && v2 > .04f) {                                    /* 48ef0 */
+            float fast = fabsf(sp) > 5.0f ? 3.0f : 1.0f, v[3], s = fabsf(sp) * .05f + .5f;
+            if(clock60 % L->every == 0) for(int n = 0; n < (fast > 1.0f && level == 2 ? 2 : 1); n++) {
+                v[0] = car.vel[0] + (rnd() - .5f) * fast; v[2] = car.vel[2] + (rnd() - .5f) * fast; v[1] = car.vel[1] + rnd() + (fabsf(sp) - .4f) * .16f + .3f;
+                emit(K_DROP, FX_T_DROPS, w->pos, v, (rnd() * .1f + .2f) * 3.1f, 20, 0xffffff);
+            }
+            if(L->spray && clock60 % (3 * L->every) == 0) emit(K_SPRAY, FX_T_SPRAY, w->pos, car.vel, 7.0f * (s > 1.0f ? 1.0f : s), 10, 0xffffff);
+        }
+    }
+
+    /* small jump (49ae0) */
+    if(car.hop == 4) {
+        if(prev_hop != 4) hop_t = 0;
+        if(++hop_t == 1) for(int i = 0; i < 4; i++) wheel_flame(i);
+        if(hop_t >= 3 && hop_t <= 27 && hop_t % 6 == 3) {
+            float p[3] = { car.pos[0] + rnd() * 20.0f - 10.0f, ground + 3.0f, car.pos[2] + rnd() * 20.0f - 10.0f };
+            emit(K_HOP, smoke_tile(), p, NULL, 5.0f, 40 - hop_t, 0xb0b0b8);
+        }
+    }
+    /* landing (48520): ring and dust, or a splash in water */
+    land = prev_hop == 4 && car.hop != 4 && down;
+    if(land && wet < 2) {
+        burst[0].age = 0; burst[0].life = 10; burst[0].water = 0; burst[0].rgb = 0xffffff; burst[0].rx = burst[0].rz = 58.0f; burst[0].h = 7.0f;
+        burst[0].pos[0] = car.pos[0]; burst[0].pos[1] = ground + .5f; burst[0].pos[2] = car.pos[2]; burst[0].sx = 0; burst[0].cx = 1;
+        for(int i = 0; i < 4; i++) if(car.w[i].attr >= 0) for(int n = 0; n < (level ? 2 : 1); n++) {
+            float side = (i & 1 ? -1.0f : 1.0f), o = 2.0f + rnd() * 3.0f, k = .8f + rnd() * .3f, p[3], v[3];
+            for(int j = 0; j < 3; j++) { p[j] = car.w[i].pos[j] + side * o * car.rot[0][j]; v[j] = car.vel[j] * .95f + side * k * car.rot[0][j]; }
+            emit(K_LAND, smoke_tile(), p, v, 5.0f, 40, 0xc7a46c);
+        }
+    }
+    int dive = car.water && car.pos[1] < car.water_y;
+    if((land && wet >= 2) || (dive && !prev_dive && car.vel[1] < -1.0f)) {  /* 46bb0 */
+        float s = fabsf(sp) * .0583f, x = s * 1.0714f + .7f, y = s * 1.2857f + .6f;
+        if(x > 1.2f) x = 1.2f;
+        if(y > 1.6f) y = 1.6f;
+        burst[1].age = 0; burst[1].life = 50; burst[1].water = 1; burst[1].rgb = 0xffffff; burst[1].rx = 36.0f * x; burst[1].rz = 48.0f * x; burst[1].h = 31.0f * y;
+        burst[1].pos[0] = car.pos[0]; burst[1].pos[1] = dive ? car.water_y : ground + .5f; burst[1].pos[2] = car.pos[2];
+        burst[1].sx = fsin((float)(car.yaw & 0xffff) * TURN); burst[1].cx = fcos((float)(car.yaw & 0xffff) * TURN);
+    }
+
+    /* contact: the change of velocity tells the side; the original gives the point 5 above the ground at the wall (28cd7, 29438) */
+    if(car.hit && started && fabsf(sp) > .1f) {
+        float dx = car.vel[0] - last_vel[0], dz = car.vel[2] - last_vel[2], n = sqrtf(dx * dx + dz * dz), p[3];
+        if(n > .01f) { dx /= -n; dz /= -n; }
+        else { dx = car.rot[2][0]; dz = car.rot[2][2]; }
+        float lx = dx * car.rot[0][0] + dz * car.rot[0][2], lz = dx * car.rot[2][0] + dz * car.rot[2][2];
+        float l[3] = { lx > .3f ? 9.8f : lx < -.3f ? -9.8f : 0, 5.0f, lz > .3f ? 23.0f : lz < -.3f ? -29.0f : 0 };      /* body of car 0 */
+        body(l, p);
+        sparks(p, car.vel, L->sparks);
+    }
+    memcpy(last_vel, car.vel, 12);
+    prev_dash = car.dash; prev_hop = car.hop; prev_dive = dive; started = 1;
+    fx_live = npart + nspark + nskid;
+    if(fx_live > fx_live_max) fx_live_max = fx_live;
+}
+
+/* ---------- drawing ---------- */
+typedef struct { float X, Y, w, u, v; uint32_t c; } sv_t;
+static matrix_t vm __attribute__((aligned(32)));
+static float eye[3], rgt[3], upv[3];
+static pvr_dr_state_t *dr;
+static int sent, room, limit;
+static uint32_t now_hdr;
+enum { H_ALPHA = 1, H_ADD, H_FLAT, H_FLATADD, H_FLATRING, H_FLATONE, H_LAMP };
+
+void fx_begin(const matrix_t view, const float e[3], const float r[3], const float u[3]) {
+    memcpy(vm, view, sizeof vm); memcpy(eye, e, 12); memcpy(rgt, r, 12); memcpy(upv, u, 12);
+    nring = ndest = nblob = 0;
+}
+
+void fx_ring(const float p[3], float r, uint32_t c, const float *h) {
+    if(nring < MAX_RING) { memcpy(ring[nring].pos, p, 12); ring[nring].r = r; ring[nring].h = h; ring[nring++].c = c; }
+}
+
+void fx_dest(const float (*p)[3], int n, uint32_t frame) {
+    if(ndest < MAX_DEST && p && n > 1) { dest[ndest].p = p; dest[ndest].n = n > MAX_POLY ? MAX_POLY : n; dest[ndest++].frame = frame; }
+}
+
+void fx_shadow(const float p[3], float fx, float fz, float w, float l) {
+    if(nblob < MAX_BLOB) { memcpy(blob[nblob].pos, p, 12); blob[nblob].fx = fx; blob[nblob].fz = fz; blob[nblob].w = w; blob[nblob++].l = l; }
+}
+
+/* blend codes: 0 zero, 1 one, 4 source alpha, 5 one minus source alpha */
+static void header(uint32_t which) {
+    static const uint8_t src[8] = { 0, 4, 4, 4, 4, 1, 1, 1 }, dst[8] = { 0, 5, 1, 5, 1, 5, 0, 1 }, tex[8] = { 0, 1, 1, 0, 0, 0, 0, 2 };
+    if(which == now_hdr) return;
+    now_hdr = which;
+    uint32_t t = tex[which], *h = (uint32_t *)pvr_dr_target(*dr);
+    h[0] = 0x82840000u | (t ? 8 : 0) | 2;
+    h[1] = 6u << 29 | (t ? 1u << 25 : 0) | 1u << 26 | 1u << 23;           /* depth test, no depth write, no culling */
+    h[2] = (uint32_t)src[which] << 29 | (uint32_t)dst[which] << 26 | 2u << 22 | 1u << 20 | 3u << 6 | (t ? 1u << 13 | 3u << 15 | tex_tsp[t - 1] : 0);
+    h[3] = t ? tex_tcw[t - 1] : 0;
+    h[4] = h[5] = h[6] = h[7] = 0;
+    pvr_dr_commit(h);
+    sent++;
+}
+
+static inline void put(uint32_t flags, float x, float y, float z, float u, float v, uint32_t c) {
+    pvr_vertex_t *o = pvr_dr_target(*dr);
+    o->flags = flags; o->x = x; o->y = y; o->z = z; o->u = u; o->v = v; o->argb = c; o->oargb = 0;
+    pvr_dr_commit(o);
+    sent++;
+}
+
+static void project(const float *p, sv_t *o) {
+    register float x __asm__("fr12") = p[0], y __asm__("fr13") = p[1], z __asm__("fr14") = p[2], w __asm__("fr15") = 1.0f;
+    mat_trans_nodiv(x, y, z, w);
+    o->X = x; o->Y = y; o->w = w;
+}
+
+static uint32_t mixc(uint32_t a, uint32_t b, float t) {
+    uint32_t r = 0;
+    int k = (int)(t * 256.0f);
+    for(int s = 0; s < 32; s += 8) { int p = a >> s & 255, q = b >> s & 255; r |= (uint32_t)((p + ((q - p) * k >> 8)) & 255) << s; }
+    return r;
+}
+
+/* convex polygon of n points already multiplied out (screen x, y, 1/w): limits, then one strip */
+static void polygon(uint32_t hdr, const sv_t *s, int n, float pull) {
+    float x0 = 640, x1 = 0, y0 = 480, y1 = 0, area = 0, box;
+    for(int i = 0; i < n; i++) {
+        const sv_t *b = &s[(i + 1) % n];
+        area += s[i].X * b->Y - b->X * s[i].Y;
+        if(s[i].X < x0) x0 = s[i].X;
+        if(s[i].X > x1) x1 = s[i].X;
+        if(s[i].Y < y0) y0 = s[i].Y;
+        if(s[i].Y > y1) y1 = s[i].Y;
+    }
+    if(x0 < 0) x0 = 0;
+    if(y0 < 0) y0 = 0;
+    if(x1 > 640) x1 = 640;
+    if(y1 > 480) y1 = 480;
+    if(x1 <= x0 || y1 <= y0) return;                                      /* outside the screen */
+    area = fabsf(area) * .5f;
+    if(area < .25f) return;                                               /* the PVR dislikes empty triangles */
+    box = (x1 - x0) * (y1 - y0);
+    if(area > box) area = box;
+    if(fx_pixels + (int)area > limit || sent + n + 1 > room) { fx_skipped++; return; }
+    fx_pixels += (int)area;
+    header(hdr);
+    for(int i = 0, a = 0, b = n - 1; i < n; i++) {                        /* 0, n-1, 1, n-2 ... */
+        const sv_t *p = i & 1 ? &s[b--] : &s[a++];
+        put(i == n - 1 ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX, p->X, p->Y, p->w * pull, p->u, p->v, p->c);
+    }
+}
+
+/* four corners in order around the quad, world space; pull > 1 brings the depth nearer */
+static void quad(uint32_t hdr, float p[4][3], int tile, uint32_t c0, uint32_t c1, float pull) {
+    sv_t in[4], o[6];
+    int n = 0, near = 0;
+    float u0 = 0, v0 = 0, du = 1, dv = 1;
+    if(tile >= 0) { u0 = ((float)(tile & 3) * 32.0f + .5f) / 128.0f; v0 = ((float)(tile >> 2) * 32.0f + .5f) / 128.0f; du = dv = 31.0f / 128.0f; }
+    for(int i = 0; i < 4; i++) {
+        project(p[i], &in[i]);
+        in[i].u = u0 + (i == 1 || i == 2 ? du : 0); in[i].v = v0 + (i > 1 ? dv : 0); in[i].c = i > 1 ? c1 : c0;
+        near += in[i].w <= NEAR_W;
+    }
+    if(near == 4) return;
+    for(int i = 0; i < 4; i++) {
+        const sv_t *a = &in[i], *b = &in[(i + 1) & 3];
+        if(a->w > NEAR_W) o[n++] = *a;
+        if(near && (a->w > NEAR_W) != (b->w > NEAR_W)) {
+            float t = (NEAR_W - a->w) / (b->w - a->w);
+            o[n].X = a->X + (b->X - a->X) * t; o[n].Y = a->Y + (b->Y - a->Y) * t; o[n].w = NEAR_W;
+            o[n].u = a->u + (b->u - a->u) * t; o[n].v = a->v + (b->v - a->v) * t; o[n++].c = mixc(a->c, b->c, t);
+        }
+    }
+    if(n < 3) return;
+    for(int i = 0; i < n; i++) { float q = 1.0f / o[i].w; o[i].X *= q; o[i].Y *= q; o[i].w = q; }
+    polygon(hdr, o, n, pull);
+}
+
+/* line of a fixed width in pixels, as the original draws it */
+static void line(uint32_t hdr, const float *a, const float *b, float px, uint32_t ca, uint32_t cb) {
+    sv_t s[2], o[4];
+    project(a, &s[0]); project(b, &s[1]);
+    if(s[0].w <= NEAR_W && s[1].w <= NEAR_W) return;
+    for(int i = 0; i < 2; i++) if(s[i].w <= NEAR_W) {
+        const sv_t *q = &s[!i];
+        float t = (NEAR_W + .01f - s[i].w) / (q->w - s[i].w);
+        s[i].X += (q->X - s[i].X) * t; s[i].Y += (q->Y - s[i].Y) * t; s[i].w = NEAR_W + .01f;
+    }
+    for(int i = 0; i < 2; i++) { float q = 1.0f / s[i].w; s[i].X *= q; s[i].Y *= q; s[i].w = q; }
+    float dx = s[1].X - s[0].X, dy = s[1].Y - s[0].Y, l = dx * dx + dy * dy;
+    if(l < .01f) return;
+    l = px * .5f * frsqrt(l); dx *= l; dy *= l;
+    for(int i = 0; i < 4; i++) {
+        float k = i == 0 || i == 3 ? 1.0f : -1.0f;
+        o[i] = s[i > 1]; o[i].X -= dy * k; o[i].Y += dx * k; o[i].u = o[i].v = 0; o[i].c = i > 1 ? cb : ca;
+    }
+    polygon(hdr, o, 4, 1.001f);
+}
+
+static void billboard(uint32_t hdr, const float *pos, float half, float rot, int tile, uint32_t c) {
+    float p[4][3], s = fsin(rot) * half, k = fcos(rot) * half, d[3] = { eye[0] - pos[0], eye[1] - pos[1], eye[2] - pos[2] }, l = sq(d);
+    int a = (int)(c >> 24);
+    if(l < 24.0f * 24.0f) return;
+    l = fsqrt(l);
+    if(l < 56.0f) a = (int)((float)a * (l - 24.0f) * (1.0f / 32.0f));     /* [P] fades before the camera, saves whole-screen quads */
+    if(a < 4) return;
+    for(int i = 0; i < 4; i++) {
+        float x = i == 1 || i == 2 ? 1.0f : -1.0f, y = i < 2 ? 1.0f : -1.0f, X = x * k - y * s, Y = x * s + y * k;
+        for(int j = 0; j < 3; j++) p[i][j] = pos[j] + rgt[j] * X + upv[j] * Y;
+    }
+    quad(hdr, p, tile, (c & 0xffffff) | (uint32_t)a << 24, (c & 0xffffff) | (uint32_t)a << 24, l / (l - (hdr == H_ADD ? 2.0f : half < 6.0f ? half : 6.0f)));     /* 42b90: depth toward the camera; amounts [P] */
+}
+
+static void draw_shadow(void) {
+    float c[3] = { 0, 0, 0 }, ax[3], az[3], p[4][3], h, grow;
+    int down = 0;
+    for(int i = 0; i < 4; i++) down += car.w[i].attr >= 0;
+    if(down == 4) {                                                       /* plane through the wheels */
+        for(int k = 0; k < 3; k++) {
+            const float a = car.w[0].pos[k], b = car.w[1].pos[k], d = car.w[2].pos[k], e = car.w[3].pos[k];
+            ax[k] = a + d - b - e; az[k] = a + b - d - e; c[k] = (a + b + d + e) * .25f;
+        }
+        h = 0;
+    }
+    else {
+        for(int k = 0; k < 3; k++) { ax[k] = car.rot[0][k]; az[k] = car.rot[2][k]; c[k] = car.pos[k]; }
+        ax[1] = az[1] = 0; c[1] = ground; h = car.pos[1] - ground;
+        if(h < 0) h = 0;
+    }
+    if(sq(ax) < 1e-4f || sq(az) < 1e-4f) return;
+    float qx = frsqrt(sq(ax)), qz = frsqrt(sq(az));
+    if(h > 160.0f) return;
+    grow = 1.0f + h * .004f;                                              /* [P] */
+    for(int i = 0; i < 4; i++) {
+        float x = (i == 1 || i == 2 ? 12.4f : -12.4f) * grow * qx, z = (i < 2 ? 28.3f : -34.3f) * grow * qz;                     /* car 0: 9.8 x 26.9 around z -3, plus the soft edge */
+        for(int k = 0; k < 3; k++) p[i][k] = c[k] + ax[k] * x + az[k] * z + (k == 1 ? .4f : 0);
+    }
+    uint32_t col = (uint32_t)(160.0f * (1.0f - h / 160.0f)) << 24;        /* a0000000 at 5ea12 */
+    quad(H_ALPHA, p, FX_T_SHADOW, col, col, 1.002f);
+}
+
+static void draw_lamps(void) {
+    float f[3] = { car.rot[2][0], 0, car.rot[2][2] }, l = f[0] * f[0] + f[2] * f[2], p[4][3], g[3], dy = 0;
+    if(l < .25f) return;
+    l = frsqrt(l); f[0] *= l; f[2] *= l;
+    if(car.w[0].attr >= 0 && car.w[2].attr >= 0) {                        /* slope of the road under the car, limited */
+        float dx = car.w[0].pos[0] - car.w[2].pos[0], dz = car.w[0].pos[2] - car.w[2].pos[2], n = dx * dx + dz * dz;
+        if(n > 1.0f) dy = (car.w[0].pos[1] - car.w[2].pos[1]) * frsqrt(n);
+        dy = dy > .6f ? .6f : dy < -.6f ? -.6f : dy;
+    }
+    float len = level ? 150.0f : 110.0f;                                  /* [P]; half width = tan(.81 / 2), 72610 */
+    for(int i = 0; i < 4; i++) {
+        float x = (i == 1 || i == 2 ? 1.0f : -1.0f) * len * .43f, z = i < 2 ? 20.0f : 20.0f + len;
+        p[i][0] = car.pos[0] + f[0] * z + f[2] * x; p[i][1] = ground + z * dy + .6f; p[i][2] = car.pos[2] + f[2] * z - f[0] * x;
+    }
+    quad(H_LAMP, p, -1, 0xffc0c0c0, 0xffc0c0c0, 1.003f);
+    for(int i = 0; i < 4 && car.car < 12; i++) {                          /* lamp places of car 0, bank40 object 15; 12..14 have them in their own packs (ride_parts) */
+        float o[3] = { i & 1 ? -8.0f : 8.0f, i < 2 ? 6.2f : 5.8f, i < 2 ? 23.0f : -29.5f };
+        body(o, g);
+        billboard(H_ADD, g, i < 2 ? 5.0f : 3.0f, 0, FX_T_FLASH, i < 2 ? 0x70ffffe0 : 0x60ff2010);
+    }
+}
+
+static void draw_burst(int i) {
+    float t = (float)burst[i].age / (float)burst[i].life, p[4][3], k, h, a;
+    int seg = level ? 12 : 8;
+    if(burst[i].water) { k = .4f + .6f * fsqrt(t); h = burst[i].h * 4.0f * t * (1.0f - t); a = t < .5f ? 1.0f : 2.0f - 2.0f * t; }  /* [P] curve of 46cc0's 50 frames */
+    else { k = .04f + .96f * t; h = burst[i].h * t; a = 1.0f - t; }
+    uint32_t c0 = burst[i].rgb | (uint32_t)(a * 200.0f) << 24;
+    for(int s = 0; s < seg; s++) {
+        for(int j = 0; j < 4; j++) {
+            float g = 6.2831853f * (float)(s + (j == 1 || j == 2)) / (float)seg, w = j < 2 ? 1.0f : (burst[i].water ? .8f : .62f);
+            float x = fsin(g) * burst[i].rx * k * w, z = fcos(g) * burst[i].rz * k * w;
+            p[j][0] = burst[i].pos[0] + x * burst[i].cx + z * burst[i].sx; p[j][1] = burst[i].pos[1] + (j < 2 ? h : 0); p[j][2] = burst[i].pos[2] - x * burst[i].sx + z * burst[i].cx;
+        }
+        quad(H_ALPHA, p, FX_T_STRIP, c0, c0, 1.002f);
+    }
+    if(burst[i].water && level) for(int s = 0; s < 4; s++) {              /* ripple: tile = quarter ring, centre at its lower right */
+        float x = s & 1 ? 1.0f : -1.0f, z = s & 2 ? 1.0f : -1.0f;
+        for(int j = 0; j < 4; j++) {
+            float lx = j == 0 || j == 3 ? x * 14.3f * (1.0f + 3.0f * t) * 1.4f : 0, lz = j < 2 ? z * 28.8f * (1.0f + 2.0f * t) : 0;
+            p[j][0] = burst[i].pos[0] + lx * burst[i].cx + lz * burst[i].sx; p[j][1] = burst[i].pos[1] + .2f; p[j][2] = burst[i].pos[2] - lx * burst[i].sx + lz * burst[i].cx;
+        }
+        quad(H_ALPHA, p, FX_T_RIPPLE, c0, c0, 1.001f);
+    }
+}
+
+static void draw_part(const part_t *p) {
+    int n = p->life, tile = p->tile;
+    float a, s = p->size, rot = 0;
+    switch(p->kind) {
+        case K_SMOKE: a = (float)n * 8.5f * (p->wheel ? .6f : 1.0f); rot = (float)p->pad * .02464f; break;
+        case K_DRIFT: { float q = .9f; for(int i = p->life0 - n; i > 0 && q > .02f; i--) q *= .75f; s *= 1.0f - q; a = (float)n * 4.25f; rot = (float)n * .1f + p->pad; break; }
+        case K_HOP:   a = (float)n * 6.375f * .5f; s *= 1.0f + 2.0f * (1.0f - (float)n / (float)p->life0); break;     /* half alpha [P] */
+        case K_LAND:  a = n > 20 ? 178.5f : (float)n * 8.925f; s *= (float)(40 - n) * .075f + .8f; rot = p->pad; break;
+        case K_DASH:  a = (float)n * 10.625f; if(n < 8) s *= .5f + (float)n * .0625f; tile = FX_T_FLAME + ((n >> 1) + p->pad) % 3; break;
+        case K_WHEEL: a = (float)n * (255.0f / 13.0f); s *= p->wheel < 2 ? (float)n / 26.0f + .3f : ((float)n * .0538f + .5f) * 1.1f; tile = FX_T_FLAME + ((n >> 1) + p->pad) % 3; break;
+        case K_PIPE:  a = (float)n * 18.0f; s = 1.6f + (float)(14 - n) * .4f; rot = (float)n; break;                    /* size EB..F0 */
+        case K_DOT:   a = (float)n * 10.625f; break;
+        case K_GRASS: a = n > 15 ? 255.0f : (float)n * 17.0f; rot = (float)n * .25f + p->pad; break;
+        case K_DUST:  a = (float)n * 1.6f; s *= 1.0f + (float)(60 - n) * .01f; rot = (float)n * .01f + p->pad; break;
+        case K_DIRT:  a = ((float)n * .0542f + .05f) * 255.0f; s *= 1.0f + (float)(12 - n) * .1f; break;
+        case K_DROP:  a = (float)n * 25.5f; break;
+        default:      a = (float)n * 20.0f; s *= 1.0f + (float)(10 - n) * .08f; break;
+    }
+    if(a > 255.0f) a = 255.0f;
+    float q[3] = { p->pos[0], p->pos[1], p->pos[2] };
+    if(p->kind == K_DASH || p->kind == K_SPRAY || p->kind == K_DIRT) q[1] += s;       /* the sprite stands on its foot */
+    billboard(KIND[p->kind].add ? H_ADD : H_ALPHA, q, s, rot, tile, p->rgb | (uint32_t)a << 24);
+}
+
+static void draw_ring(int i) {                                            /* 585e0, 58710: 12 corners, 3 above the ground, 3.5 pixels */
+    float a[3], b[3], q = ring[i].r;
+    a[0] = ring[i].pos[0] + q; a[1] = (ring[i].h ? ring[i].h[0] : ring[i].pos[1]) + 3.0f; a[2] = ring[i].pos[2];
+    for(int k = 1; k <= 12; k++) {
+        float g = (float)k * .5235988f;
+        b[0] = ring[i].pos[0] + fcos(g) * q; b[2] = ring[i].pos[2] + fsin(g) * q; b[1] = (ring[i].h ? ring[i].h[k % 12] : ring[i].pos[1]) + 3.0f;
+        line(H_FLATRING, a, b, 3.5f, ring[i].c, ring[i].c);
+        memcpy(a, b, 12);
+    }
+}
+
+static void draw_dest(int i) {                                            /* 58250 */
+    uint32_t f = dest[i].frame, c = 0xd8000000u | (uint32_t)(200.0f + 48.0f * fsin((float)((f << 11) & 0xffff) * TURN)) << 8;
+    int n = dest[i].n, lines = level ? 5 : 2;
+    float up = (float)(f % 20) * .5f + 10.0f;
+    for(int k = 0; k < n; k++) {
+        const float *a = dest[i].p[k], *b = dest[i].p[(k + 1) % n];
+        float p[4][3], l0[3], l1[3];
+        for(int j = 0; j < 4; j++) { memcpy(p[j], j == 1 || j == 2 ? b : a, 12); if(j < 2) p[j][1] += 10.0f; }
+        quad(H_FLATADD, p, -1, c, c, 1.001f);
+        for(int j = 0; j < lines; j++) {
+            memcpy(l0, a, 12); memcpy(l1, b, 12); l0[1] += up + 10.0f * (float)j; l1[1] += up + 10.0f * (float)j;
+            line(H_FLATADD, l0, l1, 2.0f, c, c);
+        }
+    }
+}
+
+int fx_draw(pvr_dr_state_t *d, int max_verts) {
+    dr = d; sent = 0; room = max_verts; now_hdr = 0; fx_pixels = fx_skipped = 0; limit = LEVEL[level].pixels;
+    mat_load(&vm);
+    /* the important things first: what does not fit any more is left out */
+    if(vram[0]) {
+        if(started) draw_shadow();
+        for(int i = 0; i < nblob; i++) {
+            float p[4][3];
+            for(int j = 0; j < 4; j++) {
+                float x = (j == 1 || j == 2 ? 1.25f : -1.25f) * blob[i].w, z = (j < 2 ? 1.16f : -1.16f) * blob[i].l;
+                p[j][0] = blob[i].pos[0] + blob[i].fz * x + blob[i].fx * z; p[j][1] = blob[i].pos[1] + .4f; p[j][2] = blob[i].pos[2] - blob[i].fx * x + blob[i].fz * z;
+            }
+            quad(H_ALPHA, p, FX_T_SHADOW, 0xa0000000u, 0xa0000000u, 1.002f);
+        }
+        if(started && car.lamps) draw_lamps();
+    }
+    for(int i = 0; i < nring; i++) draw_ring(i);
+    for(int i = 0; i < ndest; i++) draw_dest(i);
+    for(int i = 0; i < nspark; i++) {                                     /* 84760: 2.8 pixels, ends drawn 30 % longer, no blending */
+        const spark_t *s = &spark[i];
+        float a[3], b[3];
+        for(int k = 0; k < 3; k++) { float e = (s->b[k] - s->a[k]) * .3f; a[k] = s->a[k] - e; b[k] = s->b[k] + e; }
+        uint32_t c = 0xf0000000u | SPARK[s->life];
+        line(H_FLATONE, a, b, 2.8f, c, c);
+    }
+    if(vram[0]) {
+        for(int i = nskid - 1; i >= 0; i--) {
+            float p[4][3];
+            memcpy(p[0], skid[i].b[0], 12); memcpy(p[1], skid[i].b[1], 12); memcpy(p[2], skid[i].a[1], 12); memcpy(p[3], skid[i].a[0], 12);
+            uint32_t a = (uint32_t)((float)skid[i].life * 7.2857f), b = a > 7 ? a - 7 : 0;
+            quad(H_ALPHA, p, FX_T_SKID, a << 24 | 0xffffff, b << 24 | 0xffffff, 1.002f);
+        }
+        for(int i = 0; i < 2; i++) if(burst[i].life) draw_burst(i);
+        for(int pass = 0; pass < 2; pass++) for(int i = npart - 1; i >= 0; i--) if(KIND[part[i].kind].add == !pass) draw_part(&part[i]);     /* flames, then smoke: two headers */
+    }
+    return sent;
+}

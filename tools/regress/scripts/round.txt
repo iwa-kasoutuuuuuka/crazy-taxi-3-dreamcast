@@ -1,0 +1,15 @@
+# the menus press their own buttons (start.txt mq): a round of 12 seconds, TIME UP, class, result, title, and the same again
+log GAME phase
+log -> 7
+shot over
+wait 1
+shot over2
+log RESULT total
+wait 2
+shot result
+wait 3
+shot result2
+log MENU screen 0
+log RESULT total
+log MENU screen 0
+wait 1

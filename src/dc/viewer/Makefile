@@ -1,0 +1,31 @@
+TARGET = viewer.elf
+OBJS = viewer.o ui.o crash.o citydraw.o drive.o chars.o ride.o scenery.o audio.o carsound.o sound.o bigscreen.o rumble.o fx.o game_ref.o crazyx_cars.o crazyx_ref.o crazyx_obj.o replay_ref.o passenger.o voice.o passenger_ref.o passenger_voice.o prp_ground.o gdrom.o peds_ref.o props_ref.o movie.o options.o progress.o save.o save_ref.o
+KOS_CFLAGS += -O3 -ffast-math -Wall -Wextra -std=gnu11 -DCT3_COL2
+all: $(TARGET)
+include $(KOS_BASE)/Makefile.rules
+$(TARGET): $(OBJS)
+	kos-cc -Wl,--wrap=cdrom_read_toc,--wrap=fs_open,--wrap=fs_read,--wrap=cdrom_read_sectors_ex -o $@ $^ -lm
+crash.o: crash.h
+bigscreen.o viewer.o: bigscreen.h
+rumble.o viewer.o: rumble.h drive.h
+ui.o viewer.o: ui.h ui_data.h
+citydraw.o viewer.o: crash.h citydraw.h ctpack2.h ctpack.h drive.h chars.h
+chars.o: chars.h ctpack.h
+ride.o viewer.o drive.o: ride.h chars.h ctpack.h
+scenery.o: scenery.h ctpack.h
+audio.o carsound.o sound.o: audio.h carsound.h sound.h drive.h
+fx.o: fx.h ctpack.h
+movie.o viewer.o: movie.h audio.h
+options.o viewer.o: options.h options_data.h ui.h progress.h
+progress.o options.o viewer.o save.o save_ref.o: progress.h progress_data.h save_ref.h game_ref.h
+game_ref.o: game_ref.h
+crazyx_cars.o drive.o: traffic_ref.h traffic_ref.c crazyx_rush.c crazyx_rush.h crazyx_rush_tab.h crazyx_cars.h crazyx_cars_tab.h
+crazyx_ref.o viewer.o crazyx_obj.o: crazyx_ref.h crazyx_tab.h crazyx_obj.h game_ref.h
+peds_ref.o props_ref.o: prp.h peds_ref.h props_ref.h
+viewer.o drive.o: peds_ref.h props_ref.h prp.h
+crazyx_obj.o: KOS_CFLAGS += -fbuiltin -fno-inline-functions   # sh-elf-gcc 13.2.0 stops with an internal error without the second one
+crazyx_cars.o peds_ref.o props_ref.o passenger.o voice.o passenger_ref.o passenger_voice.o prp_ground.o: KOS_CFLAGS += -fbuiltin
+drive.o: physics_col2.c hit_gen.c camera_gen.c col2.c col2.h drive.h
+replay_ref.o drive.o viewer.o: replay_ref.h replay_glue.h drive_replay.h
+passenger.o viewer.o voice.o: passenger.h voice.h passenger_ref.h chars.h audio.h
+passenger_ref.o passenger_voice.o: passenger_ref.h passenger_tab.h passenger_vtab.h prp.h

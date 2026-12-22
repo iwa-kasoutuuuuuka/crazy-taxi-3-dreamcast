@@ -1,0 +1,135 @@
+#include <kos.h>
+#include <dc/sound/sound.h>
+#include "audio.h"
+#include "sound.h"
+#include "carsound.h"
+#include <math.h>
+/* below LOW ms the disc thread refills the whole buffer in one go: few seeks, about 0.7 round trips per second */
+#define LOW 1500
+static mutex_t lock = MUTEX_INITIALIZER;        /* opening the music (main thread) against refilling it (disc thread) */
+static aud_bank *drive, *hud, *engine;
+static file_t music = FILEHND_INVALID;
+static int on, music_set = 255, song_vol = 48;              /* setting of the player, level of the song being played */
+static uint8_t list[9];                                     /* songs of this drive */
+static int nlist, at, tries;
+/* the original's music levels, of 255 (831A0, 83B73): 16 to 13 dB below a sound at full volume. first = the city's own song opens the drive */
+static int level(int song, int first) { return song == 6 ? 58 : song >= 7 && song <= 9 ? (first ? 48 : 52) : song >= 2 && song <= 14 && song % 5 > 1 ? 40 : 48; }
+#define MUSIC_VOL (song_vol * music_set / 255)
+
+static int rd(void *user, uint32_t off, void *dst, uint32_t len) {
+    file_t f = *(file_t *)user;
+    return !(fs_seek(f, off, SEEK_SET) == (off_t)off && fs_read(f, dst, len) == (ssize_t)len);
+}
+static aud_bank *bank(const char *fn) {
+    file_t f = fs_open(fn, O_RDONLY);
+    if(f == FILEHND_INVALID) return NULL;
+    aud_bank *b = aud_bank_load(rd, &f);
+    fs_close(f);
+    return b;
+}
+void sound_init(void) {
+    if(aud_init()) { printf("CT3DC: no sound\n"); return; }
+    on = 1;
+    drive = bank("/cd/drive.snd"); hud = bank("/cd/hud.snd");
+    printf("CT3DC: sound banks drive %d hud %d, sound RAM free %lu\n", !!drive, !!hud, (unsigned long)snd_mem_available());
+}
+static void open_song(const char *fn) {                     /* with the lock */
+    aud_stream_close(0);
+    if(music != FILEHND_INVALID) fs_close(music);
+    if((music = fs_open(fn, O_RDONLY)) == FILEHND_INVALID || aud_stream_open(0, rd, &music, MUSIC_VOL)) { printf("CT3DC: no music %s\n", fn); tries++; } else tries = 0;
+}
+static void play_list(void) {                               /* with the lock: song number at of the list */
+    char fn[24];
+    sprintf(fn, "/cd/bgm%02d.str", list[at]);
+    song_vol = level(list[at], !at && nlist != 9);
+    open_song(fn);
+    printf("CT3DC: song %d of %d: %s\n", at + 1, nlist, fn);
+}
+void sound_scene(int car) {
+    static int now = -2;
+    char fn[40];
+    if(!on) return;
+    if(car < 0) { mutex_lock(&lock); nlist = 1; at = tries = 0; list[0] = 1; play_list(); mutex_unlock(&lock); }    /* it loops; opened again only after a stall */
+    if(car == now) return;
+    carsound_stop();
+    if(engine) { aud_bank_free(engine); engine = NULL; }
+    if((now = car) < 0) return;
+    sprintf(fn, "/cd/%s", carsound_bank(car)); engine = bank(fn);
+    if(!engine) printf("CT3DC: no %s\n", fn);
+    carsound_init(drive, engine, car);
+}
+void sound_volume(int m, int e, int v) { music_set = m; aud_effects = e; aud_voices = v; if(on) aud_stream_volume(0, MUSIC_VOL); }
+void sound_quiet(void) {                                 /* no music and no engine: the disc is free */
+    if(!on) return;
+    carsound_stop();
+    mutex_lock(&lock);
+    nlist = 0;
+    aud_stream_close(0);
+    if(music != FILEHND_INVALID) { fs_close(music); music = FILEHND_INVALID; }
+    mutex_unlock(&lock);
+}
+void sound_city(int city, int songs) {
+    static uint8_t mix[9] = { 2, 3, 4, 7, 8, 9, 12, 13, 14 };       /* 1D2450: keeps its order from drive to drive */
+    static uint32_t r;
+    if(!on) return;
+    mutex_lock(&lock);
+    at = tries = 0;
+    if(songs == SOUND_DEMO || songs == SOUND_ENDING) { nlist = 1; list[0] = (uint8_t)(city * 5 + (songs == SOUND_DEMO ? 2 : 5)); }     /* 1170F, 24EB5 */
+    else if(songs >= 0 && songs < SOUND_SHUFFLE) { nlist = 3; for(int i = 0; i < 3; i++) list[i] = (uint8_t)(songs * 5 + 2 + i); }     /* 83CFB */
+    else {
+        r ^= (uint32_t)timer_us_gettime64();
+        for(int i = 0; i < 14; i++) {                       /* 83659 */
+            r = r * 1664525u + 1013904223u; int a = (r >> 16) % 9;
+            r = r * 1664525u + 1013904223u; int b = (r >> 16) % 9;
+            uint8_t t = mix[a]; mix[a] = mix[b]; mix[b] = t;
+        }
+        nlist = 9; memcpy(list, mix, 9);
+    }
+    play_list();
+    mutex_unlock(&lock);
+}
+static int song_over(void) { return nlist && tries < nlist && !aud_stream_active(0); }      /* all files missing: silence */
+void sound_io(void) {
+    if(!on) return;
+    mutex_lock(&lock);
+    if(song_over()) { if(++at >= nlist) at = 0; play_list(); }
+    if(aud_stream_active(0) && aud_stream_ms(0) < LOW) while(aud_stream_fill(0) > 0) ;
+    mutex_unlock(&lock);
+}
+void sound_frame(const drive_info_t *d, unsigned hit, int steps) {
+    carsound_in c;
+    if(!on) return;
+    aud_update();
+    memset(&c, 0, sizeof(c));
+    c.paused = !d;
+    c.steps = d ? steps : 1;
+    if(d) {
+        c.rpm = d->rpm; c.speed = d->speed; c.brake = d->brake; c.vel = sqrtf(d->vel[0] * d->vel[0] + d->vel[1] * d->vel[1] + d->vel[2] * d->vel[2]);
+        c.slipF = d->slip[0]; c.slipR = d->slip[1]; c.state = d->state; c.gear = d->gear; c.dash = d->dash; c.hop = d->hop;
+        c.yaw = d->rot[1]; c.roll = d->rot[2]; c.heading = d->heading; c.hit = hit;
+        memcpy(c.attr, d->attr, sizeof(c.attr));
+    }
+    carsound_frame(&c);
+}
+void sound_play(unsigned id) { if(on && !aud_play(drive, id, CARSOUND_2D, 128, 256, AUD_STEAL)) aud_play(hud, id, CARSOUND_2D, 128, 256, AUD_STEAL); }
+static aud_bank *vox(const char *fn, file_t *f) {       /* stays open: lines are read one by one */
+    if((*f = fs_open(fn, O_RDONLY)) == FILEHND_INVALID) return NULL;
+    aud_bank *b = aud_vox_open(rd, f);
+    if(!b) { fs_close(*f); *f = FILEHND_INVALID; }
+    return b;
+}
+void sound_voices(const char *driver, aud_bank **pass, aud_bank **drv) {
+    static file_t fp = FILEHND_INVALID, fdrv = FILEHND_INVALID;
+    static aud_bank *bp, *bd;
+    static const char *now;
+    char fn[40];
+    if(on && !bp) bp = vox("/cd/pass.vox", &fp);
+    if(on && driver != now) {
+        if(bd) { aud_bank_free(bd); fs_close(fdrv); }
+        snprintf(fn, sizeof(fn), "/cd/%s", driver); bd = vox(fn, &fdrv); now = driver;
+    }
+    *pass = bp; *drv = bd;
+}
+int sound_low(void) { return on && (aud_stream_active(0) ? aud_stream_ms(0) < LOW : song_over()); }
+int sound_ms(void) { return aud_stream_ms(0); }
+int sound_holds(void) { return (int)aud_underruns; }

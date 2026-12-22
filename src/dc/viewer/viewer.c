@@ -1,0 +1,1835 @@
+/* Crazy Taxi 3 DC - milestone 2: streaming city viewer.
+ * START: drive -> route camera -> free camera.  X: next city.
+ * Drive: stick, R = accelerate, L = brake, B = D gear, A = R gear, Y = hop. Without input the car follows a traffic route.
+ * Cameras: Y = culling mode, B = draw distance; free camera: stick = turn, triggers = back/forward, D-pad = height. */
+#include <kos.h>
+#include <malloc.h>
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+#include <dc/biosfont.h>
+#include "citydraw.h"
+#include "ui.h"
+#include "drive_replay.h"
+#include "passenger.h"
+#include "voice.h"
+#ifdef CT3_HOST
+#define crash_init()
+#define crash_stage(s)
+#define crash_watchdog(n)
+#else
+#include "crash.h"
+#endif
+#include "drive.h"
+#include "chars.h"
+#include "ride.h"
+#include "scenery.h"
+#include "sound.h"
+#include "bigscreen.h"
+#include "rumble.h"
+#include "fx.h"
+#include "game_ref.h"
+#include "traffic_ref.h"
+#include "peds_ref.h"
+#include "movie.h"
+#include "options.h"
+#include "crazyx_ref.h"
+#include "props_ref.h"
+#include <malloc.h>
+
+#define VBUF_BYTES   (1280 * 1024)
+#define CAP_OP       32000          /* TA vertices (32 B) allowed after each list */
+#define CAP_PT       36000
+#define CAP_TR       38000
+#define CAP_HARD     40000          /* VBUF_BYTES / 32 minus a margin */
+#define RAM_BUDGET   (4 * 1024 * 1024)
+#define NEAR_W       4.0f
+#define MAX_VERTS    8192
+
+KOS_INIT_FLAGS(INIT_DEFAULT);
+
+/* shared with citydraw.c */
+#define sent    cd_stat.sent
+#define dropped cd_stat.dropped
+#define tris    cd_stat.tris
+#define dr      cd_dr
+#define cull_mode cd_cull
+
+typedef struct { float x, y, iz, w; } tv_t;             /* w <= NEAR_W: x,y are not divided */
+typedef struct { uint8_t *data; int state; } slot_t;    /* 0 empty, 1 loading, 2 ready, 3 failed */
+
+static ctpk_header_t hd;
+static ctpk_dir_t *dir;
+static ctpk_texture_t *tex;
+static pvr_ptr_t *txaddr;
+static slot_t *slot;
+static int cx_now = -1;                                 /* Crazy X stage being played 0..24, -1 = a city */
+static int cx_own(void) { return cx_now >= 0 && cx_stage(cx_now)->city < 0; }          /* a stage with its own course; 3-A 3-B S-S use a city */
+static const char *cx_title(char *to, size_t n, const CxStage *s) {      /* "1-F XM13 CRAZY FOOTBALL" -> "1-F CRAZY FOOTBALL", "3-A WC CRAZY ATTACK" -> "3-A CRAZY ATTACK" */
+    const char *q = strchr(s->name + 4, ' ');
+    snprintf(to, n, "%.3s%s", s->name, q ? q : "");
+    return to;
+}
+static int cx_rule(int r) { return cx_now >= 0 && cx_stage(cx_now)->rule == r; }
+static int cx_falls(void) { return cx_now >= 0 && cx_stage(cx_now)->stage == 3; }      /* 1-D: cars fall from the sky */
+static float (*path)[3];
+static int npath;
+static tv_t tv[MAX_VERTS] __attribute__((aligned(32)));
+static size_t resident;
+static int failed_reads;
+static float eye[3], fwd[3], rgt[3], upv[3], far_dist;
+
+static ctpk_dir_t *cdir;                                /* player car pack, always resident */
+static ctpk_texture_t *ctex;
+static pvr_ptr_t *ctx;
+static uint8_t **cchunk;
+static int ncar;
+static const ctpk_texture_t *cur_tex;
+static const pvr_ptr_t *cur_tx;
+static void *colbuf;
+
+static file_t fd = FILEHND_INVALID;
+static mutex_t io_lock = MUTEX_INITIALIZER;
+static semaphore_t io_sem;
+static volatile int io_chunk = -1;
+#define JOIN_BYTES (128 * 1024)
+#define JOIN_GAP   (64 * 1024)
+#define JOIN_MAX   64
+#define SECTORS(n) (((n) + 2047) & ~2047u)
+static uint8_t *join_buf;                               /* whole sectors, at least the largest chunk */
+static uint16_t *by_pos, *pos_of;                       /* chunks in file order, and back */
+static uint16_t join_list[JOIN_MAX];
+static int join_n;
+static uint32_t join_from, join_to;
+static volatile int music_asked;
+
+static int read_at(uint32_t off, void *dst, size_t n) {
+    int ok;
+    mutex_lock(&io_lock);
+    for(int k = ok = 0; k < 3 && !ok; k++) ok = fs_seek(fd, off, SEEK_SET) == (off_t)off && fs_read(fd, dst, n) == (ssize_t)n;      /* a read error is often gone the next time */
+    mutex_unlock(&io_lock);
+    return ok;
+}
+
+/* game thread: sounds of this frame; wakes the disc thread when the music buffer runs low */
+static void do_sound(const drive_info_t *d, unsigned hit, int steps) {
+    static int still;
+    if(d && steps) still = 0; else if(++still == 6) rumble_stop();      /* pause, menus, results */
+    sound_frame(d, hit, steps);
+    if(sound_low() && !music_asked) { music_asked = 1; sem_signal(&io_sem); }
+}
+
+static void read_land(void);
+static void read_pass(void);
+static void *io_thread(void *p) {
+    (void)p;
+    for(;;) {
+        sem_wait(&io_sem);                              /* not sem_wait_timed: with sound on, that crashed KallistiOS within seconds (docs/AUDIO.md) */
+        music_asked = 0;
+        sound_io();
+        read_pass();
+        read_land();
+        int c = io_chunk;
+        if(c < 0) continue;
+        int ok = read_at(join_from, join_buf, join_to - join_from);
+        for(int k = 0; k < join_n; k++) {
+            int i = join_list[k];
+            if(ok) memcpy(slot[i].data, join_buf + (dir[i].offset - join_from), dir[i].size);
+            slot[i].state = ok && cd_fix_chunk(slot[i].data, dir[i].size, tex, txaddr) ? 2 : 3;
+        }
+        io_chunk = -1;
+    }
+    return NULL;
+}
+
+/* optional test files on the disc: start.txt = city letters, pad.bin = 4 bytes per physics step (steer, accel, brake, bits 1 D 2 R 4 hop) */
+static uint8_t *script;
+static int nscript;
+static size_t small_file(const char *fn, void *dst, size_t cap) {
+    file_t f = fs_open(fn, O_RDONLY);
+    if(f == FILEHND_INVALID) return 0;
+    ssize_t n = fs_read(f, dst, cap);
+    fs_close(f);
+    return n > 0 ? n : 0;
+}
+
+static float dot(const float *a, const float *b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+static void cross(const float *a, const float *b, float *o) {
+    o[0] = a[1] * b[2] - a[2] * b[1]; o[1] = a[2] * b[0] - a[0] * b[2]; o[2] = a[0] * b[1] - a[1] * b[0];
+}
+static void norm(float *a) { float k = frsqrt(dot(a, a)); a[0] *= k; a[1] *= k; a[2] *= k; }
+
+/* ---------------------------------------------------------------- loading */
+static void unload_city(void) {
+    while(io_chunk >= 0) thd_pass();
+    bigscreen_close();
+    if(slot) for(uint32_t i = 0; i < hd.chunk_count; i++) free(slot[i].data);
+    if(txaddr) for(uint32_t i = 0; i < hd.texture_count; i++) if(txaddr[i]) pvr_mem_free(txaddr[i]);
+    free(colbuf); colbuf = NULL;
+    free(slot); free(txaddr); free(dir); free(tex); free(path);
+    free(join_buf); free(by_pos); free(pos_of); join_buf = NULL; by_pos = pos_of = NULL;
+    slot = NULL; txaddr = NULL; dir = NULL; tex = NULL; path = NULL; npath = 0; resident = 0;      /* npath of the last city with no path: start_car crashed when xx.cam did not open */
+    if(fd != FILEHND_INVALID) fs_close(fd);
+    fd = FILEHND_INVALID;
+}
+
+static uint32_t tex_mask;               /* only textures with this city bit (trafcar.pak), 0 = all */
+static int load_textures(const ctpk_header_t *h, const ctpk_texture_t *tx, pvr_ptr_t *ad) {
+    size_t bufsz = 0;
+    for(uint32_t i = 0; i < h->texture_count; i++) if(tx[i].size > bufsz) bufsz = tx[i].size;
+    if(bufsz < 256 * 1024) bufsz = 256 * 1024;
+    uint8_t *buf = memalign(32, bufsz + 32);
+    if(!buf || !ad) { free(buf); return 0; }
+    /* textures lie in file order: read big windows instead of one seek per texture */
+    uint32_t w0 = 1, w1 = 0;
+    for(uint32_t i = 0; i < h->texture_count; i++) {
+        uint32_t a = tx[i].offset, b = a + tx[i].size;
+        if(tex_mask && !(tx[i].reserved1 >> 8 & tex_mask)) continue;
+        if(a < w0 || b > w1) {
+            w0 = a & ~2047u;
+            if(b - w0 > bufsz) w0 = a;
+            w1 = w0 + bufsz;
+            if(w1 > h->texture_data_size) w1 = h->texture_data_size;
+            if(!read_at(h->texture_data_offset + w0, buf, w1 - w0)) { printf("CT3DC: texture read failed\n"); free(buf); return 0; }
+        }
+        if(!(ad[i] = pvr_mem_malloc((tx[i].size + 31) & ~31u))) { printf("CT3DC: VRAM full at texture %lu\n", (unsigned long)i); free(buf); return 0; }
+        pvr_txr_load(buf + (a - w0), ad[i], (tx[i].size + 31) & ~31u);    /* whole 32-byte blocks, or the end is not copied; the allocation too: the heap keeps its data right behind it */
+    }
+    free(buf);
+    return 1;
+}
+
+static uint32_t car_texn;
+static uint32_t car_body;                               /* the body's part number differs from car to car: it is the part with the most triangles */
+static int load_car(int car) {                          /* 0..14, original number (docs/MODES.md 8); replaces the last one */
+    char fn[24];
+    for(uint32_t i = 0; i < car_texn; i++) if(ctx[i]) pvr_mem_free(ctx[i]);
+    for(int i = 0; i < ncar; i++) free(cchunk[i]);
+    free(cdir); free(ctex); free(ctx); free(cchunk); cdir = NULL; ctex = NULL; ctx = NULL; cchunk = NULL; ncar = 0; car_texn = 0;
+    sprintf(fn, "/cd/car%02d.pak", car);
+    ctpk_header_t h;
+    int ok = 0;
+    car_body = 0;
+    if((fd = fs_open(fn, O_RDONLY)) == FILEHND_INVALID) return 0;
+    if(read_at(0, &h, sizeof(h)) && h.magic == CTPK_MAGIC && h.version == CTPK2_VERSION) {
+        ncar = h.chunk_count; car_texn = h.texture_count;
+        cdir = memalign(32, ncar * sizeof(*cdir)); ctex = memalign(32, h.texture_count * sizeof(*ctex));
+        ctx = calloc(h.texture_count, sizeof(*ctx)); cchunk = calloc(ncar, sizeof(*cchunk));
+        ok = read_at(h.chunk_dir_offset, cdir, ncar * sizeof(*cdir)) && read_at(h.texture_dir_offset, ctex, h.texture_count * sizeof(*ctex)) && load_textures(&h, ctex, ctx);
+        for(int i = 0; ok && i < ncar; i++) ok = (cchunk[i] = memalign(32, cdir[i].size)) && read_at(cdir[i].offset, cchunk[i], cdir[i].size) && cd_fix_chunk(cchunk[i], cdir[i].size, ctex, ctx);
+        uint32_t most = 0;
+        for(int i = 0; ok && i < ncar; i++) if(cdir[i].triangle_count > most) { most = cdir[i].triangle_count; car_body = cdir[i].id; }
+    }
+    fs_close(fd); fd = FILEHND_INVALID;
+    if(!ok) { for(int i = 0; cchunk && i < ncar; i++) free(cchunk[i]); ncar = 0; }      /* draw_part must not find half a car (replay_car goes on without one) */
+    return ok;
+}
+
+/* the driver sits in the car: chars.map (who is made of what), d00.pak (parts), lite.mot (motions) */
+static ct_motions mots;
+static ct_char man;
+static const ctpk_texture_t *mtex;
+static pvr_ptr_t *mtx_addr;
+static int have_man, man_parts;
+static ct_part man_part[CT_NODES];
+static float man_t = 20.0f;
+
+static void *whole_file(const char *fn, size_t *size) {
+    file_t f = fs_open(fn, O_RDONLY);
+    void *p = NULL;
+    if(f == FILEHND_INVALID) return NULL;
+    *size = fs_total(f);
+    if((p = memalign(32, (*size + 31) & ~(size_t)31))) {
+        int ok = 0;
+        for(int k = 0; k < 3 && !ok; k++) ok = fs_seek(f, 0, SEEK_SET) == 0 && fs_read(f, p, *size) == (ssize_t)*size;
+        if(!ok) { free(p); p = NULL; }
+    }
+    fs_close(f);
+    return p;
+}
+
+/* vehicles 12..14 (docs/CARS12.md): ride.mot, moving parts */
+static ride_t ride;
+static ride_in ride_now;
+static ride_part ride_p[RIDE_MAX];
+static int ride_n;
+static ct_motions ride_mots;
+static void load_ride(int car) {
+    static const void *mot;
+    static size_t n;
+    ride_n = 0; ride_init(&ride, car);
+    if(!RIDE_IS(car) || mot) return;
+    if(!(mot = whole_file("/cd/ride.mot", &n)) || !ct_motions_open(&ride_mots, mot, n)) printf("CT3DC: no ride.mot\n");
+}
+
+static uint8_t *man_pak;
+static uint32_t man_texn;
+static int man_no;
+static int load_man(int n) {                            /* driver 0..11, same numbers as the cars */
+    static const void *map, *mot;
+    static size_t nm, nt;
+    size_t np = 0;
+    char fn[24], name[16];
+    for(uint32_t i = 0; i < man_texn; i++) if(mtx_addr[i]) pvr_mem_free(mtx_addr[i]);
+    free(mtx_addr); free(man_pak); mtx_addr = NULL; man_texn = 0; man_parts = 0; man_no = n;
+    if(!map) map = whole_file("/cd/chars.map", &nm);
+    if(!mot) mot = whole_file("/cd/lite.mot", &nt);
+    sprintf(name, "d%02d", n); sprintf(fn, "/cd/%s.pak", name);
+    uint8_t *pak = man_pak = whole_file(fn, &np);
+    const ct_figure *f = map ? ct_figure_find(map, nm, name) : NULL;
+    const ctpk_header_t *h = (const ctpk_header_t *)pak;
+    if(!f || !mot || !pak || !ct_motions_open(&mots, mot, nt) || ct_char_open(&man, f, pak, np) <= 0) { printf("CT3DC: no driver\n"); return 0; }
+    mtex = (const ctpk_texture_t *)(pak + h->texture_dir_offset);
+    mtx_addr = calloc(h->texture_count, sizeof(*mtx_addr)); man_texn = h->texture_count;
+    if((fd = fs_open(fn, O_RDONLY)) == FILEHND_INVALID) return 0;
+    int ok = load_textures(h, mtex, mtx_addr);
+    fs_close(fd); fd = FILEHND_INVALID;
+    return ok;
+}
+
+/* the same for vehicles 12..14; its clock is in ride_step */
+static void pose_ride(void) {
+    static ct_mtx node[CT_NODES];
+    float ch[CT_MAX_CH], at[3], gy;
+    ct_mtx root;
+    uint8_t sel[2];
+    int rig;
+    man_parts = 0;
+    ride_n = ride_parts(&ride, &ride_now, &ride_mots, ride_p);
+    if(!have_man) return;
+    ride_feet(&ride, &ride_now, at);
+    int n = ride_driver(&ride, &ride_now, &ride_mots, drive_ground(at[0], at[1], at[2], &gy) ? &gy : NULL, ch, &rig, root);
+    if(!n) return;
+    ct_pose(ch, n, rig, (const ct_mtx *)&root, node); ct_hands(ch, n, sel);
+    man_parts = ct_char_parts(&man, (const ct_mtx *)node, sel, 0xffff, man_part);
+}
+
+/* once a frame: steering motion, its time follows the wheel by 7.5 % per 1/60 s */
+static void pose_man(int steps) {
+    float ch[CT_MAX_CH], p[3];
+    static ct_mtx node[CT_NODES];                       /* the parts point into it until they are drawn */
+    ct_mtx seat, car, root;
+    uint8_t sel[2];
+    int rev = drive_reverse();
+    const ct_motion *m = ct_motion_find(&mots, rev ? CT_MOT_REVERSE : CT_MOT_STEER);
+    man_parts = 0;
+    if(!m) return;
+    for(float want = ct_steer_time(drive_steer(), rev); steps > 0; steps--) man_t += (want - man_t) * 0.075f;
+    int n = ct_motion_eval(&mots, m, man_t, CT_MAX_CH, ch);
+    drive_pose(p, car); memcpy(car[3], p, sizeof(p));
+    ct_driver_seat(man_no, man_no, seat); ct_mul(seat, car, root);
+    ct_pose(ch, n, m->rig, (const ct_mtx *)&root, node); ct_hands(ch, n, sel);
+    man_parts = ct_char_parts(&man, (const ct_mtx *)node, sel, 0xffff, man_part);
+}
+
+static void *wallbuf;
+static int load_collision(const char *name) {
+    char fn[32];
+    size_t nw = 0;
+    free(wallbuf);
+    sprintf(fn, "/cd/%s.wal", name);
+    wallbuf = whole_file(fn, &nw);
+    if(!wallbuf || !drive_walls(wallbuf, nw)) { printf("CT3DC: no walls\n"); return 0; }      /* drive.c would go on with the freed walls of the last city */
+    uint32_t head[DRIVE_HEAD / 4];
+    int ok = 0;
+    sprintf(fn, "/cd/%s." DRIVE_EXT, name);
+    file_t f = fs_open(fn, O_RDONLY);
+    if(f == FILEHND_INVALID) return 0;
+    size_t len = fs_total(f);
+    if(fs_read(f, head, DRIVE_HEAD) == DRIVE_HEAD) {
+        size_t need = drive_need(head);
+        fs_seek(f, 0, SEEK_SET);
+        if(need && (colbuf = memalign(32, need))) ok = fs_read(f, colbuf, len) == (ssize_t)len && drive_load(colbuf, need, len);
+        printf("CT3DC: collision %lu bytes, %s\n", (unsigned long)need, ok ? "ok" : colbuf ? "bad file" : "out of memory");
+    }
+    fs_close(f);
+    return ok;
+}
+
+static int cmp_pos(const void *a, const void *b) {
+    uint32_t x = dir[*(const uint16_t *)a].offset, y = dir[*(const uint16_t *)b].offset;
+    return x < y ? -1 : x > y;
+}
+
+static int load_city(const char *name) {
+    char fn[32];
+    unload_city();
+    scenery_free();
+    sprintf(fn, "/cd/%s.sky", name);
+    if(!scenery_load_file(fn)) printf("CT3DC: no %s\n", fn);
+    sprintf(fn, "/cd/%s.pak", name);
+    if((fd = fs_open(fn, O_RDONLY)) == FILEHND_INVALID) { printf("CT3DC: cannot open %s\n", fn); return 0; }
+    if(!read_at(0, &hd, sizeof(hd)) || hd.magic != CTPK_MAGIC || hd.version != CTPK2_VERSION) { printf("CT3DC: bad header\n"); return 0; }
+    dir = memalign(32, hd.chunk_count * sizeof(*dir) + 32);
+    tex = memalign(32, hd.texture_count * sizeof(*tex) + 32);
+    slot = calloc(hd.chunk_count, sizeof(*slot));
+    txaddr = calloc(hd.texture_count, sizeof(*txaddr));
+    if(!read_at(hd.chunk_dir_offset, dir, hd.chunk_count * sizeof(*dir)) || !read_at(hd.texture_dir_offset, tex, hd.texture_count * sizeof(*tex))) return 0;
+    if(!load_textures(&hd, tex, txaddr)) return 0;
+    int town = !strcmp(name, "lv") ? 1 : !strcmp(name, "sa") ? 2 : 0;
+    for(uint32_t i = 0; town && i < hd.texture_count; i++) if(tex[i].source_index == bigscreen_source(town) && tex[i].width == 128 && tex[i].height == 128) {
+        sprintf(fn, "/cd/scr_%s.ctm", name);
+        printf("CT3DC: big screens %d\n", bigscreen_open(fn, town, &tex[i].tcw, txaddr[i], tex[i].size));
+        break;
+    }
+    join_buf = memalign(32, SECTORS(hd.max_chunk_size) > JOIN_BYTES ? SECTORS(hd.max_chunk_size) : JOIN_BYTES);
+    by_pos = malloc(hd.chunk_count * 2); pos_of = malloc(hd.chunk_count * 2);
+    if(!join_buf || !by_pos || !pos_of) return 0;
+    for(uint32_t i = 0; i < hd.chunk_count; i++) by_pos[i] = i;
+    qsort(by_pos, hd.chunk_count, 2, cmp_pos);
+    for(uint32_t i = 0; i < hd.chunk_count; i++) pos_of[by_pos[i]] = i;
+    sprintf(fn, "/cd/%s.cam", name);
+    file_t c = fs_open(fn, O_RDONLY);
+    if(c != FILEHND_INVALID) {
+        npath = fs_total(c) / 12; path = malloc(npath * 12 + 32);
+        if(fs_read(c, path, npath * 12) != npath * 12) npath = 0;
+        fs_close(c);
+    }
+    if(cx_now >= 0) {                                   /* no route file: start point and direction of the stage */
+        const CxStage *s = cx_stage(cx_now);
+        float a = s->yaw * (6.283185f / 65536.0f);
+        free(path); path = malloc(3 * 12); npath = 3;       /* the self-driving code goes back to the start at the last point but one */
+        for(int k = 0; k < 3; k++) { path[k][0] = s->start[0] + 10000.0f * k * fsin(a); path[k][1] = s->start[1]; path[k][2] = s->start[2] + 10000.0f * k * fcos(a); }
+    }
+    PVR_SET(0x11c, hd.pt_alpha_ref);
+    far_dist = hd.draw_distance;
+    printf("CT3DC: %s loaded, %lu chunks, %lu textures, VRAM free %lu, path %d\n", name, (unsigned long)hd.chunk_count,
+           (unsigned long)hd.texture_count, (unsigned long)pvr_mem_available(), npath);
+    return npath > 1;
+}
+
+/* ---------------------------------------------------------------- streaming */
+static float chunk_dist(int i) {
+    float dx = fabsf(eye[0] - dir[i].origin[0]) - dir[i].half[0], dz = fabsf(eye[2] - dir[i].origin[2]) - dir[i].half[2];
+    if(dx < 0) dx = 0;
+    if(dz < 0) dz = 0;
+    return fsqrt(dx * dx + dz * dz);
+}
+
+/* chunks next to "best" in the file that are wanted too; nothing is thrown out for them */
+static void join_reads(int best) {
+    join_n = 1; join_list[0] = best;
+    join_from = dir[best].offset; join_to = join_from + SECTORS(dir[best].size);
+    for(int step = 1; step >= -1; step -= 2)
+        for(int k = pos_of[best] + step; k >= 0 && k < (int)hd.chunk_count && join_n < JOIN_MAX; k += step) {
+            int c = by_pos[k];
+            uint32_t a = dir[c].offset, b = a + SECTORS(dir[c].size);
+            if(step > 0 ? a > join_to + JOIN_GAP || b - join_from > JOIN_BYTES : b + JOIN_GAP < join_from || join_to - a > JOIN_BYTES) break;
+            if(slot[c].state != 0 || chunk_dist(c) >= far_dist) continue;
+            if(resident + dir[c].size > RAM_BUDGET || !(slot[c].data = memalign(32, dir[c].size))) break;
+            resident += dir[c].size; slot[c].state = 1; join_list[join_n++] = c;
+            if(step > 0) join_to = b; else join_from = a;
+        }
+}
+
+static int stream(void) {
+    int best = -1, pending = 0;
+    float bd = 1e9f;
+    for(uint32_t i = 0; i < hd.chunk_count; i++) {
+        float d = chunk_dist(i);
+        if(slot[i].state == 0 && d < far_dist) {
+            pending++;
+            float vx = dir[i].origin[0] - eye[0], vz = dir[i].origin[2] - eye[2];
+            if(vx * fwd[0] + vz * fwd[2] < -dir[i].radius) d += 1500.0f;       /* behind the camera: later */
+            if(d < bd) { bd = d; best = i; }
+        }
+        else if(slot[i].state == 3) { free(slot[i].data); slot[i].data = NULL; slot[i].state = 0; resident -= dir[i].size; failed_reads++; }
+    }
+    if(best < 0 || io_chunk >= 0) return pending;
+    while(resident + dir[best].size > RAM_BUDGET || !(slot[best].data = memalign(32, dir[best].size))) {
+        int v = -1;
+        float vd = bd;
+        for(uint32_t i = 0; i < hd.chunk_count; i++)
+            if(slot[i].state == 2 && chunk_dist(i) > vd) { vd = chunk_dist(i); v = i; }
+        if(v < 0) return pending;
+        free(slot[v].data); slot[v].data = NULL; slot[v].state = 0; resident -= dir[v].size;
+    }
+    resident += dir[best].size;
+    slot[best].state = 1;
+    join_reads(best);
+    io_chunk = best;
+    sem_signal(&io_sem);
+    return pending;
+}
+
+static void fill(float dist, int tries);
+/* fill the surroundings of the start point before the first frame */
+static void preload(void) {
+    for(int i = 0; i < 3; i++) { eye[i] = path[0][i]; fwd[i] = path[1][i] - path[0][i]; }
+    norm(fwd);
+    fill(2500.0f, 12000);
+}
+static void fill(float dist, int tries) {               /* waits until everything that near to the eye is there */
+    float full = far_dist;
+    far_dist = full < dist ? full : dist;
+    for(int i = 0; i < tries && (stream() || io_chunk >= 0); i++) { do_sound(NULL, 0, 0); thd_sleep(5); }
+    far_dist = full;
+}
+
+/* ---------------------------------------------------------------- drawing */
+static const void *ready_chunk(int i) { return slot[i].state == 2 ? slot[i].data : NULL; }
+
+#define WIDE (415.692f / cd_focal)                      /* 1 at the normal angle of view, less through a long lens */
+static float cur_scale;                                 /* chunk units -> world of the loaded matrix */
+static uint32_t last_head[3];           /* same state again: no new header. Cleared by load_matrix(), so other drawing in between does no harm */
+/* world = v * scale * rot + pos (row vectors) */
+static void load_matrix(const float rot[3][3], const float *pos, float s) {
+    static matrix_t m __attribute__((aligned(32)));
+    float o[3] = { pos[0] - eye[0], pos[1] - eye[1], pos[2] - eye[2] };
+    for(int c = 0; c < 4; c++) {
+        const float *a = c < 3 ? rot[c] : o;
+        float k = c < 3 ? s : 1.0f, r = dot(rgt, a) * k, u = dot(upv, a) * k, f = dot(fwd, a) * k;
+        m[c][0] = 320.0f * f + FOCAL * r;
+        m[c][1] = 240.0f * f - FOCAL * u;
+        m[c][2] = 0.0f;
+        m[c][3] = f;
+    }
+    mat_load(&m); last_head[0] = 0;
+    cur_scale = s * fsqrt(dot(rot[0], rot[0]));
+}
+
+
+/* sky, sea and code-placed objects: world -> screen for this frame, t60 = time in 1/60 s */
+static matrix_t view_m __attribute__((aligned(32)));
+static void begin_scenery(uint32_t t60) {
+    matrix_t *mp = &view_m;
+#define m (*mp)
+    for(int c = 0; c < 4; c++) {
+        float r = c < 3 ? rgt[c] : -dot(rgt, eye), u = c < 3 ? upv[c] : -dot(upv, eye), f = c < 3 ? fwd[c] : -dot(fwd, eye);
+        m[c][0] = 320.0f * f + FOCAL * r; m[c][1] = 240.0f * f - FOCAL * u; m[c][2] = 0.0f; m[c][3] = f;
+    }
+    scenery_begin(m, eye, t60, 0);
+#undef m
+}
+
+static inline uint32_t argb(const ctpk_vertex_t *v) { uint32_t c; memcpy(&c, &v->alpha, 4); return c; }     /* after cd_ready_chunk() */
+
+static float mul_c[4]; static int mul_on;               /* colour of the thing being drawn (Crazy X), r g b a */
+static uint32_t argbx(const ctpk_vertex_t *v) {
+    uint32_t c = argb(v);
+    if(!mul_on) return c;
+    return (uint32_t)((float)(c >> 24) * mul_c[3]) << 24 | (uint32_t)((float)(c >> 16 & 255) * mul_c[0]) << 16 | (uint32_t)((float)(c >> 8 & 255) * mul_c[1]) << 8 | (uint32_t)((float)(c & 255) * mul_c[2]);
+}
+
+static inline void put(uint32_t flags, float x, float y, float z, float u, float v, uint32_t col) {
+    pvr_vertex_t *o = pvr_dr_target(dr);
+    o->flags = flags; o->x = x; o->y = y; o->z = z; o->u = u; o->v = v; o->argb = col; o->oargb = 0;
+    pvr_dr_commit(o);
+    sent++;
+}
+
+typedef struct { float X, Y, w, u, v; uint32_t c; } cv_t;
+
+static uint32_t mixc(uint32_t a, uint32_t b, float t) {
+    uint32_t r = 0;
+    int k = (int)(t * 256.0f);
+    for(int s = 0; s < 32; s += 8) { int p = a >> s & 255, q = b >> s & 255; r |= (uint32_t)((p + ((q - p) * k >> 8)) & 255) << s; }
+    return r;
+}
+
+static void clip_tri(const cv_t *in, float zk) {
+    cv_t o[4];
+    int n = 0;
+    for(int i = 0; i < 3; i++) {
+        const cv_t *a = &in[i], *b = &in[(i + 1) % 3];
+        if(a->w > NEAR_W) o[n++] = *a;
+        if((a->w > NEAR_W) != (b->w > NEAR_W)) {
+            float t = (NEAR_W - a->w) / (b->w - a->w);
+            o[n].X = a->X + (b->X - a->X) * t; o[n].Y = a->Y + (b->Y - a->Y) * t; o[n].w = NEAR_W;
+            o[n].u = a->u + (b->u - a->u) * t; o[n].v = a->v + (b->v - a->v) * t; o[n++].c = mixc(a->c, b->c, t);
+        }
+    }
+    if(n < 3 || sent + n > CAP_HARD) return;
+    static const uint8_t ord[2][4] = { { 0, 1, 2, 0 }, { 0, 1, 3, 2 } };       /* polygon -> strip */
+    for(int i = 0; i < n; i++) {
+        const cv_t *p = &o[ord[n == 4][i]];
+        float iz = 1.0f / p->w;
+        put(i == n - 1 ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX, p->X * iz, p->Y * iz, iz * zk, p->u, p->v, p->c);
+    }
+}
+
+static void send_header(const ctpk_mesh_t *m) {
+    static const uint32_t lists[3] = { 0, 4, 2 };       /* OP, PT, TR */
+    uint32_t h1, h3 = 0, *h;
+    int t = m->texture != CTPK_NO_TEXTURE;
+    uint32_t tsp = (uint32_t)m->src_blend << 29 | (uint32_t)m->dst_blend << 26 | 2u << 22 | (uint32_t)(m->uv_mode & 15) << 15 | (uint32_t)m->tex_env << 6;
+    if(m->list != CTPK_LIST_OP) tsp |= 1u << 20;
+    h1 = 6u << 29 | (uint32_t)((m->flags & CTPK_MESH_TWO_SIDED) ? 0 : cull_mode) << 27 | (t ? 1u << 25 : 0) | 1u << 23;
+    if(t) {
+        int ti = m->texture;
+        const ctpk_texture_t *x = &cur_tex[ti];
+        tsp |= 1u << 13 | (uint32_t)(x->mip_adjust & 15) << 8 | (uint32_t)(__builtin_ctz(x->width) - 3) << 3 | (uint32_t)(__builtin_ctz(x->height) - 3);
+        h3 = x->tcw | ((((uint32_t)cur_tx[ti] - x->reserved0) & 0x7fffff) >> 3);
+    }
+    if(last_head[0] == h1 && last_head[1] == tsp && last_head[2] == h3) return;
+    last_head[0] = h1; last_head[1] = tsp; last_head[2] = h3;
+    h = (uint32_t *)pvr_dr_target(dr);
+    h[0] = 0x80840000u | lists[m->list] << 24 | (t ? 8 : 0) | 2; h[1] = h1; h[2] = tsp; h[3] = h3;
+    h[4] = h[5] = h[6] = h[7] = 0;
+    pvr_dr_commit(h);
+    sent++;                                             /* headers use the vertex buffer too */
+}
+
+static int draw_direct(const ctpk_chunk_t *c, const ctpk_mesh_t *m) {
+    float x = m->center[0], y = m->center[1], z = m->center[2], w = 1.0f;
+    mat_trans_nodiv(x, y, z, w);
+    if(!(w - m->radius * cur_scale > NEAR_W)) return 0;
+    const ctpk_vertex_t *vb = (const ctpk_vertex_t *)((const uint8_t *)c + c->vertex_offset) + m->first_vertex;
+    const uint16_t *ix = (const uint16_t *)((const uint8_t *)c + c->index_offset) + m->first_index;
+    float us = m->u_scale, vs = m->v_scale, zk = 1.0f + m->z_bias * 0.0004f;
+    if(!m->index_count) return 1;
+    send_header(m); tris += m->triangle_count;
+    cd_indexed(vb, ix, m->index_count, us, vs, zk);
+    return 1;
+}
+
+static void draw_mesh(const ctpk_chunk_t *c, const ctpk_mesh_t *m) {
+    if(c->magic != CTPK_READY_MAGIC) cd_ready_chunk((ctpk_chunk_t *)c);
+    if(!mul_on && draw_direct(c, m)) return;
+    const ctpk_vertex_t *vb = (const ctpk_vertex_t *)((const uint8_t *)c + c->vertex_offset) + m->first_vertex;
+    const uint16_t *ix = (const uint16_t *)((const uint8_t *)c + c->index_offset) + m->first_index, *end = ix + m->index_count;
+    int n = m->vertex_count, near = 0;
+    float us = m->u_scale, vs = m->v_scale, zk = 1.0f + m->z_bias * 0.0004f;
+    if(n > MAX_VERTS) { dropped++; return; }
+    for(int i = 0; i < n; i++) {
+        register float x __asm__("fr12") = vb[i].x, y __asm__("fr13") = vb[i].y, z __asm__("fr14") = vb[i].z, w __asm__("fr15") = 1.0f;
+        mat_trans_nodiv(x, y, z, w);
+        tv[i].w = w;
+        if(w > NEAR_W) { float q = 1.0f / w; tv[i].x = x * q; tv[i].y = y * q; tv[i].iz = q * zk; }
+        else { near++; tv[i].x = x; tv[i].y = y; }
+    }
+    if(near == n) return;
+    send_header(m);
+    tris += m->triangle_count;
+    if(!near) {
+        for(; ix < end; ix++) {
+            int k = *ix & CTPK_INDEX_MASK;
+            put((*ix & CTPK_STRIP_END) ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX, tv[k].x, tv[k].y, tv[k].iz, vb[k].u * us, vb[k].v * vs, argbx(&vb[k]));
+        }
+        return;
+    }
+    for(int s = 0; ix < end; ix++) {
+        if(++s >= 3) {
+            cv_t t[3];
+            for(int j = 0; j < 3; j++) {
+                int k = ix[j - 2] & CTPK_INDEX_MASK, d = (s & 1) ? j : (j == 0 ? 1 : j == 1 ? 0 : 2);
+                float q = tv[k].w > NEAR_W ? tv[k].w : 1.0f;
+                t[d].X = tv[k].x * q; t[d].Y = tv[k].y * q; t[d].w = tv[k].w;
+                t[d].u = vb[k].u * us; t[d].v = vb[k].v * vs; t[d].c = argbx(&vb[k]);
+            }
+            clip_tri(t, zk);
+        }
+        if(*ix & CTPK_STRIP_END) s = 0;
+    }
+}
+
+static void draw_part(uint32_t id, int l, const float pos[3], const float rot[3][3]) {
+    for(int i = 0; i < ncar; i++) if(cdir[i].id == id) {
+        const float *g = cdir[i].origin;
+        float p[3];
+        for(int k = 0; k < 3; k++) p[k] = pos[k] + g[0] * rot[0][k] + g[1] * rot[1][k] + g[2] * rot[2][k];
+        cd_draw_chunk(cchunk[i], l, rot, p, cdir[i].scale, CAP_HARD);
+    }
+}
+
+static void draw_man(int l);
+static void draw_car(int l) {
+    static const uint32_t wheel[4] = { 0x0001, 0x1001, 0x2001, 0x3001 };
+    float p[3], r[3][3];
+    cur_tex = ctex; cur_tx = ctx;
+    if(ride_n) {
+        for(int i = 0; i < ride_n; i++) draw_part((uint32_t)ride_p[i].object << 12 | 1, l, ride_p[i].m[3], (const float (*)[3])ride_p[i].m);
+        if(have_man) draw_man(l);
+        return;
+    }
+    for(int i = 0; i < 4; i++) { drive_wheel(i, p, r); draw_part(wheel[i], l, p, (const float (*)[3])r); }
+    drive_pose(p, r);
+    draw_part(car_body, l, p, (const float (*)[3])r);
+    if(have_man) draw_man(l);
+}
+
+static void draw_figure(const ct_part *part, int n, int l) {
+    for(int i = 0; i < n; i++) {
+        ct_mtx t;
+        const ctpk_mesh_t *m = (const ctpk_mesh_t *)(part[i].chunk + 1);
+        ct_part_matrix(&part[i], t);
+        load_matrix((const float (*)[3])t, t[3], 1.0f);
+        for(int j = 0; j < part[i].chunk->mesh_count; j++) if(m[j].list == l) draw_mesh(part[i].chunk, &m[j]);
+    }
+}
+static void draw_man(int l) { cur_tex = mtex; cur_tx = mtx_addr; draw_figure(man_part, man_parts, l); }
+
+/* ---------------------------------------------------------------- HUD */
+/* ---------------------------------------------------------------- customers, fares, effects */
+static void *gambuf;                    /* xx.gam: customers, destinations, routes */
+static int have_game;
+static Game game;
+static GameOut go;
+static int night;
+
+static void *trfbuf, *tcar;             /* xx.trf: lanes; trafcar.pak without its textures: all car models */
+static size_t trflen;
+static ctpk_texture_t *ttex;
+static pvr_ptr_t *ttx;
+static uint32_t *ttcw;                  /* texture number -> TCW word */
+static uint32_t ttexn, tseed = 1;
+static const ctpk_dir_t *tdir;
+static int ntcar;
+static struct { const ctpk_dir_t *d; TfPart p; } tpart[160];
+static uint8_t tfind[256];              /* model id -> 1 + place in tdir */
+#define TFIND(id) (((id) * 0x9E3779B1u) >> 24)
+static int ntpart;
+
+static void load_traffic(int city) {
+    static const char *fn[3] = { "/cd/ac.trf", "/cd/lv.trf", "/cd/sa.trf" };
+    ctpk_header_t h;
+    drive_traffic(NULL, 0, 0); free(trfbuf); trfbuf = NULL;
+    for(uint32_t i = 0; i < ttexn; i++) if(ttx[i]) pvr_mem_free(ttx[i]);
+    ttexn = 0;
+    if(nscript || (cx_own() && strcmp(cx_stage(cx_now)->file, "x1f") && !cx_falls())) return;
+    file_t keep = fd;
+    int ok = 0;
+    if((fd = fs_open("/cd/trafcar.pak", O_RDONLY)) != FILEHND_INVALID) {
+        if(read_at(0, &h, sizeof(h)) && h.magic == CTPK_MAGIC && h.version == CTPK2_VERSION && h.chunk_count < 224) {
+            uint32_t end = 0;
+            free(ttex); free(ttx); free(ttcw);
+            ttex = memalign(32, h.texture_count * sizeof(*ttex)); ttx = calloc(h.texture_count, sizeof(*ttx)); ttcw = calloc(h.texture_count, sizeof(*ttcw));
+            ok = read_at(h.texture_dir_offset, ttex, h.texture_count * sizeof(*ttex));
+            if(!tcar) {
+                ctpk_dir_t *d = memalign(32, h.chunk_count * sizeof(*d));
+                ok = ok && read_at(h.chunk_dir_offset, d, h.chunk_count * sizeof(*d));
+                for(uint32_t i = 0; ok && i < h.chunk_count; i++) if(d[i].offset + d[i].size > end) end = d[i].offset + d[i].size;
+                ok = ok && (tcar = memalign(32, end - h.chunk_data_offset)) && read_at(h.chunk_data_offset, tcar, end - h.chunk_data_offset);
+                for(uint32_t i = 0; ok && i < h.chunk_count; i++) d[i].offset -= h.chunk_data_offset;
+                tdir = d; ntcar = ok ? h.chunk_count : 0;
+                memset(tfind, 0, sizeof(tfind));
+                for(int i = 0; i < ntcar; i++) { uint32_t q = TFIND(d[i].id); while(tfind[q]) q = (q + 1) & 255; tfind[q] = i + 1; }
+            }
+            if(!ok) { free(tcar); tcar = NULL; free((void *)tdir); tdir = NULL; ntcar = 0; }      /* nothing half read may stay for the next round */
+            ttexn = h.texture_count; tex_mask = cx_falls() ? 7u : cx_own() ? 1u | 4u : 1u << city;      /* the trucks of 1-F are cars of SMALL APPLE */
+            ok = ok && load_textures(&h, ttex, ttx);
+            tex_mask = 0;
+            for(uint32_t i = 0; ok && i < ttexn; i++) ttcw[i] = cd_tcw(&ttex[i], ttx[i]);
+        }
+        fs_close(fd);
+    }
+    fd = keep;
+    if(!ok) {                                           /* nothing half read may stay for the next round */
+        for(uint32_t i = 0; i < ttexn; i++) if(ttx[i]) pvr_mem_free(ttx[i]);
+        ttexn = 0; free(tcar); tcar = NULL; free((void *)tdir); tdir = NULL; ntcar = 0;
+    }
+    if(cx_own()) return;
+    if(ok) trfbuf = whole_file(fn[city], &trflen);
+    if(!trfbuf || !drive_traffic(trfbuf, trflen, tseed)) printf("CT3DC: no traffic\n");
+    printf("CT3DC: traffic models %d, VRAM free %lu\n", ntcar, (unsigned long)pvr_mem_available());
+}
+
+static const ctpk_dir_t *find_part(uint32_t id) {
+    if(!tdir) return NULL;
+    for(uint32_t j = TFIND(id); tfind[j]; j = (j + 1) & 255) if(tdir[tfind[j] - 1].id == id) return &tdir[tfind[j] - 1];
+    return NULL;
+}
+
+/* once a frame: parts of the cars in view, their shadows go to fx */
+static void collect_cars(void) {
+    const Traffic *t = drive_cars();
+    ntpart = 0;
+    if(!t) return;
+    for(int k = 0; k < t->count; k++) {
+        const TfCar *c = &t->car[t->order[k]];
+        TfPart q[TF_PARTS];
+        float d[3] = { c->pos.x - eye[0], c->pos.y - eye[1], c->pos.z - eye[2] }, f = dot(d, fwd), s = dot(d, rgt), u = dot(d, upv);
+        if(f < -90.0f || fabsf(s) > (f > 0 ? f * 0.78f * WIDE : 0) + 120.0f || fabsf(u) > (f > 0 ? f * 0.6f * WIDE : 0) + 120.0f) continue;
+        int far = f * WIDE > (cx_own() ? 150.0f : 450.0f), n = tfParts(c, far, q);     /* 1-F has 59 cars at once */
+        for(int i = 0; i < n && ntpart < (int)(sizeof(tpart) / sizeof(tpart[0])); i++) {
+            const ctpk_dir_t *t = find_part(q[i].id), *few;
+            if(!t) continue;
+            if(far && t->radius * FOCAL < 8.0f * f && (few = find_part(t->id + (t->radius * FOCAL < 4.0f * f ? 0x200000 : 0x100000)))) t = few;     /* a few pixels wide: coarser copy, corners move by less than a pixel (convert_parts2.py) */
+            tpart[ntpart].d = t; tpart[ntpart++].p = q[i];
+        }
+    }
+}
+
+static void draw_cars(int l) {
+    int most = l == CTPK_LIST_OP ? CAP_OP - 2000 : l == CTPK_LIST_PT ? CAP_PT - 1000 : CAP_TR - 1000;
+    for(int i = 0; i < ntpart && sent < most; i++) {
+        const ctpk_dir_t *d = tpart[i].d;
+        const ctpk2_chunk_t *c = (const ctpk2_chunk_t *)((const uint8_t *)tcar + d->offset);
+        const float (*r)[3] = (const float (*)[3])tpart[i].p.m, *g = d->origin;
+        float p[3];
+        if(!(l == CTPK_LIST_OP ? c->op_count : l == CTPK_LIST_PT ? c->pt_count : c->tr_count)) continue;
+        for(int k = 0; k < 3; k++) p[k] = r[3][k] + g[0] * r[0][k] + g[1] * r[1][k] + g[2] * r[2][k];
+        cd_textures(ttcw, tpart[i].p.slot);
+        cd_draw_chunk(c, l, r, p, d->scale, most + 900);
+    }
+    cd_textures(NULL, 0);
+}
+
+/* a version 1 pack in RAM without its texture data: header, tables, then everything behind the textures, offsets corrected */
+typedef struct { uint8_t *mem; const ctpk_header_t *h; const ctpk_dir_t *dir; const ctpk_texture_t *tex; pvr_ptr_t *addr; size_t size; uint32_t moved; } pack_t;
+static void drop_pack(pack_t *p) {
+    if(p->addr) for(uint32_t i = 0; i < p->h->texture_count; i++) if(p->addr[i]) pvr_mem_free(p->addr[i]);
+    free(p->addr); free(p->mem); memset(p, 0, sizeof(*p));
+}
+static int load_pack(pack_t *p, const char *fn) {
+    ctpk_header_t h;
+    file_t keep = fd;
+    int ok = 0;
+    drop_pack(p);
+    if((fd = fs_open(fn, O_RDONLY)) != FILEHND_INVALID) {
+        if(read_at(0, &h, sizeof(h)) && h.magic == CTPK_MAGIC && h.version == CTPK_VERSION) {
+            uint32_t top = (h.texture_data_offset + 31) & ~31u, rest = h.file_size - h.chunk_data_offset;
+            p->size = top + rest; p->moved = h.chunk_data_offset - top;
+            if((p->mem = memalign(32, (p->size + 31) & ~31u)) && read_at(0, p->mem, h.texture_data_offset) && read_at(h.chunk_data_offset, p->mem + top, rest)) {
+                ctpk_header_t *m = (ctpk_header_t *)p->mem;
+                ctpk_dir_t *d = (ctpk_dir_t *)(p->mem + h.chunk_dir_offset);
+                p->h = m; p->dir = d; p->tex = (ctpk_texture_t *)(p->mem + h.texture_dir_offset);
+                for(uint32_t i = 0; i < h.chunk_count; i++) d[i].offset -= p->moved;
+                m->chunk_data_offset -= p->moved; m->file_size -= p->moved; m->texture_data_size = 0;
+                p->addr = calloc(h.texture_count, sizeof(*p->addr));
+                ok = p->addr && load_textures(&h, p->tex, p->addr);
+            }
+        }
+        fs_close(fd);
+    }
+    fd = keep;
+    if(!ok) { printf("CT3DC: no %s\n", fn); if(p->h) drop_pack(p); else { free(p->mem); memset(p, 0, sizeof(*p)); } }
+    return ok;
+}
+
+/* ---- people and street furniture */
+#define PEOPLE 20
+static pack_t prp, pedpak;                              /* xx.prp: props and distant people; peds.pak: figures w25..w43 */
+static ct_motions pedmots;
+static ct_char figure[20];
+static ct_part ppart[PEOPLE][CT_NODES];
+static int nppart[PEOPLE], npeople;
+static struct { const ctpk_dir_t *d; float m[4][3]; } thing[256];
+static int nthing, prop_shadow;
+
+static void load_people(int city) {
+    static const char *fn[3] = { "/cd/ac.prp", "/cd/lv.prp", "/cd/sa.prp" };
+    static const void *map, *mot;
+    static size_t nm, nt;
+    char name[8];
+    nthing = npeople = 0;
+    drive_people(NULL, 0, NULL); drop_pack(&prp);
+    if(nscript) return;
+    if(cx_own()) {                                      /* models of the things in this stage, 2-F: and the table of the pins */
+        int r = cx_stage(cx_now)->rule;
+        char f[24];
+        sprintf(f, "/cd/%s.prp", cx_stage(cx_now)->file);
+        if(r == CXR_FARE || r == CXR_LEAP || r == CXR_BELT || !load_pack(&prp, f)) return;
+        prop_shadow = -1;
+        for(uint32_t i = 0; i < prp.h->chunk_count; i++) if(prp.dir[i].id == 0x500026A) prop_shadow = i;
+        if(prp.h->reserved[1]) { if(drive_people(prp.mem + prp.h->reserved[0] - prp.moved, prp.h->reserved[1], wallbuf)) drive_props_far(50000.0f, 15000.0f, 3000.0f); else printf("CT3DC: no pins\n"); }
+        return;
+    }
+    if(!load_pack(&prp, fn[city])) return;
+    prop_shadow = -1;
+    for(uint32_t i = 0; i < prp.h->chunk_count; i++) if(prp.dir[i].id == 0x500026A) prop_shadow = i;
+    if(!drive_people(prp.mem + prp.h->reserved[0] - prp.moved, prp.h->reserved[1], wallbuf)) printf("CT3DC: no people\n");
+    if(!map) { map = whole_file("/cd/chars.map", &nm); mot = whole_file("/cd/ped.mot", &nt); if(!map || !mot || !ct_motions_open(&pedmots, mot, nt)) printf("CT3DC: no ped.mot\n"); }
+    memset(figure, 0, sizeof(figure));
+    if(map && load_pack(&pedpak, "/cd/peds.pak")) for(int i = 0; i < 20; i++) {
+        sprintf(name, "w%d", 25 + i);
+        const ct_figure *f = ct_figure_find(map, nm, name);
+        if(!f || ct_char_open(&figure[i], f, pedpak.mem, pedpak.size) <= 0) figure[i].f = NULL;
+    }
+    struct mallinfo mi = mallinfo();
+    printf("CT3DC: people, VRAM free %lu, heap used %lu\n", (unsigned long)pvr_mem_available(), (unsigned long)mi.uordblks);
+}
+
+static int in_view(const float *p, float r) {
+    float d[3] = { p[0] - eye[0], p[1] - eye[1], p[2] - eye[2] }, f = dot(d, fwd), s = dot(d, rgt), u = dot(d, upv);
+    return f > -r && fabsf(s) < (f > 0 ? f * 0.78f * WIDE : 0) + r * 1.3f && fabsf(u) < (f > 0 ? f * 0.6f * WIDE : 0) + r * 1.3f;
+}
+static CxObjs cxobj;                                    /* the moving things of a stage */
+static struct { float c[4]; int on; } thing_c[sizeof(thing) / sizeof(thing[0])];
+static void add_thing(int chunk, float m[4][3]);
+static void collect_cx(void) {
+    const float back[3] = { -fwd[0], -fwd[1], -fwd[2] };
+    if(!cx_own() || !prp.mem) return;
+    for(int i = 0; i < cxobj.ndraw; i++) {
+        CxDraw d = cxobj.draw[i];
+        int k = 0, n = nthing;
+        while(k < (int)prp.h->chunk_count && prp.dir[k].id != d.model) k++;
+        if(d.face) cxo_face(&d, rgt, upv, back);
+        add_thing(k, d.m);
+        if(nthing == n) continue;
+        memcpy(thing_c[n].c, d.rgb, 12); thing_c[n].c[3] = d.alpha * (1.0f / 255.0f);
+        thing_c[n].on = d.alpha != 255 || d.rgb[0] != 1.0f || d.rgb[1] != 1.0f || d.rgb[2] != 1.0f;
+    }
+}
+static void add_thing(int chunk, float m[4][3]) {
+    if(chunk < 0 || chunk >= (int)prp.h->chunk_count || nthing >= (int)(sizeof(thing) / sizeof(thing[0]))) return;
+    if(!in_view(m[3], prp.dir[chunk].radius + fsqrt(dot(prp.dir[chunk].origin, prp.dir[chunk].origin)))) return;
+    thing[nthing].d = &prp.dir[chunk]; thing_c[nthing].on = 0; memcpy(thing[nthing++].m, m, sizeof(thing[0].m));
+}
+static void collect_people(void) {
+    static PedDraw pd[PED_MAX];
+    static PropDraw qd[PROP_MAX];
+    static ct_mtx node[PEOPLE][CT_NODES];               /* the parts point into it */
+    nthing = npeople = 0;
+    if(!prp.mem) return;
+    collect_cx();
+    int n = drive_ped_view(pd, PED_MAX);
+    for(int i = 0; i < n; i++) {
+        PedDraw *d = &pd[i];
+        if(d->flags & PED_BILLBOARD) { if(d->chunk != PRP_NOCHUNK) add_thing(d->chunk, d->m); continue; }
+        const ct_motion *m = ct_motion_find(&pedmots, d->motion);
+        if(npeople >= PEOPLE || d->type < 0 || d->type >= 20 || !figure[d->type].f || !m || !in_view(d->m[3], 30.0f)) continue;
+        float ch[CT_MAX_CH], sm[4][3];
+        uint8_t sel[2];
+        int k = ct_motion_eval(&pedmots, m, d->time, CT_MAX_CH, ch);
+        ct_pose(ch, k, CT_RIG_FK39, (const ct_mtx *)d->m, node[npeople]); ct_hands(ch, k, sel);
+        nppart[npeople] = ct_char_parts(&figure[d->type], (const ct_mtx *)node[npeople], sel, 0xffff, ppart[npeople]);
+        npeople++;
+        if(d->chunk != PRP_NOCHUNK) { pedShadow(d, ch[0], ch[2], sm); add_thing(d->chunk, sm); }
+    }
+    n = drive_prop_view(qd, PROP_MAX, eye);
+    for(int i = 0; i < n; i++) if(qd[i].chunk != PRP_NOCHUNK) add_thing(qd[i].chunk, qd[i].m);
+}
+
+static void draw_chunk1(const uint8_t *base, const ctpk_dir_t *d, const float r[4][3], int l) {     /* version 1 chunk with row vectors x, y, z axis, position */
+    const ctpk_chunk_t *c = (const ctpk_chunk_t *)(base + d->offset);
+    const ctpk_mesh_t *m = (const ctpk_mesh_t *)(c + 1);
+    const float *g = d->origin;
+    float p[3];
+    if(!(l == CTPK_LIST_OP ? c->op_count : l == CTPK_LIST_PT ? c->pt_count : c->tr_count)) return;
+    for(int k = 0; k < 3; k++) p[k] = r[3][k] + g[0] * r[0][k] + g[1] * r[1][k] + g[2] * r[2][k];
+    load_matrix(r, p, d->scale);
+    for(int j = 0; j < c->mesh_count; j++) if(m[j].list == l) draw_mesh(c, &m[j]);
+}
+static void draw_people(int l) {
+    if(!prp.mem) return;
+    cur_tex = prp.tex; cur_tx = prp.addr;
+    for(int i = 0; i < nthing && sent < (l == CTPK_LIST_OP ? CAP_OP - 6000 : l == CTPK_LIST_PT ? CAP_PT - 1000 : CAP_TR - 600); i++) {
+        mul_on = thing_c[i].on; memcpy(mul_c, thing_c[i].c, sizeof(mul_c));
+        draw_chunk1(prp.mem, thing[i].d, (const float (*)[3])thing[i].m, l);
+    }
+    mul_on = 0;
+    if(!pedpak.mem) return;
+    cur_tex = pedpak.tex; cur_tx = pedpak.addr;
+    for(int i = 0; i < npeople; i++) for(int j = 0; j < nppart[i]; j++) {
+        ct_mtx t;
+        const ctpk_chunk_t *c = ppart[i][j].chunk;
+        const ctpk_mesh_t *m = (const ctpk_mesh_t *)(c + 1);
+        if(!(l == CTPK_LIST_OP ? c->op_count : l == CTPK_LIST_PT ? c->pt_count : c->tr_count)) continue;
+        ct_part_matrix(&ppart[i][j], t); load_matrix((const float (*)[3])t, t[3], 1.0f);
+        for(int q = 0; q < c->mesh_count; q++) if(m[q].list == l) draw_mesh(c, &m[q]);
+    }
+}
+
+static void load_game(int city) {
+    static const char *fn[3] = { "/cd/ac.gam", "/cd/lv.gam", "/cd/sa.gam" };
+    size_t n;
+    free(gambuf);
+    gambuf = nscript ? NULL : whole_file(fn[city], &n);     /* scripted runs compare machines: driving only */
+    have_game = gambuf != NULL; night = city != 0;
+    if(cx_own()) { free(gambuf); gambuf = NULL; have_game = 1; night = 0; }
+}
+
+/* what is being played */
+static CxGame cxg;
+static CxOut cx;
+static GameData cxgd;                                   /* 3-A 3-B S-S: destinations of the city */
+static struct { int city, driver, minutes, quick, another, place, ride; } play;     /* place = driver's place in the menu, another = ANOTHER DAY; driver = original number; minutes: 0 = normal rules, 3/5/10 = WORK; quick: short round for tests */
+static hud_state_t hs;
+static int fare_left, msg_left;
+static void hud_events(void);
+
+/* ---------------------------------------------------------------- customers: figures, getting in and out, voices (docs/PASSENGER.md) */
+static RpyPlay *rp;                                     /* NULL = no replay is running */
+static void *rp_file;                                   /* NULL = the last drive */
+static Pas pas;
+static Voice vo;
+static int have_pass;
+static uint8_t *pas_ram;
+static pvr_ptr_t pas_vram;
+static char pas_file[20];                               /* one file for the disc thread */
+static void *pas_dst;
+static uint32_t pas_max, pas_got;
+static volatile int pas_ask;                            /* 0 idle, 1 wanted, 2 done */
+static int pas_load(void *u, const char *file, void *dst, uint32_t max) {
+    (void)u;
+    if(pas_ask) return 0;
+    snprintf(pas_file, sizeof(pas_file), "%s", file); pas_dst = dst; pas_max = max; pas_ask = 1; sem_signal(&io_sem);
+    return 1;
+}
+static void pas_texture(void *u, uint32_t vram, const void *src, uint32_t n) { (void)u; pvr_txr_load(src, (pvr_ptr_t)(uintptr_t)vram, n); }
+static void read_pass(void) {                           /* disc thread */
+    if(pas_ask == 1) {
+        char fn[32];
+        snprintf(fn, sizeof(fn), "/cd/%s", pas_file);
+        file_t f = fs_open(fn, O_RDONLY);
+        size_t n = f == FILEHND_INVALID ? 0 : fs_total(f);
+        if(n > pas_max || (n && fs_read(f, pas_dst, n) != (ssize_t)n)) n = 0;
+        if(f != FILEHND_INVALID) fs_close(f);
+        pas_got = n; pas_ask = 2;
+    }
+    if(have_pass) vo_io(&vo);
+}
+static void pass_wait(void) {                           /* until the disc thread has finished with the customers */
+    if(!have_pass) return;
+    while(pas_ask == 1 || vo.job == 1) { sem_signal(&io_sem); thd_sleep(2); }
+    pas_ask = 0;
+}
+static void pass_close(void) {
+    pass_wait(); vo_stop(&vo, 15); have_pass = 0;
+    free(pas_ram); pas_ram = NULL;
+    if(pas_vram) pvr_mem_free(pas_vram);
+    pas_vram = NULL;
+}
+static int pass_open(void) {                            /* a new round in a city; 0 = without figures and voices */
+    static const PasIo io = { NULL, pas_load, pas_texture };
+    static const void *map;
+    static size_t nm;
+    static uint32_t seed = 77, nv;
+    aud_bank *a, *b;
+    pass_wait(); have_pass = 0;
+    if(!map) map = whole_file("/cd/chars.map", &nm);
+    if(!pas_ram) pas_ram = memalign(32, PAS_RAM);
+    if(!pas_vram && (pvr_mem_available() < PAS_VRAM_USUAL + 112 * 1024 || !(pas_vram = pvr_mem_malloc(nv = PAS_VRAM_USUAL)))) pas_vram = pvr_mem_malloc(nv = PAS_VRAM_MIN);
+    int e = !map || !pas_ram || !pas_vram ? -1 : pasInit(&pas, &io, pas_ram, (uintptr_t)pas_vram, nv, map, nm, play.city, play.driver, seed++, prpGroundCol2, drive_ray, drive_col2());
+    if(e) { printf("CT3DC: no customers (%d)\n", e); return 0; }
+    if(play.ride) for(int i = 0; i < 6; i++) { ct_mtx m; ct_passenger_seat(play.ride, i, m); memcpy(pas.w.seat[i], m[3], 12); }
+    sound_voices(vo_driver_file[play.driver], &a, &b); vo_init(&vo, a, b);
+    pas_ask = 0; have_pass = 1;
+    printf("CT3DC: customers, voices %d %d, VRAM free %lu\n", a != NULL, b != NULL, (unsigned long)pvr_mem_available());
+    return 1;
+}
+static void pass_step(const drive_info_t *d, GameIn *in) {      /* after game_step */
+    static unsigned hit;
+    PgCar c;
+    float r[3][3], p[3];
+    memset(&c, 0, sizeof(c));
+    drive_pose(p, r);
+    for(int i = 0; i < 3; i++) memcpy(c.m[i], r[i], 12);
+    memcpy(c.m[3], p, 12); memcpy(c.pos, d->pos, 12);
+    for(int i = 0; i < 4; i++) for(int k = 0; k < 3; k++) c.foot[k] += 0.25f * d->contact[i][k];
+    c.yaw = d->rot[1]; c.speed = d->speed; c.hit = hit; hit = d->hit;
+    c.ride = go.ride; c.slow = game.slow; c.playing = game.clock_mode == 1; c.reverse = drive_reverse();
+    c.driver_talks = vo_driver_busy(&vo); c.pass_talks = vo_pass_busy(&vo);
+    if(pas_ask == 2) { pas_ask = 0; pasLoaded(&pas, pas_got); }
+    pasStep(&pas, &c, &game, &go, in);
+    vo_events(&vo, &pas.w);
+    for(int i = 0; i < pas.w.nev; i++) if(pas.w.ev[i].op == PG_EV_SOUND) sound_play(pas.w.ev[i].id);
+}
+static void pass_frame(int steps) {                     /* once per picture */
+    float p[3], r[3][3];
+    if(!have_pass) return;
+    drive_pose(p, r);
+    vo_frame(&vo, steps, p, (const float (*)[3])r, go.aboard > 0);
+    if(vo_wants(&vo)) sem_signal(&io_sem);
+    pasPose(&pas, eye, fwd);
+}
+static void draw_pass(int l) {
+    if(have_pass) for(int i = 0; i < pas.ndraw; i++) { cur_tex = pas.draw[i].model->tex; cur_tx = (pvr_ptr_t *)pas.draw[i].model->addr; draw_figure(pas.draw[i].part, pas.draw[i].n, l); }
+}
+
+static void world_sounds(void) {                        /* props are effects, pedestrians are lines (0x01......) from pass.vox */
+    for(unsigned q; (q = drive_sound()) != 0; ) if(q >> 24 != 1) sound_play(q); else if(have_pass) vo_street(&vo, q, drive_sound_pos());
+}
+static int vehicle(void) { return play.ride ? play.ride : play.driver; }     /* play.ride: 0 = the driver's own taxi, 12..14; the driver keeps figure, voice and records */
+
+/* after every physics step */
+static drive_info_t car_now;
+static unsigned car_hit;
+/* settings and memory card: n = 1/60 s steps that went by */
+static void progress(int n) {
+    int ev = 0;
+    while(n-- > 0) ev |= prog_step();
+    if(ev & PROG_EV_LOADED) sound_volume(prog_volume(PROG_VOL_MUSIC), prog_volume(PROG_VOL_SE), prog_volume(PROG_VOL_VOICE));
+    if(ev & (PROG_EV_LOADED | PROG_EV_SAVED | PROG_EV_FAILED)) printf("CARD event %d state %d slot %d\n", ev, prog_state(), prog_slot());
+}
+
+static void step_world(int placed) {
+    static int hits;
+    drive_info_t d;
+    fx_car_t f;
+    drive_info(&d);
+    if(!rp) rumble_step(&d, drive_touch(), placed);
+    car_now = d; car_hit |= d.hit;
+    if(play.ride) {
+        if(placed) ride_init(&ride, play.ride);
+        drive_ride(&ride_now);
+        ride_now.customer = rp ? 2 * (rp_file != NULL) : go.phase == GP_BOARDING ? 1 : go.phase == GP_CARRY ? 2 : go.phase == GP_ALIGHT ? 3 : go.phase == GP_FLEE ? 4 : 0;
+        ride_now.boarding = !rp && (go.phase == GP_BOARDING || go.phase == GP_ALIGHT);
+        ride_now.lamps = night ? 1 : -1;
+        ride_step(&ride, &ride_now);
+    }
+    if(placed) fx_reset();
+    memset(&f, 0, sizeof(f)); f.car = vehicle();
+    drive_pose(f.pos, f.rot); memcpy(f.vel, d.vel, sizeof(f.vel)); f.speed = d.speed; f.heading = d.heading; f.yaw = d.rot[1]; f.roll = d.rot[2];
+    f.dash = d.dash; f.dash_left = d.dash_left; f.hop = d.hop; f.hit = drive_hits() != hits; f.lamps = night; f.has_ground = d.has_ground; f.ground_y = d.ground_y;
+    for(int i = 0; i < 4; i++) { memcpy(f.w[i].pos, d.contact[i], sizeof(f.w[i].pos)); f.w[i].attr = d.attr[i]; f.w[i].slip = d.slip[i >> 1]; }
+    hits = drive_hits();
+    fx_step(&f);
+    if(!have_game) return;
+    GameIn in;
+    memset(&in, 0, sizeof(in));
+    memcpy(in.pos, d.pos, sizeof(in.pos)); in.speed = d.speed; in.velocity = fsqrt(dot(d.vel, d.vel)); in.yaw = d.rot[1]; in.heading = d.heading; in.roll = d.rot[2]; in.yaw_rate = d.yaw_rate;
+    for(int i = 0; i < 4; i++) in.wheels_air += d.attr[i] < 0;
+    in.on_ground = d.grounded; in.air_contact = (d.hit & 0x80fffffe) != 0;
+    { float v; int q = drive_passed(&v); in.crash = q < 0; in.near_miss = q > 0 ? v : 0; }
+    static uint8_t done[2];
+    int was = go.phase;
+    if(have_pass) { in.board_done = done[0]; in.alight_done = done[1]; }
+    if(play.minutes && game.time_add) game.time_add = 0;                /* WORK FOR n MIN: no extra time */
+    if(cx_now >= 0) { if(placed) cx_fell(&cxg);
+        CxCar cc;
+        memcpy(cc.pos, d.pos, 12); memcpy(cc.vel, d.vel, 12); cc.hit = d.hit;
+        for(int i = 0; i < 4; i++) { cc.wheel[i][0] = d.contact[i][0]; cc.wheel[i][1] = d.contact[i][2]; cc.attr[i] = d.attr[i]; }
+        for(int q; (q = drive_pin()) >= 0; ) cx_pin(&cxg, q);
+        int cs = cx.state; cx_step2(&cxg, &in, &cc, &go, &cx);
+        if(cx.dens) drive_traffic_ease(cx.dens);
+        if(cx.slow) drive_slow();
+        drive_floor(cx.on, (const float (*)[2])cx.push); drive_fall_clock(cx.clock);
+        if(cx.state != cs) printf("STAGE state %d -> %d why %d time %d\n", cs, cx.state, cx.why, cx.elapsed); }
+    else { game_step(&game, &in, &go); if(have_pass) { pass_step(&d, &in); done[0] = in.board_done; done[1] = in.alight_done; } }
+    if(play.minutes) { game.time_add = 0; go.time = game.time; }
+    hud_events();
+    hs.ranking = play.minutes || cx_now >= 0 ? 0 : prog_top100(play.city, play.another, go.total);
+    drive_hold(!go.can_drive);
+    for(int i = 0; i < go.nsound; i++) if(!have_pass || !vo_game(&vo, go.sound[i])) sound_play(go.sound[i]);
+    world_sounds();
+    if(go.phase != was) printf("GAME phase %d -> %d time %d cust %d dest %d total %d served %d\n", was, go.phase, go.time / 60, go.cust, go.dest, go.total, go.served);
+}
+
+/* events of one rules step for the screen */
+static void hud_events(void) {
+    static int phase, dest;
+    hs.time = go.time; hs.clock_mode = play.minutes != 0; hs.total = go.total; hs.fare = go.fare;
+    if(go.phase == GP_CARRY || go.phase == GP_BOARDING) fare_left = 120; else if(fare_left > 0) fare_left--;
+    hs.fare_on = fare_left > 0;
+    hs.tip = go.tip_now; hs.combo = go.tip_combo; hs.tip_kind = -1; hs.rating = go.rating;
+    hs.cust_on = go.phase == GP_CARRY; hs.cust_time = go.ride; hs.cust_fast = game.fast; hs.cust_slow = game.slow;
+    hs.arrow_on = go.arrow_mode == GA_ARROW; hs.arrow_scale = go.arrow_scale; memcpy(hs.arrow_rgb, go.arrow_rgb, sizeof(hs.arrow_rgb));
+    hs.city = play.city; hs.ndest = go.phase == GP_CARRY && go.dest >= 0; hs.dest[0] = go.dest; hs.dist[0] = go.dest_dist;
+    hs.chosen = hs.ndest && (dest != go.dest || phase != GP_CARRY);
+    hs.gear = !drive_reverse(); hs.speed = -1; hs.warn = go.hint; hs.cls = go.rank;
+    if(phase == GP_COUNTDOWN && go.phase != GP_COUNTDOWN) msg_left = 60;
+    if(go.phase == GP_RESULT) { if(phase != GP_RESULT) msg_left = 180; hs.msg = HUD_MSG_CLASS; }
+    else hs.msg = go.phase == GP_OVER ? HUD_MSG_TIMEUP : msg_left > 0 ? HUD_MSG_GO : HUD_MSG_NONE;
+    if(msg_left > 0) msg_left--;
+    phase = go.phase; dest = go.dest;
+    if(cx_now >= 0) { hs.total = -1; hs.fare_on = 0; hs.ndest = 0; hs.chosen = 0; if(go.phase == GP_OVER && cx.why != 1) hs.msg = HUD_MSG_NONE; }
+    hud_step(&hs);
+}
+
+/* once a frame, outside the lists: camera dependent values, picture of the destination */
+static uint8_t land_buf[UI_LAND_SIZE] __attribute__((aligned(32)));
+static volatile int land_ask = -1, land_got = -1;       /* destination number: to be read by the disc thread / lying in land_buf */
+static int land_shown = -1, over_asked;                 /* over_asked: one try a round */
+static void hud_view(void) {
+    float d[3], f, h = atan2f(fwd[0], fwd[2]) * (65536.0f / 6.2831853f);
+    hs.arrow_yaw = (go.arrow_yaw - (int)h) & 0xffff;
+    for(int i = 0; i < 3; i++) d[i] = car_now.pos[i] + (i == 1 ? 12.0f : 0.0f) - eye[i];
+    f = dot(d, fwd); if(f < 1.0f) f = 1.0f;
+    hs.cust_x = 320.0f + FOCAL * dot(d, rgt) / f; hs.cust_y = 240.0f - FOCAL * dot(d, upv) / f;
+    if(hs.ndest && land_shown != hs.dest[0] && land_ask < 0) {
+        if(land_got == hs.dest[0]) { hud_landmark(0, land_got, land_buf); land_shown = land_got; }
+        else { land_ask = hs.dest[0]; sem_signal(&io_sem); }
+    }
+    if(go.phase == GP_OVER && (cx_now < 0 || cx.why == 1) && !ui_loaded(UI_SET_OVER) && !over_asked++) { static int said; if(!ui_load_file(UI_SET_OVER, "/cd/over.pak") && !said++) printf("CT3DC: no room for over.pak, VRAM free %lu\n", (unsigned long)pvr_mem_available()); }
+}
+static void read_land(void) {                           /* disc thread */
+    static const char *fn[3] = { "/cd/land_ac.bin", "/cd/land_lv.bin", "/cd/land_sa.bin" };
+    int n = land_ask;
+    if(n < 0) return;
+    file_t f = fs_open(fn[play.city], O_RDONLY);
+    if(f != FILEHND_INVALID) {
+        fs_seek(f, n * UI_LAND_SIZE, SEEK_SET);
+        if(fs_read(f, land_buf, UI_LAND_SIZE) != UI_LAND_SIZE) memset(land_buf, 0, sizeof(land_buf));
+        fs_close(f);
+    }
+    land_got = n; land_ask = -1;
+}
+
+/* waiting customers, destination; heights of a ring are looked up once per customer */
+static void mark_game(uint32_t t60) {
+    static float h[G_MAXNEAR][12];
+    static int who[G_MAXNEAR];
+    if(!have_game) return;
+    for(int i = 0; i < go.near_n; i++) {
+        const GNear *n = &go.near_[i];
+        int s = n->idx % G_MAXNEAR;
+        if(!n->ring) continue;
+        if(who[s] != n->idx + 1) {
+            who[s] = n->idx + 1;
+            for(int k = 0; k < 12; k++) { float a = k * 0.5235988f, y; h[s][k] = drive_ground(n->pos[0] + n->radius * fcos(a), n->pos[1], n->pos[2] + n->radius * fsin(a), &y) && fabsf(y - n->pos[1]) < 10.0f ? y : n->pos[1]; }
+        }
+        fx_ring(n->pos, n->radius, n->color, h[s]);
+    }
+    if(go.dest_poly && ((go.phase >= GP_BOARDING && go.phase <= GP_ALIGHT) || (cx_now >= 0 && cx.state == CX_RUN && cx_stage(cx_now)->rule >= CXR_CHECK))) fx_dest(go.dest_poly, go.dest_verts, t60);
+}
+
+/* self-running demo of the rules: 1 = steer towards *tx, *tz at most at *lim km/h, 0 = no opinion */
+static int demo_game(const float *p, float *tx, float *tz, float *lim) {
+    if(!have_game) return 0;
+    if(go.phase == GP_CRUISE) for(int i = 0; i < go.near_n; i++) if(go.near_[i].ring && go.near_[i].dist < 260.0f && fabsf(go.near_[i].pos[1] - p[1]) < 40.0f) {
+        *tx = go.near_[i].pos[0] - p[0]; *tz = go.near_[i].pos[2] - p[2]; *lim = go.near_[i].dist < go.near_[i].radius * 0.8f ? 0.0f : 35.0f;
+        return 1;
+    }
+    if(go.phase == GP_CARRY || (cx_now >= 0 && cx_stage(cx_now)->rule >= CXR_CHECK && go.arrow_mode == GA_ARROW)) {
+        float a = go.arrow_yaw * (6.283185f / 65536.0f);
+        *tx = 300.0f * fsin(a); *tz = 300.0f * fcos(a); *lim = go.inside ? 0.0f : go.dest_dist < 400.0f ? 45.0f : 90.0f;
+        return 1;
+    }
+    return 0;
+}
+
+static void start_car(int seg, float *cam) {
+    float a[3] = { path[seg + 1][0] - path[seg][0], 0, path[seg + 1][2] - path[seg][2] };
+    norm(a);
+    drive_start(vehicle(), path[seg], a);
+    fx_reset();
+    cam[0] = a[0]; cam[1] = a[2];
+}
+
+/* car at a route point and a new round of the rules */
+static void start_game(int seg, float *cam) {
+    if(trfbuf) drive_traffic(trfbuf, trflen, ++tseed);
+    start_car(seg, cam);
+    GameCfg cfg;
+    int lv[4];
+    prog_game_cfg(&cfg, play.another, play.driver); prog_traffic(1, lv); drive_traffic_level(lv);
+    if(cx_now < 0 && have_game && !rp && pass_open()) cfg.ext_anim = 1;
+    memset(&cx, 0, sizeof(cx));
+    if(cx_now >= 0) {
+        static const CxWorld world = { NULL, drive_ground_n, drive_sweep };
+        if(ttexn && !(cx_own() ? cx_falls() ? drive_fall(++tseed) : drive_rush(++tseed) : drive_placed(cx_stage(cx_now)->city))) printf("CT3DC: no cars\n");
+        cx_init(&cxg, cx_now, &cfg);
+        if(!cx_own() && (!gambuf || game_data(&cxgd, gambuf))) printf("CT3DC: bad game data\n");
+        cx_bind(&cxg, &cxobj, &world, &cxgd, ++tseed);
+        if(play.quick) cxg.time = 12 * 60;
+    }
+    else if(have_game && game_init(&game, gambuf, &cfg, path[seg])) { have_game = 0; printf("CT3DC: bad game data\n"); }
+    memset(&go, 0, sizeof(go));
+    if(play.minutes) game.time = play.minutes * 3600;
+    if(play.quick) game.time = 12 * 60;
+    hud_reset(); fare_left = msg_left = 0; memset(&hs, 0, sizeof(hs)); hs.gear = 1; hs.speed = -1; hs.tip_kind = -1; hs.rating = HUD_RATE_NONE; land_got = land_shown = -1;
+    pvr_wait_ready(); ui_free(UI_SET_OVER); over_asked = 0;
+}
+
+static pvr_ptr_t note_tex;
+static uint16_t note_buf[512 * 32] __attribute__((aligned(32)));
+
+static void note_text(const char *s) {
+    memset(note_buf, 0, sizeof(note_buf));
+    bfont_draw_str_ex(note_buf, 512, 0xffff, 0x0000, 16, true, s);
+    pvr_txr_load(note_buf, note_tex, sizeof(note_buf));
+}
+
+static void note_draw(void) {
+    pvr_poly_cxt_t cx;
+    pvr_poly_hdr_t h, *o = (pvr_poly_hdr_t *)pvr_dr_target(dr);
+    pvr_poly_cxt_txr(&cx, PVR_LIST_TR_POLY, PVR_TXRFMT_RGB565 | PVR_TXRFMT_NONTWIDDLED, 512, 32, note_tex, PVR_FILTER_NONE);
+    pvr_poly_compile(&h, &cx);
+    memcpy(o, &h, 32);
+    pvr_dr_commit(o);
+    put(PVR_CMD_VERTEX, 32, 440, 1000, 0, 0, 0xffffffff);
+    put(PVR_CMD_VERTEX, 544, 440, 1000, 1, 0, 0xffffffff);
+    put(PVR_CMD_VERTEX, 32, 464, 1000, 0, 0.75f, 0xffffffff);
+    put(PVR_CMD_VERTEX_EOL, 544, 464, 1000, 1, 0.75f, 0xffffffff);
+}
+
+/* PVR trouble: error interrupts (ISP memory, strip halt, vertex buffer full, OPB full, input error, input overflow) and render timeouts */
+static volatile uint32_t pvr_err;
+static uint32_t pvr_late;
+#ifndef CT3_HOST
+static void pvr_err_count(uint32_t code, void *data) { (void)code; (void)data; pvr_err++; }
+static void watch_pvr(void) { for(int c = ASIC_EVT_PVR_ISP_OUTOFMEM; c <= ASIC_EVT_PVR_TA_INPUT_OVERFLOW; c++) { asic_evt_set_handler(c, pvr_err_count, NULL); asic_evt_enable(c, ASIC_IRQ_DEFAULT); } }
+#else
+static void watch_pvr(void) { }
+#endif
+static void wait_pvr(void) { for(int i = 0; i < 50 && pvr_wait_ready() < 0; i++) pvr_late++; }    /* never start a scene on top of an unfinished one */
+#ifndef _arch_dreamcast
+#define pvr_wait_render_done() ((void)0)                /* PC */
+#endif
+/* wait_pvr() returns when the last picture BEGINS to be drawn from its textures: before textures are freed and others loaded, wait for its end too */
+static void idle_pvr(void) { wait_pvr(); pvr_wait_render_done(); }
+
+/* ---------------------------------------------------------------- menus */
+static uint32_t pad_old;
+static int auto_menu, auto_round;                       /* start.txt "m": the menus press their own buttons */
+static uint32_t pad_press(cont_state_t *st) {
+    cont_state_t in = { 0 };
+    MAPLE_FOREACH_BEGIN(MAPLE_FUNC_CONTROLLER, cont_state_t, c)
+        in.buttons |= c->buttons;                       /* all pads together: an idle second one must not switch the first off */
+        if(c->ltrig > in.ltrig) in.ltrig = c->ltrig;
+        if(c->rtrig > in.rtrig) in.rtrig = c->rtrig;
+        if(abs(c->joyx) > abs(in.joyx)) in.joyx = c->joyx;
+        if(abs(c->joyy) > abs(in.joyy)) in.joyy = c->joyy;
+    MAPLE_FOREACH_END()
+    uint32_t b = in.buttons | (in.joyy < -60 ? CONT_DPAD_UP : 0) | (in.joyy > 60 ? CONT_DPAD_DOWN : 0) | (in.joyx < -60 ? CONT_DPAD_LEFT : 0) | (in.joyx > 60 ? CONT_DPAD_RIGHT : 0), p = b & ~pad_old;
+    pad_old = b;
+    if(st) *st = in;
+    return p;
+}
+
+static void drop_city(void) {                           /* everything that belongs to a city, to make room for menu pictures */
+    crash_watchdog(0); crash_stage("leave city");
+    idle_pvr(); pvr_set_bg_color(0, 0, 0);
+    while(land_ask >= 0) thd_pass();
+    pass_close(); unload_city(); scenery_free(); drive_traffic(NULL, 0, 0); drive_people(NULL, 0, NULL); drop_pack(&prp); drop_pack(&pedpak); nthing = npeople = 0;
+    free(wallbuf); wallbuf = NULL; free(gambuf); gambuf = NULL; have_game = 0;
+    for(uint32_t i = 0; i < ttexn; i++) if(ttx[i]) pvr_mem_free(ttx[i]);
+    ttexn = 0; free(trfbuf); trfbuf = NULL;
+    for(int i = 0; i < UI_SETS; i++) ui_free(i);
+}
+
+static void note_frame(const char *s) {                 /* one frame with a line of text */
+    note_text(s);
+    wait_pvr(); pvr_scene_begin(); pvr_dr_init(&dr);
+    pvr_list_begin(PVR_LIST_TR_POLY); note_draw(); pvr_list_finish();
+    pvr_dr_finish(); pvr_scene_finish();
+}
+
+static void ui_frame(const menu_t *m, const result_t *r) {
+    static const int list[3] = { PVR_LIST_OP_POLY, PVR_LIST_PT_POLY, PVR_LIST_TR_POLY };
+    crash_watchdog(10);
+    do_sound(NULL, 0, 0);
+    wait_pvr();
+    pvr_scene_begin(); pvr_dr_init(&dr);
+    for(int l = 0; l < 3; l++) { pvr_list_begin(list[l]); ui_begin(&dr, UI_OP + l); if(m) menu_draw(m); if(r) result_draw(r); if(l == 2 && ui_loaded(UI_SET_MENU)) opt_notice_draw(); ui_end(); pvr_list_finish(); }
+    pvr_dr_finish(); pvr_scene_finish();
+}
+
+/* full-screen movie, nothing else may read the disc. 1 = stopped with a button. A disc without the file goes on at once */
+static void movie_tick(void) { crash_watchdog(10); }
+static int show_movie(const char *fn, int frames) {
+    movie_opts o = { CONT_START | CONT_A, 255, 0, 0, 0, 0, movie_tick, frames };
+    crash_stage("movie");
+    sound_quiet();
+    while(land_ask >= 0) thd_pass();
+    idle_pvr(); pvr_set_bg_color(0, 0, 0);
+    int r = movie_play(fn, &o);
+    printf("MOVIE %s result %d shown %lu late %lu\n", fn, r, (unsigned long)movie_last.shown, (unsigned long)movie_last.late);
+    crash_watchdog(0); pad_press(NULL);
+    return r == MOVIE_SKIPPED;
+}
+
+static int menu_steps(uint64_t *last) {                 /* 1/60 s steps since the last call */
+    uint64_t now = timer_us_gettime64();
+    int n = (int)((now - *last) * 60 / 1000000);
+    *last += (uint64_t)n * 1000000 / 60;
+    if(n > 6) { n = 6; *last = now; }
+    return n;
+}
+
+static uint32_t ui_buttons(uint32_t b) {
+    return (b & CONT_X ? UI_BTN_X : 0) | (b & CONT_DPAD_UP ? UI_BTN_UP : 0) | (b & CONT_DPAD_DOWN ? UI_BTN_DOWN : 0) | (b & CONT_DPAD_LEFT ? UI_BTN_LEFT : 0) | (b & CONT_DPAD_RIGHT ? UI_BTN_RIGHT : 0) | (b & CONT_A ? UI_BTN_A : 0) | (b & CONT_B ? UI_BTN_B : 0) | (b & CONT_START ? UI_BTN_START : 0);
+}
+
+/* settings, records, memory card: from the title menu and back */
+static void run_options(int screen) {
+    static options_t o;
+    static const int list[3] = { PVR_LIST_OP_POLY, PVR_LIST_PT_POLY, PVR_LIST_TR_POLY };
+    crash_stage("options");
+    wait_pvr();
+    if(!opt_load_file("/cd/opt.pak")) { printf("CT3DC: no opt.pak\n"); return; }
+    printf("OPTIONS screen %d\n", screen);
+    opt_init(&o, screen);
+    uint64_t last = timer_us_gettime64();
+    for(int leave = 0; !leave; ) {
+        uint32_t p = ui_buttons(pad_press(NULL));
+        for(int n = menu_steps(&last); n > 0 && !leave; n--, p = 0) {
+            if(auto_menu) { if(o.frame % 60 == 59) p |= UI_BTN_DOWN; if(o.frame > 300) p |= UI_BTN_B; }
+            progress(1);
+            int ev = opt_step(&o, p);
+            if(o.sound == MENU_SND_MOVE) sound_play(0x3001C);
+            if(o.sound == MENU_SND_OK) sound_play(0x30019);
+            if(ev == OPT_EV_APPLY) sound_volume(prog_volume(PROG_VOL_MUSIC), prog_volume(PROG_VOL_SE), prog_volume(PROG_VOL_VOICE));
+            if(ev == OPT_EV_EXIT) leave = 1;
+        }
+        crash_watchdog(10);
+        do_sound(NULL, 0, 0);
+        wait_pvr();
+        pvr_scene_begin(); pvr_dr_init(&dr);
+        for(int l = 0; l < 3; l++) { pvr_list_begin(list[l]); opt_draw(&o, &dr, UI_OP + l); pvr_list_finish(); }
+        pvr_dr_finish(); pvr_scene_finish();
+    }
+    sound_volume(prog_volume(PROG_VOL_MUSIC), prog_volume(PROG_VOL_SE), prog_volume(PROG_VOL_VOICE));
+    idle_pvr(); opt_free();
+    printf("OPTIONS left, VRAM free %lu\n", (unsigned long)pvr_mem_available());
+}
+
+/* ---------------------------------------------------------------- replays (docs/REPLAY.md) */
+#define REC_BYTES (96 * 1024)                           /* about 8 minutes; older parts are dropped */
+static RpyRec rec;
+static uint8_t *rec_mem;
+static int rec_on, rec_ok, rec_stage, rec_night;        /* being written; there is something to see; its stage, -1 = city */
+static RpyCam rcam;
+static int rp_chosen, rp_first, rp_row, open_replays;   /* the camera was picked with a button; before the first step; line in the list; 1 = the menu starts there */
+static const struct { const char *name, *file; int city; } REPLAY[15] = {
+    { "WEST COAST DEMO", "adv_ac", 0 }, { "GLITTER OASIS DEMO", "adv_lv", 1 }, { "SMALL APPLE DEMO", "adv_sa", 2 },
+    { "WEST COAST ENDING", "end_ac_0", 0 }, { "GLITTER OASIS ENDING", "end_lv_0", 1 }, { "SMALL APPLE ENDING", "end_sa_0", 2 },
+    { "WEST COAST ENDING 2", "end_ac_1", 0 }, { "WEST COAST ENDING 3", "end_ac_2", 0 }, { "WEST COAST ENDING 4", "end_ac_3", 0 },
+    { "GLITTER OASIS ENDING 2", "end_lv_1", 1 }, { "GLITTER OASIS ENDING 3", "end_lv_2", 1 }, { "GLITTER OASIS ENDING 4", "end_lv_3", 1 },
+    { "SMALL APPLE ENDING 2", "end_sa_1", 2 }, { "SMALL APPLE ENDING 3", "end_sa_2", 2 }, { "SMALL APPLE ENDING 4", "end_sa_3", 2 } };     /* 2..4: vehicles 12..14 */
+
+static void replay_close(void) { free(rp); free(rp_file); rp = NULL; rp_file = NULL; cd_view_angle(60.0f); }
+static int rec_driver;                                  /* who rode vehicle 12..14 in the last drive */
+static void replay_who(int car) {                       /* 0..11 = taxi and its driver, 12..14 = vehicle; its rider in the bundled replays: 0x1A2B84[city * 4 + (car & 3)] */
+    static const uint8_t rider[3][3] = { { 8, 9, 10 }, { 0, 1, 2 }, { 4, 5, 6 } };
+    play.ride = RIDE_IS(car) ? car : 0;
+    play.driver = car >= 0 && car < 12 ? car : !play.ride ? 8 : rp_file ? rider[play.city % 3][car - 12] : rec_driver;
+}
+static int rp_number;                                   /* which one: 0..2 demonstrations, 3..5 endings, -1 the last drive */
+static int replay_open(int n) {                         /* number in REPLAY, -1 = the last drive. Sets city, stage and driver */
+    char fn[32];
+    size_t len = 0;
+    int ok = 0;
+    replay_close(); rp_number = n;
+    if(!(rp = calloc(1, sizeof(*rp)))) return 0;
+    if(n < 0) ok = rec_ok && rpyOpenRec(rp, &rec);
+    else { sprintf(fn, "/cd/%s.rpy", REPLAY[n].file); if((rp_file = whole_file(fn, &len))) ok = rpyOpen(rp, rp_file, len); }
+    RpyCar c;
+    if(!ok) { printf("REPLAY %d cannot be opened\n", n); replay_close(); return 0; }
+    rpySeek(rp, rp->first, &c);
+    play.city = rp->city; replay_who(c.car); play.minutes = 0; play.another = n < 0 ? rec_night : 0;
+    cx_now = n < 0 ? rec_stage : -1;
+    rpyCamInit(&rcam, 1); rp_chosen = 0; rp_first = 1;
+    printf("REPLAY %d city %d stage %d car %ld ticks %lu..%lu, %lu blocks\n", n, play.city, cx_now, (long)c.car, (unsigned long)rp->first, (unsigned long)rp->end, (unsigned long)rp->count);
+    return 1;
+}
+static void record_start(void) {
+    rec_on = rec_ok = 0;
+    if(!rec_mem) rec_mem = memalign(32, REC_BYTES);
+    if(!rec_mem || !rpyRecInit(&rec, rec_mem, REC_BYTES, RPY_RING)) return;
+    rec.city = play.city; rec_stage = cx_now; rec_night = play.another; rec_driver = play.driver; rec_on = 2;       /* 2: the first step begins a scene */
+}
+static void record_stop(void) {
+    if(!rec_on) return;
+    rpyRecEnd(&rec); rec_on = 0; rec_ok = rec.count > 0;
+    printf("RECORD %lu ticks, %lu blocks\n", (unsigned long)rec.tick, (unsigned long)rec.count);
+}
+static void replay_car(int n) {                         /* the demonstrations change cars between scenes */
+    if(n < 0 || n > 14 || n == vehicle()) return;
+    while(io_chunk >= 0) thd_sleep(1);                  /* both read through fd */
+    file_t city = fd;
+    idle_pvr(); replay_who(n); load_ride(n);
+    have_man = load_car(n) && load_man(play.driver);
+    if(!have_man) printf("REPLAY no car %d\n", n);
+    fd = city;
+}
+static void replay_text(int help) {
+    ui_text(UI_F_SMALL, 600, 40, UI_RIGHT, 1.5f, 0, 0xffffff00, 0xffa0a000, "REPLAY");
+    if(help) ui_text(UI_F_SMALL, 320, 430, UI_CENTER, 1, 0, 0xffffffff, 0xffc0c0c0, "A B X Y L R: CAMERA   STICK: SPEED   START: PAUSE");
+}
+
+/* title, city, rules, driver -> play. 1 = a round was chosen, 0 = nobody pressed anything: demonstration */
+static int open_stages;                                 /* 1 + stage: the menu starts at the stage list */
+static int run_menu(void) {
+    static const uint8_t number[12] = { 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3 };        /* place in the menu -> original driver number */
+    static menu_t m;
+    int screen = -1, idle = 0;
+    crash_stage("menu");
+    ui_load_file(UI_SET_TITLE, "/cd/title.pak"); ui_load_file(UI_SET_MENU, "/cd/menu.pak"); ui_load_file(UI_SET_SELECT, "/cd/select.pak");
+    menu_init(&m, prog_unlock_day(), prog_unlock_drivers());
+
+    static int shown_options;
+    static const char *stage[CX_STAGES];                 /* in the order of the original, 1-A 1-B ... S-S */
+    for(int i = 0; i < CX_STAGES; i++) {                /* "1-F XM13 CRAZY FOOTBALL" -> "1-F CRAZY FOOTBALL" */
+        static char s[CX_STAGES][32];
+        stage[i] = cx_title(s[i], sizeof(s[i]), cx_stage(cx_by_stage(i)));
+    }
+    m.stages = stage; m.nstages = CX_STAGES;
+    static const char *names[16];
+    int nr = 0;
+    if(rec_ok) names[nr++] = "LAST DRIVE";
+    for(int i = 0; i < 15; i++) names[nr++] = REPLAY[i].name;
+    m.replays = names; m.nreplays = nr;
+    if(open_replays) { menu_open_replays(&m, rp_row); open_replays = 0; }
+    if(open_stages) { menu_open_stages(&m, open_stages - 1); open_stages = 0; }
+    uint64_t last = timer_us_gettime64();
+    for(;;) {
+        uint32_t b = pad_press(NULL), p = 0;
+        if(b) idle = 0;
+        p = ui_buttons(b);
+        for(int n = menu_steps(&last); n > 0; n--, p = 0) {
+            if(auto_menu) {                             /* city, rules and driver change from round to round */
+                int want = m.screen == MENU_MODE ? auto_round % 5 : m.screen == MENU_STAGES ? auto_round / 5 % (m.kind ? 7 : CX_STAGES) : m.screen == MENU_DRIVER ? auto_round % 4 : 0;
+                if(m.frame % 40 == 39) p |= m.cursor < want ? (m.screen == MENU_DRIVER ? UI_BTN_RIGHT : UI_BTN_DOWN) : 0;
+                if(m.screen == MENU_DRIVER && m.frame % 40 == 19 && m.ride != auto_round % 4) p |= UI_BTN_X;
+                if(m.frame == 200) p |= m.screen == MENU_TITLE ? UI_BTN_START : UI_BTN_A;
+            }
+            progress(1); m.unlock_day = prog_unlock_day(); m.all_drivers = prog_unlock_drivers();
+            int ev = menu_step(&m, p);
+            if(auto_menu && m.screen == MENU_MODE && m.frame == 60 && shown_options < 2) ev = shown_options++ ? MENU_EV_RECORDS : MENU_EV_OPTIONS;
+            if(m.sound == MENU_SND_MOVE) sound_play(0x3001C);
+            if(m.sound == MENU_SND_OK) sound_play(0x30019);
+            if(m.screen != screen) { screen = m.screen; idle = 0; printf("MENU screen %d city %d driver %d minutes %d\n", m.screen, m.city, m.driver, m.mode ? m.minutes : 0); }
+            if(ev == MENU_EV_START) {
+                cx_now = m.stage >= 0 ? cx_by_stage(m.stage) : -1;
+                play.another = m.another_day; play.place = m.driver % 12;
+                play.city = m.city; play.driver = number[m.driver % 12]; play.minutes = m.mode ? m.minutes : 0; play.ride = m.ride ? 11 + m.ride : 0;
+                printf("MENU start city %d driver %d minutes %d\n", play.city, play.driver, play.minutes);
+                ui_frame(&m, NULL); idle_pvr(); auto_round++;
+                return 1;
+            }
+            if(ev == MENU_EV_REPLAY) {
+                rp_row = m.stage; auto_round++;
+                ui_frame(&m, NULL); idle_pvr();
+                if(replay_open(m.stage - rec_ok)) return 1;
+                menu_open_replays(&m, rp_row); break;
+            }
+            if(ev == MENU_EV_OPTIONS || ev == MENU_EV_RECORDS) { run_options(ev == MENU_EV_OPTIONS ? OPT_OPTIONS : OPT_RECORDS); last = timer_us_gettime64(); idle = 0; break; }
+            if(m.screen == MENU_TITLE && ++idle > 20 * 60) { static int c; play.another = 0; cx_now = -1; play.city = c; c = (c + 1) % 3; play.driver = number[play.city == 0 ? 0 : play.city == 1 ? 8 : 4]; play.ride = play.minutes = 0; return 0; }
+        }
+        ui_frame(&m, NULL);
+    }
+}
+
+static void run_result(int total, int served, int rank) {
+    ProgResult pr = { 0 };
+    if(play.quick) { total = 250000 + auto_round * 1000; printf("RESULT test amount\n"); }      /* the short test rounds earn nothing: something to put on the memory card */
+    prog_arcade(play.city, prog_rule(play.minutes, play.another), total, play.place, 0, &pr);
+    static const uint8_t place[12] = { 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3 };         /* original driver number -> place in the menu */
+    result_t r = { total, served, rank, pr.top100, place[play.driver % 12], 0 };
+    crash_stage("result");
+    printf("RESULT total %d served %d rank %d, place %d\n", total, served, rank, pr.top100);
+    ui_load_file(UI_SET_MENU, "/cd/menu.pak"); ui_load_file(UI_SET_RESULT, "/cd/result.pak");
+    uint64_t last = timer_us_gettime64();
+    for(;;) {
+        uint32_t b = pad_press(NULL);
+        { int n = menu_steps(&last); r.frame += n; progress(n); }
+        if(r.frame > 60 && ((b & (CONT_START | CONT_A)) || r.frame > (auto_menu ? 400 : 1800))) break;
+        ui_frame(NULL, &r);
+    }
+    idle_pvr(); ui_free(UI_SET_RESULT); ui_free(UI_SET_MENU);
+}
+
+static void stage_text(void) {                          /* own wording: the original's pictures for these are not converted */
+    char b[24];
+    if(cxg.s && cx.goal > 0 && cx.need <= 1) {
+        int r = cxg.s->rule;
+        if(r == CXR_LEAP || r == CXR_BAT) snprintf(b, sizeof(b), "%d.%02d m", cx.value / 100, cx.value % 100);
+        else snprintf(b, sizeof(b), "%d of %d", r == CXR_RING ? cx.value : cx.goal - cx.value, cx.goal);
+        ui_text(UI_F_SMALL, 580, 60, UI_RIGHT, 1.5f, 0, 0xffffff00, 0xffa0a000, b);
+    }
+    if(cx_rule(CXR_CHECK)) for(int i = 0; i < 6; i++) if(cx.sector[i] >= 0) {
+        int t = cx_record(cx.sector[i]);
+        snprintf(b, sizeof(b), "%d  %d:%02d.%02d", i + 1, t / 10000, t / 100 % 100, t % 100); ui_text(UI_F_SMALL, 580, 84 + 18 * i, UI_RIGHT, 1, 0, 0xffffffff, 0xffc0c0c0, b);
+    }
+    if(cx.group >= 0 && cx_rule(CXR_PINS)) ui_text(UI_F_BIG, 320, 150, UI_CENTER, 1.5f, 0, 0xffffff40, 0xffbfbf00, cx.down == 1023 ? "STRIKE" : (snprintf(b, sizeof(b), "%d PINS", __builtin_popcount(cx.down)), b));
+    if(cxg.s && cx.need > 1) { snprintf(b, sizeof(b), "%d of %d", cx.need - cx.left, cx.need); ui_text(UI_F_SMALL, 580, 60, UI_RIGHT, 1.5f, 0, 0xffffff00, 0xffa0a000, b); }
+    if(cx.state == CX_CLEAR || (cx.state == CX_FAIL && cx.why != 1)) ui_text(UI_F_BIG, 320, 200, UI_CENTER, 2, 0, 0xffffff40, 0xffbfbf00, cx.state == CX_CLEAR ? "CLEAR" : "FAILED");
+}
+
+/* Crazy X is over: 0 = again, 1 = stage list, 2 = title */
+static int stage_dropped;                               /* cars and people were given up for the result pictures: load them again before RETRY */
+static int run_stage_result(void) {
+    static const char *why[8] = { "TOO SHORT", "TIME UP", "YOU FELL", "YOU FELL", "OUT OF THE COURSE", "FOUL", "TOO SHORT", "MISSED" };
+    const CxStage *s = cx_stage(cx_now);
+    ProgResult pr = { 0 };
+    char name[40], l1[40], l2[40] = "";
+    int cursor = cx.state == CX_CLEAR ? 1 : 0, frame = 0;
+    crash_stage("stage result");
+    if(auto_menu) { cx.state = CX_CLEAR; printf("STAGE test: counted as cleared\n"); }     /* nobody drives well enough in the menu test */
+    cx_title(name, sizeof(name), s);
+    if(cx.state == CX_CLEAR) {
+        int t = prog_pack_time(cx.elapsed);
+        prog_crazy(s->stage, s->kind == CXK_TIME ? cx.elapsed : cx.record, play.place, 0, &pr);
+        if(s->kind == CXK_METRE) snprintf(l1, sizeof(l1), "CLEAR  %d.%02d m", cx.record / 100, cx.record % 100);
+        else if(s->kind == CXK_POINT) snprintf(l1, sizeof(l1), "CLEAR  %d POINTS", cx.record);
+        else snprintf(l1, sizeof(l1), "CLEAR  %d:%02d.%02d", t / 10000, t / 100 % 100, t % 100);
+        if(pr.rank) snprintf(l2, sizeof(l2), "RANKING %d", pr.rank); else strcpy(l2, "OUT OF RANKING");
+    } else snprintf(l1, sizeof(l1), "%s", why[cx.why >= 0 && cx.why < 8 ? cx.why : 0]);
+    printf("STAGE result %s, %s, %s\n", name, l1, l2);
+    idle_pvr(); pvr_set_bg_color(0, 0, 0);
+    ui_free(UI_SET_HUD); ui_free(UI_SET_OVER);
+    ui_load_file(UI_SET_MENU, "/cd/menu.pak");
+    if(!cx_own()) {                                     /* 700 KB of pictures do not fit beside a whole city */
+        while(io_chunk >= 0) thd_sleep(1);
+        drive_traffic(NULL, 0, 0); drive_people(NULL, 0, NULL); drop_pack(&prp); drop_pack(&pedpak); nthing = npeople = 0;
+        for(uint32_t i = 0; i < ttexn; i++) if(ttx[i]) pvr_mem_free(ttx[i]);
+        ttexn = 0; free(trfbuf); trfbuf = NULL; stage_dropped = 1;
+    }
+    ui_load_file(UI_SET_RESULT, "/cd/result.pak");
+    printf("STAGE result VRAM free %lu\n", (unsigned long)pvr_mem_available());
+    uint64_t last = timer_us_gettime64();
+    for(int done = 0; !done; ) {
+        static const int list[3] = { PVR_LIST_OP_POLY, PVR_LIST_PT_POLY, PVR_LIST_TR_POLY };
+        uint32_t p = ui_buttons(pad_press(NULL));
+        int n = menu_steps(&last);
+        frame += n; progress(n);
+        if(p & UI_BTN_UP) { cursor = (cursor + 2) % 3; sound_play(0x3001C); }
+        if(p & UI_BTN_DOWN) { cursor = (cursor + 1) % 3; sound_play(0x3001C); }
+        if(frame > 30 && (p & (UI_BTN_A | UI_BTN_START))) { done = 1; sound_play(0x30019); }
+        if(auto_menu && frame > 300) { cursor = 2; done = 1; }
+        crash_watchdog(10); do_sound(NULL, 0, 0);
+        wait_pvr(); pvr_scene_begin(); pvr_dr_init(&dr);
+        for(int l = 0; l < 3; l++) { pvr_list_begin(list[l]); ui_begin(&dr, UI_OP + l); stage_result_draw(name, l1, l2, cursor, frame); if(l == 2) opt_notice_draw(); ui_end(); pvr_list_finish(); }
+        pvr_dr_finish(); pvr_scene_finish();
+    }
+    idle_pvr(); ui_free(UI_SET_RESULT); ui_free(UI_SET_MENU);
+    return cursor;
+}
+
+/* ---------------------------------------------------------------- main */
+int main(void) {
+    static const char *city[3] = { "ac", "lv", "sa" };
+    pvr_init_params_t pp = { { PVR_BINSIZE_32, PVR_BINSIZE_0, PVR_BINSIZE_16, PVR_BINSIZE_0, PVR_BINSIZE_16 }, VBUF_BYTES, 0, 0, 0, 2, 0 };
+    int ci = 0, frame = 0, mode, seg = 0, demo = 1, stuck = 0, resets = 0, steps = 0, posed = 0;
+    float acc = 0, cam[2] = { 0, 1 }, far_from_route = 0;
+    float t = 0, yaw = 0, roll = 0;
+    int menus = 1, attract = 0, paused = 0;
+
+    pvr_init(&pp);
+    crash_init(); crash_stage("sound");
+    watch_pvr();
+    pvr_set_zclip(1e-9f);                               /* the sea reaches past w = 10000 */
+    note_tex = pvr_mem_malloc(512 * 32 * 2);
+    note_text("LOADING");
+    sem_init(&io_sem, 0);
+    thd_create(true, io_thread, NULL);
+    sound_init();
+    { static uint8_t buf[4 * 3600]; char c[4] = "";
+      if(small_file("/cd/start.txt", c, 2) == 2) { for(int i = 0; i < 3; i++) if(!memcmp(c, city[i], 2)) { ci = i; menus = 0; } }
+#ifdef _arch_dreamcast
+      /* printing waits for the serial port, 87 us per character with or without a cable: the status lines cost two frames a second. Only test images print */
+      if(!c[0] || c[0] == '-') { fflush(stdout); dbgio_disable(); }
+#endif
+      if(c[0] == 'x') { cx_now = c[1] <= '9' ? c[1] - '0' : c[1] - 'a' + 10; if(!cx_stage(cx_now)) cx_now = 0; menus = 0; }     /* x0..xo: that Crazy X stage by itself */
+      if(c[0] == 'm') { auto_menu = 1; play.quick = c[1] == 'q' || c[1] == 'x'; if(c[1] == 'x') auto_round = 3; }     /* mx: begins with Crazy X */
+      char d[3] = "";
+      if(small_file("/cd/start.txt", d, 3) != 3 || d[2] == 'P') nscript = small_file("/cd/pad.bin", buf, sizeof(buf)) / 4;      /* the images made by build_gdi.sh always have the file, P asks for it */
+       script = buf; }
+    if(!fx_load_file("/cd/fx.pak")) printf("CT3DC: no fx.pak\n");
+    play.city = ci; play.driver = 8;
+    { char d[3] = ""; if(small_file("/cd/start.txt", d, 3) == 3 && d[2] >= 'a' && d[2] <= 'l') play.driver = d[2] - 'a'; if(d[2] >= 'm' && d[2] <= 'o') play.ride = d[2] - 'a'; if(d[2] == 'q') play.quick = 1; }    /* third letter: car a..l, q = a round of 12 s */
+    if(nscript) menus = 0;
+    int self_replay = -1;
+    { char d[3] = ""; if(small_file("/cd/start.txt", d, 2) == 2 && d[0] == 'r') { self_replay = d[1] >= 'a' && d[1] <= 'i' ? d[1] - 'a' + 6 : d[1] == '9' ? 99 : d[1] - '0'; menus = 0; } }           /* r0..r5, ra..ri (vehicles 12..14): that replay again and again, r9: records a drive of 20 s and shows it */
+    if(self_replay >= 0 && self_replay < 15) replay_open(self_replay);
+    ci = play.city;
+    int have_car;
+    prog_start(); sound_volume(prog_volume(PROG_VOL_MUSIC), prog_volume(PROG_VOL_SE), prog_volume(PROG_VOL_VOICE));
+    if(menus) show_movie("/cd/logo.ctm", 0);
+new_round:
+    rumble_stop();
+    record_stop();
+    if(rp && !attract) open_replays = menus;
+    if(menus) replay_close();
+    if(menus) { sound_quiet(); drop_city(); note_frame("LOADING"); sound_scene(-1); attract = !run_menu(); demo = attract || auto_menu; ci = play.city; crash_watchdog(0); }
+    if(attract) {                                       /* the original cuts two of them short (docs/MOVIE.md) */
+        static const char *fn[3] = { "/cd/ac.ctm", "/cd/lv.ctm", "/cd/sa.ctm" };
+        static const int frames[3] = { 0, 516, 468 };
+        if(show_movie(fn[ci], frames[ci])) goto new_round;
+        replay_open(ci);                                /* the original shows these; without the file our own driver takes over */
+    }
+    for(int i = 0; i < UI_SETS; i++) if(i != UI_SET_TITLE) ui_free(i);
+    if(!menus) note_frame("LOADING");
+    if(menus) sound_quiet();                            /* nobody feeds the sound chip while loading */
+    crash_stage("car");
+    load_ride(play.ride);
+    have_car = load_car(vehicle());
+    have_man = have_car && load_man(play.driver);
+    sound_scene(vehicle());
+    idle_pvr(); ui_free(UI_SET_TITLE);
+    if(!nscript && !ui_load_file(UI_SET_HUD, "/cd/hud.pak")) printf("CT3DC: no hud.pak\n");
+    crash_stage("city data");
+    if(cx_now >= 0 && !cx_own()) ci = cx_stage(cx_now)->city;
+    const char *place = cx_now >= 0 ? cx_stage(cx_now)->file : city[ci];
+    int have_city = 0, have_col = 0;
+    for(int k = 0; k < 2 && !have_col; k++) { have_city = load_city(place); have_col = have_city && load_collision(place); if(!have_col) printf("CT3DC: load failed\n"); }
+    if(menus && (!have_col || !have_car)) {
+load_failed:
+        note_frame("DISC READ ERROR - BACK TO THE TITLE"); thd_sleep(3000);
+        goto new_round;
+    }
+    if(!have_city) return 1;
+    mode = have_car && have_col ? 0 : 1;
+    if(!rp) preload();
+    crash_stage("game data");
+    load_game(ci);
+    if(menus && !have_game) goto load_failed;           /* without the rules the round would never end */
+    load_traffic(ci); load_people(ci);
+    sound_city(ci, rp && rp_number > 2 ? SOUND_ENDING : attract || (rp && rp_number >= 0) ? SOUND_DEMO : cx_now >= 0 ? SOUND_SHUFFLE : prog_opt()->bgm[ci]);     /* after the last long read: the music needs aud_update */
+    seg = 0; t = 0; paused = 0; acc = 0; stuck = 0;
+    if(mode == 0) start_game(0, cam);
+    if(mode) replay_close();
+    if(rp) have_game = 0; else if(mode == 0 && !attract && !nscript) record_start();
+    int rp_step0 = steps;
+    rumble_on(!rp && !attract && prog_opt()->vibration);
+    uint64_t last = timer_us_gettime64(), rep = last;
+    uint32_t cpu = 0, step_us = 0;
+    int step0 = steps;
+    int f0 = frame, worst = 0;
+    pvr_set_bg_color(0.45f, 0.60f, 0.85f);
+    posed = steps; note_text(attract ? "DEMONSTRATION   PRESS START" : "");
+
+    for(;;) {
+        uint64_t now = timer_us_gettime64();
+        float dt = (now - last) * 1e-6f;
+        uint32_t press = 0;
+        cont_state_t in = { 0 };
+        last = now;
+        if(dt > 0.1f) dt = 0.1f;
+
+        press = pad_press(&in);
+        if(attract && (press & (CONT_START | CONT_A))) goto new_round;
+        if(press & CONT_START) { if(mode) { mode = colbuf ? 0 : 1; paused = 0; } else paused = !paused; }
+        if(paused && !mode && (press & CONT_B) && menus) goto new_round;
+        if(press & CONT_X && !rp && (mode || paused)) { mode = mode == 1 ? 2 : 1; yaw = atan2f(fwd[0], fwd[2]); }      /* view along the route, free view */
+        if(press & (CONT_START | CONT_X)) note_text(mode ? "" : paused && rp ? "PAUSE  START:RETURN B:MENU" : paused ? "PAUSE  START:RETURN B:TITLE X:VIEW" : "");
+        { static float t60; t60 += dt * 60.0f; int n = (int)t60; t60 -= n; progress(n); }
+        if(mode == 0 && paused) { in = (cont_state_t){ 0 }; dt = 0; }
+        if(mode && (press & CONT_Y)) cull_mode = cull_mode == 3 ? 0 : cull_mode == 0 ? 2 : 3;   /* 3 = fronts are counter-clockwise on screen */
+        if(mode && (press & CONT_B)) far_dist = far_dist > 2000.0f ? far_dist - 1000.0f : hd.draw_distance;
+
+        if(mode == 0) {
+            float p[3], r[3][3];
+            if(cx_now >= 0 && ((cx.state == CX_CLEAR && cx.frames > 180) || (cx.state == CX_FAIL && cx.retry))) {
+                int q = menus ? run_stage_result() : 0;
+                if(q) { stage_dropped = 0; open_stages = q == 1 ? cx_stage(cx_now)->stage + 1 : 0; cx_now = -1; goto new_round; }
+                if(stage_dropped) { stage_dropped = 0; note_frame("LOADING"); load_traffic(ci); load_people(ci); }
+                if(menus) { ui_load_file(UI_SET_HUD, "/cd/hud.pak"); pvr_set_bg_color(0.45f, 0.60f, 0.85f); }
+                record_stop(); start_game(seg = 0, cam); record_start(); last = timer_us_gettime64();
+            }
+            if(have_game && go.phase == GP_RESULT && msg_left <= 0) {
+                if(menus && !attract) { int tot = go.total, n = go.served, k = go.rank; drop_city(); run_result(tot, n, k); }
+                if(menus) goto new_round;
+                printf("GAME result total %d rank %d served %d\n", go.total, go.rank, go.served); start_game(seg = 0, cam);
+            }
+            ProgPad pad;
+            prog_pad(in.rtrig, in.ltrig, !!(in.buttons & CONT_A), !!(in.buttons & CONT_B), !!(in.buttons & CONT_Y), &pad);     /* layout A or B of the settings */
+            int st = in.joyx + 128, ac = pad.accel, br = pad.brake;
+            if(ac > 30 || br > 30 || in.joyx > 40 || in.joyx < -40 || (in.buttons & (CONT_A | CONT_B | CONT_Y))) demo = attract;
+            crash_stage("drive");
+            static int trig;
+            int cut = 0, tr = (in.ltrig > 128) | (in.rtrig > 128) << 1, tp = tr & ~trig;
+            float fov = 60.0f, tgt[3] = { 0 };
+            trig = tr;
+            if(rp && !attract && !paused) {             /* the original's buttons; Black and White are on the triggers */
+                int v = press & CONT_A ? RPC_CHASE : press & CONT_B ? RPC_SIDE : press & CONT_X ? RPC_ORBIT : press & CONT_Y ? RPC_ROAD : tp & 2 ? RPC_FRONT : tp & 1 ? RPC_BACK : -1;
+                if(v >= 0) { rpyCamView(&rcam, v, 0); rp_chosen = 1; }
+                rpyCamKey(&rcam, (in.buttons & press & CONT_DPAD_UP ? RPK_UP : 0) | (in.buttons & press & CONT_DPAD_DOWN ? RPK_DOWN : 0) | (in.buttons & press & CONT_DPAD_LEFT ? RPK_LEFT : 0) | (in.buttons & press & CONT_DPAD_RIGHT ? RPK_RIGHT : 0));
+            }
+            if(self_replay == 99 && !rp && steps >= 1200) { record_stop(); replay_open(-1); have_game = 0; rp_step0 = steps; }
+            static float rfov = 60.0f, rtgt[3];
+            uint64_t s0 = timer_us_gettime64();
+            for(; rp && acc + dt * 60.0f >= 1.0f; acc -= 1.0f) {
+                RpyCar c;
+                int k = rpyAdvance(rp, rp_first ? 0.0f : attract ? 1.0f : in.joyx > 60 ? 4.0f : in.joyx < -60 ? -2.0f : 1.0f, &c);
+                if(rp_first) k |= RPY_CUT;
+                rp_first = 0;
+                if(k & RPY_CUT) { cut = 1; if(rp_file && !rp_chosen) rpyCamScene(&rcam, rp); replay_car(c.car); }
+                drive_replay_step(&c, (k & RPY_CUT) != 0);
+                drive_replay_camera(&rcam, &c, rp, eye, rtgt, &roll, &rfov);
+                step_world((k & RPY_CUT) != 0);
+                world_sounds();
+                steps++;
+                if((k & RPY_ATEND) || (auto_menu && steps - rp_step0 > 900)) { if(menus) goto new_round; rpySeek(rp, rp->first, &c); rp_first = 1; rp_chosen = 0; printf("REPLAY again\n"); }
+            }
+            if(rp) { acc += dt * 60.0f; dt = 0; fov = rfov; memcpy(tgt, rtgt, sizeof(tgt)); }
+            for(acc += dt * 60.0f; !rp && acc >= 1.0f; acc -= 1.0f) {
+                drive_pose(p, r);
+                if(nscript) {                               /* recorded input, for comparing machines */
+                    const uint8_t *q = script + 4 * steps;
+                    if(steps < nscript) { st = q[0]; ac = q[1]; br = q[2]; pad.gear_d = q[3] & 1; pad.gear_r = q[3] >> 1 & 1; pad.hop = q[3] >> 2 & 1; }
+                    if(steps % 60 == 0 && steps <= nscript) printf("PHYS %d %d %d %d %d %d\n", steps, (int)(p[0] * 100.0f), (int)(p[1] * 100.0f), (int)(p[2] * 100.0f), (int)(drive_kmh() * 10.0f), drive_state());
+                }
+                else if(demo) {                                  /* follow the traffic route */
+                    float tx, tz, d2;
+                    for(;;) {
+                        tx = path[seg][0] - p[0]; tz = path[seg][2] - p[2]; d2 = tx * tx + tz * tz;
+                        if(d2 > 70.0f * 70.0f) break;
+                        if(++seg >= npath - 1) { seg = 0; start_car(0, cam); break; }
+                    }
+                    float cap = 110.0f;
+                    int own = demo_game(p, &tx, &tz, &cap);
+                    if(own) d2 = tx * tx + tz * tz;
+                    float k = 1.0f / fsqrt(d2 + 1.0f), s = (tx * r[2][2] - tz * r[2][0]) * k, c = (tx * r[2][0] + tz * r[2][2]) * k;
+                    float lim = cap < 30.0f ? cap : cap - (cap - 20.0f) * fabsf(s), v = drive_kmh();
+                    if(c < 0) s = s < 0 ? -1.0f : 1.0f;
+                    st = 128 - (int)(s * 300.0f); st = st < 0 ? 0 : st > 255 ? 255 : st;
+                    ac = v < lim ? 255 : 0; br = v > lim + (cap < 60.0f ? 2.0f : 15.0f) ? 200 : 0;
+                    if(cap < 1.0f) { ac = 0; br = v > 1.0f ? 255 : 0; }
+                    if(!own && d2 > far_from_route) far_from_route = d2;
+                    if(own) { d2 = 1e30f; for(int i = 0; i < npath - 1; i += 4) { float x = path[i][0] - p[0], y = path[i][1] - p[1], z = path[i][2] - p[2], q = x * x + y * y + z * z; if(q < d2) { d2 = q; seg = i; } } }
+                    stuck = v < 4.0f && (!have_game || go.can_drive) ? stuck + 1 : 0;
+                    if(stuck > 180) { stuck = 0; resets++; seg = seg + 3 < npath - 1 ? seg + 3 : 0; start_car(seg, cam); }
+                }
+                int fell = drive_step(st, ac, br, pad.gear_d, pad.gear_r, pad.hop);
+                resets += fell; step_world(fell);
+                if(rec_on) { RpyCar c; drive_replay_get(&c); c.aux[0] = go.total; c.aux[1] = go.time; rpyRecTick(&rec, &c, fell || rec_on == 2); rec_on = 1; }
+                steps++;
+            }
+            drive_pose(p, r);
+            step_us += timer_us_gettime64() - s0;
+            if(rp) memcpy(r[0], tgt, sizeof(tgt)); else drive_camera(eye, r[0], &roll);
+            cd_view_angle(fov);
+            for(int i = 0; i < 3; i++) fwd[i] = r[0][i] - eye[i];
+            norm(fwd);
+            if(cut) { fill(1500.0f, 200); last = timer_us_gettime64(); }        /* another place: at most a second */
+        }
+        else if(mode == 2) {
+            float v = (in.rtrig - in.ltrig) * (1200.0f / 255.0f) * dt;
+            yaw -= in.joyx * dt * 0.015f;
+            fwd[0] = fsin(yaw); fwd[1] = 0; fwd[2] = fcos(yaw);
+            eye[0] += fwd[0] * v; eye[2] += fwd[2] * v;
+            if(in.buttons & CONT_DPAD_UP) eye[1] += 300 * dt;
+            if(in.buttons & CONT_DPAD_DOWN) eye[1] -= 300 * dt;
+        }
+        else {
+            float *a = path[seg], *b = path[seg + 1], d[3] = { b[0] - a[0], b[1] - a[1], b[2] - a[2] }, L = fsqrt(dot(d, d)) + 0.01f;
+            t += 300.0f * dt / L;                       /* about 108 km/h */
+            if(t >= 1) { t = 0; if(++seg >= npath - 1) seg = 0; }
+            for(int i = 0; i < 3; i++) {
+                eye[i] = a[i] + d[i] * t + (i == 1 ? 30.0f : 0.0f);
+                fwd[i] += (d[i] / L - fwd[i]) * (frame ? 3.0f * dt : 1.0f);
+            }
+            norm(fwd);
+        }
+        { const float up[3] = { 0, 1, 0 }; cross(fwd, up, rgt); norm(rgt); cross(rgt, fwd, upv); }
+        if(mode == 0) for(int i = 0; i < 3; i++) { float s = fsin(roll), c = fcos(roll), x = rgt[i], y = upv[i]; rgt[i] = x * c - y * s; upv[i] = x * s + y * c; }
+
+        crash_watchdog(10); crash_stage("stream");
+        int pend = stream();
+        bigscreen_frame(eye, fwd, paused ? 0 : steps - posed);
+        do_sound(mode == 0 ? &car_now : NULL, car_hit, steps - posed); car_hit = 0;
+        wait_pvr();
+        if(have_game && mode == 0) hud_view();
+        uint64_t c0 = timer_us_gettime64();
+        crash_stage("draw");
+        cd_begin(eye, fwd, rgt, upv, far_dist);
+        cd_collect(dir, hd.chunk_count, ready_chunk);
+        if(mode == 0 && play.ride) pose_ride(); else if(mode == 0 && have_man) pose_man(steps - posed);
+        if(mode == 0) pass_frame(steps - posed);
+        posed = steps;
+        begin_scenery((uint32_t)(now * 3 / 50000));
+        if(mode == 0) { collect_cars(); collect_people(); }
+        if(mode == 0) { fx_begin(view_m, eye, rgt, upv); mark_game((uint32_t)(now * 3 / 50000)); }
+        pvr_scene_begin();
+        pvr_dr_init(&dr);
+        pvr_list_begin(PVR_LIST_OP_POLY); sent += scenery_draw(CTPK_LIST_OP, &dr, CAP_OP - sent); if(mode == 0) { draw_car(CTPK_LIST_OP); draw_cars(CTPK_LIST_OP); draw_people(CTPK_LIST_OP); draw_pass(CTPK_LIST_OP); } cd_draw_city(CTPK_LIST_OP, CAP_OP); pvr_list_finish();
+        pvr_list_begin(PVR_LIST_PT_POLY); sent += scenery_draw(CTPK_LIST_PT, &dr, CAP_PT - sent); if(mode == 0) { draw_car(CTPK_LIST_PT); draw_cars(CTPK_LIST_PT); draw_people(CTPK_LIST_PT); draw_pass(CTPK_LIST_PT); } cd_draw_city(CTPK_LIST_PT, CAP_PT); pvr_list_finish();
+        pvr_list_begin(PVR_LIST_TR_POLY); sent += scenery_draw(CTPK_LIST_TR, &dr, CAP_TR - sent); if(mode == 0) { draw_car(CTPK_LIST_TR); draw_cars(CTPK_LIST_TR); draw_people(CTPK_LIST_TR); draw_pass(CTPK_LIST_TR); } cd_draw_city(CTPK_LIST_TR, CAP_TR); if(mode == 0) sent += fx_draw(&dr, CAP_TR + 600 - sent); if(rp && mode == 0) { ui_begin(&dr, UI_TR); replay_text(!attract && steps - rp_step0 < 600); ui_end(); } if(have_game && mode == 0) { ui_begin(&dr, UI_TR); hud_draw(&hs); if(cx_now >= 0) stage_text(); sent += ui_end() / 32; } if(mode || paused || attract) note_draw(); pvr_list_finish();
+        pvr_dr_finish();
+        bigscreen_upload();
+        pvr_scene_finish();
+        cpu += timer_us_gettime64() - c0;
+        if(sent > worst) worst = sent;
+        frame++;
+        if(now - rep >= 1000000) {
+            char s[64];
+            int n = frame - f0;
+            pvr_stats_t st;
+            pvr_get_stats(&st);
+            sprintf(s, "%s %4.1ffps cpu%4.1f gpu%4.1f %5dtri %3dkm", city[ci], (double)(n * 1e6f / (float)(now - rep)), (double)(cpu * 0.001f / n), (double)(st.rnd_last_time * 1e-6f), tris, mode ? 0 : (int)drive_kmh());
+            if(mode) note_text(s);
+            printf("CT3DC: %s verts %d worst %d dropped %d resident %lu pending %d seg %d fail %d eye %d %d %d resets %d offroute %d attr %d ground %d hits %d pvrerr %lu late %lu music %d held %d step %luus cars %ld parts %d things %d people %d\n", s, sent, worst, dropped,
+                   (unsigned long)resident, pend, seg, failed_reads, (int)eye[0], (int)eye[1], (int)eye[2], resets, (int)fsqrt(far_from_route), drive_attr(), drive_grounded(), drive_hits(), (unsigned long)pvr_err, (unsigned long)pvr_late, sound_ms(), sound_holds(),
+                   (unsigned long)(steps > step0 ? step_us / (steps - step0) : 0), drive_cars() ? (long)((const Traffic *)drive_cars())->count : 0L, ntpart, nthing, npeople);
+            printf("STEP %s\n", drive_profile());
+            step_us = 0; step0 = steps;
+            far_from_route = 0;
+            now = timer_us_gettime64();                 /* the serial port takes about 30 ms for these lines: not part of the frame rate */
+            rep = now; f0 = frame; cpu = 0; worst = 0;
+        }
+    }
+}

@@ -1,0 +1,8 @@
+/* replays of the player's car (docs/REPLAY.md); the functions are at the end of drive.c and in src/reference/replay_glue.h */
+#ifndef DRIVE_REPLAY_H
+#define DRIVE_REPLAY_H
+#include "replay_ref.h"
+void drive_replay_get(RpyCar *o);                           /* after drive_step: what rpyRecTick wants */
+void drive_replay_step(const RpyCar *q, int cut);           /* instead of drive_step; drive_start before the next real drive */
+void drive_replay_camera(RpyCam *k, const RpyCar *q, const RpyPlay *p, float eye[3], float target[3], float *roll, float *fov);     /* once after each drive_replay_step */
+#endif

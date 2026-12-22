@@ -1,0 +1,5 @@
+#!/bin/bash
+# builds the snapshot viewer in ~/dc/hw/build_NAME with extra compiler flags, to measure a change without touching the project.  whatif_build.sh NAME "FLAGS"
+P="/mnt/g/Crazy Taxi 3/build/work_hw/snap"; . ~/dc/kos/environ.sh; W=~/dc/hw/build_$1; mkdir -p $W
+cp "$P"/src/dc/viewer/* "$P"/src/dc/ctpack.h "$P"/src/dc/render_opt/{citydraw.c,citydraw.h,ctpack2.h} "$P"/src/dc/col2.[ch] "$P"/src/dc/{chars,scenery,audio,carsound,fx,crash,ui,movie,options,progress,passenger,voice}.[ch] "$P"/src/dc/{options_data.h,progress_data.h,save.c} "$P"/src/dc/ui_data.h "$P"/src/reference/{replay_ref,passenger_ref,game_ref,crazyx_ref,crazyx_rush,save_ref,traffic_ref,peds_ref,props_ref}.[ch] "$P"/src/reference/{replay_glue,passenger_tab,passenger_vtab,prp,crazyx_tab,crazyx_rush_tab}.h "$P"/src/reference/{passenger_voice,prp_ground}.c $W/
+sed -i 's#"../reference/#"#' $W/{passenger,voice}.[ch]; cd $W; sed -i "s/^KOS_CFLAGS += -O3/KOS_CFLAGS += -O3 $2/" Makefile; make -j4 2>&1 | grep -i "error\|warning: impl" ; ls -la viewer.elf; ~/dc/sh-elf/bin/sh-elf-size viewer.elf

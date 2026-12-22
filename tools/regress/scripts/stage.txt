@@ -1,0 +1,15 @@
+# start.txt mx: a Crazy X stage of 12 seconds, its result, then a replay from the list
+log MENU screen 5
+wait 0.5
+shot list
+log GAME phase
+log STAGE result VRAM
+wait 2
+shot result
+log MENU screen 0
+log REPLAY
+log loaded
+wait 5
+shot replay
+log MENU screen 5
+wait 0.5

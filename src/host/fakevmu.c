@@ -1,0 +1,18 @@
+/* 偽の VMU 8 枚 */
+#include <kos.h>
+#include <time.h>
+#include <dc/vmu_pkg.h>
+#include <dc/vmufs.h>
+#include "fakevmu.h"
+card_t C[8] = { { .plug = 1, .freeb = 200 } }; int delay_us, nwrite; static maple_device_t M[8] = { {{2}},{{2}},{{2}},{{2}},{{2}},{{2}},{{2}},{{2}} };
+static card_t *cd(maple_device_t *m) { return &C[m - M]; }
+maple_device_t *maple_enum_dev(int p, int u) { int i = p * 2 + u - 1; return __atomic_load_n(&C[i].plug, __ATOMIC_ACQUIRE) ? &M[i] : NULL; }
+static void slow(void) { if(delay_us) usleep((unsigned)delay_us); }
+int vmufs_read(maple_device_t *m, const char *f, void **o, int *l) { card_t *c = cd(m); int i = f[9] - 'A'; slow(); *o = 0; *l = 0; if(!c->plug || c->rderr) return -1; if(!c->on[i]) return -2; *o = malloc(2048); memcpy(*o, c->d[i], 2048); *l = 2048; return 0; }
+int vmufs_free_blocks(maple_device_t *m) { slow(); return cd(m)->plug ? cd(m)->freeb : -1; }
+int vmufs_write(maple_device_t *m, const char *f, void *b, int l, int fl) {
+    card_t *c = cd(m); int i = f[9] - 'A', cut = -1; (void)fl; nwrite++; slow(); if(!c->plug) return -1; if(!c->on[i] && c->freeb < 4) return -7;
+    if(c->wrerr > 0) { c->wrerr--; cut = rand() % l; } if(c->pull) { cut = rand() % l; c->plug = 0; c->pull = 0; }
+    if(!c->on[i]) { c->freeb -= 4; }
+    c->on[i] = 1; memcpy(c->d[i], b, cut < 0 ? l : cut); slow(); return cut < 0 ? 0 : -4; }
+int vmu_pkg_build(vmu_pkg_t *s, uint8_t **d, int *k) { *k = 640 + s->data_len; *d = calloc(1, *k); memcpy(*d + 128, s->icon_data, 512); memcpy(*d + 640, s->data, s->data_len); return 0; }

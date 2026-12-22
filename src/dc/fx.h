@@ -1,0 +1,48 @@
+/* fx.h - effects around the player car: shadow, smoke, flames, skid marks, sparks, water, rings, head lamps (docs/FX.md).
+ * Data: build/data/fx.pak (tools/dc/convert_fx.py).  Units as in the game: 10 = about 1 m, one step = 1/60 s, 65536 = full turn. */
+#ifndef FX_H
+#define FX_H
+#include <kos.h>
+
+typedef struct {
+    float pos[3];                   /* contact point: wheel centre (drive_wheel) - wheel radius * rot[1]; in the air anything finite */
+    int   attr;                     /* surface under the wheel, -1 = in the air (Wheel.attr) */
+    float slip;                     /* slip ratio of its axle (Car.slipF / slipR) */
+} fx_wheel_t;
+
+typedef struct {
+    float pos[3], rot[3][3];        /* body as drawn: v_world = v * rot + pos (drive_pose) */
+    float vel[3], speed;            /* movement per step; forward speed */
+    int   heading, yaw, roll;       /* Car.heading, rot[1], rot[2] */
+    int   dash, dash_left, hop;     /* Car.dash (2 dash, 4 drift), dashT = steps left, hop (4 = in the jump) */
+    int   car;                      /* 0..14, for the exhaust pipes */
+    int   hit;                      /* touched a wall or an object in this step */
+    int   lamps;                    /* 1 = head lamps on (night) */
+    int   water; float water_y;     /* 1 = water here, height of its surface */
+    int   has_ground; float ground_y;   /* ground under the car, used while it is in the air; 0 = keep the last known height */
+    fx_wheel_t w[4];                /* 0 front +X, 1 front -X, 2 rear +X, 3 rear -X */
+} fx_car_t;
+
+int  fx_load_file(const char *fn);                      /* 0 = failed, nothing kept; the effects then draw untextured parts only */
+int  fx_load_mem(const void *image, size_t size);       /* 32-byte aligned image, may be freed afterwards */
+void fx_free(void);                                     /* after pvr_wait_ready() */
+void fx_reset(void);                                    /* new game, car put back on the road */
+void fx_quality(int q);                                 /* 0 low, 1 normal (default), 2 particle counts of the original */
+
+void fx_step(const fx_car_t *c);                        /* once per physics step */
+
+/* Once per drawn frame, before the calls below.  view: KOS matrix, WORLD -> X = 320 w + focal * right, Y = 240 w - focal * up, unused, w
+ * (the matrix given to scenery_begin); right / up: camera axes, unit length. */
+void fx_begin(const matrix_t view, const float eye[3], const float right[3], const float up[3]);
+/* Markers and extra shadows of this frame, any time between fx_begin and fx_draw. */
+/* Waiting customer: GNear.pos, radius, color.  height: NULL = flat, else ground heights at the 12 corners pos + radius * (cos, sin)(i * 30 degrees) in x, z;
+ * the original takes the ground there when it is within 10 of pos (585e0) and keeps it, so look them up once.  Must stay valid until fx_draw. */
+void fx_ring(const float pos[3], float radius, uint32_t argb, const float *height);
+void fx_dest(const float (*poly)[3], int n, uint32_t frame);                    /* destination outline; poly must stay valid until fx_draw */
+void fx_shadow(const float pos[3], float fx, float fz, float half_w, float half_l);  /* flat shadow, (fx, fz) = unit forward direction */
+/* Inside the open TRANSLUCENT list.  Sends at most max_verts entries of 32 bytes, returns the number sent.  XMTRX is overwritten. */
+int  fx_draw(pvr_dr_state_t *dr, int max_verts);
+
+extern int fx_pixels, fx_skipped;   /* last fx_draw: estimated translucent pixels, primitives left out by a limit */
+extern int fx_live, fx_live_max;    /* particles now / most since fx_reset */
+#endif

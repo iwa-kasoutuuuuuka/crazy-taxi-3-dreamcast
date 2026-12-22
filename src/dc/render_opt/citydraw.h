@@ -1,0 +1,43 @@
+/* citydraw.h - draws version 2 packs (ctpack2.h) straight into the PVR store queues.  See docs/RENDER.md. */
+#ifndef CITYDRAW_H
+#define CITYDRAW_H
+#include "ctpack2.h"
+
+extern float cd_focal;                  /* 240 / tan(half the vertical angle); 415.692 = 60 degrees, as the original (docs/CAMERA.md). Replay cameras change it */
+#define FOCAL cd_focal                  /* for everything that is drawn */
+void cd_view_angle(float degrees);      /* vertical, before cd_begin() */
+
+typedef struct {
+    int sent;                           /* 32-byte TA entries since cd_begin(), including those of cd_put() */
+    int dropped;                        /* clusters left out because the list limit was reached */
+    int tris;                           /* approximate */
+    int chunks, meshes, clusters;       /* tested */
+    int meshes_in, drawn, headers, slow;/* visible meshes, drawn clusters, headers sent, vertices on the near-plane path */
+} cd_stats_t;
+extern cd_stats_t cd_stat;
+extern pvr_dr_state_t cd_dr;
+extern int cd_cull;                     /* PVR culling mode: 3 = normal; 0 or 2 (debugging) also turn the cluster test off */
+extern float cd_min_px;                 /* spheres with a smaller radius on screen are skipped; 0 = off */
+
+/* once after a chunk was read: checks it and puts VRAM addresses into its meshes. 1 = ok */
+int  cd_fix_chunk(void *chunk, uint32_t size, const ctpk_texture_t *tex, const pvr_ptr_t *addr);
+
+/* per frame: camera (unit vectors, rgt = fwd x up). Resets cd_stat. */
+void cd_begin(const float eye[3], const float fwd[3], const float rgt[3], const float upv[3], float far_dist);
+/* per frame: picks the visible chunks, near ones first. chunk(i) returns the data or NULL while it is not loaded. */
+void cd_collect(const ctpk_dir_t *dir, int n, const void *(*chunk)(int));
+
+/* per list, between pvr_list_begin/finish, after pvr_dr_init(&cd_dr). cap = limit for cd_stat.sent */
+void cd_draw_city(int list, int cap);
+/* one chunk with its own placement: world = v * scale * rot + pos (rot orthonormal, row vectors) */
+void cd_draw_chunk(const void *chunk, int list, const float rot[3][3], const float pos[3], float scale, int cap);
+/* packs whose chunks were not passed to cd_fix_chunk(): table texture number -> TCW word, paint = colour of the car, 0 = the taxi's: added to the number of textures with colour variants.  NULL = back to normal */
+void cd_textures(const uint32_t *tcw, int paint);
+uint32_t cd_tcw(const ctpk_texture_t *t, pvr_ptr_t addr);
+void cd_put(uint32_t cmd, float x, float y, float z, float u, float v, uint32_t argb);
+/* version 1 packs. cd_ready_chunk(): once per chunk, puts the finished ARGB8888 colour over alpha and normal of its vertices (they must not be used any other way afterwards).
+ * cd_indexed(): n indices of a mesh, everything in front of the near plane, matrix loaded, header sent */
+void cd_ready_chunk(ctpk_chunk_t *c);
+#define CTPK_READY_MAGIC 0x524E4843u    /* "CHNR" */
+void cd_indexed(const ctpk_vertex_t *vb, const uint16_t *ix, int n, float us, float vs, float zk);
+#endif

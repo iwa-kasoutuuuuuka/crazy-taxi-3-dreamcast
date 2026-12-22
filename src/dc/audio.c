@@ -1,0 +1,332 @@
+/* See audio.h. Built on the stock KallistiOS sound driver (snd_sh4_to_aica channel commands). */
+#include <kos.h>
+#include <dc/sound/sound.h>
+#include <dc/sound/sfxmgr.h>
+#include <dc/sound/aica_comm.h>
+#include <stdlib.h>
+#include <string.h>
+#include "audio.h"
+
+#define VOICES   24
+/* What the AICA calls the loop end: samples played, or that minus 1. KallistiOS uses n for effects and n-1 for streams;
+   not checked on hardware. A wrong value shifts the ADPCM data by one sample per ring pass. */
+#ifndef AUD_LOOPEND
+#define AUD_LOOPEND(n) (n)
+#endif
+#define BLK      2048               /* bytes per channel in one frame */
+#define FSMP     4096               /* samples in one frame */
+#define SLOTS    15                 /* frames in the sound RAM ring: 61440 samples, below the 16-bit limit */
+#ifndef FIFO
+#define FIFO     16                 /* frames in main RAM (64 KB per stereo stream); more = fewer seeks */
+#endif
+#define START    8                  /* frames in the ring before key-on */
+#define HOLD     2048               /* samples left when the stream is held */
+#define VSLOTS   3                  /* loaded voice lines; 3 is what fits next to drive.snd, hud.snd and any engine bank */
+#define VSIZE    32768
+
+typedef struct { uint32_t id, off, bytes, n, ls, rate; int16_t cb; uint8_t loop, vol; uint32_t voices; } ent;   /* 32 bytes, as in the file */
+typedef struct { char magic[4]; uint32_t count, data, size, big, leak, pad[2]; } bankhdr;
+struct aud_bank { uint32_t ram, count, data; aud_read_fn rd; void *user; ent *e; };
+typedef struct { char magic[4]; uint32_t rate, ch, frames, loop, blk, vol, leak, pad; } strhdr;
+
+typedef struct { int ch, gen, on, loop, rate, base, vol, pan, slot; uint32_t group, n, serial, freq; float left; uint64_t t, end; const aud_bank *b; } voice;
+typedef struct { aud_bank *b; uint32_t id; } vslot;
+typedef struct {
+    int ch[2]; uint32_t ram; uint8_t *fifo; aud_read_fn rd; void *user; strhdr h; int vol, err;
+    volatile int open, playing;
+    uint32_t next, wr;              /* I/O thread: next file frame, frames put into the FIFO */
+    volatile uint32_t in, eof;      /* published copies of wr; eof = frame count at the end (0: none) */
+    volatile uint32_t rdp;          /* game thread: frames taken from the FIFO */
+    uint32_t put, done; int lastslot, held, left; uint64_t t0, seen;    /* left: samples in the ring at the time `seen` */
+} stream;
+
+static voice V[VOICES];
+static vslot VS[VSLOTS];
+static uint32_t vram;
+static stream S[AUD_STREAMS];
+static uint32_t serial;
+static int ready;
+static mutex_t slock = MUTEX_INITIALIZER;   /* stream open/close against aud_update */
+static uint8_t silence[BLK] __attribute__((aligned(32)));
+unsigned aud_underruns;
+
+static int clampi(int v, int a, int b) { return v < a ? a : v > b ? b : v; }
+
+static void chcmd(uint32_t id, uint32_t what, const aica_channel_t *c) {
+    AICA_CMDSTR_CHANNEL(tmp, cmd, chan);
+    memset(tmp, 0, sizeof(tmp));
+    if(c) *chan = *c;
+    cmd->cmd = AICA_CMD_CHAN; cmd->size = AICA_CMDSTR_CHANNEL_SIZE; cmd->cmd_id = id; chan->cmd = what;
+    snd_sh4_to_aica(tmp, cmd->size);
+}
+static void chset(int ch, uint32_t what, uint32_t v) {
+    aica_channel_t c = {0};
+    c.freq = c.vol = c.pan = v;
+    chcmd(ch, AICA_CH_CMD_UPDATE | what, &c);
+}
+
+int aud_init(void) {
+    int i, j;
+    if(ready) return 0;
+    if(snd_init() < 0) return -1;
+    memset(V, 0, sizeof(V)); memset(VS, 0, sizeof(VS)); memset(S, 0, sizeof(S)); memset(silence, 0x80, sizeof(silence));
+    /* The driver's synchronous start takes a 32-bit channel mask, so the streams get the low channels. */
+    for(i = 0; i < AUD_STREAMS; i++) {
+        for(j = 0; j < 2; j++) if((S[i].ch[j] = snd_sfx_chn_alloc()) < 0 || S[i].ch[j] > 31) return -1;
+        if(!(S[i].ram = snd_mem_malloc(2 * SLOTS * BLK)) || !(S[i].fifo = memalign(32, FIFO * 2 * BLK))) return -1;
+    }
+    for(i = 0; i < VOICES; i++) { if((V[i].ch = snd_sfx_chn_alloc()) < 0) return -1; V[i].slot = -1; }
+    if(!(vram = snd_mem_malloc(VSLOTS * VSIZE))) return -1;
+    ready = 1;
+    return 0;
+}
+
+void aud_shutdown(void) {
+    int i;
+    if(!ready) return;
+    for(i = 0; i < VOICES; i++) { chcmd(V[i].ch, AICA_CH_CMD_STOP, NULL); snd_sfx_chn_free(V[i].ch); }
+    for(i = 0; i < AUD_STREAMS; i++) {
+        aud_stream_close(i); snd_mem_free(S[i].ram); free(S[i].fifo); snd_sfx_chn_free(S[i].ch[0]); snd_sfx_chn_free(S[i].ch[1]);
+    }
+    snd_mem_free(vram); ready = 0;
+}
+
+/* ---- effects */
+static int to_ram(aud_read_fn rd, void *user, uint32_t off, uint32_t ram, uint32_t len) {
+    uint8_t *t = memalign(32, AUD_READ_MAX);
+    int r = t ? 0 : -1;
+    while(!r && len) {
+        uint32_t n = len > AUD_READ_MAX ? AUD_READ_MAX : len;
+        if(!(r = rd(user, off, t, n))) spu_memload_sq(ram, t, n);
+        off += n; ram += n; len -= n;
+    }
+    free(t);
+    return r;
+}
+
+static aud_bank *bank_open(aud_read_fn rd, void *user, const char *magic, bankhdr *hd) {
+    uint32_t sec[8] __attribute__((aligned(32))), i, n;
+    aud_bank *b;
+    if(rd(user, 0, sec, 32)) return NULL;
+    memcpy(hd, sec, 32);
+    if(memcmp(hd->magic, magic, 4) || hd->count > 65535 || !(b = calloc(1, sizeof(*b)))) return NULL;
+    n = hd->count * sizeof(ent);
+    b->count = hd->count; b->data = hd->data; b->rd = rd; b->user = user; b->e = memalign(32, n + 32);
+    for(i = 0; b->e && i < n; i += AUD_READ_MAX)
+        if(rd(user, 32 + i, (uint8_t *)b->e + i, n - i > AUD_READ_MAX ? AUD_READ_MAX : n - i)) { free(b->e); b->e = NULL; }
+    if(!b->e) { free(b); return NULL; }
+    return b;
+}
+
+aud_bank *aud_bank_load(aud_read_fn rd, void *user) {
+    bankhdr h;
+    aud_bank *b = ready ? bank_open(rd, user, "CTSB", &h) : NULL;
+    if(!b) return NULL;
+    if(!(b->ram = snd_mem_malloc(h.size)) || to_ram(rd, user, b->data, b->ram, h.size)) { aud_bank_free(b); return NULL; }
+    return b;
+}
+aud_bank *aud_vox_open(aud_read_fn rd, void *user) { bankhdr h; return ready ? bank_open(rd, user, "CTSV", &h) : NULL; }
+
+static const ent *find(const aud_bank *b, uint32_t id) {
+    uint32_t lo = 0, hi = b->count;
+    while(lo < hi) { uint32_t m = (lo + hi) / 2; if(b->e[m].id < id) lo = m + 1; else hi = m; }
+    return lo < b->count && b->e[lo].id == id ? &b->e[lo] : NULL;
+}
+static int slot_of(const aud_bank *b, uint32_t id) {
+    int i;
+    for(i = 0; i < VSLOTS; i++) if(VS[i].b == b && VS[i].id == id) return i;
+    return -1;
+}
+
+int aud_vox_load(aud_bank *b, uint32_t id) {
+    static int next;
+    const ent *e = find(b, id);
+    int i, k, s = -1, irq;
+    if(!e || e->bytes > VSIZE || b->ram) return -1;
+    if(slot_of(b, id) >= 0) return 0;
+    irq = irq_disable();
+    for(k = 0; k < VSLOTS && s < 0; k++) {                 /* a slot nobody is playing */
+        s = (next + k) % VSLOTS;
+        for(i = 0; i < VOICES; i++) if(V[i].on && V[i].slot == s) { s = -1; break; }
+    }
+    if(s >= 0) { next = s + 1; VS[s].b = NULL; }
+    irq_restore(irq);
+    if(s < 0) return -1;
+    if(to_ram(b->rd, b->user, b->data + e->off, vram + s * VSIZE, (e->bytes + 31) & ~31)) return -1;
+    VS[s].id = id; __sync_synchronize(); VS[s].b = b;
+    return 0;
+}
+
+static voice *get(int h) {
+    int i = (h & 255) - 1;
+    return h > 0 && i >= 0 && i < VOICES && V[i].on && V[i].gen == h >> 8 ? &V[i] : NULL;
+}
+static void vstop(voice *v) { if(v->on) chcmd(v->ch, AICA_CH_CMD_STOP, NULL); v->on = 0; v->slot = -1; }
+/* a sound without a loop ends by the clock: `left` samples from time t at `freq` */
+static void vend(voice *v, uint32_t freq) { v->freq = freq ? freq : 1; v->end = v->t + (uint64_t)(v->left * 1000.f / (float)v->freq) + 20; }
+
+void aud_bank_free(aud_bank *b) {
+    int i;
+    if(!b) return;
+    for(i = 0; i < VOICES; i++) if(V[i].on && V[i].b == b) vstop(&V[i]);
+    for(i = 0; i < VSLOTS; i++) if(VS[i].b == b) VS[i].b = NULL;
+    if(b->ram) snd_mem_free(b->ram);
+    free(b->e); free(b);
+}
+
+int aud_effects = 255, aud_voices = 255;
+static int level(const aud_bank *b, int base, int vol) { return clampi(clampi(vol, 0, 510) * (b->ram ? aud_effects : aud_voices) / 255, 0, 255) * base / 255; }
+int aud_play(aud_bank *b, uint32_t id, int vol, int pan, int pitch, int flags) {
+    const ent *e = b ? find(b, id) : NULL;
+    voice *v = NULL, *old = NULL;
+    uint32_t used = 0, i;
+    aica_channel_t c = {0};
+    int s = -1, irq;
+    if(!e) return 0;
+    for(i = 0; i < VOICES; i++) {
+        if(!V[i].on) { if(!v) v = &V[i]; continue; }
+        if(V[i].b == b && V[i].group == id >> 16) { used++; if(!old || V[i].serial < old->serial) old = &V[i]; }
+    }
+    if(used >= e->voices || !v) { if(!(flags & AUD_STEAL) || !old) return 0; vstop(old); v = old; }
+    irq = irq_disable();                                    /* against aud_vox_load taking the slot */
+    if(!b->ram && (s = slot_of(b, id)) < 0) { irq_restore(irq); return 0; }
+    v->on = 1; v->slot = s;
+    irq_restore(irq);
+    v->b = b; v->gen = (v->gen + 1) & 0x3FFFFF; v->loop = e->loop; v->rate = e->rate; v->base = e->vol; v->group = id >> 16; v->serial = ++serial; v->n = e->n;
+    c.base = b->ram ? b->ram + e->off : vram + s * VSIZE;
+    c.type = AICA_SM_ADPCM; c.length = e->n; c.loop = e->loop; c.loopstart = e->loop ? e->ls : 0; c.loopend = AUD_LOOPEND(e->n);
+    c.freq = (e->rate * (uint32_t)clampi(pitch, 1, 4096)) >> 8; c.vol = v->vol = level(b, e->vol, vol); c.pan = v->pan = clampi(pan, 0, 255);
+    v->t = timer_ms_gettime64(); v->left = (float)e->n; vend(v, c.freq);
+    chcmd(v->ch, AICA_CH_CMD_START, &c);
+    return v->gen << 8 | ((int)(v - V) + 1);
+}
+void aud_stop(int h) { voice *v = get(h); if(v) vstop(v); }
+void aud_volume(int h, int vol) { voice *v = get(h); if(v && (vol = level(v->b, v->base, vol)) != v->vol) chset(v->ch, AICA_CH_UPDATE_SET_VOL, v->vol = vol); }     /* unchanged: no command */
+void aud_pan(int h, int pan) { voice *v = get(h); if(v && (pan = clampi(pan, 0, 255)) != v->pan) chset(v->ch, AICA_CH_UPDATE_SET_PAN, v->pan = pan); }
+void aud_pitch(int h, int pitch) { aud_rate(h, (uint32_t)clampi(pitch, 1, 4096) << 8); }
+void aud_rate(int h, uint32_t q16) {
+    voice *v = get(h); uint32_t f; uint64_t now;
+    if(!v) return;
+    f = (uint32_t)(((uint64_t)(uint32_t)v->rate * (q16 < 1048576 ? q16 : 1048576)) >> 16);
+    if(f == v->freq) return;
+    if(!v->loop) { now = timer_ms_gettime64(); v->left -= (float)(uint32_t)(now - v->t) * (float)v->freq / 1000.f; if(v->left < 0) v->left = 0; v->t = now; }
+    vend(v, f);
+    chset(v->ch, AICA_CH_UPDATE_SET_FREQ, f);
+}
+int aud_playing(int h) { return get(h) != NULL; }
+
+/* ---- streams */
+int aud_stream_open(int s, aud_read_fn rd, void *user, int vol) {
+    stream *t = &S[s];
+    uint8_t sec[64] __attribute__((aligned(32)));
+    if(!ready) return -1;
+    aud_stream_close(s);
+    if(rd(user, 0, sec, 64)) return -1;
+    memcpy(&t->h, sec, sizeof(t->h));
+    if(memcmp(t->h.magic, "CTBM", 4) || t->h.blk != BLK || t->h.ch < 1 || t->h.ch > 2 || !t->h.frames || (t->h.loop != 0xFFFFFFFF && t->h.loop >= t->h.frames)) return -1;
+    t->rd = rd; t->user = user; t->vol = clampi(vol, 0, 255); t->err = 0; t->next = t->wr = t->in = t->eof = t->rdp = t->put = t->done = 0;
+    t->lastslot = t->held = t->playing = 0;
+    __sync_synchronize();
+    t->open = 1;
+    return 0;
+}
+
+int aud_stream_fill(int s) {
+    stream *t = &S[s];
+    uint32_t fb = t->h.ch * BLK, n, at;
+    if(!t->open || t->eof) return 0;
+    if(t->err) return -1;
+    n = FIFO - (t->wr - t->rdp); at = t->wr % FIFO;
+    if(n > AUD_READ_MAX / fb) n = AUD_READ_MAX / fb;
+    if(n > t->h.frames - t->next) n = t->h.frames - t->next;
+    /* wait until a full read fits, unless the file or the FIFO wraps here */
+    if(!n || (n < AUD_READ_MAX / fb && n < t->h.frames - t->next && n < FIFO - at)) return 0;
+    if(n > FIFO - at) n = FIFO - at;
+    if(t->rd(t->user, 2048 + t->next * fb, t->fifo + at * fb, n * fb)) { t->err = 1; return -1; }
+    t->next += n; t->wr += n;
+    __sync_synchronize();
+    t->in = t->wr;
+    if(t->next == t->h.frames) { if(t->h.loop != 0xFFFFFFFF) t->next = t->h.loop; else t->eof = t->wr; }
+    return 1;
+}
+
+static void svol(stream *t) {
+    uint32_t c, v = t->held ? 0 : t->vol * t->h.vol / 255;
+    for(c = 0; c < t->h.ch; c++) chset(t->ch[c], AICA_CH_UPDATE_SET_VOL, v);
+}
+/* A held stream runs at the lowest rate the driver can set (172 Hz), silent: the ADPCM decoder keeps its state,
+   so the music continues without a wrong step size or offset. */
+static void hold(stream *t, int on) {
+    uint32_t c;
+    t->held = on; svol(t);
+    snd_sh4_to_aica_stop();
+    for(c = 0; c < t->h.ch; c++) chset(t->ch[c], AICA_CH_UPDATE_SET_FREQ, on ? 0 : t->h.rate);
+    snd_sh4_to_aica_start();
+}
+static void sstop(stream *t) { t->playing = 0; chcmd(t->ch[0], AICA_CH_CMD_STOP, NULL); chcmd(t->ch[1], AICA_CH_CMD_STOP, NULL); }
+
+static void put_frame(stream *t, const uint8_t *src) {
+    uint32_t c, at = (t->put % SLOTS) * BLK;
+    for(c = 0; c < t->h.ch; c++) spu_memload_sq(t->ram + c * SLOTS * BLK + at, src ? (void *)(src + c * BLK) : silence, BLK);
+    t->put++;
+}
+
+static void pump(stream *t) {
+    uint32_t fb = t->h.ch * BLK, pos = 0, c;
+    int left;
+    aica_channel_t k = {0};
+    uint64_t now = timer_ms_gettime64();
+    if(t->playing) {
+        /* Nobody called for longer than the ring lasts: the chip has decoded old data, its ADPCM state is wrong and would spoil the rest of
+           the song (too loud, distorted). Only a new key-on from the first frame helps: end here, sound.c opens a song again */
+        if(!t->held && (now - t->seen) * t->h.rate / 1000 >= (uint32_t)t->left) { aud_underruns++; sstop(t); t->open = 0; return; }
+        if(now < t->t0) return;           /* the driver has not reset the position yet */
+        pos = snd_get_pos(t->ch[0]);
+        if(pos >= SLOTS * FSMP) pos = SLOTS * FSMP - 1;
+        t->done += (pos / FSMP + SLOTS - t->lastslot) % SLOTS; t->lastslot = pos / FSMP;
+        if(t->eof && t->done >= t->eof) { sstop(t); t->open = 0; return; }
+    }
+    /* the frame being played is never overwritten */
+    while(t->put - t->done < SLOTS) {
+        if(t->rdp != t->in) { put_frame(t, t->fifo + (t->rdp % FIFO) * fb); __sync_synchronize(); t->rdp++; }
+        else if(t->eof && t->put >= t->eof && t->put < t->eof + 3) put_frame(t, NULL);
+        else break;
+    }
+    if(!t->playing) {
+        if(t->put < START && !(t->eof && t->rdp == t->eof)) return;
+        k.type = AICA_SM_ADPCM_LS; k.length = SLOTS * FSMP; k.loop = 1; k.loopend = AUD_LOOPEND(SLOTS * FSMP); k.freq = t->h.rate; k.vol = t->vol * t->h.vol / 255;
+        snd_sh4_to_aica_stop();
+        for(c = 0; c < t->h.ch; c++) {
+            k.base = t->ram + c * SLOTS * BLK; k.pan = t->h.ch == 2 ? c * 255 : 128;
+            chcmd(t->ch[c], AICA_CH_CMD_START | AICA_CH_START_DELAY, &k);
+        }
+        chcmd((1u << t->ch[0]) | (t->h.ch == 2 ? 1u << t->ch[1] : 0), AICA_CH_CMD_START | AICA_CH_START_SYNC, NULL);
+        snd_sh4_to_aica_start();
+        t->seen = timer_ms_gettime64(); t->left = (int)t->put * FSMP; t->t0 = t->seen + 30; t->playing = 1;
+        return;
+    }
+    left = (int)(t->put - t->done) * FSMP - (int)(pos % FSMP); t->left = left; t->seen = now;
+    if(!t->held && left < HOLD) { aud_underruns++; hold(t, 1); }
+    else if(t->held && (left >= START * FSMP || (t->eof && t->rdp == t->eof))) hold(t, 0);
+}
+
+int aud_stream_ms(int s) {
+    stream *t = &S[s];
+    uint32_t n = (t->put - t->done) + (t->in - t->rdp);
+    return t->open ? (int)((uint64_t)n * FSMP * 1000 / t->h.rate) : 0;
+}
+void aud_stream_volume(int s, int vol) { S[s].vol = clampi(vol, 0, 255); if(S[s].playing) svol(&S[s]); }
+void aud_stream_close(int s) {
+    mutex_lock(&slock); S[s].open = 0; if(S[s].playing) sstop(&S[s]); mutex_unlock(&slock);
+}
+int  aud_stream_active(int s) { return S[s].open; }
+
+void aud_update(void) {
+    uint64_t now = timer_ms_gettime64();
+    int i;
+    if(!ready) return;
+    for(i = 0; i < VOICES; i++) if(V[i].on && !V[i].loop && now >= V[i].end) vstop(&V[i]);
+    if(mutex_trylock(&slock)) return;                       /* being closed: next frame */
+    for(i = 0; i < AUD_STREAMS; i++) if(S[i].open) pump(&S[i]);
+    mutex_unlock(&slock);
+}

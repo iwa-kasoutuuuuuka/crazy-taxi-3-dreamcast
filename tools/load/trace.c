@@ -1,0 +1,84 @@
+/* trace.c - measuring only, never in the game: build.sh puts trace_read and trace_open between gdrom.c and KallistiOS.
+ * Prints every command that reaches the drive; tools/load/model.py turns the list into seconds.
+ *   @R start_us sector count end_us thread    @S time_us stage    @O time_us file    @H time_us heap_used heap_top vram_free
+ * DRIVE 1 = every command also takes as long as the assumed GD-ROM drive, 2 = GDEMU: the emulator itself knows no seeks and has one fixed time per command.
+ * The numbers are the same as in model.py. */
+#include <kos.h>
+#include <malloc.h>
+#include <unistd.h>
+#include <string.h>
+#ifndef DRIVE
+#define DRIVE 0
+#endif
+static uint64_t lost;                                   /* time spent on printing does not count: 87 us a character */
+static unsigned now(void) { return (unsigned)(timer_us_gettime64() - lost); }
+#define PRINT(...) do { uint64_t t_ = timer_us_gettime64(); printf(__VA_ARGS__); fflush(stdout); lost += timer_us_gettime64() - t_; } while(0)
+#if DRIVE
+static int head = -1;
+static uint64_t idle_at;                                /* the drive is free again */
+static unsigned cost(int s, int n) {
+    float gap = (float)(s - head), t;
+#if DRIVE == 1
+    float r2 = 1.0f + 1.25f * (float)(s - 45150) / 504150.0f, rate = 1.2e6f * __builtin_sqrtf(r2 < 1 ? 1 : r2);
+    if(head < 0) t = 0.4f;
+    else if(gap >= 0 && gap <= 128) t = 0.002f + gap * 2048.0f / rate;          /* read over the gap */
+    else { float d = gap < 0 ? -gap : gap; t = 0.2f + 0.2f * __builtin_sqrtf(d / 504150.0f); }
+#else
+    float rate = 1.5e6f; t = gap == 0 ? 0.001f : 0.01f;
+#endif
+    return (unsigned)((t + (float)n * 2048.0f / rate) * 1e6f);
+}
+#endif
+int __real_cdrom_read_sectors_ex(void *b, int s, int n, int mode); int trace_read(void *b, int s, int n, int mode);
+int trace_read(void *b, int s, int n, int mode) {
+    unsigned t = now();
+#if DRIVE
+    static mutex_t one = MUTEX_INITIALIZER;
+    mutex_lock(&one);
+    uint64_t a = timer_us_gettime64(), begin = a > idle_at + 5000 ? a : idle_at;        /* the rounding to 10 ms ticks is made up for by the next command */
+    unsigned c = cost(s, n);
+    int r = __real_cdrom_read_sectors_ex(b, s, n, mode);
+    for(uint64_t x; begin + c > (x = timer_us_gettime64()) + 5000; ) thd_sleep((int)(begin + c - x + 4999) / 1000);
+    idle_at = begin + c; head = s + n;
+    mutex_unlock(&one);
+#else
+    int r = __real_cdrom_read_sectors_ex(b, s, n, mode);
+#endif
+    PRINT("@R %u %d %d %u %d\n", t, s, n, now(), (int)thd_get_id(thd_get_current()));
+    return r;
+}
+/* streaming: distance to the nearest chunk that is not there (viewer.c stream(), put in by build.sh) and the least music in the buffers, per second */
+#include "sound.h"
+void trace_near(float d, float ahead); static float near_all = 1e9f, near_front = 1e9f; static int music = 99999;
+void trace_near(float d, float ahead) { if(d < near_all) near_all = d; if(ahead > 0 && d < near_front) near_front = d; }
+static void second(void) {
+    static unsigned t; int m = sound_ms();
+    if(m < music) music = m;
+    if(now() - t < 1000000) return;
+    t = now(); PRINT("@N %u %d %d %d\n", t, (int)near_front, (int)near_all, music); near_all = near_front = 1e9f; music = 99999;
+}
+#ifdef VOICE
+static void *voices(void *p) {      /* a line of speech about every 2 s from somewhere in a big file */
+    static uint8_t b[16384] __attribute__((aligned(32))); unsigned r = 1;
+    (void)p; thd_sleep(3000);
+    file_t f = fs_open("/cd/pass.vox", O_RDONLY);
+    for(;;) { r = r * 1664525u + 1013904223u; thd_sleep(1000 + (r >> 16) % 2000); uint64_t t = timer_us_gettime64(); fs_seek(f, 65536 + ((r >> 8) % 11000) * 2048, SEEK_SET); fs_read(f, b, 14336); PRINT("@V %u %u\n", now(), (unsigned)(timer_us_gettime64() - t)); }
+}
+#endif
+void __real_crash_stage(const char *s); void __wrap_crash_stage(const char *s);
+void __wrap_crash_stage(const char *s) {
+    static const char *last; static unsigned t0;
+    if(!strcmp(s, "stream")) {
+        second();
+#ifdef VOICE
+        static int v; if(!v++) thd_create(true, voices, NULL);
+#endif
+    }
+    int play = !strcmp(s, "drive") || !strcmp(s, "stream") || !strcmp(s, "draw");
+    if((!play || !last || strcmp(last, "play")) && (!last || strcmp(last, s))) PRINT("@S %u %s\n", now(), play ? "play" : s);
+    if(!play || !last || strcmp(last, "play") || now() - t0 > 5000000) { struct mallinfo m = mallinfo(); t0 = now(); PRINT("@H %u %u %lu %lu\n", t0, (unsigned)m.uordblks, (unsigned long)sbrk(0) - 0x8c000000u, (unsigned long)pvr_mem_available()); }
+    last = play ? "play" : s;
+    __real_crash_stage(s);
+}
+file_t __real_fs_open(const char *fn, int mode); file_t trace_open(const char *fn, int mode);
+file_t trace_open(const char *fn, int mode) { PRINT("@O %u %s\n", now(), fn); return __real_fs_open(fn, mode); }

@@ -1,0 +1,64 @@
+/* セーブデータ (設定と記録) の読み書き。説明: docs/MODES.md 「セーブ」
+   メモリ確保なし、整数のみ、エンディアン非依存。VMU への入出力は src/dc/save.c。
+   元の C_TAXI03.SYS (6668B) と形式の互換はない。クレイジーXの開放状態は元と同じく記録から計算し、保存しない。
+   単位: お金はセント、時間は 1/60 秒、距離は 1/100 単位。日付は YYYYMMDD (0 = 不明)。 */
+#ifndef SAVE_REF_H
+#define SAVE_REF_H
+#include <stddef.h>
+#include <stdint.h>
+
+enum { SAVE_CITIES = 3, SAVE_RULES = 5, SAVE_STAGES = 25, SAVE_RANKS = 5 };
+enum { SAVE_NORMAL, SAVE_WORK3, SAVE_WORK5, SAVE_WORK10, SAVE_ANOTHER };          /* arcade[都市][ここ] */
+enum { SAVE_EMPTY = 12, SAVE_CHEAT = 13 };                                        /* cabbie の特別な値。13 は隠しコマンドによる開放 */
+
+typedef struct { int32_t value, date; uint8_t cabbie, vehicle; } SaveRec;         /* cabbie 0..11、vehicle 0 車 1 自転車 2 ベビーカー 3 馬車 */
+typedef struct {
+    uint8_t time_setting, time_difficulty, traffic_difficulty;                    /* 0..8 */
+    uint8_t bgm[SAVE_CITIES];                                                     /* 0..3 */
+    uint8_t vol_music, vol_se, vol_voice;                                         /* 0..8 */
+    uint8_t pad_layout, vibration;                                                /* 0..255 は移植側の配置番号、0/1 */
+} SaveOpt;
+typedef struct {
+    uint32_t serial;                                                              /* 書くたびに +1。2 ファイルの新しい方を選ぶ */
+    SaveOpt opt;
+    SaveRec arcade[SAVE_CITIES][SAVE_RULES][SAVE_RANKS];
+    SaveRec crazy[SAVE_STAGES][SAVE_RANKS];
+} SaveData;
+
+#define SAVE_VER    1
+#define SAVE_HEAD   16                                                            /* "CT3S" 版u16 全長u16 serial u32 CRC32 u32 */
+#define SAVE_SIZE   (SAVE_HEAD + 16 + 3 * 5 * 5 * 7 + 25 * 5 * 6)                 /* 1307B。VMU の見出しと絵 1 枚 (640B) を足して 4 ブロック */
+
+typedef enum {
+    SAVE_OK, SAVE_SHORT, SAVE_MAGIC,
+    SAVE_NEWER,                                                                   /* 新しい版のデータ。上書きしないこと */
+    SAVE_LENGTH, SAVE_CRC, SAVE_RANGE
+} SaveErr;
+
+void    save_default(SaveData *d);
+size_t  save_encode(const SaveData *d, uint8_t *buf, size_t cap);                 /* 書いた長さ。値が範囲外か cap 不足なら 0 */
+SaveErr save_decode(SaveData *d, const uint8_t *buf, size_t len);                 /* 失敗時は d を変えない。len は後ろの詰め物を含んでよい */
+/* 2 つのファイルから使う方を選ぶ。0/1 = d に読んだ方、-1 = 両方だめ (d は初期値)。
+   a / b は NULL 可。ea / eb に個別の結果 (NULL のファイルは SAVE_SHORT)。 */
+int     save_pick(SaveData *d, const uint8_t *a, size_t alen, const uint8_t *b, size_t blen, SaveErr *ea, SaveErr *eb);
+
+int     save_lower_better(int stage);                                             /* 1 = 小さいほど上位 (時間を競うステージ) */
+/* 順位 0..4 に入れてその順位を返す。入らなければ -1。同点は先の記録が上。 */
+int     save_insert(SaveRec table[SAVE_RANKS], const SaveRec *r, int lower_better);
+int     save_cleared(const SaveData *d, int stage);
+int     save_open(const SaveData *d, int stage);                                  /* 選べるステージか */
+/* 開放段階 0..4: 1 目的地一覧、2 特別な乗り物、3 ANOTHER DAY、4 都市を問わず全運転手 */
+int     save_level(const SaveData *d);
+
+/* ---- Dreamcast (src/dc/save.c)。port 0..3、unit 1..2。1 秒前後止まりうるので描画と音楽の流し込みとは別の場面で呼ぶこと ---- */
+typedef enum {
+    SV_OK, SV_NOCARD,
+    SV_NONE,                                                                      /* セーブがまだない。d は初期値 */
+    SV_BROKEN,                                                                    /* ファイルはあるが両方壊れている。d は初期値 */
+    SV_NEWER,                                                                     /* 新しい版がある。書き込みは拒否する */
+    SV_FULL,                                                                      /* 空きが足りない。1 回目に 4、2 回目にさらに 4 ブロック使う */
+    SV_IO } SaveVmu;
+SaveVmu save_vmu_load(int port, int unit, SaveData *d);
+/* 古い方か壊れた方のファイルに書いて読み直す。成功すると d->serial が進む。icon は 32x32 4bpp、pal は ARGB4444 */
+SaveVmu save_vmu_store(int port, int unit, SaveData *d, const uint16_t pal[16], const uint8_t icon[512]);
+#endif

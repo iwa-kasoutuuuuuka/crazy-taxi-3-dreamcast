@@ -1,0 +1,44 @@
+/* Sound for the Dreamcast port: effect banks (.snd), voice archives (.vox) and music streams (.str).
+   Files come from tools/dc/convert_audio.py; formats and design are in docs/AUDIO.md.
+   Threads: aud_*_load/open/fill read the disc (I/O thread). Everything else never reads (game thread). */
+#ifndef CT3_AUDIO_H
+#define CT3_AUDIO_H
+#include <stdint.h>
+
+/* Reads len bytes at file offset off into dst (32-byte aligned). 0 = ok. len is at most AUD_READ_MAX. */
+typedef int (*aud_read_fn)(void *user, uint32_t off, void *dst, uint32_t len);
+#define AUD_READ_MAX 16384
+
+typedef struct aud_bank aud_bank;
+#define AUD_STEAL 1             /* group is full: cut its oldest sound instead of refusing (the original's 2nd argument) */
+
+int  aud_init(void);            /* after snd_init()/pvr_init(); 0 = ok */
+void aud_shutdown(void);
+void aud_update(void);          /* once per frame: moves music to sound RAM, ends finished sounds */
+
+aud_bank *aud_bank_load(aud_read_fn rd, void *user);   /* .snd: everything goes to sound RAM */
+aud_bank *aud_vox_open(aud_read_fn rd, void *user);    /* .vox: only the table; sounds are loaded one by one */
+int  aud_vox_load(aud_bank *b, uint32_t id);           /* I/O thread. Loads one line into a sound RAM slot; 0 = ready for aud_play */
+void aud_bank_free(aud_bank *b);
+
+/* id = original id (bank<<24 | group<<16 | number). vol 0..255 (up to 510 where a setting below 255 leaves room), pan 0 left..128..255 right, pitch 256 = normal.
+   Returns a handle > 0, or 0. Old handles are harmless: they stop matching when the channel is reused. */
+extern int aud_effects, aud_voices;     /* settings of the player, 0..255, on top of every volume of aud_play and aud_volume: banks (.snd), voices (.vox) */
+int  aud_play(aud_bank *b, uint32_t id, int vol, int pan, int pitch, int flags);
+void aud_stop(int h);
+void aud_volume(int h, int vol);
+void aud_pan(int h, int pan);
+void aud_pitch(int h, int pitch);
+void aud_rate(int h, uint32_t q16);     /* same, 65536 = normal: for the engine, where 1/256 is too coarse */
+int  aud_playing(int h);
+
+/* s = 0: music, s = 1: long speech / second stream */
+#define AUD_STREAMS 2
+int  aud_stream_open(int s, aud_read_fn rd, void *user, int vol); /* I/O thread; starts by itself when enough is buffered */
+int  aud_stream_fill(int s);    /* I/O thread: at most one read of <= AUD_READ_MAX. 1 = read, 0 = nothing to do, -1 = error */
+int  aud_stream_ms(int s);      /* buffered time in ms; let the city streamer go first only while this is high */
+void aud_stream_volume(int s, int vol);
+void aud_stream_close(int s);   /* I/O thread */
+int  aud_stream_active(int s);
+extern unsigned aud_underruns;  /* times a stream had to be held because no data arrived */
+#endif

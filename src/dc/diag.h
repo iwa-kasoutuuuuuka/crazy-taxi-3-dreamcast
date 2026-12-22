@@ -1,0 +1,53 @@
+/* diag.h - what a run on the console can tell with nothing but a photo of the TV (docs/DIAG.md).
+ * Both triggers held + D-pad: up = numbers over the picture, down = pages, left = hardware check, right = benchmark.
+ * Sits on top of crash.c. Needs the --wrap list of the Makefile. The PC build has empty versions. */
+#ifndef DIAG_H
+#define DIAG_H
+#include <stdint.h>
+
+enum { DIAG_STAGE = 3, DIAG_PLACES };           /* places: 0 ac, 1 lv, 2 sa, 3 = a Crazy X stage */
+typedef struct {                                /* counters of the game, once a second */
+    int place; const char *name; int pos[3], verts, tris, dropped, pending, failed, seg, kmh, cars, things, people, step_us, music_ms, held, pvrerr, late;
+} diag_sec_t;
+typedef struct {
+    void (*tick)(void);                         /* called every 1/60 s while a page is open: keeps music and disc thread going */
+    void (*gpu_idle)(void);                     /* returns when no picture is being drawn */
+    void (*mute)(int on);                       /* music off for the sound test, and back */
+} diag_calls_t;
+
+#ifdef CT3_HOST
+#define diag_start() ((void)0)
+#define diag_boot(s) ((void)0)
+#define diag_quiet() ((void)0)
+#define diag_ready(c) ((void)(c))
+#define diag_load(on, place) ((void)0)
+#define diag_thread(t, name) ((void)(t))
+#define diag_waited(us) ((void)(us))
+#define diag_second(s) ((void)(s))
+#define diag_pad(in) ((void)(in))
+#define diag_draw(dr) ((void)(dr))
+#define diag_stop(t, d) exit(1)
+#define diag_bench_on() 0
+#define diag_bench_next(c, s) ((void)(c), (void)(s), 0)
+#define diag_jump 0
+#else
+#include <kos.h>
+void diag_start(void);                          /* first line of main(), before pvr_init: black screen with the build number */
+void diag_boot(const char *step);               /* name of the step that begins now, shown with its time; NULL = the first picture follows */
+void diag_quiet(void);                          /* nothing to the serial port any more, the log in RAM goes on */
+void diag_ready(const diag_calls_t *c);         /* everything is set up */
+void diag_load(int on, int place);              /* 1 = a place is being loaded, 0 = driving begins */
+void diag_second(const diag_sec_t *s);          /* once a second, outside a scene */
+void diag_pad(cont_state_t *in);                /* once a frame, outside a scene, right after reading the controller; opens the pages, hides its own buttons */
+void diag_draw(pvr_dr_state_t *dr);             /* inside the opaque list */
+void diag_stop(const char *title, const char *detail) __noreturn;    /* cannot go on: the crash screen */
+int  diag_bench_on(void);
+int  diag_bench_next(int *city, int *stage);    /* the next part, stage -1 = the city; 0 = finished, the result has been shown */
+file_t diag_opened(const char *fn, file_t f);   /* gdrom.c: every file opened; returns f */
+void diag_disc(int sector, int cnt, uint32_t us, int err);      /* gdrom.c: every command to the drive */
+extern int diag_jump;                           /* 1 = leave the drive or the menu now, the benchmark goes on */
+extern uint32_t diag_wait_us;
+static inline void diag_thread(kthread_t *t, const char *name) { if(t) thd_set_label(t, name); }        /* for the list on the crash screen */
+static inline void diag_waited(uint32_t us) { diag_wait_us += us; }     /* time spent waiting for the graphics chip */
+#endif
+#endif
