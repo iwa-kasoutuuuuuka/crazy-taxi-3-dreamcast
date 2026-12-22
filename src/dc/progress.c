@@ -10,8 +10,8 @@
 
 /* ================= VMU の仕事をするスレッド =================
  * メインが J を埋めて jst = 1 にし、合図を送る。スレッドは終わると jst = 2 にする。jst が 1 の間 J に触るのはスレッドだけ。 */
-enum { J_BOOT, J_SCAN, J_LOAD, J_STORE, J_QUIT };
-static struct { int op, slot, overwrite; uint32_t expect, tried; SaveData d; SaveVmu st; int free_blocks, other; uint32_t sum; } J;
+enum { J_BOOT, J_SCAN, J_LOAD, J_STORE, J_QUIT, J_CALL };
+static struct { int op, slot, overwrite; uint32_t expect, tried; SaveData d; SaveVmu st; int free_blocks, other; uint32_t sum; void (*fn)(void *); void *arg; } J;
 static int jst;                                                   /* 0 空き 1 仕事中 2 済み */
 static semaphore_t go, quit_done;
 static int have_thread;
@@ -37,6 +37,7 @@ static SaveVmu peek(int slot, SaveData *d) {                      /* 読みそ�
 }
 static void job(void) {
     static SaveData t;
+    if(J.op == J_CALL) { J.fn(J.arg); return; }
     J.free_blocks = 0; J.other = 0; J.sum = 0;
     if(J.op == J_BOOT) {                                          /* 読めるセーブ > 壊れた物 > 新しい版 > 空きのあるカード > 満杯 > 故障 */
         static const uint8_t score[8] = { [SV_OK] = 9, [SV_BROKEN] = 8, [SV_NEWER] = 7, [SV_NONE] = 6, [SV_FULL] = 5, [SV_IO] = 4, [SV_NOCARD] = 0 };
@@ -93,6 +94,15 @@ static int post(int op, int slot) {
     sem_signal(&go);
     return 1;
 }
+
+int prog_call(void (*fn)(void *), void *arg) {                     /* J.slot, J.tried などは前の仕事の値のまま残す */
+    if(!have_thread || __atomic_load_n(&jst, __ATOMIC_ACQUIRE)) return 0;
+    J.op = J_CALL; J.fn = fn; J.arg = arg;
+    __atomic_store_n(&jst, 1, __ATOMIC_RELEASE);
+    sem_signal(&go);
+    return 1;
+}
+const uint16_t *prog_icon(const uint8_t **icon) { *icon = PROG_ICON; return PROG_ICON_PAL; }
 
 /* ================= メイン側 ================= */
 static SaveData D;
@@ -169,6 +179,7 @@ static void complain(ProgState s, int sl) {
 }
 static int finish(void) {
     int s = J.slot, ev = 0; ProgState r = from_vmu(J.st);
+    if(J.op == J_CALL) return 0;
     if(s >= 0) {
         ProgSlot *q = &info[s];
         q->known = 1; q->present = J.st != SV_NOCARD; q->st = J.st;

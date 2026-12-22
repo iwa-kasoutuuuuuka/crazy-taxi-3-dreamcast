@@ -77,8 +77,8 @@ static void quantize(const RpyCar *c, int32_t *v) {
     for (i = 0; i < RPY_AUX; i++) v[20+i] = c->aux[i];
 }
 static const int rawBits[NV - NR] = {14, 8, 20, 32, 32, 32, 32};
-/* 残り時間は1標本ごとに STEP 減ると予測する */
-static int32_t guess(int i, const int32_t *p1) { return i == 18 ? (p1[18] > RPY_STEP ? p1[18] - RPY_STEP : 0) : p1[i]; }
+/* 残り時間は1標本ごとに間隔の分だけ減ると予測する。aux は前と同じだけ変わると予測する(時計を入れても大きくならない)。lin=0 は2026-12-22の初めの版のファイル: aux は同じ値と予測 */
+static int32_t guess(int i, const int32_t *p1, const int32_t *p2, int step, int lin) { return i == 18 ? (p1[18] > step ? p1[18] - step : 0) : i >= 20 && lin ? (int32_t)(2u * (uint32_t)p1[i] - (uint32_t)p2[i]) : p1[i]; }
 static void encode(Bits *b, const int32_t *v, RpyRec *r, int key, uint32_t hit) {
     int i, any = 0;
     if (key) {
@@ -86,9 +86,9 @@ static void encode(Bits *b, const int32_t *v, RpyRec *r, int key, uint32_t hit) 
         for (i = NR; i < NV; i++) put(b, (uint32_t)v[i], rawBits[i-NR]);
     } else {
         for (i = 0; i < NR; i++) { int32_t d = (int32_t)((uint32_t)v[i] - (uint32_t)predict(i, r->p1, r->p2)); ricePut(b, isAngle(i) ? wrap13(d) : d, &r->mean[i]); }
-        for (i = NR; i < NV; i++) any |= v[i] != guess(i, r->p1);
+        for (i = NR; i < NV; i++) any |= v[i] != guess(i, r->p1, r->p2, r->step, 1);
         put(b, (uint32_t)any, 1);
-        if (any) for (i = NR; i < NV; i++) { int d = v[i] != guess(i, r->p1); put(b, (uint32_t)d, 1); if (d) put(b, (uint32_t)v[i], rawBits[i-NR]); }
+        if (any) for (i = NR; i < NV; i++) { int d = v[i] != guess(i, r->p1, r->p2, r->step, 1); put(b, (uint32_t)d, 1); if (d) put(b, (uint32_t)v[i], rawBits[i-NR]); }
     }
     put(b, hit != 0, 1); if (hit) put(b, hit & 15u, 4);
 }
@@ -100,7 +100,7 @@ static int newBlock(RpyRec *r, uint32_t tick, int flags) {
         r->head = r->head + 1 == r->cap ? 0 : r->head + 1; r->count--;
     }
     r->count++; b = openBlock(r); memset(b, 0, RPY_BLOCK);
-    b->tick = tick; b->tail = RPY_STEP; b->flags = (uint8_t)flags; b->car = (int8_t)r->last.car; b->cam = r->cam; b->track = r->track; memcpy(b->camPos, r->camPos, 12);
+    b->tick = tick; b->tail = (uint8_t)r->step; b->flags = (uint8_t)(flags | RPY_LINAUX); b->car = (int8_t)r->last.car; b->cam = r->cam; b->track = r->track; memcpy(b->camPos, r->camPos, 12);
     r->bit = sizeof(RpyBlock) * 8; r->open = 1; r->n = 0;
     for (i = 0; i < NV; i++) r->mean[i] = 16 * 8;
     return 1;
@@ -114,7 +114,7 @@ static void emit(RpyRec *r, uint32_t tick, int gap, int cut, uint32_t hit) {    
         if (!s.over) {
             memcpy(r->p2, r->n ? r->p1 : v, sizeof r->p2); memcpy(r->p1, v, sizeof r->p1);
             r->bit = s.bit; b->n = (uint16_t)++r->n; if (r->n > 1) b->tail = (uint8_t)gap; b->bytes = (s.bit + 7) >> 3;
-            if (gap != RPY_STEP) r->open = 0;           /* 間隔が違うのは区画の最後だけ */
+            if (gap != r->step) r->open = 0;           /* 間隔が違うのは区画の最後だけ */
             return;
         }
         { uint32_t used = (r->bit + 7) >> 3; if (r->bit & 7) ((uint8_t *)b)[r->bit >> 3] &= (uint8_t)(0xff00u >> (r->bit & 7)); memset((uint8_t *)b + used, 0, RPY_BLOCK - used); }
@@ -124,7 +124,7 @@ static void emit(RpyRec *r, uint32_t tick, int gap, int cut, uint32_t hit) {    
 }
 int rpyRecInit(RpyRec *r, void *mem, size_t bytes, int mode) {
     memset(r, 0, sizeof *r); if (!mem || (uintptr_t)mem & 3 || bytes / RPY_BLOCK < 2) return 0;
-    r->mem = mem; r->cap = (uint32_t)(bytes / RPY_BLOCK > 0x100000 ? 0x100000 : bytes / RPY_BLOCK); r->mode = mode; return (int)r->cap;
+    r->mem = mem; r->cap = (uint32_t)(bytes / RPY_BLOCK > 0x100000 ? 0x100000 : bytes / RPY_BLOCK); r->mode = mode; r->step = RPY_STEP; return (int)r->cap;
 }
 void rpyRecTick(RpyRec *r, const RpyCar *c, int cut) {
     RpyCar q = *c; float *f[4]; int cnt[4] = {3, 4, 2, 1}, i, k; uint32_t old = r->hits;
@@ -138,31 +138,55 @@ void rpyRecTick(RpyRec *r, const RpyCar *c, int cut) {
     else if (!cut) { float d = 0; for (i = 0; i < 3; i++) d += (q.pos[i] - r->last.pos[i]) * (q.pos[i] - r->last.pos[i]); cut = q.car != r->last.car || !(d < 80.f * 80.f); }
     if (cut) {
         if (r->have && r->wait) emit(r, r->tick - 1, r->wait, 0, old);
-        r->last = q; r->hits = 0; emit(r, r->tick, RPY_STEP, 1, q.hit); r->wait = 0;
+        r->last = q; r->hits = 0; emit(r, r->tick, r->step, 1, q.hit); r->wait = 0;
     } else {
         r->last = q; r->hits |= q.hit;
-        if (++r->wait == RPY_STEP) { emit(r, r->tick, RPY_STEP, 0, r->hits); r->wait = 0; r->hits = 0; }
+        if (++r->wait >= r->step) { emit(r, r->tick, r->step, 0, r->hits); r->wait = 0; r->hits = 0; }
     }
     r->have = 1; r->tick++;
 }
 void rpyRecEnd(RpyRec *r) { if (r->mem && r->have && r->wait && !r->full) { emit(r, r->tick - 1, r->wait, 0, r->hits); r->wait = 0; r->hits = 0; } }
 
-static uint32_t endTick(const RpyBlock *b) { return b->n < 2 ? b->tick : b->tick + (uint32_t)(b->n - 2) * RPY_STEP + b->tail; }
-size_t rpySaveSize(const RpyRec *r) { return r->count ? RPY_HEAD + (size_t)r->count * RPY_BLOCK : 0; }
+static uint32_t endTick(const RpyBlock *b, int32_t step) { return b->n < 2 ? b->tick : b->tick + (uint32_t)(b->n - 2) * (uint32_t)step + b->tail; }
+/* ほかの車の節: 見出し16バイト {"RPYA", u16 版 = 1, u16 0, u32 区画の数, u32 0} と、1,024B の区画。古い読み手は後ろの節を読まない */
+#define RPA_HEAD 16
+static uint32_t firstTick(const RpyRec *r) { return ((const RpyBlock *)(const void *)blockAt(r->mem, r->cap, r->head, 0))->tick; }
+static uint32_t actSkip(const RpyRec *r) {                    /* 車の記録より前だけの区画は保存しない */
+    const RpaRec *a = r->acts; uint32_t i = 0, t = firstTick(r) / RPA_STEP;
+    while (i + 1 < a->count && ((const RpaBlock *)(const void *)rpaBlock(a->mem, a->cap, a->head, i + 1))->first <= t) i++;
+    return i;
+}
+static uint32_t actBlocks(const RpyRec *r) { return r->acts && r->acts->mem && r->count ? r->acts->count - actSkip(r) : 0; }
+int rpyRecFit(RpyRec *d, const RpyRec *r, size_t bytes) {
+    uint32_t keep = bytes > RPY_HEAD ? (uint32_t)((bytes - RPY_HEAD) / RPY_BLOCK) : 0, cut = r->count > keep ? r->count - keep : 0;
+    for (;; cut++) {                    /* 新しい所を残すほど、ほかの車の区画も減る */
+        *d = *r; if (r->cap) d->head = (r->head + cut) % r->cap;
+        d->count -= cut; if (!d->count || rpySaveSize(d) <= bytes) return (int)d->count;
+    }
+}
+uint32_t rpyRecTicks(const RpyRec *r) { return r->count ? endTick((const RpyBlock *)(const void *)blockAt(r->mem, r->cap, r->head, r->count - 1), r->step) - ((const RpyBlock *)(const void *)blockAt(r->mem, r->cap, r->head, 0))->tick : 0; }
+size_t rpySaveSize(const RpyRec *r) { uint32_t a = actBlocks(r); return r->count ? RPY_HEAD + (size_t)r->count * RPY_BLOCK + (a ? RPA_HEAD + (size_t)a * RPA_BLOCK : 0) : 0; }
 size_t rpySaveRead(const RpyRec *r, size_t off, void *buf, size_t n) {
-    size_t total = rpySaveSize(r), done = 0; uint8_t *o = buf;
+    size_t total = rpySaveSize(r), done = 0; uint8_t *o = buf; const uint32_t na = actBlocks(r), skip = na ? actSkip(r) : 0; const size_t two = RPY_HEAD + (size_t)r->count * RPY_BLOCK;
+    uint32_t ah[4] = { 0x41595052u, 1, na, 0 };
     if (off >= total) return 0;
     if (n > total - off) n = total - off;
     if (off < RPY_HEAD) {
         RpyHead h; uint32_t c, i; size_t k = RPY_HEAD - off < n ? RPY_HEAD - off : n;
-        memset(&h, 0, sizeof h); memcpy(h.magic, "CTRP", 4); h.size = (uint32_t)total; h.version = 1; h.step = RPY_STEP; h.city = r->city; h.mode = r->gameMode; h.score = r->score;
-        h.first = ((const RpyBlock *)(const void *)blockAt(r->mem, r->cap, r->head, 0))->tick; h.end = endTick((const RpyBlock *)(const void *)blockAt(r->mem, r->cap, r->head, r->count - 1));
+        memset(&h, 0, sizeof h); memcpy(h.magic, "CTRP", 4); h.size = (uint32_t)total; h.version = 1; h.step = (uint16_t)r->step; h.city = r->city; h.mode = r->gameMode; h.score = r->score;
+        h.first = ((const RpyBlock *)(const void *)blockAt(r->mem, r->cap, r->head, 0))->tick; h.end = endTick((const RpyBlock *)(const void *)blockAt(r->mem, r->cap, r->head, r->count - 1), r->step);
         h.blocks = r->count; memcpy(h.user, r->user, sizeof h.user);
         c = crcRun(0xffffffffu, (const uint8_t *)&h, RPY_HEAD); for (i = 0; i < r->count; i++) c = crcRun(c, blockAt(r->mem, r->cap, r->head, i), RPY_BLOCK);
+        if (na) { c = crcRun(c, (const uint8_t *)ah, RPA_HEAD); for (i = 0; i < na; i++) c = crcRun(c, rpaBlock(r->acts->mem, r->acts->cap, r->acts->head, skip + i), RPA_BLOCK); }
         h.crc = ~c; memcpy(o, (const uint8_t *)&h + off, k); done = k;
     }
     while (done < n) {
         size_t q = off + done - RPY_HEAD, in = q % RPY_BLOCK, k = RPY_BLOCK - in; if (k > n - done) k = n - done;
+        if (off + done >= two) {
+            q = off + done - two; if (q < RPA_HEAD) { k = RPA_HEAD - q; if (k > n - done) k = n - done; memcpy(o + done, (const uint8_t *)ah + q, k); done += k; continue; }
+            q -= RPA_HEAD; in = q % RPA_BLOCK; k = RPA_BLOCK - in; if (k > n - done) k = n - done;
+            memcpy(o + done, rpaBlock(r->acts->mem, r->acts->cap, r->acts->head, skip + (uint32_t)(q / RPA_BLOCK)) + in, k); done += k; continue;
+        }
         memcpy(o + done, blockAt(r->mem, r->cap, r->head, (uint32_t)(q / RPY_BLOCK)) + in, k); done += k;
     }
     return n;
@@ -175,16 +199,16 @@ static int start(RpyPlay *p) {
     if (!p->count) return 0;
     for (i = 0; i < p->count; i++) {
         const RpyBlock *b = blk(p, i);
-        if (b->n < 1 || b->n > RPY_MAXN || b->tail < 1 || b->tail > RPY_STEP || b->bytes < sizeof(RpyBlock) || b->bytes > RPY_BLOCK || b->tick > 0xffffffu || (i && b->tick <= prev)) return 0;
+        if (b->n < 1 || b->n > RPY_MAXN || b->tail < 1 || b->tail > p->step || b->bytes < sizeof(RpyBlock) || b->bytes > RPY_BLOCK || b->tick > 0xffffffu || (i && b->tick <= prev)) return 0;
         if (b->car < 0 || b->car > 14 || b->cam >= RPC_COUNT || b->track > p->tracks || !finite32(b->camPos[0]) || !finite32(b->camPos[1]) || !finite32(b->camPos[2])) return 0;
-        prev = endTick(b);
+        prev = endTick(b, p->step);
     }
     p->first = blk(p, 0)->tick; p->end = prev; p->tick = (float)p->first; p->cacheBlock[0] = p->cacheBlock[1] = 0xffffffffu; p->scene = -1; return 1;
 }
 int rpyOpen(RpyPlay *p, const void *file, size_t len) {
     const RpyHead *h = file; RpyHead z; const uint8_t *f = file; uint32_t i, k, c; size_t need;
     memset(p, 0, sizeof *p); if (!file || (uintptr_t)file & 3 || len < RPY_HEAD) return 0;
-    if (memcmp(h->magic, "CTRP", 4) || h->version != 1 || h->step != RPY_STEP || h->size != len || h->blocks < 1 || h->blocks > (len - RPY_HEAD) / RPY_BLOCK) return 0;
+    if (memcmp(h->magic, "CTRP", 4) || h->version != 1 || (h->step != RPY_STEP && h->step != RPY_COARSE) || h->size != len || h->blocks < 1 || h->blocks > (len - RPY_HEAD) / RPY_BLOCK) return 0;
     z = *h; z.crc = 0; c = crcRun(0xffffffffu, (const uint8_t *)&z, RPY_HEAD); if (~crcRun(c, f + RPY_HEAD, len - RPY_HEAD) != h->crc) return 0;
     need = RPY_HEAD + (size_t)h->blocks * RPY_BLOCK;
     if (h->tracks) {
@@ -194,13 +218,18 @@ int rpyOpen(RpyPlay *p, const void *file, size_t len) {
         for (i = 0; i < p->tracks; i++) { const RpyTrack *t = &p->track[i]; if (t->n < 1 || t->step < 1 || t->first > p->trackPts || t->n > p->trackPts - t->first || !finite32(t->fov)) return 0; }
         for (k = 0; k < p->trackPts * 6; k++) if (!finite32(p->trackPt[k])) return 0;
     }
-    p->mem = f + RPY_HEAD; p->cap = p->count = h->blocks; p->city = h->city; p->mode = h->mode; p->score = h->score; memcpy(p->user, h->user, sizeof p->user);
+    else if (len - need >= RPA_HEAD) {
+        const uint32_t *a = (const uint32_t *)(const void *)(f + need);
+        if (a[0] == 0x41595052u && a[1] == 1 && a[2] && (len - need - RPA_HEAD) / RPA_BLOCK >= a[2]) { p->act = f + need + RPA_HEAD; p->acts = p->actCap = a[2]; }
+    }
+    p->mem = f + RPY_HEAD; p->cap = p->count = h->blocks; p->step = h->step; p->city = h->city; p->mode = h->mode; p->score = h->score; memcpy(p->user, h->user, sizeof p->user);
     if (start(p)) return 1;
     p->count = 0; return 0;
 }
 int rpyOpenRec(RpyPlay *p, const RpyRec *r) {
     memset(p, 0, sizeof *p); if (!r->mem || !r->count) return 0;
-    p->mem = r->mem; p->cap = r->cap; p->head = r->head; p->count = r->count; p->city = r->city; p->mode = r->gameMode; p->score = r->score; memcpy(p->user, r->user, sizeof p->user);
+    p->mem = r->mem; p->cap = r->cap; p->head = r->head; p->count = r->count; p->step = r->step; p->city = r->city; p->mode = r->gameMode; p->score = r->score; memcpy(p->user, r->user, sizeof p->user);
+    if (r->acts && r->acts->mem && r->acts->count) { p->act = r->acts->mem; p->actCap = r->acts->cap; p->actHead = r->acts->head; p->acts = r->acts->count; }
     return start(p);
 }
 static const RpySample *samples(RpyPlay *p, uint32_t bi, int *n) {      /* 区画を復号する。直前の2つを残す */
@@ -215,7 +244,7 @@ static const RpySample *samples(RpyPlay *p, uint32_t bi, int *n) {      /* 区�
             for (i = NR; i < NV; i++) v[i] = (int32_t)get(&s, rawBits[i-NR]);
         } else {
             for (i = 0; i < NR; i++) { int32_t q = (int32_t)((uint32_t)predict(i, p1, p2) + (uint32_t)riceGet(&s, &mean[i])); v[i] = isAngle(i) ? q & 0x1fff : i < 3 ? clampi(q, -65000000, 65000000) : clampi(q, -4096, 4096); }
-            { int any = (int)get(&s, 1); for (i = NR; i < NV; i++) { v[i] = guess(i, p1); if (any && get(&s, 1)) v[i] = (int32_t)get(&s, rawBits[i-NR]); } }
+            { int any = (int)get(&s, 1); for (i = NR; i < NV; i++) { v[i] = guess(i, p1, p2, p->step, b->flags & RPY_LINAUX); if (any && get(&s, 1)) v[i] = (int32_t)get(&s, rawBits[i-NR]); } }
         }
         hit = get(&s, 1) ? get(&s, 4) : 0;
         if (s.over) break;
@@ -233,7 +262,7 @@ static uint32_t findBlock(const RpyPlay *p, float t) {
     while (lo < hi) { uint32_t m = (lo + hi + 1) >> 1; if ((float)blk(p, m)->tick <= t) lo = m; else hi = m - 1; }
     return lo;
 }
-static float timeOf(const RpyBlock *b, int i) { return i && i == b->n - 1 ? (float)endTick(b) : (float)(b->tick + (uint32_t)i * RPY_STEP); }
+static float timeOf(const RpyPlay *p, const RpyBlock *b, int i) { return i && i == b->n - 1 ? (float)endTick(b, p->step) : (float)(b->tick + (uint32_t)i * (uint32_t)p->step); }
 /* 前後の標本。場面の外なら0 */
 static int step1(RpyPlay *p, uint32_t *b, int *i, int dir) {
     if (dir > 0) { if (*i + 1 < blk(p, *b)->n) { ++*i; return 1; } if (*b + 1 >= p->count || blk(p, *b + 1)->flags & 1) return 0; ++*b; *i = 0; return 1; }
@@ -241,17 +270,17 @@ static int step1(RpyPlay *p, uint32_t *b, int *i, int dir) {
     if (*b == 0 || blk(p, *b)->flags & 1) return 0;
     --*b; *i = blk(p, *b)->n - 1; return 1;
 }
-static RpySample fetch(RpyPlay *p, uint32_t b, int i, float *t) { int n; const RpySample *s = samples(p, b, &n); *t = timeOf(blk(p, b), i); return s[i < n ? i : n - 1]; }
+static RpySample fetch(RpyPlay *p, uint32_t b, int i, float *t) { int n; const RpySample *s = samples(p, b, &n); *t = timeOf(p, blk(p, b), i); return s[i < n ? i : n - 1]; }
 static int32_t sceneOf(const RpyPlay *p, uint32_t b) { while (b > 0 && !(blk(p, b)->flags & 1)) b--; return (int32_t)b; }
 static float angOf(float rad) { return rad * 10430.378f; }
 
 static void sampleAt(RpyPlay *p, float t, RpyCar *c) {
     uint32_t b = findBlock(p, t), b2, b0, b3; int i, i2, i0, i3, k, has2; RpySample q0, q1, q2, q3; float t0, t1, t2, t3, u, dt, h00, h10, h01, h11, d00, d10, d01, d11, sp;
     const RpyBlock *B = blk(p, b);
-    i = (int)((t - (float)B->tick) / RPY_STEP); if (i > B->n - 1) i = B->n - 1;
+    i = (int)((t - (float)B->tick) / (float)p->step); if (i > B->n - 1) i = B->n - 1;
     if (i < 0) i = 0;
-    if (i && timeOf(B, i) > t) i--;
-    if (i + 1 < B->n && timeOf(B, i + 1) <= t) i++;
+    if (i && timeOf(p, B, i) > t) i--;
+    if (i + 1 < B->n && timeOf(p, B, i + 1) <= t) i++;
     q1 = fetch(p, b, i, &t1); b2 = b; i2 = i; has2 = step1(p, &b2, &i2, 1);
     if (has2) q2 = fetch(p, b2, i2, &t2); else { q2 = q1; t2 = t1 + 1.f; }
     b0 = b; i0 = i; if (step1(p, &b0, &i0, -1)) q0 = fetch(p, b0, i0, &t0); else { q0 = q1; t0 = t1; }
@@ -302,13 +331,23 @@ int rpyAdvance(RpyPlay *p, float ticks, RpyCar *c) {
     r = place(p, t0 + ticks, c); d = p->tick - t0;
     if (d > 0 && d < 256.f) {           /* 通り過ぎた標本の当たりを集める */
         uint32_t b = findBlock(p, t0), e = findBlock(p, p->tick);
-        for (; b <= e; b++) { int n, i; const RpySample *s = samples(p, b, &n); for (i = 0; i < n; i++) { float t = timeOf(blk(p, b), i); if (t > t0 && t <= p->tick) hit |= s[i].hit; } }
+        for (; b <= e; b++) { int n, i; const RpySample *s = samples(p, b, &n); for (i = 0; i < n; i++) { float t = timeOf(p, blk(p, b), i); if (t > t0 && t <= p->tick) hit |= s[i].hit; } }
     }
     c->hit = hit; if (r & RPY_CUT) d = 0;
     for (k = 0; k < 2; k++) {           /* rpm → 1ティックに rpm/3600 回転 */
         float s = p->spin[k] + c->axle[k] * d * (PI2 / 3600.f); s -= PI2 * floorf(s / PI2); p->spin[k] = c->spin[k] = s >= 0 && s <= PI2 ? s : 0;
     }
     return r;
+}
+int rpyRecCopy(RpyRec *d, RpyPlay *p, int ticks) {
+    RpyCar c; int r;
+    if (!p->count) return 1;
+    if (!d->have) { d->city = p->city; d->gameMode = p->mode; d->score = p->score; memcpy(d->user, p->user, sizeof d->user); rpySeek(p, (float)p->first, &c); rpyRecTick(d, &c, 1); }
+    while (ticks-- > 0) {
+        if (!(p->tick < (float)p->end)) { rpyRecEnd(d); return 1; }
+        r = rpyAdvance(p, 1.f, &c); rpyRecTick(d, &c, r & RPY_CUT);
+    }
+    return 0;
 }
 const RpyBlock *rpyScene(const RpyPlay *p) { return p->count ? blk(p, p->scene < 0 ? 0 : (uint32_t)p->scene) : NULL; }
 

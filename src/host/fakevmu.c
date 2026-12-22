@@ -3,6 +3,7 @@
 #include <time.h>
 #include <dc/vmu_pkg.h>
 #include <dc/vmufs.h>
+#include <dc/maple/vmu.h>
 #include "fakevmu.h"
 card_t C[8] = { { .plug = 1, .freeb = 200 } }; int delay_us, nwrite; static maple_device_t M[8] = { {{2}},{{2}},{{2}},{{2}},{{2}},{{2}},{{2}},{{2}} };
 static card_t *cd(maple_device_t *m) { return &C[m - M]; }
@@ -16,3 +17,20 @@ int vmufs_write(maple_device_t *m, const char *f, void *b, int l, int fl) {
     if(!c->on[i]) { c->freeb -= 4; }
     c->on[i] = 1; memcpy(c->d[i], b, cut < 0 ? l : cut); slow(); return cut < 0 ? 0 : -4; }
 int vmu_pkg_build(vmu_pkg_t *s, uint8_t **d, int *k) { *k = 640 + s->data_len; *d = calloc(1, *k); memcpy(*d + 128, s->icon_data, 512); memcpy(*d + 640, s->data, s->data_len); return 0; }
+/* 同じカードのブロック単位の中身(replay_card.c 用)。上のファイル単位の CT3_SAVE とは別の入れ物で、互いに見えない */
+static uint8_t card_mem[8][256][512];
+static uint8_t *block(maple_device_t *m, unsigned b) {
+    uint8_t (*c)[512] = card_mem[m - M];
+    if(c[255][0] != 0x55) {
+        vmu_root_t *r = (vmu_root_t *)(void *)c[255]; uint16_t *f = (uint16_t *)(void *)c[254]; int i;
+        memset(r->magic, 0x55, 16); r->fat_loc = 254; r->fat_size = 1; r->dir_loc = 253; r->dir_size = 13; r->blk_cnt = 200;
+        for(i = 0; i < 256; i++) f[i] = 0xfffc;
+        for(i = 241; i < 254; i++) f[i] = i == 241 ? 0xfffa : (uint16_t)(i - 1);
+        f[254] = f[255] = 0xfffa;
+    }
+    return c[b & 255];
+}
+int vmu_block_read(maple_device_t *m, uint16_t b, uint8_t *o) { if(delay_us) usleep((unsigned)delay_us / 20); if(!cd(m)->plug) return -1; memcpy(o, block(m, b), 512); return 0; }
+int vmu_block_write(maple_device_t *m, uint16_t b, const uint8_t *i) { if(delay_us) usleep((unsigned)delay_us / 4); if(!cd(m)->plug) return -1; memcpy(block(m, b), i, 512); return 0; }
+void vmufs_dir_fill_time(vmu_dir_t *d) { d->timestamp.cent = 0x20; }
+int vmufs_mutex_lock(void) { return 0; } int vmufs_mutex_unlock(void) { return 0; }

@@ -1,7 +1,7 @@
 #!/bin/bash
 # same scripted input on the PC build (after host_viewer.sh or compiled here) -> ~/dc/hostview/dash.log
 P="/mnt/g/Crazy Taxi 3"; W=~/dc/hostview; cd $W; mkdir -p dd "$P/build/host"
-for f in src/dc/{options,progress,save} src/reference/save_ref src/reference/crazyx_ref src/reference/crazyx_obj src/reference/replay_ref src/reference/passenger_ref src/reference/driver_ref src/reference/pass_cam src/reference/passenger_voice src/reference/prp_ground src/dc/passenger src/dc/voice src/dc/carsound src/host/fakeaud src/host/fakevmu; do gcc -O2 -w -std=gnu11 -I"$P/src/host" -I"$P/src/dc" -I"$P/src/reference" -c "$P/$f.c" -o s2_$(basename $f).o || exit 1; done
+for f in src/dc/{options,progress,save,replay_card,replay_menu} src/reference/save_ref src/reference/crazyx_ref src/reference/crazyx_obj src/reference/replay_ref src/reference/replay_act src/reference/passenger_ref src/reference/driver_ref src/reference/pass_cam src/reference/passenger_voice src/reference/prp_ground src/dc/passenger src/dc/voice src/dc/carsound src/host/fakeaud src/host/fakevmu; do gcc -O2 -w -std=gnu11 -I"$P/src/host" -I"$P/src/dc" -I"$P/src/reference" -c "$P/$f.c" -o s2_$(basename $f).o || exit 1; done
 gcc -O2 -w -std=gnu11 -c "$P/src/reference/peds_ref.c" -o peds2.o && gcc -O2 -w -std=gnu11 -c "$P/src/reference/props_ref.c" -o props2.o && 
 gcc -O2 -w -std=gnu11 -DCT3_HOST -I"$P/src/host" -I"$P/src/dc" -c "$P/src/dc/ui.c" -o ui2.o &&
 gcc -O2 -w -std=gnu11 -DCT3_HOST -I"$P/src/host" -I"$P/src/dc" -c "$P/src/dc/render_opt/citydraw.c" -o cd2.o &&

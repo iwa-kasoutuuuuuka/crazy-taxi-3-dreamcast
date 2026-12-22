@@ -1,5 +1,5 @@
 TARGET = viewer.elf
-OBJS = viewer.o water.o ui.o ja.o crash.o diag.o citydraw.o drive.o chars.o ride.o scenery.o audio.o carsound.o sound.o stage_sound.o bigscreen.o rumble.o fx.o game_ref.o crazyx_cars.o crazyx_ref.o crazyx_obj.o replay_ref.o passenger.o voice.o driver_ref.o pass_cam.o passenger_ref.o passenger_voice.o prp_ground.o gdrom.o disc.o pads.o peds_ref.o props_ref.o movie.o options.o ending.o progress.o save.o save_ref.o
+OBJS = viewer.o water.o ui.o ja.o crash.o diag.o citydraw.o drive.o chars.o ride.o scenery.o audio.o carsound.o sound.o stage_sound.o bigscreen.o rumble.o fx.o game_ref.o crazyx_cars.o crazyx_ref.o crazyx_obj.o replay_ref.o replay_act.o passenger.o voice.o driver_ref.o pass_cam.o passenger_ref.o passenger_voice.o prp_ground.o gdrom.o disc.o pads.o peds_ref.o props_ref.o movie.o options.o ending.o progress.o replay_card.o replay_menu.o save.o save_ref.o
 KOS_CFLAGS += -O3 -ffast-math -Wall -Wextra -std=gnu11 -DCT3_COL2
 # src/dc/diag.c looks over the shoulder of these
 DIAG_WRAP = $(foreach f,fs_iso9660_init vmu_fs_init maple_wait_scan malloc calloc memalign arch_panic arch_abort arch_exit_handler,-Wl,--wrap=$(f))

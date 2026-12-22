@@ -208,7 +208,7 @@ OPTIONS の CONTROLLER SETTING で、A型とB型を選べます。
 
 ### そのほか
 
-- **リプレイ**: 直前の自分の走りを約8分まで見られます。付属のリプレイも15本あります。自分の走りをカードへ保存する機能は、まだありません。
+- **リプレイ**: 直前の自分の走りを約8分まで見られます。付属のリプレイも15本あります。リプレイの一覧の一番上にある MEMORY CARD から、直前の走りをカードへ保存、再生、削除できます。大きさは3種類から選べ、入りきらない時は終わりの部分を残します。書き込み中はカードを抜かず、電源も切らないでください。客とほかの車も再現します。歩行者や倒した小物は再現されないことがあります。
 - **OPTIONS**: 時間、難しさ、振動、操作の型、街ごとの曲、音量を変えられます。
 - **RECORDS**: 街ごとの記録(5位まで)とクレイジーXの記録を見られます。
 - **保存**: 記録か設定が変わると自動で保存します。使うカードは A1、A2、B1 の順に探し、最初に見つけたセーブを使います。別のカードに差し替えられた時は、勝手に上書きしません。保存中はカードを抜かないでください。
@@ -251,7 +251,7 @@ Dreamcastの処理を模した計算では、街の**約4分の1のコマ**が60
 | 街の絵 | 混んだ場面で、部品の一部が描かれないコマがある(最も多いコマで171個)。GLITTER OASIS と SMALL APPLE の夜景が元より明るすぎ、修正中([LOOK.md](LOOK.md)) |
 | クレイジーX | ピン倒しの 2-F は、試験運転では70本中54本まで。1-B も自動の試験運転ではほとんど成功しない。1-B の専用カメラが無い |
 | 客と運転手 | 台本のある客だけの特別な身振り |
-| リプレイ | カードへの保存、近くの車の再現 |
+| リプレイ | 付属のデモは場面の切り替わりで遅くなる(平均51〜54fps) |
 | 画面 | 元のポーズ画面、クレイジーXの地図、目的地の一覧 |
 | 隠し車両 | 街で隠し車両を使った記録が、タクシーの記録として残る |
 | 読み込み | 時間の短縮 |
@@ -420,7 +420,7 @@ python tools/dc/make_cdi.py build/work_disc/ct3cd.iso build/disc/ct3cd/ct3cd.cdi
 | 絵 | [RENDER](RENDER.md)、[LOOK](LOOK.md)、[SCENERY](SCENERY.md)、[FX](FX.md)、[PVR_NOTES](PVR_NOTES.md)、[DCSPLAT](DCSPLAT.md) |
 | 速さと実機対策 | [SPEED](SPEED.md)、[HWMODEL](HWMODEL.md)、[HARDWARE](HARDWARE.md)、[HWSAFE](HWSAFE.md) |
 | 人と物 | [CHARS](CHARS.md)、[MOTION](MOTION.md)、[PEDS](PEDS.md)、[PASSENGER](PASSENGER.md)、[DETAIL](DETAIL.md)、[CARS12](CARS12.md) |
-| 遊びの規則 | [GAME](GAME.md)、[MODES](MODES.md)、[CRAZYX](CRAZYX.md)、[CRAZYX2](CRAZYX2.md)、[ENDING](ENDING.md)、[REPLAY](REPLAY.md) |
+| 遊びの規則 | [GAME](GAME.md)、[MODES](MODES.md)、[CRAZYX](CRAZYX.md)、[CRAZYX2](CRAZYX2.md)、[ENDING](ENDING.md)、[REPLAY](REPLAY.md)、[REPLAY2](REPLAY2.md) |
 | 画面と設定 | [UI](UI.md)、[OPTIONS](OPTIONS.md)、[MISC](MISC.md)、[SMALL](SMALL.md) |
 | 音と動画 | [AUDIO](AUDIO.md)、[AUDIOCHECK](AUDIOCHECK.md)、[MOVIE](MOVIE.md) |
 | 検査 | [REGRESS](REGRESS.md)、[SOAK](SOAK.md) |

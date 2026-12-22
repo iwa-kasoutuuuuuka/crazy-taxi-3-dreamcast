@@ -62,6 +62,7 @@ int  tfInit(Traffic *t, const void *trf, size_t len, TfGround ground, void *user
  *   tfSpawn(...);  hitFrame(...);  tfMove(t);      tfStep は間を空けずに両方を呼ぶだけ */
 void tfSpawn(Traffic *t, const float pos[3], const float vel[3], int yaw);
 void tfMove(Traffic *t);
+void tfShow(TfCar *c, int type, int color, int variant, uint32_t flags);                 /* リプレイ: 記録から作る車。位置と向きは呼ぶ側が入れる。範囲外の値は直す */
 void tfStep(Traffic *t, const float pos[3], const float vel[3], int yaw);
 /* 車は t->car[t->order[0 .. t->count-1]] */
 void tfPoint(const Traffic *t, int line, int i, TfVec *out);

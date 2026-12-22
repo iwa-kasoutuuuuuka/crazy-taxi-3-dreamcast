@@ -509,6 +509,13 @@ static int moveTrailer(Traffic *t, TfCar *c) {     /* 0x4BA90 の簡略版。連
     c->hit.pos = c->pos; c->hit.disp = c->vel; return 1;
 }
 
+void tfShow(TfCar *c, int type, int color, int variant, uint32_t flags) {
+    float w = c->wheel; int32_t n = c->serial;
+    if (type < 0 || type >= TF_TYPES) type = 0;
+    memset(c, 0, sizeof *c); c->wheel = w; c->serial = n + 1; c->type = type; c->color = color; c->variant = variant < tfType[type].nVar ? variant : -1; c->mass = tfType[type].mass; c->owner = -1;
+    c->flags = flags; c->normal = c->o.up = vv(0, 1, 0); c->o.fwd = vv(0, 0, 1); c->hit.type = tfType[type].hull; c->hit.o = &c->o;
+}
+
 /* ---- 入口 */
 int tfInit(Traffic *t, const void *trf, size_t len, TfGround ground, void *user, uint32_t seed) {
     const TfHead *h = (const TfHead *)trf; const TfLine *l; int i, k; size_t need; uint32_t words = 0;

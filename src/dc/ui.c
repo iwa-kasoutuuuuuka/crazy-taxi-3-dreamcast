@@ -634,3 +634,15 @@ void stage_result_draw(const char *name, const char *l1, const char *l2, int cur
     for(int i = 0; i < 3; i++) { uint32_t c = i == cursor ? WHITE : BLACK; if(i == cursor) bar(320, 285 + 28.0f * i, 15, .72f - .22f * fsin((float)(frame % 60) * .10472f)); text_i(F_4, 320, 285 + 28.0f * i, UI_CENTER, 1, 0, c, c, row[i]); }
     help(HELP);
 }
+static float panel_size(const char *s, float k) { int n = (int)strlen(s); return n > 38 ? k * 38.f / (float)n : k; }       /* 枠からはみ出さない */
+void ui_panel_draw(const char *head, const char *const *row, int n, int cursor, const uint8_t *off, int frame, const char *l1, const char *l2, float part) {
+    backdrop(S_H_MODE);
+    text_i(F_4, 320, 128, UI_CENTER, panel_size(head, .75f), 0, 0xff777777, 0xff777777, head);
+    for(int i = 0; i < n; i++) { float y = 156 + 21.0f * (float)i; uint32_t c = off[i] ? 0xff999999 : i == cursor ? WHITE : BLACK; if(i == cursor) bar(320, y, 48, .72f - .22f * fsin((float)(frame % 60) * .10472f)); text_i(F_4, 320, y, UI_CENTER, panel_size(row[i], .8f), 0, c, c, row[i]); }
+    if(part >= 0) {
+        if(part > 1) part = 1;
+        for(int k = 0; k < 2; k++) { float x1 = k ? 120 + 400 * part : 520; uint32_t c = k ? 0xffe0a000 : 0xff555555; vt_t v[4] = { { 120, 240, 0, 0, c }, { x1, 240, 0, 0, c }, { 120, 256, 0, 0, c }, { x1, 256, 0, 0, c } }; poly4(0, 0, 4, v); }
+    }
+    text_i(F_4, 320, n > 6 ? 398 : 300, UI_CENTER, panel_size(l1, .8f), 0, BLACK, BLACK, l1); text_i(F_4, 320, n > 6 ? 398 : 326, UI_CENTER, panel_size(l2, .8f), 0, 0xff777777, 0xff777777, l2);
+    help(HELP);
+}

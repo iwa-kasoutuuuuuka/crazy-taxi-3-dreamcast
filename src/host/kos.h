@@ -28,7 +28,7 @@ typedef pthread_mutex_t mutex_t;
 typedef sem_t semaphore_t;
 #define sem_init(s, n) sem_init(s, 0, n)
 #define sem_signal sem_post
-#define thd_pass sched_yield
+#define thd_pass() thd_sleep(1)            /* the clock of the PC build must go on while the main thread waits for the disc */
 void thd_sleep(int ms);
 typedef float matrix_t[4][4];
 typedef void *pvr_ptr_t;
@@ -73,5 +73,6 @@ void pvr_init(pvr_init_params_t *); pvr_ptr_t pvr_mem_malloc(size_t); void pvr_m
 void pvr_txr_load(const void *, pvr_ptr_t, uint32_t); void pvr_dr_commit(void *); void pvr_list_begin(int); void pvr_list_finish(void);
 #define pvr_set_zclip(z) ((void)(z))
 void pvr_scene_begin(void); void pvr_scene_finish(void); int pvr_wait_ready(void); uint64_t timer_us_gettime64(void);
+#define timer_ms_gettime64() (timer_us_gettime64() / 1000)
 void *thd_create(bool, void *(*)(void *), void *);
 #endif

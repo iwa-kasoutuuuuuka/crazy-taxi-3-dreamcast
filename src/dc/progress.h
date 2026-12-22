@@ -32,6 +32,8 @@ ProgState prog_state(void);
 int  prog_slot(void);                                             /* 使用中のスロット。-1 = なし */
 int  prog_busy(void);                                             /* 0 なし、1 読込中、2 書込中 (カードを抜かないよう表示する) */
 int  prog_dirty(void);                                            /* 保存していない変更がある */
+int  prog_call(void (*fn)(void *arg), void *arg);                 /* カードを触る別の仕事(リプレイ)を同じスレッドで1つ実行する。1 = 受け付けた。その間、自動保存は待つ */
+const uint16_t *prog_icon(const uint8_t **icon);                  /* カードの絵: 色表16個と、4bpp 512バイト */
 const char *prog_slot_name(int slot);                             /* "A1" など */
 const char *prog_notice(void);                                    /* 画面に出す文。NULL = なし */
 

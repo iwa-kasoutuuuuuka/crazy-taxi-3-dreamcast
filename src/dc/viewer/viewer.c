@@ -11,6 +11,9 @@
 #include "citydraw.h"
 #include "ui.h"
 #include "drive_replay.h"
+#include "replay_card.h"
+#include "replay_menu.h"
+#include <time.h>
 #include "passenger.h"
 #include "pass_cam.h"
 #include "driver_ref.h"
@@ -698,6 +701,7 @@ static void draw_man(int l) { cur_tex = mtex; cur_tx = mtx_addr; draw_figure(man
 /* ---------------------------------------------------------------- customers, fares, effects */
 static void *gambuf;                    /* xx.gam: customers, destinations, routes */
 static int have_game;
+static int card_test;                                   /* start.txt "k1": drives 1 minute (k2: 2 ...), then the memory card screen saves, lists and plays by itself */
 static Game game;
 static GameOut go;
 static int night;
@@ -977,6 +981,7 @@ static void hud_events(void);
 /* ---------------------------------------------------------------- customers: figures, getting in and out, voices (docs/PASSENGER.md) */
 static RpyPlay *rp;                                     /* NULL = no replay is running */
 static void *rp_file;                                   /* NULL = the last drive */
+static int have_replay_game, replay_state;              /* the city's customers are known although no game runs; what the customer of the replay does (Game.cstate) */
 static Pas pas;
 static Voice vo;
 static int have_pass;
@@ -1069,11 +1074,58 @@ static void pass_step(const drive_info_t *d, GameIn *in) {      /* after game_st
     vo_events(&vo, &pas.w);
     for(int i = 0; i < pas.w.nev; i++) if(pas.w.ev[i].op == PG_EV_SOUND) sound_play(pas.w.ev[i].id);
 }
+/* what a recording keeps about the customer in aux[2], aux[3]: enough for pasReplay. aux[2] = 0 in older recordings */
+static void pass_keep(int32_t aux[4]) {
+    int alive = 0, near_ = -1;
+    float best = 200.0f * 200.0f;
+    aux[2] = aux[3] = 0;
+    if(cx_now >= 0 || !have_game) return;
+    for(int i = 0; i < 4; i++) alive |= (game.alive[i] != 0) << i;
+    if(game.cust >= 0) for(int i = 3; i >= 0; i--) aux[3] = aux[3] << 7 | (game.cdest[i] & 127);
+    else { for(int i = 0; i < go.near_n; i++) if(go.near_[i].state == 1 && go.near_[i].dist < best) { best = go.near_[i].dist; near_ = go.near_[i].idx; } aux[3] = near_ + 1; }
+    aux[2] = 1 << 30 | (game.cust + 1) | (game.cust < 0 ? 0 : (game.cstate & 7) << 10 | (game.party & 7) << 13 | (game.cur & 3) << 16 | ((game.last_rating + 1) & 3) << 18 | alive << 20);
+}
+static void pass_car(PgCar *c, const drive_info_t *d) {
+    static unsigned hit;
+    float r[3][3], p[3];
+    memset(c, 0, sizeof(*c));
+    drive_pose(p, r);
+    for(int i = 0; i < 3; i++) memcpy(c->m[i], r[i], 12);
+    memcpy(c->m[3], p, 12); memcpy(c->pos, d->pos, 12);
+    for(int i = 0; i < 4; i++) for(int k = 0; k < 3; k++) c->foot[k] += 0.25f * d->contact[i][k];
+    c->yaw = d->rot[1]; c->speed = d->speed; c->hit = hit; hit = d->hit;
+    c->reverse = drive_reverse(); c->driver_talks = vo_driver_busy(&vo); c->pass_talks = vo_pass_busy(&vo);
+    if(pas_ask == 2) { pas_ask = 0; pasLoaded(&pas, pas_got); }
+}
+static int pass_seated;
+static void pass_replay(const drive_info_t *d, const int32_t aux[4], int jump) {       /* in a replay, after its step */
+    PgCar c;
+    PasRide r;
+    int a = aux[2], n = (a & 1023) - 1, w = aux[3] - 1, v = game.cfg.variant & 1, cust = have_replay_game ? (int)game.d.h->ncust[v] : 0;
+    if(!have_pass) return;
+    memset(&r, 0, sizeof(r));
+    if(rp_file) {                                       /* bundled: a customer from 45 on sits in the car for the whole scene */
+        if(aux[0] >= 45 && aux[0] <= 106) { r.type = r.idx = aux[0]; r.state = 2; r.party = 1; r.alive = 1; memcpy(r.pos, d->pos, 12); }
+    } else if(a >> 30 & 1) {
+        if(n >= 0 && n < cust) {
+            const GCust *q = &game.d.cust[v][n];
+            r.type = 45 + q->type; r.idx = n; memcpy(r.pos, q->pos, 12);
+            r.state = a >> 10 & 7; r.party = a >> 13 & 7; r.cur = a >> 16 & 3; r.rating = (a >> 18 & 3) - 1; r.alive = a >> 20 & 15;
+            for(int i = 0; i < 4; i++) { int t = aux[3] >> (7 * i) & 127; r.dest[i] = t < game.d.h->ndest ? t : 0; }
+        } else if(n < 0 && w >= 0 && w < cust) { const GCust *q = &game.d.cust[v][w]; r.wait_type = 45 + q->type; r.wait_idx = w; r.wait_n = q->nd[0]; memcpy(r.wait_pos, q->pos, 12); }
+    }
+    pass_seated = r.state == 2 || r.state == 4; replay_state = r.state;
+    pass_car(&c, d); c.playing = 1;
+    pasReplay(&pas, &c, &r, jump);
+    if(jump) { drInit(&dg, man_frames, NULL); dg.voices = 1; }
+    drStep(&dg, &pas.w, drive_steer(), !drive_reverse(), eye);              /* the driver's gestures come from the same events */
+    if(!rp_file && !jump) { vo_events(&vo, &pas.w); for(int i = 0; i < pas.w.nev; i++) if(pas.w.ev[i].op == PG_EV_SOUND) sound_play(pas.w.ev[i].id); }
+}
 static void pass_frame(int steps) {                     /* once per picture */
     float p[3], r[3][3];
     if(!have_pass) return;
     drive_pose(p, r);
-    vo_frame(&vo, steps, p, (const float (*)[3])r, go.aboard > 0);
+    vo_frame(&vo, steps, p, (const float (*)[3])r, rp ? pass_seated : go.aboard > 0);
     if(vo_wants(&vo)) sem_signal(&io_sem);
     pasPose(&pas, eye, fwd);
 }
@@ -1113,8 +1165,8 @@ static void step_world(int placed) {
     if(play.ride) {
         if(placed) ride_init(&ride, play.ride);
         drive_ride(&ride_now);
-        ride_now.customer = rp ? 2 * (rp_file != NULL) : go.phase == GP_BOARDING ? 1 : go.phase == GP_CARRY ? 2 : go.phase == GP_ALIGHT ? 3 : go.phase == GP_FLEE ? 4 : 0;
-        ride_now.boarding = !rp && (go.phase == GP_BOARDING || go.phase == GP_ALIGHT);
+        ride_now.customer = rp ? (rp_file ? 2 : replay_state == 4 ? 3 : replay_state == 3 ? 4 : replay_state) : go.phase == GP_BOARDING ? 1 : go.phase == GP_CARRY ? 2 : go.phase == GP_ALIGHT ? 3 : go.phase == GP_FLEE ? 4 : 0;
+        ride_now.boarding = rp ? !rp_file && (replay_state == 1 || replay_state == 4) : go.phase == GP_BOARDING || go.phase == GP_ALIGHT;
         ride_now.lamps = night ? 1 : -1;
         ride_step(&ride, &ride_now);
     }
@@ -1265,7 +1317,7 @@ static void start_game(int seg, float *cam) {
     GameCfg cfg;
     int lv[4];
     prog_game_cfg(&cfg, play.another, play.driver); prog_traffic(1, lv); drive_traffic_level(lv);
-    if((cx_now < 0 || (cx_own() && cx_stage(cx_now)->ncust > 0)) && have_game && !rp && pass_open()) cfg.ext_anim = 1;
+    if((cx_now < 0 || (cx_own() && cx_stage(cx_now)->ncust > 0)) && have_game && pass_open()) cfg.ext_anim = 1;
     memset(&cx, 0, sizeof(cx));
     if(cx_now >= 0) {
         static const CxWorld world = { NULL, drive_ground_n, drive_sweep };
@@ -1325,6 +1377,7 @@ static void idle_pvr(void) { wait_pvr(); pvr_wait_render_done(); }
 static void leave_game(void) __attribute__((noreturn));
 static void leave_game(void) {
     crash_watchdog(30); crash_stage("exit"); printf("CT3DC: leaving\n");
+    rcCancel();                                         /* a replay that is being saved: nothing was changed yet, or its last two blocks are finished */
     rumble_stop(); prog_stop(); idle_pvr();
 #ifdef _arch_dreamcast
     extern void arch_shutdown(void);
@@ -1469,10 +1522,16 @@ static void run_options(int screen) {
 
 /* ---------------------------------------------------------------- replays (docs/REPLAY.md) */
 #define REC_BYTES (96 * 1024)                           /* about 8 minutes; older parts are dropped */
+#define ACT_BYTES (64 * 1024)                           /* the other cars, about 7 minutes */
 static RpyRec rec;
+static RpaRec arec;
+static uint8_t *act_mem;
+static RpaPlay *ap;                                     /* NULL = the running replay has no other cars: ordinary traffic */
 static uint8_t *rec_mem;
 static int rec_on, rec_ok, rec_stage, rec_night;        /* being written; there is something to see; its stage, -1 = city */
+static void *rp_card;                                   /* the file of a replay from the memory card */
 static RpyCam rcam;
+static float rp_was;                                    /* time of the last step: going back makes the customers start anew */
 static int rp_chosen, rp_first, rp_row, open_replays;   /* the camera was picked with a button; before the first step; line in the list; 1 = the menu starts there */
 static const struct { const char *name, *file; int city; } REPLAY[15] = {
     { "WEST COAST DEMO", "adv_ac", 0 }, { "GLITTER OASIS DEMO", "adv_lv", 1 }, { "SMALL APPLE DEMO", "adv_sa", 2 },
@@ -1481,40 +1540,49 @@ static const struct { const char *name, *file; int city; } REPLAY[15] = {
     { "GLITTER OASIS ENDING 2", "end_lv_1", 1 }, { "GLITTER OASIS ENDING 3", "end_lv_2", 1 }, { "GLITTER OASIS ENDING 4", "end_lv_3", 1 },
     { "SMALL APPLE ENDING 2", "end_sa_1", 2 }, { "SMALL APPLE ENDING 3", "end_sa_2", 2 }, { "SMALL APPLE ENDING 4", "end_sa_3", 2 } };     /* 2..4: vehicles 12..14 */
 
-static void replay_close(void) { free(rp); free(rp_file); rp = NULL; rp_file = NULL; cd_view_angle(60.0f); }
-static int rec_driver;                                  /* who rode vehicle 12..14 in the last drive */
+static void replay_close(void) { free(ap); ap = NULL; free(rp); free(rp_file); free(rp_card); rp = NULL; rp_file = rp_card = NULL; cd_view_angle(60.0f); }
+static int rec_driver, rp_rider, rp_stage, rp_night;    /* who rode vehicle 12..14 in the last drive; the same, stage and time of day of the replay that runs */
 static void replay_who(int car) {                       /* 0..11 = taxi and its driver, 12..14 = vehicle; its rider in the bundled replays: 0x1A2B84[city * 4 + (car & 3)] */
     static const uint8_t rider[3][3] = { { 8, 9, 10 }, { 0, 1, 2 }, { 4, 5, 6 } };
     play.ride = RIDE_IS(car) ? car : 0;
-    play.driver = car >= 0 && car < 12 ? car : !play.ride ? 8 : rp_file ? rider[play.city % 3][car - 12] : rec_driver;
+    play.driver = car >= 0 && car < 12 ? car : !play.ride ? 8 : rp_file ? rider[play.city % 3][car - 12] : rp_rider;
 }
 static int rp_number;                                   /* which one: 0..2 demonstrations, 3..5 endings, -1 the last drive */
-static int replay_open(int n) {                         /* number in REPLAY, -1 = the last drive. Sets city, stage and driver */
+static int replay_open(int n) {                         /* number in REPLAY, -1 = the last drive, -2 = what the memory card screen has loaded. Sets city, stage and driver */
     char fn[32];
     size_t len = 0;
     int ok = 0;
     replay_close(); rp_number = n;
     if(!(rp = calloc(1, sizeof(*rp)))) return 0;
-    if(n < 0) ok = rec_ok && rpyOpenRec(rp, &rec);
+    if(n == -2) { const void *f; if((rp_card = rmFile(&f, &len))) ok = rpyOpen(rp, f, len); }
+    else if(n < 0) ok = rec_ok && rpyOpenRec(rp, &rec);
     else { sprintf(fn, "/cd/%s.rpy", REPLAY[n].file); if((rp_file = whole_file(fn, &len))) ok = rpyOpen(rp, rp_file, len); }
+    if(ok && rp->acts && (ap = malloc(sizeof(*ap))) && !rpaOpen(ap, rp->act, rp->actCap, rp->actHead, rp->acts)) { free(ap); ap = NULL; }
     RpyCar c;
     if(!ok) { printf("REPLAY %d cannot be opened\n", n); replay_close(); return 0; }
     rpySeek(rp, rp->first, &c);
-    play.city = rp->city; replay_who(c.car); play.minutes = 0; play.another = n < 0 ? rec_night : 0;
-    cx_now = n < 0 ? rec_stage : -1;
+    if(n == -2) { int car; uint32_t date; rcUnpack(rp->user, &car, &rp_rider, &rp_stage, &rp_night, &date); }
+    else { rp_rider = rec_driver; rp_stage = rec_stage; rp_night = rec_night; }
+    play.city = rp->city >= 0 && rp->city < 3 ? rp->city : 0; replay_who(c.car); play.minutes = 0; play.another = n < 0 ? rp_night : 0;
+    cx_now = n < 0 && cx_stage(rp_stage) ? rp_stage : -1;
     rpyCamInit(&rcam, 1); rp_chosen = 0; rp_first = 1;
     printf("REPLAY %d city %d stage %d car %ld ticks %lu..%lu, %lu blocks\n", n, play.city, cx_now, (long)c.car, (unsigned long)rp->first, (unsigned long)rp->end, (unsigned long)rp->count);
+    if(ap) printf("REPLAY has the other cars, %lu blocks\n", (unsigned long)rp->acts);
     return 1;
 }
 static void record_start(void) {
     rec_on = rec_ok = 0;
     if(!rec_mem) rec_mem = memalign(32, REC_BYTES);
     if(!rec_mem || !rpyRecInit(&rec, rec_mem, REC_BYTES, RPY_RING)) return;
+    if(!act_mem) act_mem = memalign(32, ACT_BYTES);
+    rec.acts = act_mem && rpaRecInit(&arec, act_mem, ACT_BYTES) ? &arec : NULL;
     rec.city = play.city; rec_stage = cx_now; rec_night = play.another; rec_driver = play.driver; rec_on = 2;       /* 2: the first step begins a scene */
 }
 static void record_stop(void) {
     if(!rec_on) return;
-    rpyRecEnd(&rec); rec_on = 0; rec_ok = rec.count > 0;
+    rec.score = go.total; rec.user[0] = rcPack(vehicle(), play.driver, rec_stage, rec_night);
+    { time_t t = time(NULL); struct tm d; if(localtime_r(&t, &d)) rec.user[1] = (uint32_t)((d.tm_year + 1900) * 10000 + (d.tm_mon + 1) * 100 + d.tm_mday); }
+    rpyRecEnd(&rec); rpaRecEnd(&arec); rec_on = 0; rec_ok = rec.count > 0;
     printf("RECORD %lu ticks, %lu blocks\n", (unsigned long)rec.tick, (unsigned long)rec.count);
 }
 static void replay_car(int n) {                         /* the demonstrations change cars between scenes */
@@ -1526,10 +1594,37 @@ static void replay_car(int n) {                         /* the demonstrations ch
     if(!have_man) printf("REPLAY no car %d\n", n);
     fd = city;
     sound_scene(n);                                     /* the engine of that car; the music goes on */
+    if(have_pass) for(int i = 0; i < 6; i++) { ct_mtx m; ct_passenger_seat(n, i, m); memcpy(pas.w.seat[i], m[3], 12); }
 }
 static void replay_text(int help) {
     ui_text(UI_F_SMALL, 600, 40, UI_RIGHT, 1.5f, 0, 0xffffff00, 0xffa0a000, "REPLAY");
     if(help) ui_text(UI_F_SMALL, 320, 430, UI_CENTER, 1, 0, 0xffffffff, 0xffc0c0c0, "A B X Y L R: CAMERA   STICK: SPEED   START: PAUSE");
+}
+
+/* memory card: save the last drive, list, play, delete (docs/REPLAY2.md). 1 = a replay was opened */
+static int run_card(void) {
+    static const int list[3] = { PVR_LIST_OP_POLY, PVR_LIST_PT_POLY, PVR_LIST_TR_POLY };
+    uint64_t last = timer_us_gettime64();
+    int ev = RM_NONE, frames = 0;
+    crash_stage("replay card");
+    rmInit(rec_ok ? &rec : NULL);
+    while(ev == RM_NONE) {
+        uint32_t p = ui_buttons(pad_press(NULL));
+        if(quit_all && rmQuit()) { idle_pvr(); return 0; }      /* only when the card no longer reads the recording */
+        for(int n = menu_steps(&last), snd; n > 0 && ev == RM_NONE && !quit_all; n--, p = 0) {
+            if(card_test) p |= rmTest(frames++);
+            progress(1);
+            ev = rmStep(p, &snd);
+            if(snd == MENU_SND_MOVE) sound_play(0x3001C);
+            if(snd == MENU_SND_OK) sound_play(0x30019);
+        }
+        crash_watchdog(10); do_sound(NULL, 0, 0);
+        wait_pvr(); pvr_scene_begin(); pvr_dr_init(&dr);
+        for(int l = 0; l < 3; l++) { pvr_list_begin(list[l]); ui_begin(&dr, UI_OP + l); rmDraw(); if(l == 2) opt_notice_draw(); ui_end(); pvr_list_finish(); }
+        pvr_dr_finish(); pvr_scene_finish();
+    }
+    idle_pvr();                                         /* the last picture is drawn from textures that go away now */
+    return ev == RM_PLAY && replay_open(-2);
 }
 
 /* title, city, rules, driver -> play. 1 = a round was chosen, 0 = nobody pressed anything: demonstration */
@@ -1550,9 +1645,10 @@ static int run_menu(void) {
         stage[i] = cx_title(s[i], sizeof(s[i]), cx_stage(cx_by_stage(i)));
     }
     m.stages = stage; m.nstages = CX_STAGES;
-    static const char *names[16];
+    static const char *names[18];
     int nr = 0;
     if(rec_ok) names[nr++] = "LAST DRIVE";
+    names[nr++] = "MEMORY CARD";
     for(int i = 0; i < 15; i++) names[nr++] = REPLAY[i].name;
     m.replays = names; m.nreplays = nr;
     if(open_replays) { menu_open_replays(&m, rp_row); open_replays = 0; }
@@ -1560,6 +1656,7 @@ static int run_menu(void) {
     if(open_main && m.screen == MENU_TITLE) m.screen = MENU_MODE;
     open_main = 0;
     int hello = m.screen == MENU_TITLE;                 /* the title speaks, but not when one comes back to it */
+    if(card_test && rec_ok) { ui_frame(&m, NULL); wait_pvr(); if(run_card()) return 1; }
     uint64_t last = timer_us_gettime64();
     for(;;) {
         uint32_t b = pad_press(NULL), p = 0;
@@ -1594,8 +1691,8 @@ static int run_menu(void) {
             if(ev == MENU_EV_REPLAY) {
                 rp_row = m.stage; auto_round++;
                 ui_frame(&m, NULL); idle_pvr();
-                if(replay_open(m.stage - rec_ok)) return 1;
-                menu_open_replays(&m, rp_row); break;
+                if(m.stage == rec_ok ? run_card() : replay_open(m.stage < rec_ok ? -1 : m.stage - rec_ok - 1)) { if(rp_card) { ui_frame(&m, NULL); idle_pvr(); } return 1; }
+                menu_open_replays(&m, rp_row); last = timer_us_gettime64(); idle = 0; break;
             }
             if(ev == MENU_EV_OPTIONS || ev == MENU_EV_RECORDS) { run_options(ev == MENU_EV_OPTIONS ? OPT_OPTIONS : OPT_RECORDS); last = timer_us_gettime64(); idle = 0; break; }
             if(m.screen == MENU_TITLE && ++idle > 300) { static int c; play.another = 0; cx_now = -1; play.city = c; c = (c + 1) % 3; play.driver = number[play.city == 0 ? 0 : play.city == 1 ? 8 : 4]; play.ride = play.minutes = 0; return 0; }
@@ -1853,6 +1950,7 @@ int main(void) {
       if(!c[0] || c[0] == '-') { fflush(stdout); diag_quiet(); }                 /* the RAM log goes on */
 #endif
       if(c[0] == 'x') { cx_now = c[1] <= '9' ? c[1] - '0' : c[1] - 'a' + 10; if(!cx_stage(cx_now)) cx_now = 0; menus = 0; }     /* x0..xo: that Crazy X stage by itself */
+      if(c[0] == 'k') { auto_menu = 1; card_test = c[1] > '0' && c[1] <= '9' ? (c[1] - '0') * 3600 : 900; }
       if(c[0] == 'm') { auto_menu = 1; play.quick = c[1] == 'q' || c[1] == 'x'; if(c[1] == 'x') auto_round = 3; }     /* mx: begins with Crazy X */
       char d[3] = "";
       if(small_file("/cd/start.txt", d, 3) != 3 || d[2] == 'P') nscript = small_file("/cd/pad.bin", buf, sizeof(buf)) / 4;      /* the images made by build_gdi.sh always have the file, P asks for it */
@@ -1940,6 +2038,7 @@ load_failed:
     want_pause = 0;
     if(mode == 0) start_game(0, cam);
     if(mode) { replay_close(); showing = 0; }
+    have_replay_game = rp && have_game && cx_now < 0; replay_state = 0;
     if(rp) have_game = 0; else if(mode == 0 && !attract && !nscript) record_start();
     int rp_step0 = steps;
     rumble_on(!rp && !attract && prog_opt()->vibration);
@@ -1993,6 +2092,7 @@ load_failed:
                 if(menus) { ui_load_file(UI_SET_HUD, "/cd/hud.pak"); pvr_set_bg_color(0.45f, 0.60f, 0.85f); }
                 record_stop(); start_game(seg = 0, cam); record_start(); last = timer_us_gettime64();
             }
+            if(card_test && rec_on && rec.tick >= (uint32_t)card_test) goto new_round;
             if(have_game && go.phase == GP_RESULT && msg_left <= 0) {
                 if(menus && !attract) { int tot = go.total, n = go.served, k = go.rank; drop_city(); run_result(tot, n, k); open_main = 1; if(k > 4 || play.minutes || !ending_open()) run_over(); }      /* 0x24B30: classes 0..4 of the two games without a time limit see the ending */
                 if(menus) goto new_round;
@@ -2012,7 +2112,7 @@ load_failed:
                 if(v >= 0) { rpyCamView(&rcam, v, 0); rp_chosen = 1; }
                 rpyCamKey(&rcam, (in.buttons & press & CONT_DPAD_UP ? RPK_UP : 0) | (in.buttons & press & CONT_DPAD_DOWN ? RPK_DOWN : 0) | (in.buttons & press & CONT_DPAD_LEFT ? RPK_LEFT : 0) | (in.buttons & press & CONT_DPAD_RIGHT ? RPK_RIGHT : 0));
             }
-            if(self_replay == 99 && !rp && steps >= 1200) { record_stop(); replay_open(-1); have_game = 0; rp_step0 = steps; }
+            if(self_replay == 99 && !rp && steps >= 1200) { record_stop(); replay_open(-1); have_replay_game = have_game && cx_now < 0; have_game = 0; rp_step0 = steps; }
             static float rfov = 60.0f, rtgt[3];
             uint64_t s0 = timer_us_gettime64();
             for(; rp && acc + dt * 60.0f >= 1.0f; acc -= 1.0f) {
@@ -2021,9 +2121,11 @@ load_failed:
                 if(rp_first) k |= RPY_CUT;
                 rp_first = 0;
                 if(k & RPY_CUT) { cut = 1; if(rp_file && !rp_chosen) rpyCamScene(&rcam, rp); replay_car(c.car); }
+                drive_replay_acts(ap, rp->tick);
                 drive_replay_step(&c, (k & RPY_CUT) != 0);
                 drive_replay_camera(&rcam, &c, rp, eye, rtgt, &roll, &rfov);
                 step_world((k & RPY_CUT) != 0);
+                pass_replay(&car_now, c.aux, (k & RPY_CUT) || rp->tick < rp_was); rp_was = rp->tick;
                 world_sounds();
                 steps++;
                 if(showing) {                           /* the roll counts from 0, the replay begins at step 180 */
@@ -2065,7 +2167,8 @@ load_failed:
                 }
                 int fell = drive_step(st, ac, br, pad.gear_d, pad.gear_r, pad.hop);
                 resets += fell; step_world(fell);
-                if(rec_on) { RpyCar c; drive_replay_get(&c); c.aux[0] = go.total; c.aux[1] = go.time; rpyRecTick(&rec, &c, fell || rec_on == 2); rec_on = 1; }
+                if(rec_on) { RpyCar c; drive_replay_get(&c); c.aux[0] = go.total; c.aux[1] = go.time; pass_keep(c.aux); rpyRecTick(&rec, &c, fell || rec_on == 2); rec_on = 1;
+                    if(rec.acts && (rec.tick - 1) % RPA_STEP == 0) { static RpaCar l[RPA_MAX]; rpaRecTick(&arec, rec.tick - 1, c.pos, l, drive_acts_get(l, RPA_MAX)); } }
                 steps++;
             }
             drive_pose(p, r);

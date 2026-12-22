@@ -39,7 +39,7 @@ typedef struct {
     PasIo io; uint8_t *ram; uint32_t vram, vram_n; const void *map; size_t map_n; int city, driver;
     PgWorld w; PasGroup grp[PAS_GROUPS]; PasGroup *cur; int watch;
     PasModel model[PAS_MODELS]; ct_motions mot[3]; uint8_t mot_state[3]; int ride_kind, ride_type; uint32_t ride_used;    /* 0 pw, 1 ps or pg, 2 gNN; state as in PasModel */
-    int job, again; uint32_t job_max; uint32_t frame; int hold; uint8_t full;     /* hold: no new groups for so many frames; full: something did not fit; job: 0 none, 1..3 motion set, 4.. model */
+    int job, again; uint32_t job_max; uint32_t frame; int8_t was_state, was_cur; int hold; uint8_t full;     /* hold: no new groups for so many frames; full: something did not fit; job: 0 none, 1..3 motion set, 4.. model */
     PasDraw draw[PAS_DRAWS]; int ndraw; ct_mtx node[PAS_DRAWS][CT_NODES];
     PasProp prop[PAS_HOLD]; const ct_figure *held;      /* held: the set of the group in the taxi, NULL = none */
     float head[3], hip[3]; int have_head;               /* the first customer in the taxi, in the world: where the remaining time floats (0x98290) */
@@ -53,6 +53,9 @@ void pasLoaded(Pas *p, uint32_t bytes);         /* the file asked for has arrive
 /* Every 1/60 s after game_step: o is its result, in the GameIn of the next step (only board_done and alight_done are written; cfg.ext_anim = 1).
  * Afterwards p->w.ev[0..p->w.nev) holds the sounds and driver gestures of this step: give them to vo_events before the next pasStep. */
 void pasStep(Pas *p, const PgCar *car, const Game *g, const GameOut *o, GameIn *in);
+/* A replay instead of pasStep: what was recorded about the customer (docs/REPLAY2.md). state: 0 nobody, 1 getting in, 2 riding, 3 running away, 4 getting out (GameOut has the same numbers in Game.cstate) */
+typedef struct { int16_t type, idx; float pos[3]; int8_t party, state, cur, rating, alive, dest[4]; int16_t wait_type, wait_idx; int8_t wait_n; float wait_pos[3]; } PasRide;      /* type: figure 45.., idx: tells customers apart; alive: bit i = person i has not left; wait: who stands nearest, wait_type 0 = nobody */
+void pasReplay(Pas *p, const PgCar *car, const PasRide *r, int jump);      /* jump = 1: another place or time: customers who ride sit in the car at once */
 /* Once per picture: chooses up to PAS_PEOPLE people near the eye, in front of it, and fills p->draw. Returns p->ndraw. fwd is a unit vector. */
 int  pasPose(Pas *p, const float eye[3], const float fwd[3]);
 #endif

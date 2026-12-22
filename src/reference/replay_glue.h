@@ -1,4 +1,6 @@
 /* replay_glue.h - drive.c の中の World / Car / カメラと replay_ref.c をつなぐ。drive.c の最後で #include する(CT3_COL2 の時だけ)。手順: docs/REPLAY.md */
+#ifndef REPLAY_GLUE_H         /* tools/replay_test.c も読むので */
+#define REPLAY_GLUE_H
 #include "replay_ref.h"
 static int rgGround(void *u, const float p[3], float tol, float *y) { (void)u; return groundAt(&W, V(p[0], p[1], p[2]), tol, y) != -1; }
 static void rgSweep(void *u, float p[3], float d[3], float radius, int bounce) {
@@ -40,3 +42,40 @@ void drive_replay_camera(RpyCam *k, const RpyCar *q, const RpyPlay *p, float eye
     if (!rpyCamStep(k, q, p, &rpyWorld)) { drive_camera(eye, target, roll); *fov = 60.f; return; }
     memcpy(eye, k->eye, 12); memcpy(target, k->target, 12); *roll = angf(k->roll); *fov = k->fov;
 }
+/* ---- ほかの車(replay_act.h) */
+static int actsGet(RpaCar *o, int max) {
+    int k, n = 0; if (!haveTraf) return 0;
+    for (k = 0; k < traf.count && n < max; k++) {
+        const TfCar *c = &traf.car[traf.order[k]]; RpaCar *q = &o[n]; if (!(c->flags & TF_ALIVE)) continue;
+        q->id = c->serial; q->type = (uint8_t)c->type; q->variant = (int8_t)c->variant; q->color = (int16_t)c->color; memcpy(q->pos, &c->pos, 12); memcpy(q->fwd, &c->o.fwd, 12); memcpy(q->up, &c->o.up, 12);
+        q->flags = (uint8_t)((c->flags & TF_BRAKE ? RPA_BRAKE : 0) | (c->flags & TF_BLINK1 ? RPA_BLINK1 : 0) | (c->flags & TF_BLINK2 ? RPA_BLINK2 : 0) | (c->flags & TF_LIGHTS ? RPA_LIGHTS : 0) | (c->flags & (TF_TUMBLE | TF_TILTED) ? RPA_FREE : 0)); n++;
+    }
+    return n;
+}
+/* 記録した車を traf に並べる。hitFrame と描画はいつもの車と同じ物を見る */
+static void actsSet(RpaPlay *p, float tick) {
+    static RpaCar l[RPA_MAX]; int n, k;
+    if (!p || !p->count || !haveTraf) { actsOn = 0; return; }
+    if (!actsOn) { memset(traf.car, 0, sizeof traf.car); traf.count = 0; actsOn = 1; }
+    n = rpaAt(p, tick, l, RPA_MAX);
+    { uint64_t was = 0, now = 0; for (k = 0; k < traf.count; k++) was |= 1ull << (traf.order[k] & 63); for (k = 0; k < n; k++) now |= 1ull << l[k].id; for (k = 0; k < RPA_MAX; k++) if ((was & ~now) >> k & 1) traf.car[k].flags = 0; }
+    traf.count = n;
+    for (k = 0; k < n; k++) {
+        const RpaCar *q = &l[k]; TfCar *c = &traf.car[q->id]; uint32_t f = TF_ALIVE | TF_DYNAMIC | TF_INHIT | (q->flags & RPA_BRAKE ? TF_BRAKE : 0) | (q->flags & RPA_BLINK1 ? TF_BLINK1 : 0) | (q->flags & RPA_BLINK2 ? TF_BLINK2 : 0) | (q->flags & RPA_LIGHTS ? TF_LIGHTS : 0) | (q->flags & RPA_FREE ? TF_TUMBLE : 0);
+        float y, v2 = q->vel[0]*q->vel[0] + q->vel[2]*q->vel[2];
+        traf.order[k] = (uint8_t)q->id;
+        if (!(c->flags & TF_ALIVE) || c->type != q->type || c->color != q->color) tfShow(c, q->type, q->color, q->variant, f);
+        c->flags = f; memcpy(&c->pos, q->pos, 12); memcpy(&c->vel, q->vel, 12); memcpy(&c->o.fwd, q->fwd, 12); memcpy(&c->o.up, q->up, 12); c->o.angVel = (TfVec){ 0, 0, 0 };
+        c->groundY = c->pos.y; c->normal = (TfVec){ 0, 1.f, 0 };
+        if (groundAt(&W, V(c->pos.x, c->pos.y + 4.f, c->pos.z), 0, &y) != -1) {
+            memcpy(&c->normal, &groundN, 12); c->groundY = y;
+            if (!(q->flags & RPA_FREE)) {
+                if (c->pos.y - y < 5.f) c->pos.y = y;
+                Vec3 up = groundN, r = cross(up, V(q->fwd[0], 0, q->fwd[2])), g; float m = dot(r, r); if (m > .01f) { r = mul(r, 1.f / sqrtf(m)); g = cross(r, up); memcpy(&c->o.fwd, &g, 12); memcpy(&c->o.up, &up, 12); }
+            }
+        }
+        c->speed = c->vel.x*c->o.fwd.x + c->vel.y*c->o.fwd.y + c->vel.z*c->o.fwd.z; c->wheel += c->speed * .2f; c->wheel -= 6.2831853f * floorf(c->wheel * (1.f / 6.2831853f)); if (!(c->wheel >= 0 && c->wheel < 6.3f)) c->wheel = 0;
+        c->hit.pos = c->pos; c->hit.disp = c->vel; c->hit.group = v2 < .0001f && !(q->flags & RPA_FREE) ? 2 : 0; c->hit.hit = c->hit.near = 0; c->o.near50 = 0;
+    }
+}
+#endif

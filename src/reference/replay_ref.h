@@ -5,13 +5,16 @@
 #define REPLAY_REF_H
 #include <stddef.h>
 #include <stdint.h>
+#include "replay_act.h"
 
 #define RPY_BLOCK 1024                  /* 1区画のバイト数。区画ごとに単独で復号できる */
 #define RPY_MAXN  96                    /* 1区画の最大標本数 */
 #define RPY_STEP  4                     /* 標本の間隔(ティック) */
+#define RPY_COARSE 8                    /* 小さいファイル用の間隔。rpyRecInit の直後に r->step へ入れる。形式は同じで、見出しの step が違う */
 #define RPY_AUX   4                     /* 呼ぶ側が自由に使える値。例: 客、所持金、残り時間 */
 #define RPY_HEAD  64                    /* ファイルの見出し */
 
+enum { RPY_LINAUX = 2 };                /* RpyBlock.flags: aux を等速で予測して書いた区画 */
 enum { RPY_HIT_CAR = 1, RPY_HIT_PROP = 2, RPY_HIT_POLE = 4, RPY_HIT_WALL = 8 };
 
 /* ある瞬間の車。記録では入力、再生では出力 */
@@ -32,7 +35,7 @@ typedef struct {
 /* 区画の見出し。続けて符号化した標本 */
 typedef struct {
     uint32_t tick;                      /* 最初の標本の時刻 */
-    uint16_t n; uint8_t tail, flags;    /* 標本数、最後の間隔(1〜RPY_STEP)、bit0=場面の始まり */
+    uint16_t n; uint8_t tail, flags;    /* 標本数、最後の間隔(1〜間隔)、bit0=場面の始まり、bit1=RPY_LINAUX */
     int8_t car; uint8_t cam; uint16_t track;    /* 車種、カメラ RPC_*、カメラの線の番号+1 */
     float camPos[3];                    /* RPC_FIXED の位置 */
     uint32_t bytes;                     /* 使ったバイト数(見出しを含む) */
@@ -57,19 +60,24 @@ typedef struct {
     int32_t p1[24], p2[24], mean[24]; int32_t next[24];
     int32_t city, gameMode, score; uint32_t user[4];
     uint8_t cam; float camPos[3]; uint16_t track; uint32_t bad;        /* bad: 有限でない値を直した回数 */
+    int32_t step;
+    const RpaRec *acts;                 /* 一緒に保存するほかの車(rpaRecEnd 済み)。NULL = なし */
 } RpyRec;
 int  rpyRecInit(RpyRec *r, void *mem, size_t bytes, int mode);         /* mem は4バイト境界。使える区画の数。0=小さすぎる */
 void rpyRecTick(RpyRec *r, const RpyCar *c, int cut);                  /* 毎ティック1回、物理と衝突の後。cut=1: 続きではない(復帰、場面替え) */
 void rpyRecEnd(RpyRec *r);                                             /* 最後の標本を書く。再生と保存の前に必ず呼ぶ */
+int  rpyRecFit(RpyRec *d, const RpyRec *r, size_t bytes);              /* 保存した長さが bytes 以下になるよう、新しい方だけを残した写し(中身の領域は共有。保存と再生だけに使う)。0=入らない */
+uint32_t rpyRecTicks(const RpyRec *r);                                 /* 長さ(1/60秒) */
 size_t rpySaveSize(const RpyRec *r);                                   /* 保存するファイルの長さ */
 size_t rpySaveRead(const RpyRec *r, size_t off, void *buf, size_t n);  /* ファイルの一部を作る(大きな作業領域が要らない)。戻り値は書いたバイト数 */
 
 /* ---- 再生 */
 typedef struct { int32_t pos[3]; int16_t s[14]; int32_t g[7]; uint32_t hit; } RpySample;
 typedef struct {
-    const uint8_t *mem; uint32_t cap, head, count, first, end;
+    const uint8_t *mem; uint32_t cap, head, count, first, end; int32_t step;
     const RpyTrack *track; const float *trackPt; uint32_t tracks, trackPts;
     int32_t city, mode, score; uint32_t user[4];
+    const uint8_t *act; uint32_t actCap, actHead, acts;     /* ほかの車の区画。rpaOpen へ渡す。acts = 0: 記録されていない(古いファイル) */
     float tick, spin[2]; int32_t scene;         /* 今の時刻、今の場面の最初の区画 */
     uint32_t cacheBlock[2]; int32_t cacheN[2]; RpySample cache[2][RPY_MAXN];
 } RpyPlay;
@@ -78,6 +86,7 @@ int  rpyOpen(RpyPlay *p, const void *file, size_t len);                /* 1=成�
 int  rpyOpenRec(RpyPlay *p, const RpyRec *r);                          /* 記録したメモリをそのまま再生 */
 int  rpySeek(RpyPlay *p, float tick, RpyCar *out);                     /* 任意の時刻へ。戻り値は RPY_* */
 int  rpyAdvance(RpyPlay *p, float ticks, RpyCar *out);                 /* ticks だけ進める(1=等速、4=早送り、負=戻し)。端で止まる */
+int  rpyRecCopy(RpyRec *d, RpyPlay *p, int ticks);                     /* p の続きを記録 d へ書き直す(間隔を替える時)。1回に ticks まで進め、終わると1(rpyRecEnd 済み)。初めは p を開き、rpyRecInit(d) の後に d->tick = p->first */
 const RpyBlock *rpyScene(const RpyPlay *p);                            /* 今の場面のカメラの指定 */
 
 /* ---- カメラ */

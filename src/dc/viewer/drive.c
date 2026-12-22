@@ -150,14 +150,15 @@ static void place(Vec3 p, int32_t yaw) {
     hitInit(id); hitStuck = 0; camHold = 0; camReset(&cam); camChase(&cam, &chase, &C, &T, &W, 1);
 #endif
 }
-void drive_start(int car, const float p[3], const float a[3]) { T.id = car; memset(&old, 0, sizeof old); place(V(p[0], p[1], p[2]), atanAng(a[0], a[2])); }
+static int actsOn;                                          /* the other cars of this replay come from the file */
+void drive_start(int car, const float p[3], const float a[3]) { actsOn = 0; T.id = car; memset(&old, 0, sizeof old); place(V(p[0], p[1], p[2]), atanAng(a[0], a[2])); }
 #ifdef CT3_HIT
 /* everybody else for one step, and the hits between all of them; watch = 1: a replay, the player's car is not changed */
 static void others(int watch) {
     scrape = 0; int k;
     { static HitObj *list[TF_MAX + 1 + PROP_MAX]; HitObj o; Orient r; int n = 1; list[0] = &o;
       if (havePeople) { propsGroups(&props, (const PrpVec *)(const void *)&C.pos); LAP(P_GROUP); pedIn(); pedsStep(&peds, &pin); LAP(P_PED); }
-      if (haveTraf) { float p3[3], v3[3]; memcpy(p3, &C.pos, 12); memcpy(v3, &C.vel, 12); if (haveTraf == 2) rushSpawn(&traf, p3, C.rot[1]); else if (haveTraf == 3) fallSpawn(&traf, &placed, p3, v3, C.rot[1], fallClock); else if (haveTraf == 4) carsSpawn(&traf, &placed, p3, v3, C.rot[1]); else tfSpawn(&traf, p3, v3, C.rot[1]); for (k = 0; k < traf.count; k++) list[n++] = (HitObj *)&traf.car[traf.order[k]].hit; }
+      if (haveTraf) { float p3[3], v3[3]; memcpy(p3, &C.pos, 12); memcpy(v3, &C.vel, 12); if (actsOn) {} else if (haveTraf == 2) rushSpawn(&traf, p3, C.rot[1]); else if (haveTraf == 3) fallSpawn(&traf, &placed, p3, v3, C.rot[1], fallClock); else if (haveTraf == 4) carsSpawn(&traf, &placed, p3, v3, C.rot[1]); else tfSpawn(&traf, p3, v3, C.rot[1]); for (k = 0; k < traf.count; k++) list[n++] = (HitObj *)&traf.car[traf.order[k]].hit; }
       if (havePeople) n += propsHitList(&props, (PropHit **)(void *)&list[n], PROP_MAX);
       LAP(P_SPAWN);
       hitFromCar(&C, &o, &r); hitFrame(walls.count ? &walls : NULL, list, n); LAP(P_HIT);
@@ -168,7 +169,7 @@ static void others(int watch) {
               if (h->hit & 1 && h->o->lateral >= -.1f && h->o->lateral <= .05f) scrape = 1;          /* 0x75F2D */
               q = throughFrame(&passState[s], h); if (q < 0) passed = -1; else if (q > 0 && passed >= 0) { passed = 1; if (h->o->closing > passSpeed) passSpeed = h->o->closing; }
           }
-          if (haveTraf == 2) { float p3[3], v3[3]; memcpy(p3, &C.pos, 12); memcpy(v3, &C.vel, 12); rushMove(&traf, p3, v3, C.state != 0 && C.state != 3); } else if (haveTraf >= 3) carsMove(&traf, &placed); else tfMove(&traf); LAP(P_MOVE);
+          if (actsOn) {} else if (haveTraf == 2) { float p3[3], v3[3]; memcpy(p3, &C.pos, 12); memcpy(v3, &C.vel, 12); rushMove(&traf, p3, v3, C.state != 0 && C.state != 3); } else if (haveTraf >= 3) carsMove(&traf, &placed); else tfMove(&traf); LAP(P_MOVE);
       }
       if (havePeople) {
           propsStep(&props, (const PrpVec *)(const void *)&C.pos); pins(); LAP(P_PROP); nSay = 0;
@@ -247,6 +248,8 @@ void drive_replay_step(const RpyCar *q, int cut) {
     if (C.hitFlags & 0xc0000000u) hits++;
     others(1);
 }
+int drive_acts_get(RpaCar *o, int max) { return actsGet(o, max); }
+void drive_replay_acts(RpaPlay *p, float tick) { actsSet(p, tick); }
 #endif
 #ifdef CT3_COL2
 void *drive_col2(void) { return &c2; }

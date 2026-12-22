@@ -189,6 +189,49 @@ void pasStep(Pas *p, const PgCar *car, const Game *g, const GameOut *o, GameIn *
     requests(p);
 }
 
+/* ---- replays */
+static PasGroup *stand(Pas *p, int idx, int type, int n, const float pos[3], int use) {
+    PasGroup *q = NULL; int i;
+    if (type < 45 || type > 106) return NULL;
+    for (i = 0; i < PAS_GROUPS && !q; i++) if (!p->grp[i].use) q = &p->grp[i];
+    for (i = 0; i < PAS_GROUPS && !q; i++) if (&p->grp[i] != p->cur) { q = &p->grp[i]; drop(p, q); }
+    if (!q) return NULL;
+    pgPlace(&p->w, &q->g, type, n < 1 ? 1 : n > PG_PARTY ? PG_PARTY : n, pos, 1); for (i = 0; i < PG_PARTY; i++) q->fig[i] = figOf(p, q->g.p[i].type, i);
+    q->idx = idx; q->slot = 0; q->use = (uint8_t)use; q->want = 0; q->dist = 0; q->seen = 1; return q;
+}
+static void quick(Pas *p, PasGroup *q) { int i; for (i = 0; i < 1200 && !q->g.done; i++) { pgStep(&p->w, &q->g); p->w.nev = 0; } memset(p->w.pend, 0, sizeof p->w.pend); }      /* to the end of the movement, without a sound */
+void pasReplay(Pas *p, const PgCar *car, const PasRide *r, int jump) {
+    PgWorld *w = &p->w; PasGroup *q = p->cur; int i, st = r->type ? r->state : 0;
+    p->frame++; if (p->hold) p->hold--; pgFrame(w, car);
+    if (jump) { for (i = 0; i < PAS_GROUPS; i++) if (p->grp[i].use) drop(p, &p->grp[i]); w->aboard = NULL; q = NULL; }
+    if (q && (!st || q->idx != r->idx)) { q->use = 3; p->cur = NULL; if (w->aboard == &q->g) w->aboard = NULL; q = NULL; }
+    if (st && !q) {
+        if (!(q = byIdx(p, r->idx))) q = stand(p, r->idx, r->type, r->party, r->pos, 1);
+        if (q) {
+            if (w->aboard && w->aboard != &q->g) for (i = 0; i < PAS_GROUPS; i++) if (w->aboard == &p->grp[i].g) drop(p, &p->grp[i]);
+            q->use = 2; q->want = q->g.count > 1 ? 2 : 1; q->dist = 0; p->cur = q; pgBoard(w, &q->g, r->dest[r->cur & 3]);
+            if (st != 1 || jump) {
+                quick(p, q); for (i = 0; i < q->g.count; i++) if (!(r->alive >> i & 1) && !(st == 4 && i == r->cur) && q->g.count > 1) { pgAlight(w, &q->g, 1, r->dest[i & 3], r->dest[r->cur & 3]); quick(p, q); }
+            }
+        }
+        p->was_state = 2;
+    }
+    if (q && st == 4 && (p->was_state != 4 || p->was_cur != r->cur)) {
+        int next = -1; for (i = 0; i < 4; i++) if (r->alive >> i & 1 && i != r->cur) { next = r->dest[i]; break; }
+        pgAlight(w, &q->g, r->rating < 0 ? 0 : r->rating, r->dest[r->cur & 3], next);
+    } else if (q && st == 3 && p->was_state != 3) pgFlee(w, &q->g);
+    if (q && st == 2 && !q->g.done) { if (++p->watch > 60) quick(p, q); } else p->watch = 0;      /* the ride goes on: whoever is still outside sits down */
+    p->was_state = (int8_t)st; p->was_cur = r->cur;
+    if (r->wait_type && !st) { if (!(q = byIdx(p, r->wait_idx)) && !p->hold) q = stand(p, r->wait_idx, r->wait_type, r->wait_n, r->wait_pos, 1); } else q = NULL;
+    for (i = 0; i < PAS_GROUPS; i++) if (p->grp[i].use == 1 && &p->grp[i] != q) drop(p, &p->grp[i]);
+    for (i = 0; i < PAS_GROUPS; i++) if (p->grp[i].use) {
+        q = &p->grp[i]; pgStep(w, &q->g); if (q->use > 1) q->dist = sqrtf(dist2(q->g.p[q->g.who[0]].hip, car->pos));
+        if (q->use == 3 && (!pgWalking(&q->g) || q->dist > FAR_ON)) drop(p, q);
+    }
+    if (p->cur) props(p); else { p->held = NULL; for (i = 0; i < PAS_HOLD; i++) p->prop[i].on = 0; }
+    requests(p);
+}
+
 /* ---- poses */
 static const ct_motions *setOf(Pas *p, uint32_t id, const ct_motion **m) { int i; for (i = 0; i < 3; i++) if (p->mot[i].count && (*m = ct_motion_find(&p->mot[i], id)) != NULL) return &p->mot[i]; *m = NULL; p->miss_id = id; return NULL; }
 static int poseOne(Pas *p, const PgPose *o, ct_mtx node[CT_NODES], uint8_t sel[2]) {
