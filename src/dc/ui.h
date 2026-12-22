@@ -52,6 +52,7 @@ typedef struct {
     int   city, ndest, dest[4];     /* 0 AC 1 LV 2 SA。候補 0..4 件と目的地番号 */
     float dist[4];                  /* 目的地までの距離(ワールド単位、約10で1m) */
     int   chosen;                   /* 1 = dest[0] に決まった: 大きな名前を180ステップ出す */
+    int   dest_key;                 /* 目的地の写真をもう一度出すボタンを押している (0x5b180、元は X) */
     int   gear;                     /* 1 = D、0 = R、-1 = 出さない */
     int   speed;                    /* km/h。0以上で右下に数字を出す。元のアーケードHUDには無いので普段は -1 */
     int   warn, msg, cls;           /* HUD_WARN_*、HUD_MSG_*、cls = GameOut.rank (0..10) */

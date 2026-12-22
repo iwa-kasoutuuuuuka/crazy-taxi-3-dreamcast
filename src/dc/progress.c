@@ -319,7 +319,10 @@ void prog_traffic(int arcade, int out[4]) {                       /* 0x1A6B94, 6
 }
 int prog_bgm(int city, uint32_t rnd) { int b = D.opt.bgm[lim(city, 2)]; return b > 2 ? (int)(rnd % 3) : b; }
 int prog_volume(int k) { return 255 * lim(k == PROG_VOL_MUSIC ? D.opt.vol_music : k == PROG_VOL_SE ? D.opt.vol_se : D.opt.vol_voice, 8) / 8; }
+/* 0xAEFF0: the first 32 of 255 of a trigger are nothing, the rest is stretched. As a button it is down above 32 (0xAF088) */
+static int trigger(int v) { return v < 32 ? 0 : (v - 32) * 255 / 223; }
 void prog_pad(int rt, int lt, int a, int b, int y, ProgPad *p) {  /* 0x3FB72 (A)、0x3FBC4 (B) の図 */
-    if(D.opt.pad_layout == 1) *p = (ProgPad){ a ? 255 : 0, b ? 255 : 0, rt > 64, lt > 64, y != 0 };
+    rt = trigger(rt); lt = trigger(lt);
+    if(D.opt.pad_layout == 1) *p = (ProgPad){ a ? 255 : 0, b ? 255 : 0, rt > 32, lt > 32, y != 0 };
     else *p = (ProgPad){ rt, lt, b != 0, a != 0, y != 0 };        /* B = D gear, A = R gear, as in the original */
 }

@@ -766,7 +766,7 @@ static int card_test;                                   /* start.txt "k1": drive
 static Game game;
 static GameOut go;
 static int night;
-static int lamps_off;                                   /* switched off by hand, 0x23850: only where they burn; the original's button is the right stick, here X */
+static int lamps_off;                                   /* switched off by hand, 0x23850: only where they burn; the original's button is the right stick, here X without a customer (with one X shows the destination again, 0x5B180) */
 
 static void *trfbuf, *tcar;             /* xx.trf: lanes; trafcar.pak without its textures: all car models */
 static size_t trflen;
@@ -1292,7 +1292,7 @@ static void step_world(int placed) {
     hud_events();
     hs.ranking = play.minutes || cx_now >= 0 ? 0 : prog_top100(play.city, play.another, go.total);
     if(cx_now < 0 && go.phase == GP_CARRY && go.ride % 60 == 1 && go.ride > 60 && go.ride <= game.slow && go.time >= 600) sound_play(0x30016);       /* 0x98290: the customer's seconds */
-    drive_hold(!go.can_drive);
+    drive_hold(go.phase == GP_COUNTDOWN && cx_now < 0 ? 2 : !go.can_drive);        /* 0x23035: the engine can be revved before GO, in Crazy X not (0x69F2E) */
     if(was == GP_COUNTDOWN && go.phase != GP_COUNTDOWN) sound_go();     /* 0x57509 */
     if(go.phase == GP_RESULT && was != GP_RESULT) sound_music(-1);      /* 0x57734 */
     if(have_pass) for(int i = 0; i < go.nsound; i++) if(go.sound[i] == 0x1010065) drEmpty(&dg);        /* PICK UP A CUSTOMER: he looks around */
@@ -1312,7 +1312,7 @@ static void hud_events(void) {
     hs.arrow_on = go.arrow_mode == GA_ARROW; hs.arrow_scale = go.arrow_scale; memcpy(hs.arrow_rgb, go.arrow_rgb, sizeof(hs.arrow_rgb));
     hs.city = play.city; hs.ndest = go.phase == GP_CARRY && go.dest >= 0; hs.dest[0] = go.dest; hs.dist[0] = go.dest_dist;
     hs.chosen = hs.ndest && (dest != go.dest || phase != GP_CARRY);
-    hs.gear = !drive_reverse(); hs.speed = -1; hs.warn = go.hint; hs.cls = go.rank;
+    hs.gear = drive_gear() != 0; /* 0x52AB7: at once, also while the car still rolls the other way */ hs.speed = -1; hs.warn = go.hint; hs.cls = go.rank;
     if(phase == GP_COUNTDOWN && go.phase != GP_COUNTDOWN) msg_left = 60;
     if(go.phase == GP_RESULT) { if(phase != GP_RESULT) msg_left = 180; hs.msg = HUD_MSG_CLASS; }
     else hs.msg = go.phase == GP_OVER ? HUD_MSG_TIMEUP : msg_left > 0 ? HUD_MSG_GO : HUD_MSG_NONE;
@@ -2267,14 +2267,14 @@ load_failed:
             }
             if(q == PAUSE_RETRY) { clr_on = 0; record_stop(); start_game(seg = 0, cam); drive_song(ci); acc = 0; record_start(); last = timer_us_gettime64(); }
             if(q == PAUSE_AGAIN && rp) { RpyCar c; rpySeek(rp, rp->first, &c); rp_first = 1; rp_chosen = 0; acc = 0; rp_step0 = steps; }
-            if(q == PAUSE_EXIT || q == PAUSE_MENU || q == PAUSE_RETRY || q == PAUSE_AGAIN) { paused = 0; note_text(""); let_go = in.buttons; }
+            if(q == PAUSE_EXIT || q == PAUSE_MENU || q == PAUSE_RETRY || q == PAUSE_AGAIN) { paused = 0; note_text(""); let_go = prog_opt()->pad_layout == 1 ? 0 : in.buttons & (CONT_A | CONT_B); }     /* 0x85843: only the gears must be pressed anew; gas, brake and wheel go on */
             press &= CONT_X;                            /* the rest was for the menu */
         }
         else if(paused && !mode && !win_loaded(WIN_PAUSE) && (press & CONT_B) && menus) { open_main = 1; goto new_round; }
         uint32_t held = let_go;                         /* for the states between two pictures, below */
         let_go &= in.buttons; in.buttons &= ~let_go;
         if(press & CONT_X && !rp && (mode || paused)) { if(!mode && cx_now < 0) { seg = view_seg(); t = 0; } mode = mode == 1 ? 2 : 1; yaw = atan2f(fwd[0], fwd[2]); }      /* view along the route, free view */
-        if(press & CONT_X && night && have_game && mode == 0 && !paused && !rp && !attract && !showing && !asking()) lamps_off ^= 1;
+        if(press & CONT_X && !hs.ndest && night && have_game && mode == 0 && !paused && !rp && !attract && !showing && !asking()) lamps_off ^= 1;
         if(press & (CONT_START | CONT_X) && !showing && !asking()) note_text(mode ? "" : paused && win_loaded(WIN_PAUSE) ? (rp ? "" : "X: VIEW CHECK") : paused && rp ? "PAUSE  START:RETURN B:MENU" : paused ? "PAUSE  START:RETURN B:TITLE X:VIEW" : "");
         if(want_pause) {
             if(mode == 0 && !paused && !attract && !showing && !asking()) {
@@ -2361,7 +2361,7 @@ load_failed:
                 uint32_t b = q0->buttons;
                 if(istep < got) { held &= b; b &= ~held; }
                 prog_pad(q0->rtrig, q0->ltrig, !!(b & CONT_A), !!(b & CONT_B), !!(b & CONT_Y), &pad);
-                st = wheel = pad_wheel(wheel, q0->joyx, !!(b & CONT_DPAD_LEFT), !!(b & CONT_DPAD_RIGHT)); ac = pad.accel; br = pad.brake;
+                st = wheel = pad_wheel(wheel, q0->joyx, !!(b & CONT_DPAD_LEFT), !!(b & CONT_DPAD_RIGHT)); ac = pad.accel; br = pad.brake; hs.dest_key = !!(b & CONT_X);
                 drive_pose(p, r);
                 if(nscript) {                               /* recorded input, for comparing machines */
                     const uint8_t *q = script + 4 * steps;

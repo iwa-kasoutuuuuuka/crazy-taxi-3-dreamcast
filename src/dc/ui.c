@@ -210,6 +210,7 @@ static struct {
     int rate_t, rate; int tip_t, tip_kind, tip_combo, tip_cents; float slide, word;
     struct { int t, cents, level, n; float x, y, vy; } coin[8]; int ncoin, tip_last;
     int cu, cu_b, cu_old, cu_v; float cu_x, cu_y, cu_vx, cu_k, cu_s, cu_f;      /* 客の残り時間: 0 なし 1 近付く 2 付いて行く、色 */
+    int pan, pan_t, pan_key; float pan_x;                       /* 目的地1件の写真: 0 隠れている 1 入る 2 出ている 3 出て行く */
     int dest_t, big_t, ndest, dest[4], city; int warn, warn_t, msg, msg_t, cls; float pulse;
 } H;
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
@@ -243,6 +244,21 @@ static void cust_step(const hud_state_t *s) {   /* 0x98290: 腰の所から頭�
     if(H.cu_k > 1.6f) H.cu_k = 1.6f;
 }
 
+/* 0x5b180 の 0..3: 180 ステップ見せて左へ隠す。ボタンでまた出し、押している間は出したまま。出てから 20 ステップ過ぎに押すか離すと隠す */
+static void panel_step(int key) {
+    int press = key && !H.pan_key, off = !key && H.pan_key;
+    H.pan_key = key;
+    if(H.pan == 0) { if(press) { H.pan = 1; H.pan_x = -300; } }
+    else if(H.pan == 1) { H.pan_x += 48; if(H.pan_x >= 52) { H.pan_x = 52; H.pan_t = 180; H.pan = 2; } }
+    else if(H.pan == 2) {
+        if(--H.pan_t <= 0) { if(key) H.pan_t++; else H.pan = 3; }
+        else if(H.pan_t < 160) { if(press || off) H.pan = 3; }
+        else if(press) H.pan_t = 180;
+    }
+    else if(press) H.pan = 1;
+    else { H.pan_x -= 48; if(H.pan_x <= -300) { H.pan_x = -300; H.pan = 0; } }
+}
+
 void hud_step(const hud_state_t *s) {
     float ad = s->ndest > 0 && s->dist[0] >= 0 && s->dist[0] < 1800 ? s->dist[0] : 1800;
     H.t++; H.pulse += (288 + 1800 - ad) * TURN; if(H.pulse > 6.2831853f) H.pulse -= 6.2831853f;      /* 0x59353: 近いほど速い */
@@ -262,7 +278,7 @@ void hud_step(const hud_state_t *s) {
     for(int i = 0; i < 8; i++) if(H.coin[i].t >= 0) { H.coin[i].t++; H.coin[i].vy -= .5f; H.coin[i].x += 5; H.coin[i].y -= H.coin[i].vy; if((H.coin[i].vy < 0 && H.coin[i].y > 100) || H.coin[i].t > 90) H.coin[i].t = -1; }
     cust_step(s);
     int n = clampi(s->ndest, 0, 4), same = n == H.ndest && s->city == H.city; for(int i = 0; i < n; i++) same &= s->dest[i] == H.dest[i];
-    if(!same) { H.ndest = n; H.city = s->city; for(int i = 0; i < 4; i++) H.dest[i] = i < n ? s->dest[i] : -1; H.dest_t = n ? 0 : -1; } else if(H.dest_t >= 0 && H.dest_t < 100000) H.dest_t++;
+    if(!same) { H.ndest = n; H.city = s->city; for(int i = 0; i < 4; i++) H.dest[i] = i < n ? s->dest[i] : -1; H.dest_t = n ? 0 : -1; H.pan = n == 1; H.pan_x = -300; H.pan_key = s->dest_key; } else if(H.ndest == 1) panel_step(s->dest_key); else if(H.dest_t >= 0 && H.dest_t < 100000) H.dest_t++;
     if(s->chosen && H.big_t < 0) H.big_t = 0; else if(!s->chosen) H.big_t = -1; else if(H.big_t < 100000) H.big_t++;
     if(s->warn != H.warn) { H.warn = s->warn; H.warn_t = 0; } else H.warn_t++;
     if(s->msg != H.msg) { H.msg = s->msg; H.msg_t = 0; } else H.msg_t++;
@@ -428,7 +444,7 @@ static void draw_dest(const hud_state_t *s) {   /* 0x5b180 */
     static const uint32_t zone[5] = { 0xffffffff, 0xffff0000, 0xff0000ff, 0xff00ff00, 0xffffff00 }; char b[16];
     if(H.dest_t >= 0 && H.ndest > 0) {
         float x = -300.0f + 48.0f * (float)H.dest_t; if(x > 52) x = 52;
-        if(H.ndest == 1 && H.dest_t > 188) x -= (float)(H.dest_t - 188) * 48.0f;       /* 180 ステップ見せて左へ */
+        if(H.ndest == 1) x = H.pan_x;
         if(x > -250) for(int i = 0; i < H.ndest; i++) {
             const ui_dest_t *d = dest_info(H.city, H.dest[i]); float y = 78.0f * (float)i; dist_text(b, sizeof(b), s->dist[i]);
             if(H.ndest == 1) { photo(0, H.dest[0], x, 139, 128, zone[d->zone % 5]); text_i(F_9, x, 268, UI_LEFT, 1, -1, 0xffffff00, 0xffa0a000, d->name); text_i(F_9, x + 66, 283, UI_RIGHT, 1, -1, 0xffffffff, 0xff808080, b); }

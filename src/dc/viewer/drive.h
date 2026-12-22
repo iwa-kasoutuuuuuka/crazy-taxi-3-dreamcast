@@ -54,7 +54,7 @@ typedef struct {
 } drive_info_t;
 void drive_info(drive_info_t *d);
 unsigned drive_touch(void);                                 /* this step: bit n = the body touched ground or walls of attribute n, bit 31 = another car rubs along the side (rumble.h) */
-void drive_hold(int on);                                    /* 1 = the car must stand still (countdown, customer getting in) */
+void drive_hold(int on);                                    /* 1 = the car must stand still (customer getting in, time up), 2 = the same, but the engine answers the gas (countdown, state 3 of 0x23035) */
 int  drive_ground(float x, float y, float z, float *out);   /* ground at or near y; 0 = none */
 void *drive_col2(void);                                     /* Col2 * for prpGroundCol2 */
 int  drive_ray(void *unused, const float from[3], const float d[3]);        /* 1 = a wall or ground between from and from + d */

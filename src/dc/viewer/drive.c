@@ -225,7 +225,7 @@ void drive_wheel(int i, float p[3], float r[3][3]) {
     for (int k = 0; k < 3; k++) { Vec3 q = rot(&m, e[k]); r[k][0] = q.x; r[k][1] = q.y; r[k][2] = q.z; }
 }
 int drive_ground(float x, float y, float z, float *o) { return groundAt(&W, V(x, y, z), 5.f, o) != -1; }
-void drive_hold(int on) { if (on) C.state = 0; else if (C.state == 0) C.state = 1; }
+void drive_hold(int on) { if (on) C.state = on == 2 ? 3 : 0; else if (C.state == 0 || C.state == 3) C.state = 1; }
 void drive_info(drive_info_t *d) {
     Mtx m = rotm(C.rot[0], C.rot[1], C.rot[2]); int i;
     memset(d, 0, sizeof *d); memcpy(d->pos, &C.pos, 12); memcpy(d->vel, &C.vel, 12); memcpy(d->rot, C.rot, 12);
