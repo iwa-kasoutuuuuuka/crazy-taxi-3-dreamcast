@@ -12,6 +12,7 @@ int  ra_want(const char *name, uint32_t off, uint32_t len, int tag);      /* "ac
 int  ra_ready(const char *name, uint32_t off, uint32_t len);  /* 1 = all of it is in RAM */
 int  ra_busy(void);                                           /* 1 = files are still to come and there is room for them */
 void ra_drop(int tags);
+int  ra_give(void);                                             /* diag.c, when malloc fails: 1 = a block was given back, try again */
 int  ra_lost(void);                                             /* 1 = since the last call the list was given up after two errors in a row (lid open, bad disc) */
 void ra_age(void);                                              /* SCENE becomes OLD: ra_want what is still needed, then ra_drop(RA_OLD) */
 void ra_hurry(int on);                                        /* 1 = somebody waits for the files: the readers wait for the thread, so the drive goes through the list in one sweep */

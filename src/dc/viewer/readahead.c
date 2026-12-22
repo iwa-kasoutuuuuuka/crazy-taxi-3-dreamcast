@@ -38,6 +38,12 @@ static size_t room(void) {
     return pc_room();
 #endif
 }
+/* own memory: without the net of diag.c, which would come back here (ra_give) with the lock held */
+#ifdef _arch_dreamcast
+void *__real_memalign(size_t a, size_t n);
+#else
+#define __real_memalign memalign
+#endif
 static void clear(block_t *b) { free(b->mem); b->mem = NULL; b->state = FREE; stuck = 0; }
 static block_t *at(uint32_t sec) { for(int i = 0; i < BLOCKS; i++) if(B[i].state && sec - B[i].sec < B[i].n) return &B[i]; return NULL; }
 /* sectors from sec on that belong to no block, at most n */
@@ -72,7 +78,7 @@ int __wrap_cdrom_read_sectors_ex(void *buf, int sector, int count, int mode) {
         else if(b && (b->state == LOADING || (hurry && !stuck && !hold))) { cond_wait(&change, &lock); continue; }
         else {
             /* not begun: take it out of the list and read it straight to where it belongs, unless only a part is wanted now or it is to be kept */
-            if(b && (!(b->tag & ONCE) || b->sec != sec || b->n > n) && (b->mem = memalign(32, b->n * SEC))) {
+            if(b && (!(b->tag & ONCE) || b->sec != sec || b->n > n) && (b->mem = __real_memalign(32, b->n * SEC))) {
                 b->state = LOADING;
                 r = other(b->mem, b->sec, b->n, CDROM_READ_DMA);
                 if(r != ERR_OK || !b->tag) clear(b); else b->state = READY;
@@ -98,7 +104,7 @@ static void *work(void *p) {
         for(int i = 0; i < BLOCKS; i++) if(B[i].state == QUEUED && (!b || (B[i].tag == RA_DRIVER) > (b->tag == RA_DRIVER) || ((B[i].tag == RA_DRIVER) == (b->tag == RA_DRIVER) && B[i].seq < b->seq))) b = &B[i];
         if(!b || want) { cond_wait(&change, &lock); continue; }
         int wait = hold || (!hurry && b->tag != RA_SCENE && timer_ms_gettime64() - last_other < QUIET);
-        if(!wait && (room() < (b->tag & (RA_DRIVER | RA_SCENE) ? ROOM * 2 / 3 : ROOM) + BLOCK * SEC || !(b->mem = memalign(32, b->n * SEC)))) {       /* go on when something has been given back */
+        if(!wait && (room() < (b->tag & (RA_DRIVER | RA_SCENE) ? ROOM * 2 / 3 : ROOM) + BLOCK * SEC || !(b->mem = __real_memalign(32, b->n * SEC)))) {       /* go on when something has been given back */
             if(!stuck) { stuck = 1; cond_broadcast(&change); }
             wait = 1;
         }
@@ -203,6 +209,19 @@ void ra_drop(int tags) {
     for(int i = 0; i < BLOCKS; i++) if(B[i].state && B[i].tag & tags) { if(B[i].state == LOADING) B[i].tag = 0; else clear(&B[i]); }
     cond_broadcast(&change);
     mutex_unlock(&lock);
+}
+/* the program itself has no memory left: gives one block back, the last one in memory first so that one large piece comes free. 0 = there is nothing to give */
+int ra_give(void) {
+    block_t *b = NULL;
+    if(!alive || irq_inside_int()) return 0;
+    mutex_lock(&lock);
+    for(int i = 0; i < BLOCKS; i++) if(B[i].state == READY) {
+        int k = !(B[i].tag & (RA_KEEP | RA_MENU)), o = b && !(b->tag & (RA_KEEP | RA_MENU));
+        if(!b || k > o || (k == o && B[i].mem > b->mem)) b = &B[i];
+    }
+    if(b) { clear(b); cond_broadcast(&change); }
+    mutex_unlock(&lock);
+    return b != NULL;
 }
 int ra_lost(void) { mutex_lock(&lock); int r = lost; lost = 0; mutex_unlock(&lock); return r; }
 void ra_age(void) { mutex_lock(&lock); for(int i = 0; i < BLOCKS; i++) if(B[i].tag == RA_SCENE) B[i].tag = RA_OLD; mutex_unlock(&lock); }

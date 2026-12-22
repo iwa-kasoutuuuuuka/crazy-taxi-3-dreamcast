@@ -42,7 +42,7 @@ static void *reader(void *a) {
 int main(int c, char **v) {
     if(c < 2 || !(img = fopen(v[1], "rb"))) return 2;
     unsigned sd = c > 2 ? (unsigned)atoi(v[2]) : 1; srand(sd);
-    nsec = 16000; all = malloc((size_t)nsec * 2048); if(!all || fread(all, 2048, nsec, img) != nsec) return 2;
+    nsec = 32000; all = malloc((size_t)nsec * 2048); if(!all || fread(all, 2048, nsec, img) != nsec) return 2;
     limit = (size_t)(c > 3 ? atoi(v[3]) : 6000) * 1024;
     ra_init();
     for(int i = 0; i < 8; i++) {                        /* the same directory by hand */
@@ -56,6 +56,7 @@ int main(int c, char **v) {
         int f = rand() % 8; uint32_t o = rand() % 4 ? 0 : (uint32_t)rand() % (L[f] * 2048), n = rand() % 3 ? 0 : 1 + (uint32_t)rand() % 700000;
         ra_want(F[f], o, n, 1 << rand() % 5);
         if(rand() % 4 == 0) ra_drop(1 << rand() % 6);
+        if(rand() % 7 == 0) for(int i = rand() % 6; i; i--) ra_give();
         if(rand() % 6 == 0) ra_age();
         if(rand() % 5 == 0) ra_hurry(rand() % 2);
         if(rand() % 9 == 0) ra_hold(rand() % 3 == 0);
