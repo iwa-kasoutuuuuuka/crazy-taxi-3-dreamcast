@@ -25,8 +25,8 @@ def shade(vb, m, A, stat):
         return one * mc if not vc or f is None else col(f) if f in vb["off"] else one * [0, 0, 0, 1]
     am, di = pick(2, 2, cc.rgba(h[12])), pick(1, 1, cc.rgba(h[11])); P = gxmd.field(vb, "pos").astype(float)
     if m.get("at") is not None: P = P * 0 + m["at"]
-    a, d, L, _, _ = light.at(TAB(A.light), P); k = np.clip(-(nrm @ L), 0, None)[:, None]; stat["relit"] += 1
-    return np.clip(np.concatenate([cc.rgba(h[14])[:3] + am[:, :3] * a + di[:, :3] * d * k, di[:, 3:]], 1), 0, 1), nrm
+    a, d, L, _, _ = light.at(TAB(A.light), P); k = np.clip(-(nrm @ L), 0, None)[:, None]; stat["relit"] += 1; s, v = light.lamp(P); q = -(nrm * v).sum(1, keepdims=True); d = d * k + s * np.clip(q, 0, None)
+    return np.clip(np.concatenate([cc.rgba(h[14])[:3] + am[:, :3] * a + di[:, :3] * d, di[:, 3:]], 1), 0, 1), nrm
 _t = {}
 def TAB(n): return _t.setdefault(n, light.table(n))
 def material(m):
@@ -101,7 +101,10 @@ def init_cx(bk, A, dims):
     import convert_crazyx as cx; CXI(bk, A, dims); cc.DIM = Dims(dims)
     if A.which == "near": cc.O = layers(cc.V, cc.O, A)
 try:
-    import convert_crazyx as _cx; CXI = _cx.init
+    sys.path.append(os.path.join(ROOT, "build", "work_cx2"))
+    if any(x[:2] in ("x1", "x2") and x in ("x1a", "x1b", "x1c", "x1d", "x1e", "x1g", "x1h", "x1k", "x2a", "x2c", "x2f") for x in sys.argv + [os.environ.get("CT3_CX2", "")]): import convert_cx2 as _cx; os.environ["CT3_CX2"] = "x1a"      # the later ten stages; the workers see the variable
+    else: import convert_crazyx as _cx
+    CXI = _cx.init
 except Exception: CXI = None
 
 def args(name, out, jobs): return types.SimpleNamespace(light=name, out=out, sun=(.4, .8, .45), sun_scale=.7, ambient_scale=1., emissive_scale=1., lit_baked=0, split_normals=0, pos_scale="auto", merge_radius=600., tex_target=None, max_tex=int(os.environ.get("CT3_MAX_TEX", 512)), jobs=jobs)

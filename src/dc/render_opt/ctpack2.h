@@ -17,6 +17,8 @@ typedef struct {                        /* 32 B */
 #define CTPK2_TEXTURED  2u
 #define CTPK2_PAINT     4u              /* convert_parts2.py: the texture has colour variants, see cd_textures() */
 #define CTPK2_PAINT1    8u              /* the same, but the colours start at paint 1 (2 or 3 colours, the taxi's is not among them) */
+#define CTPK2_LIT       16u             /* moving things: the light of the place acts on it. In the file only a mark */
+#define CTPK2_HUE       32u             /* set by cd_light_chunk(): argb of the vertices is a float brightness, the colour is tri_ratio << 16 | reserved */
 typedef struct {                        /* 32 B = one cache line */
     int16_t  center[3];                 /* bounding sphere, chunk units */
     uint16_t radius;

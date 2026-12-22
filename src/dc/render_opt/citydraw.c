@@ -3,9 +3,12 @@
 #include <math.h>
 #include <string.h>
 #include "citydraw.h"
+#include "light.h"
 
 #define NEAR_W   4.0f
 #define MAX_CHUNKS 1024
+#define DETAIL     (2u << 3 | 2u)        /* both blend factors "other colour" = 2 * layer * picture: second textures (tools/look/convert_fix.py), neutral on average, so only drawn near by */
+float cd_detail_far = 900.0f;                           /* viewer.c makes it shorter while the graphics chip is busy */
 #define MAX_STRIP 128                   /* near-plane path only; longer strips are cut into overlapping pieces */
 
 cd_stats_t cd_stat;
@@ -26,7 +29,8 @@ void cd_view_angle(float deg) {
 static float eye[3], fwd[3], rgt[3], upv[3], far_dist;
 static struct { const ctpk2_chunk_t *c; const ctpk_dir_t *d; } vis[MAX_CHUNKS];
 static int nvis;
-static uint32_t last_hdr[3];
+static uint32_t last_hdr[4];
+static int lit, odd;                     /* the vertices of this mesh have a brightness instead of a colour; or many hues: the light is multiplied into every vertex */
 
 #ifdef __sh__
 #define PREF(p) __asm__ __volatile__("pref @%0" : : "r"(p))
@@ -54,6 +58,19 @@ int cd_fix_chunk(void *chunk, uint32_t size, const ctpk_texture_t *tex, const pv
     for(int i = 0; i < c->mesh_count; i++, m++)
         m->tcw = (m->flags & CTPK2_TEXTURED) ? cd_tcw(&tex[m->tcw], addr[m->tcw]) : 0;
     return 1;
+}
+
+void cd_light_chunk(void *chunk) {
+    ctpk2_chunk_t *c = chunk;
+    ctpk2_mesh_t *m = (ctpk2_mesh_t *)(c + 1);
+    for(int i = 0; i < c->mesh_count; i++, m++) if((m->flags & (CTPK2_LIT | CTPK2_HUE)) == CTPK2_LIT) {
+        const ctpk2_cluster_t *k = (const ctpk2_cluster_t *)((const uint8_t *)c + c->cluster_offset) + m->first_cluster;
+        ctpk2_vertex_t *v = (ctpk2_vertex_t *)((uint8_t *)c + c->vertex_offset) + m->first_vertex;
+        int n = 0;
+        for(int j = 0; j < m->cluster_count; j++) n += k[j].vertex_count;
+        uint32_t hue = li_convert(&v->argb, n, sizeof(*v));
+        if(hue) { m->tri_ratio = hue >> 16; m->reserved = hue; m->flags |= CTPK2_HUE; }
+    }
 }
 
 void cd_begin(const float e[3], const float f[3], const float r[3], const float u[3], float dist) {
@@ -123,69 +140,120 @@ static void header(int list, const ctpk2_mesh_t *m) {
     uint32_t isp = 6u << 29 | (uint32_t)((m->flags & CTPK2_TWO_SIDED) ? 0 : cd_cull) << 27 | (t ? 1u << 25 : 0) | 1u << 23;
     uint32_t tcw = m->tcw;
     if(own_tcw && t) tcw = own_tcw[tcw + (!own_paint || !(m->flags & (CTPK2_PAINT | CTPK2_PAINT1)) ? 0 : (m->flags & CTPK2_PAINT) ? own_paint : own_paint - 1)];
-    if(last_hdr[0] == isp && last_hdr[1] == m->tsp && last_hdr[2] == tcw) return;
-    last_hdr[0] = isp; last_hdr[1] = m->tsp; last_hdr[2] = tcw;
+    uint32_t hue = m->flags & CTPK2_HUE ? (uint32_t)m->tri_ratio << 16 | m->reserved : 0;
+    lit = hue != 0; odd = li_on && (m->flags & (CTPK2_LIT | CTPK2_HUE)) == CTPK2_LIT;
+    if(last_hdr[0] == isp && last_hdr[1] == m->tsp && last_hdr[2] == tcw && last_hdr[3] == hue) return;
+    last_hdr[0] = isp; last_hdr[1] = m->tsp; last_hdr[2] = tcw; last_hdr[3] = hue;
     uint32_t *h = (uint32_t *)pvr_dr_target(cd_dr);
-    h[0] = pcw; h[1] = isp; h[2] = m->tsp; h[3] = tcw;
-    h[4] = h[5] = h[6] = h[7] = 0;
+    h[0] = pcw; h[1] = isp; h[2] = li_tsp(m->tsp); h[3] = tcw;
+    if(hue) { h[0] |= 0x20; li_face(h, hue, NULL); } else h[4] = h[5] = h[6] = h[7] = 0;
     pvr_dr_commit(h);
     cd_stat.sent++; cd_stat.headers++;
 }
 
-/* n vertices, all in front of the near plane */
+/* n >= 2 vertices, all in front of the near plane.  The loop works on two vertices at once: while one is divided and stored, the next one is read and transformed
+ * (23 cycles per vertex, 36 when one follows the other; order found by tools/hw/sched.py, same arithmetic). */
 static inline void fast(const ctpk2_vertex_t *p, int n, float us, float vs, float zk) {
 #ifdef __sh__
     uint32_t o = (uint32_t)pvr_dr_target(cd_dr);
+    const uint8_t *pp = (const uint8_t *)p + 48;        /* prefetch: the line after the next */
     if(!(n & 1)) cd_dr ^= 32;                           /* cd_dr = queue of the last vertex */
+    n--;
     register float f_us __asm__("fr8") = us, f_vs __asm__("fr9") = vs, f_zk __asm__("fr10") = zk;
     __asm__ __volatile__(
         ".align 2\n"
-        "1: mov.w  @%[p]+,r0\n"          /* x */
-        "   mov.w  @%[p]+,r1\n"          /* y */
+        "   mov.w  @%[p]+,r0\n"
+        "   mov.w  @%[p]+,r1\n"
         "   lds    r0,fpul\n"
-        "   mov.w  @%[p]+,r2\n"          /* z */
+        "   mov.w  @%[p]+,r2\n"
         "   float  fpul,fr0\n"
-        "   lds    r1,fpul\n"
-        "   mov.w  @%[p]+,r3\n"          /* command */
-        "   float  fpul,fr1\n"
         "   lds    r2,fpul\n"
-        "   mov.w  @%[p]+,r0\n"          /* u */
         "   float  fpul,fr2\n"
-        "   fldi1  fr3\n"
-        "   shll16 r3\n"
-        "   mov.w  @%[p]+,r1\n"          /* v */
-        "   lds    r0,fpul\n"
-        "   mov.l  @%[p]+,r2\n"          /* colour */
-        "   ftrv   xmtrx,fv0\n"
-        "   mov    %[p],r0\n"
-        "   float  fpul,fr4\n"
         "   lds    r1,fpul\n"
-        "   add    #32,r0\n"
+        "   mov.w  @%[p]+,r3\n"
+        "   float  fpul,fr1\n"
+        "   mov.w  @%[p]+,r4\n"
+        "   fldi1  fr3\n"
+        "   ftrv   xmtrx,fv0\n"
+        "   mov.w  @%[p]+,r5\n"
+        "   shll16 r3\n"
+        "   lds    r5,fpul\n"
         "   float  fpul,fr5\n"
-        "   pref   @r0\n"                /* the line after the next */
-        "   fmul   fr8,fr4\n"
-        "   add    #24,%[o]\n"
-        "   fmov   fr3,fr6\n"
+        "   lds    r4,fpul\n"
+        "   float  fpul,fr4\n"
+        "   mov.l  @%[p]+,r6\n"
+        "   fmul   fr3,fr3\n"
+        "   pref   @%[pp]\n"
         "   fmul   fr9,fr5\n"
-        "   mov.l  r2,@%[o]\n"
-        "   fmul   fr6,fr6\n"
-        "   dt     %[n]\n"
+        "   mov.l  r6,@(24,%[o])\n"
+        "   fmul   fr8,fr4\n"
+        "   mov.l  r3,@%[o]\n"
+        "   fsrra  fr3\n"
+        "   add    #24,%[o]\n"
         "   fmov.s fr5,@-%[o]\n"
-        "   fsrra  fr6\n"                /* 1 / w (w > 0) */
+        ".align 2\n"
+        "1: mov.w  @%[p]+,r0\n"
+        "   add    #16,%[pp]\n"
         "   fmov.s fr4,@-%[o]\n"
-        "   fmul   fr6,fr1\n"
-        "   fmul   fr6,fr0\n"
-        "   fmul   fr10,fr6\n"
-        "   fmov.s fr6,@-%[o]\n"
-        "   fmov.s fr1,@-%[o]\n"
-        "   fmov.s fr0,@-%[o]\n"
-        "   mov.l  r3,@-%[o]\n"
+        "   dt     %[n]\n"
+        "   fmul   fr3,fr0\n"
+        "   mov.w  @%[p]+,r1\n"
+        "   lds    r0,fpul\n"
+        "   fmul   fr3,fr1\n"
+        "   mov.w  @%[p]+,r2\n"
+        "   add    #-12,%[o]\n"
+        "   fmov.s fr0,@%[o]\n"
+        "   float  fpul,fr0\n"
+        "   lds    r2,fpul\n"
+        "   add    #4,%[o]\n"
+        "   float  fpul,fr2\n"
+        "   lds    r1,fpul\n"
+        "   mov.w  @%[p]+,r3\n"
+        "   fmul   fr10,fr3\n"
+        "   fmov.s fr1,@%[o]\n"
+        "   float  fpul,fr1\n"
+        "   add    #4,%[o]\n"
+        "   mov.w  @%[p]+,r4\n"
+        "   fmov.s fr3,@%[o]\n"
+        "   add    #-12,%[o]\n"
+        "   fldi1  fr3\n"
+        "   ftrv   xmtrx,fv0\n"
+        "   mov.w  @%[p]+,r5\n"
+        "   shll16 r3\n"
         "   pref   @%[o]\n"
-        "   bf/s   1b\n"
         "   xor    %[k],%[o]\n"
-        : [p] "+r"(p), [n] "+r"(n), [o] "+r"(o)
+        "   lds    r5,fpul\n"
+        "   float  fpul,fr5\n"
+        "   lds    r4,fpul\n"
+        "   float  fpul,fr4\n"
+        "   mov.l  @%[p]+,r6\n"
+        "   fmul   fr3,fr3\n"
+        "   pref   @%[pp]\n"
+        "   fmul   fr9,fr5\n"
+        "   mov.l  r6,@(24,%[o])\n"
+        "   fmul   fr8,fr4\n"
+        "   mov.l  r3,@%[o]\n"
+        "   fsrra  fr3\n"
+        "   add    #24,%[o]\n"
+        "   bf/s   1b\n"
+        "   fmov.s fr5,@-%[o]\n"
+        "   add    #16,%[pp]\n"
+        "   fmov.s fr4,@-%[o]\n"
+        "   fmul   fr3,fr0\n"
+        "   fmul   fr3,fr1\n"
+        "   add    #-12,%[o]\n"
+        "   fmov.s fr0,@%[o]\n"
+        "   add    #4,%[o]\n"
+        "   fmul   fr10,fr3\n"
+        "   fmov.s fr1,@%[o]\n"
+        "   add    #4,%[o]\n"
+        "   fmov.s fr3,@%[o]\n"
+        "   add    #-12,%[o]\n"
+        "   pref   @%[o]\n"
+        "   xor    %[k],%[o]\n"
+        : [p] "+r"(p), [n] "+r"(n), [o] "+r"(o), [pp] "+r"(pp)
         : [k] "r"(32), "f"(f_us), "f"(f_vs), "f"(f_zk)
-        : "r0", "r1", "r2", "r3", "fr0", "fr1", "fr2", "fr3", "fr4", "fr5", "fr6", "fpul", "t", "memory");
+        : "r0", "r1", "r2", "r3", "r4", "r5", "r6", "fr0", "fr1", "fr2", "fr3", "fr4", "fr5", "fpul", "t", "memory");
 #else
     for(; n; n--, p++) {
         float x = p->x, y = p->y, z = p->z, w = 1.0f;
@@ -206,70 +274,124 @@ void cd_ready_chunk(ctpk_chunk_t *c) {
         uint32_t q = v->rgb565, a = (uint32_t)v->alpha << 24 | (q & 0xf800) << 8 | (q & 0xe000) << 3 | (q & 0x7e0) << 5 | (q & 0x600) >> 1 | (q & 0x1f) << 3 | (q & 0x1c) >> 2;
         memcpy(&v->alpha, &a, 4);
     }
+    v -= c->vertex_count;
+    ctpk_mesh_t *m = (ctpk_mesh_t *)(c + 1);
+    for(int i = 0; i < c->mesh_count; i++, m++) m->reserved = m->flags & CTPK_MESH_LIT ? li_convert(&v[m->first_vertex].alpha, m->vertex_count, sizeof(*v)) : 0;
     c->magic = CTPK_READY_MAGIC;
 }
 
 void cd_indexed(const ctpk_vertex_t *vb, const uint16_t *ix, int n, float us, float vs, float zk) {
 #ifdef __sh__
+    if(n < 2) return;
     uint32_t o = (uint32_t)pvr_dr_target(cd_dr);
     cd_stat.sent += n;
     if(!(n & 1)) cd_dr ^= 32;                           /* cd_dr = queue of the last vertex */
+    n--;
     register float f_us __asm__("fr8") = us, f_vs __asm__("fr9") = vs, f_zk __asm__("fr10") = zk;
-    __asm__ __volatile__(
+    __asm__ __volatile__(                               /* two vertices at once like fast(), 25 cycles each.  Bit 15 of the index, the last vertex of a strip, becomes bit 28 of the command */
         ".align 2\n"
-        "1: mov.w  @%[ix]+,r0\n"
-        "   mov    r0,r7\n"
-        "   shll   r7\n"
-        "   mov    %[e],r3\n"
-        "   extu.w r7,r7\n"
-        "   cmp/pz r0\n"                /* bit 15: last vertex of the strip */
+        "   mov.w  @%[ix]+,r7\n"
+        "   mov    r7,r3\n"
         "   shll2  r7\n"
-        "   bf     2f\n"
-        "   mov    %[c],r3\n"
-        "2: shll   r7\n"
-        "   add    %[vb],r7\n"          /* vb + index * 16 */
-        "   mov.w  @r7+,r0\n"           /* x */
-        "   mov.w  @r7+,r1\n"           /* y */
+        "   shll2  r7\n"
+        "   and    %[im],r7\n"
+        "   add    %[vb],r7\n"
+        "   mov.w  @r7+,r0\n"
+        "   and    %[eb],r3\n"
+        "   mov.w  @r7+,r1\n"
         "   lds    r0,fpul\n"
-        "   mov.w  @r7+,r2\n"           /* z */
+        "   mov.w  @r7+,r0\n"
         "   float  fpul,fr0\n"
-        "   lds    r1,fpul\n"
-        "   add    #2,r7\n"
-        "   float  fpul,fr1\n"
-        "   lds    r2,fpul\n"
-        "   mov.w  @r7+,r0\n"           /* u */
-        "   float  fpul,fr2\n"
-        "   fldi1  fr3\n"
-        "   mov.w  @r7+,r1\n"           /* v */
         "   lds    r0,fpul\n"
-        "   mov.l  @r7,r2\n"            /* colour */
+        "   float  fpul,fr2\n"
+        "   lds    r1,fpul\n"
+        "   float  fpul,fr1\n"
+        "   add    #2,r7\n"
+        "   fldi1  fr3\n"
+        "   mov.w  @r7+,r0\n"
         "   ftrv   xmtrx,fv0\n"
+        "   mov.w  @r7+,r1\n"
+        "   lds    r0,fpul\n"
+        "   add    %[cv],r3\n"
+        "   mov.l  @r7,r6\n"
         "   float  fpul,fr4\n"
         "   lds    r1,fpul\n"
-        "   add    #24,%[o]\n"
         "   float  fpul,fr5\n"
-        "   fmul   fr8,fr4\n"
-        "   fmov   fr3,fr6\n"
+        "   mov.l  r6,@(24,%[o])\n"
+        "   mov.l  r3,@%[o]\n"
+        ".align 2\n"
+        "1: mov.w  @%[ix]+,r7\n"
+        "   fmul   fr3,fr3\n"
         "   fmul   fr9,fr5\n"
-        "   mov.l  r2,@%[o]\n"
-        "   fmul   fr6,fr6\n"
-        "   dt     %[n]\n"
+        "   add    #24,%[o]\n"
+        "   mov    r7,r3\n"
+        "   shll2  r7\n"
+        "   shll2  r7\n"
+        "   fsrra  fr3\n"
+        "   and    %[im],r7\n"
+        "   fmul   fr8,fr4\n"
+        "   add    %[vb],r7\n"
         "   fmov.s fr5,@-%[o]\n"
-        "   fsrra  fr6\n"                /* 1 / w (w > 0) */
+        "   mov.w  @r7+,r0\n"
+        "   and    %[eb],r3\n"
+        "   fmul   fr3,fr1\n"
         "   fmov.s fr4,@-%[o]\n"
-        "   fmul   fr6,fr1\n"
-        "   fmul   fr6,fr0\n"
-        "   fmul   fr10,fr6\n"
-        "   fmov.s fr6,@-%[o]\n"
-        "   fmov.s fr1,@-%[o]\n"
-        "   fmov.s fr0,@-%[o]\n"
-        "   mov.l  r3,@-%[o]\n"
+        "   mov.w  @r7+,r1\n"
+        "   fmul   fr3,fr0\n"
+        "   lds    r0,fpul\n"
+        "   add    #-12,%[o]\n"
+        "   mov.w  @r7+,r0\n"
+        "   fmul   fr10,fr3\n"
+        "   fmov.s fr0,@%[o]\n"
+        "   float  fpul,fr0\n"
+        "   lds    r0,fpul\n"
+        "   add    #4,%[o]\n"
+        "   float  fpul,fr2\n"
+        "   fmov.s fr1,@%[o]\n"
+        "   lds    r1,fpul\n"
+        "   add    #4,%[o]\n"
+        "   float  fpul,fr1\n"
+        "   fmov.s fr3,@%[o]\n"
+        "   add    #2,r7\n"
+        "   fldi1  fr3\n"
+        "   mov.w  @r7+,r0\n"
+        "   add    #-12,%[o]\n"
+        "   ftrv   xmtrx,fv0\n"
         "   pref   @%[o]\n"
+        "   mov.w  @r7+,r1\n"
+        "   xor    %[k],%[o]\n"
+        "   lds    r0,fpul\n"
+        "   add    %[cv],r3\n"
+        "   mov.l  @r7,r6\n"
+        "   dt     %[n]\n"
+        "   float  fpul,fr4\n"
+        "   lds    r1,fpul\n"
+        "   float  fpul,fr5\n"
+        "   mov.l  r6,@(24,%[o])\n"
         "   bf/s   1b\n"
+        "   mov.l  r3,@%[o]\n"
+        "   fmul   fr3,fr3\n"
+        "   fmul   fr9,fr5\n"
+        "   add    #24,%[o]\n"
+        "   fsrra  fr3\n"
+        "   fmul   fr8,fr4\n"
+        "   fmov.s fr5,@-%[o]\n"
+        "   fmul   fr3,fr1\n"
+        "   fmov.s fr4,@-%[o]\n"
+        "   fmul   fr3,fr0\n"
+        "   add    #-12,%[o]\n"
+        "   fmul   fr10,fr3\n"
+        "   fmov.s fr0,@%[o]\n"
+        "   add    #4,%[o]\n"
+        "   fmov.s fr1,@%[o]\n"
+        "   add    #4,%[o]\n"
+        "   fmov.s fr3,@%[o]\n"
+        "   add    #-12,%[o]\n"
+        "   pref   @%[o]\n"
         "   xor    %[k],%[o]\n"
         : [ix] "+r"(ix), [n] "+r"(n), [o] "+r"(o)
-        : [vb] "r"(vb), [k] "r"(32), [c] "r"(PVR_CMD_VERTEX), [e] "r"(PVR_CMD_VERTEX_EOL), "f"(f_us), "f"(f_vs), "f"(f_zk)
-        : "r0", "r1", "r2", "r3", "r7", "fr0", "fr1", "fr2", "fr3", "fr4", "fr5", "fr6", "fpul", "t", "memory");
+        : [vb] "r"(vb), [k] "r"(32), [im] "r"(CTPK_INDEX_MASK << 4), [eb] "r"(PVR_CMD_VERTEX_EOL - PVR_CMD_VERTEX), [cv] "r"(PVR_CMD_VERTEX), "f"(f_us), "f"(f_vs), "f"(f_zk)
+        : "r0", "r1", "r3", "r6", "r7", "fr0", "fr1", "fr2", "fr3", "fr4", "fr5", "fpul", "t", "memory");
 #else
     cd_stat.sent += n;
     for(; n; n--, ix++) {
@@ -291,6 +413,7 @@ typedef struct { float X, Y, w, u, v; uint32_t c; } cv_t;
 
 static uint32_t mixc(uint32_t a, uint32_t b, float t) {
     uint32_t r = 0;
+    if(lit) { float x, y; memcpy(&x, &a, 4); memcpy(&y, &b, 4); x += (y - x) * t; memcpy(&r, &x, 4); return r; }
     int k = (int)(t * 256.0f);
     for(int s = 0; s < 32; s += 8) { int p = a >> s & 255, q = b >> s & 255; r |= (uint32_t)((p + ((q - p) * k >> 8)) & 255) << s; }
     return r;
@@ -332,7 +455,7 @@ static void slow(const ctpk2_vertex_t *p, int n, float us, float vs, float zk, i
     for(; n; n--, p++) {
         float x = p->x, y = p->y, z = p->z, w = 1.0f;
         mat_trans_nodiv(x, y, z, w);
-        t[k].X = x; t[k].Y = y; t[k].w = w; t[k].u = p->u * us; t[k].v = p->v * vs; t[k].c = p->argb;
+        t[k].X = x; t[k].Y = y; t[k].w = w; t[k].u = p->u * us; t[k].v = p->v * vs; t[k].c = odd ? li_mul(p->argb) : p->argb;
         near += !(w > NEAR_W); k++;
         if(p->cmd & 0x1000) { piece(t, k, near, zk, cap); k = near = 0; }
         else if(k == MAX_STRIP) {                       /* an even number of vertices keeps the winding */
@@ -360,19 +483,20 @@ static void draw_chunk(const ctpk2_chunk_t *c, int list, const float e[3], float
     const ctpk2_cluster_t *cl0 = (const ctpk2_cluster_t *)((const uint8_t *)c + c->cluster_offset);
     const ctpk2_vertex_t *vb = (const ctpk2_vertex_t *)((const uint8_t *)c + c->vertex_offset);
     const float small = cd_min_px, ex = e[0], ey = e[1], ez = e[2];
-    int back = cd_cull == 3, ntest = 0, ndrawn = 0;
+    const ctpk2_vertex_t *run = NULL;                   /* neighbouring clusters are sent as one piece */
+    int back = cd_cull == 3, ntest = 0, ndrawn = 0, nmesh = 0, nin = 0, ntri = 0, nrun = 0, sent = cd_stat.sent;      /* counted here: cd_stat could share a cache line's place with the vertices */
     m += list == 0 ? 0 : list == 1 ? c->op_count : c->op_count + c->pt_count;
     end = m + (list == 0 ? c->op_count : list == 1 ? c->pt_count : c->tr_count);
-    cd_stat.meshes += end - m;
+    nmesh = end - m;
     for(; m < end; m++) {
         PREF(m + 2);
-        int f = classify(m->center, m->radius, s, small, far_dist), sent0 = 0, first = 1;
+        int f = classify(m->center, m->radius, s, small, (m->tsp >> 26) == DETAIL && far_dist > cd_detail_far ? (cd_detail_far < 0 ? -1e6f : cd_detail_far) : far_dist), sent0 = 0, first = 1;
         if(f == OUT) continue;
         const ctpk2_cluster_t *k = cl0 + m->first_cluster, *kend = k + m->cluster_count;
         const ctpk2_vertex_t *v = vb + m->first_vertex, *next;
         float us = pow2f(m->u_exp), vs = pow2f(m->v_exp), zk = 1.0f + (int)m->z_bias * 0.0004f;
         PREF(k);
-        cd_stat.meshes_in++; ntest += kend - k;
+        nin++; ntest += kend - k;
         for(; k < kend; k++, v = next) {
             int n = k->vertex_count, g = f;
             next = v + n;
@@ -386,16 +510,19 @@ static void draw_chunk(const ctpk2_chunk_t *c, int list, const float e[3], float
                 }
             }
             if(f != INSIDE && !(g = classify(k->center, k->radius, s, small, 1e9f))) continue;
-            if(cd_stat.sent + n + 8 > cap) { cd_stat.dropped++; continue; }
-            PREF(v); PREF(v + 2);
-            if(first) { header(list, m); sent0 = cd_stat.sent; first = 0; }
+            if(sent + n + 8 > cap) { cd_stat.dropped++; continue; }
             ndrawn++;
-            if(g == NEAR) slow(v, n, us, vs, zk, cap);
-            else { fast(v, n, us, vs, zk); cd_stat.sent += n; }
+            if(g != NEAR && run && run + nrun == v) { nrun += n; sent += n; continue; }
+            PREF(v); PREF(v + 2);
+            if(run) { fast(run, nrun, us, vs, zk); run = NULL; }
+            if(first) { cd_stat.sent = sent; header(list, m); sent0 = sent = cd_stat.sent; first = 0; }
+            if(g == NEAR || odd) { cd_stat.sent = sent; slow(v, n, us, vs, zk, cap); sent = cd_stat.sent; }
+            else { run = v; nrun = n; sent += n; }
         }
-        if(!first) cd_stat.tris += (int)(((uint32_t)(cd_stat.sent - sent0) * m->tri_ratio) >> 16);
+        if(run) { fast(run, nrun, us, vs, zk); run = NULL; }
+        if(!first) ntri += (int)(((uint32_t)(sent - sent0) * (lit ? 0xa000u : m->tri_ratio)) >> 16);
     }
-    cd_stat.clusters += ntest; cd_stat.drawn += ndrawn;
+    cd_stat.sent = sent; cd_stat.tris += ntri; cd_stat.meshes += nmesh; cd_stat.meshes_in += nin; cd_stat.clusters += ntest; cd_stat.drawn += ndrawn;
 }
 
 void cd_draw_chunk(const void *chunk, int list, const float rot[3][3], const float pos[3], float scale, int cap) {

@@ -77,6 +77,7 @@ def pack(name, bank, objs, bones, A):
     def shade2(vb, m, B, st):
         """material ambient + emissive + diffuse * (fixed light from above in the standing pose), so a figure has volume without run-time lighting"""
         n = gxmd.field(vb, "nrm") if "nrm" in vb["off"] else np.zeros((vb["n"], 3)); up = bones[cur[0]][:3, 1]; k = (A.fill + A.top * (n @ up))[:, None]; h = m["hdr"]
+        if m["tag"] & 2: return cc.shade_ac(vb, m, up)
         if m["tag"] & 0x10 and "col" in vb["off"]: return shade(vb, m, B, st)
         di, am, em = cc.rgba(h[11]), cc.rgba(h[12]), cc.rgba(h[14]); return np.clip(np.concatenate([am[:3] + em[:3] + di[:3] * k, np.full((vb["n"], 1), di[3])], 1), 0, 1), n
     cc.init, cc.convert_object, cc.shade = init2, obj2, shade2; cc.levels = lambda art, b: levels(art, b) if base[b] in used else blank

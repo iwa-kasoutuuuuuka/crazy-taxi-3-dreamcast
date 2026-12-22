@@ -3,6 +3,7 @@
 #include <math.h>
 #include <string.h>
 #include "scenery.h"
+#include "light.h"
 
 #define NEAR_W   4.0f
 #define GUARD    2000.0f            /* larger screen coordinates are clipped: keeps the PVR edge equations accurate */
@@ -155,7 +156,7 @@ static void header(const ctpk_mesh_t *m, int back) {
     h[0] = 0x80840000u | lists[m->list] << 24 | (t ? 8 : 0) | 2;
     /* the opaque dome ignores the depth: KOS's background plane lies at 1/w = 0.0001, in front of everything beyond 10000 units */
     h[1] = (back && m->list == CTPK_LIST_OP ? 7u : 6u) << 29 | ((m->flags & CTPK_MESH_TWO_SIDED) ? 0u : 3u) << 27 | (t ? 1u << 25 : 0) | 1u << 23;
-    h[2] = tsp; h[3] = h3;
+    h[2] = back ? tsp : li_tsp(tsp); h[3] = h3;
     h[4] = h[5] = h[6] = h[7] = 0;
     pvr_dr_commit(h);
     sent++;

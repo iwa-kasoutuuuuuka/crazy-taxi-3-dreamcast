@@ -61,8 +61,20 @@ def addr_mode(f):
 
 def rgba(w): return np.array([w >> 24 & 255, w >> 16 & 255, w >> 8 & 255, w & 255]) / 255.0
 
+def ndl45(ny):
+    """max(0, N.L) for a light 45 degrees high, averaged over all headings of the thing"""
+    f = np.linspace(0, np.pi, 33)[:, None]; ny = np.clip(np.asarray(ny, float), -1, 1); h = np.sqrt(1 - ny * ny); return np.maximum(0, .70710678 * (ny + h * np.cos(f))).mean(0)
+def lit(m):
+    e = rgba(m["hdr"][14])[:3].mean(); return bool(m["tag"] & 2) and e <= .5 * (e + .75 * rgba(m["hdr"][12])[:3].mean() + .3 * rgba(m["hdr"][11])[:3].mean())
+def shade_ac(vb, m, up=None):
+    n = vb["n"]; h = m["hdr"]; nrm = gxmd.field(vb, "nrm") if "nrm" in vb["off"] else np.zeros((n, 3)); vc = bool(m["tag"] & 0x10); one = np.ones((n, 4)); col = lambda k: gxmd.field(vb, k)[:, [2, 1, 0, 3]] / 255.
+    def pick(k, x0, mc):
+        x = h[16] >> 8 * k & 255; x = x0 if x == 255 else x; f = {1: "col", 2: "col2"}.get(x); return one * mc if not vc or f is None else col(f) if f in vb["off"] else one * [0, 0, 0, 1]
+    am, di = pick(2, 2, rgba(h[12])), pick(1, 1, rgba(h[11])); k = ndl45(nrm @ up if up is not None else nrm[:, 1])[:, None]
+    return np.clip(np.concatenate([rgba(h[14])[:3] + am[:, :3] * .75 + di[:, :3] * .9 * k, di[:, 3:]], 1), 0, 1), nrm
 def shade(vb, m, A, stat):
     """float RGBA per vertex of the buffer, lighting baked"""
+    if m["tag"] & 2: return shade_ac(vb, m)
     n = vb["n"]; baked = bool(m["tag"] & 0x10) and "col" in vb["off"]; h = m["hdr"]
     nrm = gxmd.field(vb, "nrm") if "nrm" in vb["off"] else np.zeros((n, 3))
     L = np.array(A.sun, float); k = np.clip(nrm @ L, 0, None)[:, None] * A.sun_scale if "nrm" in vb["off"] else np.full((n, 1), A.sun_scale)
@@ -156,7 +168,7 @@ def convert_object(oi):
             else: am = addr_mode(mode)
             bad = ~np.isfinite(uv); st["nonfinite_uv"] += int(bad[np.unique(T)].any(1).sum()); uv = np.where(bad, 0, uv)
         zb = m["hdr"][9] & 31 if m["tag"] & 0x1000 else 0
-        key = (lst, (tex,) + kind if tex >= 0 else None, src, dst, 2 if decal else 3 if lst == TR else 1, am, zb, int(bool(m["tag"] & 0x40)))
+        key = (lst, (tex,) + kind if tex >= 0 else None, src, dst, 2 if decal else 3 if lst == TR else 1, am, zb, int(bool(m["tag"] & 0x40)) | (2 if lit(m) else 0))
         # UV: move whole tiles off, split into tile bins if s16 cannot hold 1/8 texel
         W = np.array(DIM[tex][:2], float) if tex >= 0 else np.ones(2); per = np.array([2. if am & 8 else 1., 2. if am & 4 else 1.]); wrap = np.array([not am & 2, not am & 1])
         want = 2.0 ** np.floor(np.log2(1 / (TEXEL_FRACTION * W))); room = 32766 * want * 2; tv = uv[T]

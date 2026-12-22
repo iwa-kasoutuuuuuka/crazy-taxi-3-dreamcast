@@ -18,7 +18,7 @@ int pasInit(Pas *p, const PasIo *io, void *ram, uintptr_t vram, uint32_t vram_n,
     if (!ram || (uintptr_t)ram & 31 || vram & 31 || !map || city < 0 || city > 2 || taxi < 0 || taxi > 11) return 1;
     p->io = *io; p->ram = ram; p->vram = (uint32_t)vram; p->vram_n = vram_n & ~31u; p->map = map; p->map_n = map_n; p->city = city; p->driver = taxi;
     for (i = 0; i < 6; i++) { ct_mtx m; ct_passenger_seat(taxi, i, m); memcpy(seat[i], m[3], 12); }
-    pgInit(&p->w, city, taxi, seed, (const float (*)[3])seat, ground, ray, user);
+    pgInit(&p->w, city, ct_person(taxi), seed, (const float (*)[3])seat, ground, ray, user);
     for (i = 0; i < PAS_GROUPS; i++) p->grp[i].idx = -1;
     return 0;
 }

@@ -22,6 +22,10 @@ extern float cd_min_px;                 /* spheres with a smaller radius on scre
 /* once after a chunk was read: checks it and puts VRAM addresses into its meshes. 1 = ok */
 int  cd_fix_chunk(void *chunk, uint32_t size, const ctpk_texture_t *tex, const pvr_ptr_t *addr);
 
+/* once, after cd_fix_chunk(), for things that move: meshes marked CTPK2_LIT get the light of the place (light.h) */
+void cd_light_chunk(void *chunk);
+extern float cd_detail_far;                             /* second textures (blend 2 * layer * picture) are drawn up to here, < 0 = none */
+
 /* per frame: camera (unit vectors, rgt = fwd x up). Resets cd_stat. */
 void cd_begin(const float eye[3], const float fwd[3], const float rgt[3], const float upv[3], float far_dist);
 /* per frame: picks the visible chunks, near ones first. chunk(i) returns the data or NULL while it is not loaded. */

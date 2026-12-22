@@ -1,5 +1,5 @@
 TARGET = viewer.elf
-OBJS = viewer.o water.o ui.o ja.o crash.o diag.o citydraw.o drive.o chars.o ride.o scenery.o audio.o carsound.o sound.o stage_sound.o bigscreen.o rumble.o fx.o game_ref.o crazyx_cars.o crazyx_ref.o crazyx_obj.o replay_ref.o replay_act.o passenger.o voice.o driver_ref.o pass_cam.o passenger_ref.o passenger_voice.o prp_ground.o gdrom.o disc.o pads.o peds_ref.o props_ref.o movie.o options.o ending.o window.o progress.o replay_card.o replay_menu.o save.o save_ref.o
+OBJS = viewer.o fastmath.o water.o ui.o ja.o crash.o diag.o citydraw.o light.o drive.o chars.o ride.o scenery.o audio.o carsound.o sound.o stage_sound.o bigscreen.o rumble.o fx.o game_ref.o crazyx_cars.o crazyx_ref.o crazyx_obj.o replay_ref.o replay_act.o passenger.o voice.o driver_ref.o pass_cam.o passenger_ref.o passenger_voice.o prp_ground.o gdrom.o disc.o pads.o peds_ref.o props_ref.o movie.o options.o ending.o window.o progress.o replay_card.o replay_menu.o save.o save_ref.o
 KOS_CFLAGS += -O3 -ffast-math -Wall -Wextra -std=gnu11 -DCT3_COL2
 # src/dc/diag.c looks over the shoulder of these
 DIAG_WRAP = $(foreach f,fs_iso9660_init vmu_fs_init maple_wait_scan malloc calloc memalign arch_panic arch_abort arch_exit_handler,-Wl,--wrap=$(f))
@@ -7,6 +7,7 @@ all: $(TARGET)
 include $(KOS_BASE)/Makefile.rules
 $(TARGET): $(OBJS)
 	kos-cc $(DIAG_WRAP) -Wl,--wrap=cdrom_read_toc,--wrap=fs_open,--wrap=fs_read,--wrap=cdrom_read_sectors_ex,--wrap=maple_dev_status,--wrap=cdrom_get_status,--wrap=cdrom_reinit -o $@ $^ -lm
+viewer.o: zones.c zones.h
 crash.o: crash.h
 disc.o viewer.o: disc.h crash.h
 pads.o viewer.o: pads.h
@@ -18,6 +19,8 @@ ui.o viewer.o: ui.h ui_data.h
 ui.o options.o ja.o: ja.h ja_data.h
 citydraw.o viewer.o: crash.h citydraw.h ctpack2.h ctpack.h drive.h chars.h
 chars.o: chars.h ctpack.h
+light.o citydraw.o viewer.o scenery.o: light.h
+light.o: light_ref.h
 ride.o viewer.o drive.o: ride.h chars.h ctpack.h
 scenery.o: scenery.h ctpack.h
 audio.o carsound.o sound.o stage_sound.o: audio.h carsound.h sound.h drive.h stage_sound.h

@@ -56,7 +56,8 @@ static void bil(tex_t *t, int k, float u, float v, int mu, int mv, float *o) {
 typedef struct { float x, y, z, u, v, c[4]; } sv_t;
 typedef struct { float z; u8 c[4]; int next; u8 src, dst; } frag_t;
 static float zb[W * H]; static u8 col[W * H][4]; static int head[W * H]; enum { MAXFRAG = 8 << 20 }; static frag_t frag[MAXFRAG]; static int nfrag;
-static struct { tex_t *t; int env, mu, mv, use_a, always, cull, src, dst, tr; float ref, lodk; } S;
+u32 soft_fog[131];                                        /* fog table, 128 = density register, 129 = colour */
+static struct { int fog, inten; float face[4]; tex_t *t; int env, mu, mv, use_a, always, cull, src, dst, tr; float ref, lodk; } S;
 static inline float cl(float x) { return x < 0 ? 0 : x > 1 ? 1 : x; }
 static void tri(const sv_t *a, const sv_t *b, const sv_t *c) {
     double ar = ((double)b->x - a->x) * ((double)c->y - a->y) - ((double)c->x - a->x) * ((double)b->y - a->y);
@@ -88,6 +89,12 @@ static void tri(const sv_t *a, const sv_t *b, const sv_t *c) {
                 if(S.env == 0) memcpy(o, T, 16); else if(S.env == 2) for(int i = 0; i < 3; i++) o[i] += (T[i] - o[i]) * T[3]; else { for(int i = 0; i < 3; i++) o[i] *= T[i]; o[3] = S.env == 1 ? T[3] : T[3] * o[3]; }
             }
             if(S.ref > 0 && o[3] < S.ref) continue;
+            if(S.fog) {                                  /* table fog: 1/w * scale -> exponent and 4 bits of mantissa, then between the two values of the entry */
+                u32 den = soft_fog[128]; float g = z * (float)(den >> 8 & 255) / 128.f * ldexpf(1, (int8_t)(den & 255)); g = g < 1 ? 1 : g > 255.9999f ? 255.9999f : g;
+                int e = 0; while(g >= 2) { g *= .5f; e++; }
+                float m = (g - 1) * 16; int i = (int)m; u32 v = soft_fog[e * 16 + i]; float a = ((v >> 8 & 255) + ((float)(v & 255) - (float)(v >> 8 & 255)) * (m - i)) / 255.f;
+                for(int j = 0; j < 3; j++) o[j] += ((soft_fog[129] >> (16 - 8 * j) & 255) / 255.f - o[j]) * a;
+            }
             u8 *d;
             if(!S.tr) { zb[k] = z; d = col[k]; }
             else { if(nfrag >= MAXFRAG) return; frag_t *f = &frag[nfrag]; f->z = z; f->src = S.src; f->dst = S.dst; int *pp = &head[k]; while(*pp && frag[*pp].z <= z) pp = &frag[*pp].next; f->next = *pp; *pp = nfrag++; d = f->c; }
@@ -107,9 +114,11 @@ void soft_render(const u8 *ta, size_t tn, const u8 *vr, const u32 *pl, int pt_re
         if(w[0] >> 29 == 4) {
             u32 list = w[0] >> 24 & 7, tsp = w[2], isp = w[1]; n = 0; skip = isp >> 29 == 0; S.t = w[0] & 8 ? get(w[3], tsp) : NULL;
             S.env = tsp >> 6 & 3; S.mu = tsp >> 16 & 1 ? 2 : tsp >> 18 & 1; S.mv = tsp >> 15 & 1 ? 2 : tsp >> 17 & 1; S.always = isp >> 29 == 7; S.cull = isp >> 27 & 3; S.use_a = tsp >> 20 & 1; S.src = tsp >> 29; S.dst = tsp >> 26 & 7; S.tr = list == 2;
+            S.fog = (tsp >> 22 & 3) == 0; S.inten = (w[0] >> 4 & 3) == 2; if(S.inten) { S.face[0] = f[5]; S.face[1] = f[6]; S.face[2] = f[7]; S.face[3] = f[4]; }
             S.lodk = (tsp >> 8 & 15) / 4.f; if(S.lodk <= 0) S.lodk = 1; S.ref = list == 4 ? pt_ref / 255.f : 0;
         } else if(w[0] >> 29 == 7) {
             sv_t p = { f[1], f[2], f[3], f[4], f[5], { (w[6] >> 16 & 255) / 255.f, (w[6] >> 8 & 255) / 255.f, (w[6] & 255) / 255.f, (w[6] >> 24) / 255.f } };
+            if(S.inten) { for(int i = 0; i < 3; i++) p.c[i] = cl(cl(f[6]) * S.face[i]); p.c[3] = cl(S.face[3]); }
             if(n >= 2 && !skip) { if(n & 1) tri(&v[1], &v[0], &p); else tri(&v[0], &v[1], &p); }
             if(n >= 2) { v[0] = v[1]; v[1] = p; } else v[n] = p;
             n = w[0] >> 28 & 1 ? 0 : n + 1;

@@ -23,6 +23,7 @@ enum { CTPK_LIST_OP = 0, CTPK_LIST_PT = 1, CTPK_LIST_TR = 2 };
 #define CTPK_UV_FLIP_U    8
 
 /* ctpk_mesh_t.flags */
+#define CTPK_MESH_LIT 2u                /* moving things: the light of the place acts on it (light.h) */
 #define CTPK_MESH_TWO_SIDED 1u          /* otherwise back faces are culled */
 
 typedef struct {
@@ -83,7 +84,7 @@ typedef struct {
     uint8_t  tex_env;                   /* 0 replace, 1 modulate, 2 decal, 3 modulate alpha */
     uint8_t  uv_mode, z_bias;           /* z_bias 0..16, larger = nearer */
     uint16_t strip_count, triangle_count;
-    uint32_t flags, reserved;
+    uint32_t flags, reserved;           /* flags 1 two-sided, 2 lit; reserved: colour of a lit mesh, set by cd_ready_chunk() */
 } ctpk_mesh_t;
 
 typedef struct {

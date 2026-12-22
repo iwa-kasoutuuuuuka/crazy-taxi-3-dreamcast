@@ -9,6 +9,7 @@
 #include <math.h>
 #include <dc/biosfont.h>
 #include "citydraw.h"
+#include "zones.c"                                      /* which objects the original draws from where */
 #include "ui.h"
 #include "drive_replay.h"
 #include "replay_card.h"
@@ -29,6 +30,7 @@
 #include "chars.h"
 #include "ride.h"
 #include "scenery.h"
+#include "light.h"
 #include "sound.h"
 #include "stage_sound.h"
 #include "bigscreen.h"
@@ -181,6 +183,7 @@ static void idle_pvr(void);
 static void *whole_file(const char *fn, size_t *size);
 static void unload_city(void) {
     while(io_chunk >= 0) thd_pass();
+    zones_free();
     bigscreen_close();
     if(slot) for(uint32_t i = 0; i < hd.chunk_count; i++) free(slot[i].data);
     if(txaddr) for(uint32_t i = 0; i < hd.texture_count; i++) if(txaddr[i]) pvr_mem_free(txaddr[i]);
@@ -261,6 +264,7 @@ static int load_car(int car) {                          /* 0..14, original numbe
         ctx = calloc(h.texture_count, sizeof(*ctx)); cchunk = calloc(ncar, sizeof(*cchunk));
         ok = read_at(h.chunk_dir_offset, cdir, ncar * sizeof(*cdir)) && read_at(h.texture_dir_offset, ctex, h.texture_count * sizeof(*ctex)) && load_textures(&h, ctex, ctx);
         for(int i = 0; ok && i < ncar; i++) ok = (cchunk[i] = memalign(32, cdir[i].size)) && read_at(cdir[i].offset, cchunk[i], cdir[i].size) && cd_fix_chunk(cchunk[i], cdir[i].size, ctex, ctx);
+        for(int i = 0; ok && i < ncar; i++) cd_light_chunk(cchunk[i]);
         uint32_t most = 0;
         for(int i = 0; ok && i < ncar; i++) if(cdir[i].triangle_count > most) { most = cdir[i].triangle_count; car_body = cdir[i].id; }
     }
@@ -309,7 +313,7 @@ static void load_ride(int car) {
 static uint8_t *man_pak;
 static uint32_t man_texn;
 static int man_no;
-static int load_man(int n) {                            /* driver 0..11, same numbers as the cars */
+static int load_man(int n) {                            /* driver 0..11, the number of his taxi */
     static const void *map, *mot;
     static size_t nm, nt;
     size_t np = 0;
@@ -318,7 +322,7 @@ static int load_man(int n) {                            /* driver 0..11, same nu
     free(mtx_addr); free(man_pak); mtx_addr = NULL; man_texn = 0; man_parts = 0; man_no = n;
     if(!map) map = whole_file("/cd/chars.map", &nm);
     if(!mot) if(!(mot = whole_file("/cd/man.mot", &nt))) mot = whole_file("/cd/lite.mot", &nt);
-    sprintf(name, "d%02d", n); sprintf(fn, "/cd/%s.pak", name);
+    sprintf(name, "d%02d", ct_person(n)); sprintf(fn, "/cd/%s.pak", name);
     uint8_t *pak = man_pak = whole_file(fn, &np);
     const ct_figure *f = map ? ct_figure_find(map, nm, name) : NULL;
     const ctpk_header_t *h = (const ctpk_header_t *)pak;
@@ -384,7 +388,7 @@ static void pose_man(int steps) {
     int rig = m->rig, n = man_gesture(ch, &rig);
     if(!n) { rig = m->rig; n = ct_motion_eval(&mots, m, man_t, CT_MAX_CH, ch); }
     drive_pose(p, car); memcpy(car[3], p, sizeof(p));
-    ct_driver_seat(man_no, man_no, seat); ct_mul(seat, car, root);
+    ct_driver_seat(man_no, ct_person(man_no), seat); ct_mul(seat, car, root);
     ct_pose(ch, n, rig, (const ct_mtx *)&root, node); ct_hands(ch, n, sel);
     man_parts = ct_char_parts(&man, (const ct_mtx *)node, sel, 0xffff, man_part);
 }
@@ -452,6 +456,14 @@ static int load_city(const char *name) {
         if(fs_read(c, path, npath * 12) != npath * 12) npath = 0;
         fs_close(c);
     }
+    sprintf(fn, "/cd/%s.zon", name);
+    if((c = fs_open(fn, O_RDONLY)) != FILEHND_INVALID) {        /* not there: everything is drawn */
+        size_t n = fs_total(c);
+        void *z = malloc(n + 32);
+        if(z && fs_read(c, z, n) != (ssize_t)n) { free(z); z = NULL; }
+        fs_close(c);
+        printf("CT3DC: zones %s\n", zones_set(z, n, hd.chunk_count) ? "ok" : "not usable");
+    }
     if(cx_now >= 0) {                                   /* no route file: start point and direction of the stage */
         const CxStage *s = cx_stage(cx_now);
         float a = s->yaw * (6.283185f / 65536.0f);
@@ -459,6 +471,7 @@ static int load_city(const char *name) {
         for(int k = 0; k < 3; k++) { path[k][0] = s->start[0] + 10000.0f * k * fsin(a); path[k][1] = s->start[1]; path[k][2] = s->start[2] + 10000.0f * k * fcos(a); }
     }
     PVR_SET(0x11c, hd.pt_alpha_ref);
+    li_open(cx_own() ? cx_stage(cx_now)->file : name);
     far_dist = hd.draw_distance; cull_mode = 3;
     printf("CT3DC: %s loaded, %lu chunks, %lu textures, VRAM free %lu, path %d\n", name, (unsigned long)hd.chunk_count,
            (unsigned long)hd.texture_count, (unsigned long)pvr_mem_available(), npath);
@@ -534,11 +547,11 @@ static void fill(float dist, int tries) {               /* waits until everythin
 }
 
 /* ---------------------------------------------------------------- drawing */
-static const void *ready_chunk(int i) { return slot[i].state == 2 ? slot[i].data : NULL; }
+static const void *ready_chunk(int i) { return slot[i].state == 2 && zone_shows(i, dir[i].origin[1]) ? slot[i].data : NULL; }
 
 #define WIDE (415.692f / cd_focal)                      /* 1 at the normal angle of view, less through a long lens */
 static float cur_scale;                                 /* chunk units -> world of the loaded matrix */
-static uint32_t last_head[3];           /* same state again: no new header. Cleared by load_matrix(), so other drawing in between does no harm */
+static uint32_t last_head[4];           /* same state again: no new header. Cleared by load_matrix(), so other drawing in between does no harm */
 /* world = v * scale * rot + pos (row vectors) */
 static void load_matrix(const float rot[3][3], const float *pos, float s) {
     static matrix_t m __attribute__((aligned(32)));
@@ -572,9 +585,11 @@ static void begin_scenery(uint32_t t60) {
 static inline uint32_t argb(const ctpk_vertex_t *v) { uint32_t c; memcpy(&c, &v->alpha, 4); return c; }     /* after cd_ready_chunk() */
 
 static float mul_c[4]; static int mul_on;               /* colour of the thing being drawn (Crazy X), r g b a */
+static int lit, odd;                                    /* this mesh has a brightness instead of a colour, or many hues: light.h */
 static uint32_t argbx(const ctpk_vertex_t *v) {
     uint32_t c = argb(v);
-    if(!mul_on) return c;
+    if(odd) c = li_mul(c);
+    if(!mul_on || lit) return c;
     return (uint32_t)((float)(c >> 24) * mul_c[3]) << 24 | (uint32_t)((float)(c >> 16 & 255) * mul_c[0]) << 16 | (uint32_t)((float)(c >> 8 & 255) * mul_c[1]) << 8 | (uint32_t)((float)(c & 255) * mul_c[2]);
 }
 
@@ -589,6 +604,7 @@ typedef struct { float X, Y, w, u, v; uint32_t c; } cv_t;
 
 static uint32_t mixc(uint32_t a, uint32_t b, float t) {
     uint32_t r = 0;
+    if(lit) { float x, y; memcpy(&x, &a, 4); memcpy(&y, &b, 4); x += (y - x) * t; memcpy(&r, &x, 4); return r; }
     int k = (int)(t * 256.0f);
     for(int s = 0; s < 32; s += 8) { int p = a >> s & 255, q = b >> s & 255; r |= (uint32_t)((p + ((q - p) * k >> 8)) & 255) << s; }
     return r;
@@ -628,11 +644,12 @@ static void send_header(const ctpk_mesh_t *m) {
         tsp |= 1u << 13 | (uint32_t)(x->mip_adjust & 15) << 8 | (uint32_t)(__builtin_ctz(x->width) - 3) << 3 | (uint32_t)(__builtin_ctz(x->height) - 3);
         h3 = x->tcw | ((((uint32_t)cur_tx[ti] - x->reserved0) & 0x7fffff) >> 3);
     }
-    if(last_head[0] == h1 && last_head[1] == tsp && last_head[2] == h3) return;
-    last_head[0] = h1; last_head[1] = tsp; last_head[2] = h3;
+    lit = m->reserved != 0;
+    if(last_head[0] == h1 && last_head[1] == tsp && last_head[2] == h3 && last_head[3] == m->reserved && !(lit && mul_on)) return;
+    last_head[0] = lit && mul_on ? 0 : h1; last_head[3] = m->reserved; last_head[1] = tsp; last_head[2] = h3;
     h = (uint32_t *)pvr_dr_target(dr);
-    h[0] = 0x80840000u | lists[m->list] << 24 | (t ? 8 : 0) | 2; h[1] = h1; h[2] = tsp; h[3] = h3;
-    h[4] = h[5] = h[6] = h[7] = 0;
+    h[0] = 0x80840000u | lists[m->list] << 24 | (t ? 8 : 0) | 2; h[1] = h1; h[2] = li_tsp(tsp); h[3] = h3;
+    if(lit) { h[0] |= 0x20; li_face(h, m->reserved, mul_on ? mul_c : NULL); } else h[4] = h[5] = h[6] = h[7] = 0;
     pvr_dr_commit(h);
     sent++;                                             /* headers use the vertex buffer too */
 }
@@ -652,7 +669,8 @@ static int draw_direct(const ctpk_chunk_t *c, const ctpk_mesh_t *m) {
 
 static void draw_mesh(const ctpk_chunk_t *c, const ctpk_mesh_t *m) {
     if(c->magic != CTPK_READY_MAGIC) cd_ready_chunk((ctpk_chunk_t *)c);
-    if(!mul_on && draw_direct(c, m)) return;
+    odd = li_on && (m->flags & CTPK_MESH_LIT) && !m->reserved;
+    if((!mul_on || m->reserved) && !odd && draw_direct(c, m)) return;
     const ctpk_vertex_t *vb = (const ctpk_vertex_t *)((const uint8_t *)c + c->vertex_offset) + m->first_vertex;
     const uint16_t *ix = (const uint16_t *)((const uint8_t *)c + c->index_offset) + m->first_index, *end = ix + m->index_count;
     int n = m->vertex_count, near = 0;
@@ -778,6 +796,7 @@ static void load_traffic(int city) {
             ok = ok && load_textures(&h, ttex, ttx);
             tex_mask = 0;
             for(uint32_t i = 0; ok && i < ttexn; i++) ttcw[i] = cd_tcw(&ttex[i], ttx[i]);
+            for(int i = 0; ok && i < ntcar; i++) cd_light_chunk((uint8_t *)tcar + tdir[i].offset);
         }
         fs_close(fd);
     }
@@ -798,6 +817,12 @@ static const ctpk_dir_t *find_part(uint32_t id) {
     return NULL;
 }
 
+/* the camera avoids walls, not cars (as in the original, docs/CAMERA.md): a bus that passes by can go through it. From inside there are only the black backs of its windows and seats: such a car is not drawn, its shadow is */
+static int eye_inside(const ctpk_dir_t *d, const float m[4][3]) {
+    const float rel[3] = { eye[0] - m[3][0], eye[1] - m[3][1], eye[2] - m[3][2] };
+    for(int k = 0; k < 3; k++) if(fabsf(dot(rel, m[k]) - d->origin[k]) > d->half[k] + 1.0f) return 0;
+    return 1;
+}
 /* once a frame: parts of the cars in view, their shadows go to fx */
 static void collect_cars(void) {
     const Traffic *t = drive_cars();
@@ -812,6 +837,7 @@ static void collect_cars(void) {
         for(int i = 0; i < n && ntpart < (int)(sizeof(tpart) / sizeof(tpart[0])); i++) {
             const ctpk_dir_t *t = find_part(q[i].id), *few;
             if(!t) continue;
+            if(f < 90.0f && t->half[1] > 1.0f && eye_inside(t, (const float (*)[3])q[i].m)) break;       /* the shadow is flat and comes first */
             if(far && t->radius * FOCAL < 8.0f * f && (few = find_part(t->id + (t->radius * FOCAL < 4.0f * f ? 0x200000 : 0x100000)))) t = few;     /* a few pixels wide: coarser copy, corners move by less than a pixel (convert_parts2.py) */
             tpart[ntpart].d = t; tpart[ntpart++].p = q[i];
         }
@@ -995,7 +1021,7 @@ static void load_game(int city) {
     free(gambuf);
     gambuf = nscript ? NULL : whole_file(fn[city], &n);     /* scripted runs compare machines: driving only */
     have_game = gambuf != NULL; night = city != 0;
-    if(cx_own()) { free(gambuf); gambuf = NULL; have_game = 1; night = 0; }
+    if(cx_own()) { free(gambuf); gambuf = NULL; have_game = 1; night = 0x1803990u >> cx_stage(cx_now)->stage & 1; }     /* head lamps burn in 1-E 1-H 1-I 1-L 2-A 2-B 3-B S-S: 0x1C2350, 0x1C2354 + 48 * stage */
 }
 
 /* what is being played */
@@ -1967,6 +1993,26 @@ static int stage_over_draw(void) {
 static void diag_tick(void) { crash_watchdog(10); do_sound(NULL, 0, 0); progress(1); }
 static void diag_mute(int on) { sound_volume(on ? 0 : prog_volume(PROG_VOL_MUSIC), prog_volume(PROG_VOL_SE), prog_volume(PROG_VOL_VOICE)); }
 
+/* the view check stays inside the box around everything the place has: outside is only the background colour */
+static void view_box(float *p) {
+    float lo[3] = { 1e9f, 1e9f, 1e9f }, hi[3] = { -1e9f, -1e9f, -1e9f };
+    for(uint32_t i = 0; i < hd.chunk_count; i++) for(int k = 0; k < 3; k++) {
+        float a = dir[i].origin[k] - dir[i].half[k], b = dir[i].origin[k] + dir[i].half[k];
+        if(a < lo[k]) lo[k] = a;
+        if(b > hi[k]) hi[k] = b;
+    }
+    hi[1] += 1500.0f;
+    for(int k = 0; k < 3; k++) if(lo[k] <= hi[k]) p[k] = !(p[k] >= lo[k]) ? lo[k] : p[k] > hi[k] ? hi[k] : p[k];
+}
+/* the route point next to the car: the view check begins where the player is, not at the start of the route, whose surroundings are no longer loaded */
+static int view_seg(void) {
+    float p[3], r[3][3], best = 1e30f;
+    int at = 0;
+    drive_pose(p, r);
+    for(int i = 0; i < npath - 1; i++) { float x = path[i][0] - p[0], y = path[i][1] - p[1], z = path[i][2] - p[2], q = x * x + 4.0f * y * y + z * z; if(q < best) { best = q; at = i; } }
+    return at;
+}
+
 /* KallistiOS always starts with 60 Hz, a European console too, like the 60 Hz choice of its games. For a television that cannot show it: hold B while starting */
 #ifdef _arch_dreamcast
 #include <dc/flashrom.h>
@@ -2157,7 +2203,7 @@ load_failed:
         }
         else if(paused && !mode && !win_loaded(WIN_PAUSE) && (press & CONT_B) && menus) { open_main = 1; goto new_round; }
         let_go &= in.buttons; in.buttons &= ~let_go;
-        if(press & CONT_X && !rp && (mode || paused)) { mode = mode == 1 ? 2 : 1; yaw = atan2f(fwd[0], fwd[2]); }      /* view along the route, free view */
+        if(press & CONT_X && !rp && (mode || paused)) { if(!mode && cx_now < 0) { seg = view_seg(); t = 0; } mode = mode == 1 ? 2 : 1; yaw = atan2f(fwd[0], fwd[2]); }      /* view along the route, free view */
         if(press & (CONT_START | CONT_X) && !showing && !asking()) note_text(mode ? "" : paused && win_loaded(WIN_PAUSE) ? (rp ? "" : "X: VIEW CHECK") : paused && rp ? "PAUSE  START:RETURN B:MENU" : paused ? "PAUSE  START:RETURN B:TITLE X:VIEW" : "");
         if(want_pause) {
             if(mode == 0 && !paused && !attract && !showing && !asking()) {
@@ -2283,6 +2329,13 @@ load_failed:
             eye[0] += fwd[0] * v; eye[2] += fwd[2] * v;
             if(in.buttons & CONT_DPAD_UP) eye[1] += 300 * dt;
             if(in.buttons & CONT_DPAD_DOWN) eye[1] -= 300 * dt;
+            view_box(eye);
+        }
+        else if(cx_now >= 0 && colbuf) {                /* a stage has no route, path[] is only its start and direction and leaves the course after a few seconds: look around from the car */
+            float p[3], r[3][3];
+            drive_pose(p, r); p[1] += 30.0f; view_box(p); memcpy(eye, p, sizeof(eye));
+            yaw += 0.35f * dt;
+            fwd[0] = fsin(yaw); fwd[1] = -0.12f; fwd[2] = fcos(yaw); norm(fwd);
         }
         else {
             float *a = path[seg], *b = path[seg + 1], d[3] = { b[0] - a[0], b[1] - a[1], b[2] - a[2] }, L = fsqrt(dot(d, d)) + 0.01f;
@@ -2298,6 +2351,21 @@ load_failed:
         if(mode == 0) for(int i = 0; i < 3; i++) { float s = fsin(roll), c = fcos(roll), x = rgt[i], y = upv[i]; rgt[i] = x * c - y * s; upv[i] = x * s + y * c; }
 
         crash_watchdog(10); crash_stage("stream");
+        {                                               /* second textures only while the chip has time for them: at the measured 13.5 ms they get less room, below 12 more again.  Below 0 = none at all, for 5 s: large meshes always reach the camera */
+            pvr_stats_t st;
+            pvr_get_stats(&st);
+            if(st.rnd_last_time > 13500000u) cd_detail_far = cd_detail_far > 60.0f ? cd_detail_far - 60.0f : -1200.0f; else if(st.rnd_last_time < 12000000u && cd_detail_far < 900.0f) cd_detail_far += 4.0f;
+        }
+        if(mode == 0 && !cx_own()) {                    /* how far to look. In the outer part of LV the original sees further than in town (0x2C100, docs/LOOK.md) */
+            static float room = 6000.0f;                /* gets smaller while the vertex buffer is nearly full, so that nothing is left out */
+            float want = hd.draw_distance;
+            if(ci == 1) {
+                float dx = eye[0] + 165.0f, dz = eye[2] + 3015.0f, d = fsqrt(dx * dx + dz * dz);
+                want = d < 5000.0f ? 4000.0f : d < 7000.0f ? d - 1000.0f : 6000.0f;
+            }
+            if(sent > 29500) { room = (room < want ? room : want) - 150.0f; if(room < 3000.0f) room = 3000.0f; } else if(sent < 26500 && room < 6000.0f) room += 15.0f;
+            far_dist = room < want ? room : want;
+        }
         int pend = stream();
         bigscreen_frame(eye, fwd, paused ? 0 : steps - posed);
         do_sound(mode == 0 ? &car_now : NULL, car_hit, steps - posed); car_hit = 0;
@@ -2305,8 +2373,10 @@ load_failed:
         if(have_game && mode == 0) hud_view();
         uint64_t c0 = timer_us_gettime64();
         crash_stage("draw");
+        if(mode) zone_bits = NULL; else zones_at(eye);      /* the free camera sees everything */
         cd_begin(eye, fwd, rgt, upv, far_dist);
         cd_collect(dir, hd.chunk_count, ready_chunk);
+        { float tp[3], tr[3][3]; if(mode == 0) { drive_pose(tp, tr); li_at(tp); } else li_at(eye); }
         if(mode == 0 && play.ride) pose_ride(); else if(mode == 0 && have_man) pose_man(steps - posed);
         if(mode == 0) pass_frame(steps - posed);
         posed = steps;

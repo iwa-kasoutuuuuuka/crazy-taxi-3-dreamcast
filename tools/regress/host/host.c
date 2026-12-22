@@ -130,7 +130,7 @@ void pvr_txr_load(const void *s, pvr_ptr_t d, uint32_t n) {
     if(i < 0 || !blk[i].used || a + n > blk[i].at + blk[i].n) { check("texture of %u bytes to %06x: outside a live block", n, a); return; }
     memcpy(vram + a, s, n);
 }
-void host_set(uint32_t r, uint32_t v) { if(r >= 0x1000 && r < 0x2000) pal[(r - 0x1000) / 4] = v; else if(r == 0x11c) pt_ref = v & 255; }
+void host_set(uint32_t r, uint32_t v) { if(r >= 0x1000 && r < 0x2000) pal[(r - 0x1000) / 4] = v; else if(r == 0x11c) pt_ref = v & 255; else { extern uint32_t soft_fog[]; if(r >= 0x200 && r < 0x400) soft_fog[(r - 0x200) / 4] = v; else if(r == 0xb8) soft_fog[128] = v; else if(r == 0xb0) soft_fog[129] = v; } }
 void host_bg(float r, float g, float b) { bg[0] = r; bg[1] = g; bg[2] = b; }
 
 /* ---------------------------------------------------------------- tile accelerator */

@@ -53,7 +53,10 @@ void ct_part_matrix(const ct_part *p, ct_mtx out);                              
 
 /* ---- people in the car (0x8D1D0, 0x97740): v_car = v_figure * seat; the car origin is the drawn body's origin */
 #define CT_CARS 15                      /* 0..11 taxis of drivers 0..11, 12..14 special vehicles */
-void ct_driver_seat(int car, int driver, ct_mtx out);
+/* The original has two numbers for a driver. Taxi, voice file, records: 0 ANGEL BIXBITE VENUS ZAX, 4 SLASH ICEMAN CINNAMON HOT-D, 8 AXEL B.D.JOE GENA GUS.
+ * Person (figure dNN.pak, seat, tables of lines; order of the menu): 0 AXEL.., 4 SLASH.., 8 ANGEL... 0x24220, 0x8D3E4, table 0x1B4630 (its values are the person + 1) */
+static inline int ct_person(int taxi) { return taxi < 4 ? taxi + 8 : taxi < 8 ? taxi : taxi - 8; }
+void ct_driver_seat(int car, int person, ct_mtx out);
 void ct_passenger_seat(int car, int seat, ct_mtx out);                           /* seat 0 rear middle, 1 rear right, 2 rear left, 3 front, 4 and 5 rear */
 void ct_mul(const ct_mtx a, const ct_mtx b, ct_mtx out);                         /* out = a * b, a first; out may be a or b */
 

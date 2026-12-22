@@ -59,7 +59,7 @@ def chunk(job):
             o["argb"] = q["a"].astype(np.uint32) << 24 | (r & 0xF800) << 8 | (r & 0xE000) << 3 | (r & 0x7E0) << 5 | (r & 0x600) >> 1 | (r & 0x1F) << 3 | (r & 0x1C) >> 2; vv.append(o.tobytes())
         t = m["tex"] != 0xFFFF; tsp = int(m["src"]) << 29 | int(m["dst"]) << 26 | 2 << 22 | (int(m["uvm"]) & 15) << 15 | int(m["env"]) << 6 | int(m["list"] != 0) << 20
         if t: x = tex[m["tex"]]; tsp |= 1 << 13 | (x[10] & 15) << 8 | (x[4].bit_length() - 4) << 3 | (x[5].bit_length() - 4)
-        fl = int(two) | int(t) << 1 | int(m["zb"]) << 8; assert fc - fc0 < 65536 and fc0 < 65536
+        fl = int(two) | int(t) << 1 | (int(m['fl']) & 2) << 3 | int(m["zb"]) << 8; assert fc - fc0 < 65536 and fc0 < 65536
         mo.append(MESH2.pack(*map(int, m["c"]), int(m["r"]), tsp, int(m["tex"]), fv0, (exponent(m["us"]) & 255) | (exponent(m["vs"]) & 255) << 8 | fl << 16, fc0, fc - fc0, min(65535, int(m["nt"]) * 65536 // (fv - fv0)), 0)); stat += [0, fc - fc0, fv - fv0, 0]
     stat[0] = nm; co_ = 32 + 32 * nm; vo2 = (co_ + 16 * fc + 31) // 32 * 32; sz = (vo2 + 16 * fv + 31) // 32 * 32; out = CHUNK2.pack(b"CHN2", nm, no, np_, nt_, co_, vo2, fc, fv, sz) + b"".join(mo) + b"".join(co)
     return (out.ljust(vo2, b"\0") + b"".join(vv)).ljust(sz, b"\0"), fc, fv, stat

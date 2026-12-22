@@ -65,7 +65,7 @@ typedef struct { uint32_t id; int32_t delay; const float *at; uint8_t seat, is3d
 typedef int (*PgRay)(void *user, const float from[3], const float dir[3]);     /* from から dir までに壁があれば 1 (0x2A7D0)。NULL = 壁なし */
 typedef struct {
     int32_t ride;                   /* 12..14 = その乗り物。タクシーは 0 (pgInit が 0 にする。後から入れる)。13 は客が逆向きに座る */
-    int32_t city, driver; uint32_t rng; PrpGround ground; PgRay ray; void *user; float seat[6][3];    /* driver 0..11 */
+    int32_t city, driver; uint32_t rng; PrpGround ground; PgRay ray; void *user; float seat[6][3];    /* driver 0..11: the person, 0 = AXEL (0x2D34D0 - 1), not the number of the taxi: ct_person() in chars.h */
     PgCar car; float q[3], dv[3], dd[3], path[PG_PATH][3]; int32_t started, scare; uint32_t hit;
     PgGroup *aboard;                /* 2D3548 */
     PgPend pend[PG_PARTY]; int32_t special;
