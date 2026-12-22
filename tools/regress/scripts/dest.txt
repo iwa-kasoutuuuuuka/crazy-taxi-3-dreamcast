@@ -3,6 +3,7 @@ log MENU screen 0
 wait 1
 press START
 log MENU screen 1
+wait 0.6
 press A
 log MENU screen 2
 wait 0.8
@@ -34,6 +35,7 @@ wait 0.8
 shot dest_back0
 press B
 log MENU screen 1
+wait 0.6
 press DOWN
 press A
 log MENU screen 2
@@ -64,6 +66,7 @@ wait 0.8
 shot dest_back1
 press B
 log MENU screen 1
+wait 0.6
 press DOWN
 press A
 log MENU screen 2
@@ -91,6 +94,7 @@ wait 0.8
 shot dest_back2
 press B
 log MENU screen 1
+wait 0.6
 # twelve drivers and ANOTHER DAY open: MAP is the sixth row
 set unlock=1
 press A
@@ -109,7 +113,10 @@ press DOWN
 press DOWN
 press A
 log MENU screen 3
+wait 0.6
 press B
+wait 0.6
 press B
+wait 0.6
 press B
 log MENU screen 0

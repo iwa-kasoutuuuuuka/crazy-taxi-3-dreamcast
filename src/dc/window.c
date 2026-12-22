@@ -107,8 +107,8 @@ int pause_step(pause_t *p, uint32_t b, int frames) {
         int k = p->ask; p->ask = 0; p->blink = 0; p->sound = 0x30019;
         return yes[k];
     }
-    if(!p->replay && p->cursor == 3) {                            /* 0x72F30: 右で ON、左で OFF */
-        int v = b & UI_BTN_LEFT ? 0 : b & UI_BTN_RIGHT ? 1 : p->vibration;
+    if(!p->replay && p->cursor == 3) {                            /* 0x72FAB、0x72FC4: 左で ON、右で OFF (設定の画面とは逆。元のまま) */
+        int v = b & UI_BTN_LEFT ? 1 : b & UI_BTN_RIGHT ? 0 : p->vibration;
         if(v != p->vibration) { p->vibration = v; p->sound = 0x3001D; return PAUSE_VIBRATION; }
         return PAUSE_STAY;
     }

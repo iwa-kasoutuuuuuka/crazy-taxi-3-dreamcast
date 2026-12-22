@@ -136,7 +136,7 @@ python build/work_end2/make_patch.py --apply 1 2 4    0 と、選んだ物だけ
 ## 一時停止 `0x738E0` [確]
 - 走行中: EXIT、RETRY、MENU、VIBRATION ON/OFF。リプレイ: EXIT、RESTART REPLAY、SAVE、MENU。START で開き、EXIT で戻る(START を2回押すと戻る)。上下は端でつながる
 - RETRY、MENU、RESTART REPLAY は確認の窓が出て、はじめは NO。SAVE の確認だけ YES。B は確認の窓だけを閉じる
-- VIBRATION は左で OFF、右で ON。設定に残り、保存される
+- VIBRATION は左で ON、右で OFF(`0x72FAB`、`0x72FC4`。設定の画面とは逆で、元のまま)。設定に残り、保存される
 - MENU の行き先 [仮]: 街はモード選択、クレイジーXはそのステージを選んだ地図、リプレイはリプレイの一覧
 - X で視点の確認へ入れるのは今まで通り(下に `X: VIEW CHECK` と出る)。リプレイの視点と速さの操作は、閉じれば今まで通り
 - SAVE は、直前の走りを見ている時だけ選べる。選ぶとメモリーカードの画面([REPLAY2.md](REPLAY2.md))へ進む

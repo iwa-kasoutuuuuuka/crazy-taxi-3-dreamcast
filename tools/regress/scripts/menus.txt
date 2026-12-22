@@ -33,10 +33,13 @@ press X
 wait 1.5
 shot vehicle14
 press X
+wait 0.6
 press B
 log MENU screen 2
+wait 0.6
 press B
 log MENU screen 1
+wait 0.6
 press DOWN
 press A
 log MENU screen 2
@@ -57,8 +60,10 @@ wait 2
 shot driver1d
 press B
 log MENU screen 2
+wait 0.6
 press B
 log MENU screen 1
+wait 0.6
 press UP
 press DOWN
 press DOWN
@@ -81,8 +86,10 @@ wait 2
 shot driver2d
 press B
 log MENU screen 2
+wait 0.6
 press B
 log MENU screen 1
+wait 0.6
 press UP
 press UP
 press DOWN
@@ -98,6 +105,7 @@ wait 0.8
 shot stages_end
 press B
 log MENU screen 1
+wait 0.6
 press DOWN
 press A
 log MENU screen 5
@@ -109,6 +117,7 @@ wait 0.8
 shot replays_end
 press B
 log MENU screen 1
+wait 0.6
 press DOWN
 press A
 log OPTIONS screen
@@ -194,17 +203,22 @@ wait 2
 shot driver_all
 press B
 log MENU screen 2
+wait 0.6
 press B
 log MENU screen 1
+wait 0.6
 press B
 log MENU screen 0
 wait 1
 press START
 log MENU screen 1
+wait 0.6
 press A
 log MENU screen 2
+wait 0.6
 press A
 log MENU screen 3
+wait 0.6
 press A
 shot loading
 log GAME phase 0 -> 1
@@ -224,10 +238,13 @@ title
 wait 1
 press START
 log MENU screen 1
+wait 0.6
 press A
 log MENU screen 2
+wait 0.6
 press A
 log MENU screen 3
+wait 0.6
 press A
 log GAME phase 0 -> 1
 wait 1
@@ -245,10 +262,13 @@ wait 1
 base
 press START
 log MENU screen 1
+wait 0.6
 press A
 log MENU screen 2
+wait 0.6
 press A
 log MENU screen 3
+wait 0.6
 press A
 log GAME phase 0 -> 1
 wait 1
@@ -266,10 +286,13 @@ wait 1
 same
 press START
 log MENU screen 1
+wait 0.6
 press A
 log MENU screen 2
+wait 0.6
 press A
 log MENU screen 3
+wait 0.6
 press A
 log GAME phase 0 -> 1
 wait 1
@@ -288,12 +311,14 @@ same
 # a replay out of the list, its cameras, back
 press START
 log MENU screen 1
+wait 0.6
 press DOWN
 press DOWN
 press DOWN
 press DOWN
 press A
 log MENU screen 5
+wait 0.6
 press DOWN
 press DOWN
 press A

@@ -66,7 +66,7 @@ static void script(void) {
         if(!strcmp(a[0], "title")) {                    /* from anywhere back to the title with buttons a player would use */
             if(screen_now == 0) { memset(pad, 0, sizeof pad); lp = ln; NEXT }
             if(clk - t0 > tmo) { printf("SCRIPT [%.2f] line %d: no way back to the title\n", clk, pc + 1); finish(5); }
-            int k = ++press_n % 60; pad[0].buttons = k == 5 ? CONT_START : k == 15 || k == 30 || k == 45 ? CONT_B : 0; return; }
+            int k = ++press_n % 90; pad[0].buttons = k == 5 ? CONT_START : k == 40 || k == 80 ? CONT_B : 0;       /* the menus take no button while their rows slide in */ return; }
         if(!strcmp(a[0], "shot")) { if(!press_n++) { shot_name(a[1]); return; } NEXT }
         if(!strcmp(a[0], "mem")) { mem_report(rest_); NEXT }
         if(!strcmp(a[0], "base") || !strcmp(a[0], "same")) { mark(a[0][0] == 's'); NEXT }

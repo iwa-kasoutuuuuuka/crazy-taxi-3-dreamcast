@@ -1,0 +1,15 @@
+# A shortens the result screen: first press ends the counting, second one shows everything and leaves 210 steps later
+log RESULT total
+wait 0.3
+shot count
+press A
+wait 0.2
+shot counted
+wait 1.2
+shot class
+press A
+wait 0.2
+shot all
+say pressed
+log MENU screen
+say left

@@ -31,7 +31,7 @@ extern int ui_missing;                                            /* 素材が�
 /* ---- HUD。半透明リストだけを使う */
 enum { HUD_WARN_NONE, HUD_WARN_PICKUP, HUD_WARN_WRONGWAY, HUD_WARN_EXIT, HUD_WARN_BRAKE };          /* 1,2 は GameOut.hint と同じ */
 enum { HUD_RATE_NONE = -1, HUD_RATE_BAD = -2, HUD_RATE_SLOW = 0, HUD_RATE_NORMAL, HUD_RATE_SPEEDY };  /* GameOut.rating と同じ */
-enum { HUD_MSG_NONE, HUD_MSG_GO, HUD_MSG_TIMEUP, HUD_MSG_GAMEOVER, HUD_MSG_CLASS };                  /* TIMEUP 以降は UI_SET_OVER が要る */
+enum { HUD_MSG_NONE, HUD_MSG_HERE, HUD_MSG_WE, HUD_MSG_READY, HUD_MSG_GO, HUD_MSG_TIMEUP, HUD_MSG_GAMEOVER, HUD_MSG_CLASS };                  /* TIMEUP 以降は UI_SET_OVER が要る */
 typedef struct {
     int   time;                     /* 残りフレーム。999秒で頭打ち、負は0 */
     int   clock_mode;               /* 0 = 秒 (通常)、1 = 秒"1/100 (3/5/10分営業など) */
@@ -51,7 +51,7 @@ typedef struct {
     float arrow_rgb[3];             /* 0..1。3つとも0なら距離から決める */
     int   city, ndest, dest[4];     /* 0 AC 1 LV 2 SA。候補 0..4 件と目的地番号 */
     float dist[4];                  /* 目的地までの距離(ワールド単位、約10で1m) */
-    int   chosen;                   /* 1 = dest[0] に決まった: 大きな名前を180ステップ出す */
+    int   chosen;                   /* 1 = dest[0] に着いた: 走り出すまで大きな名前を出す (0x5B92D) */
     int   dest_key;                 /* 目的地の写真をもう一度出すボタンを押している (0x5b180、元は X) */
     int   gear;                     /* 1 = D、0 = R、-1 = 出さない */
     int   speed;                    /* km/h。0以上で右下に数字を出す。元のアーケードHUDには無いので普段は -1 */
@@ -95,11 +95,13 @@ void menu_open_stages(menu_t *m, int cursor);                     /* 題名を�
 void stage_result_draw(const char *name, const char *line1, const char *line2, int cursor, int frame);      /* 独自の画面。UI_SET_MENU と UI_SET_RESULT。行は RETRY / STAGE SELECTION / EXIT */
 void ui_panel_draw(const char *head, const char *const *row, int n, int cursor, const uint8_t *off, int frame, const char *l1, const char *l2, float part);      /* 独自の画面 (リプレイの保存)。UI_SET_MENU。off[i] = 選べない行、part = 進み具合 0..1 (負 = 出さない) */
 void menu_init(menu_t *m, int unlock_day, int all_drivers);       /* unlock_day: ANOTHER DAY を出す、all_drivers: 12人から選ぶ */
+int  menu_ready(const menu_t *m);                                 /* 0 = 行や車が滑っている間。元はボタンを見ない (0x3FF20) */
 int  menu_step(menu_t *m, uint32_t pressed);                      /* 1/60秒ごと。pressed = 今押された UI_BTN_*。戻り値 MENU_EV_* */
 void menu_draw(const menu_t *m);
 int  menu_sets(int screen);                                       /* その画面に必要な素材のビット (1 << UI_SET_*) */
 
 /* ---- 結果。UI_SET_MENU と UI_SET_RESULT。3つのリストすべてで呼ぶ */
-typedef struct { int total, customers, cls, ranking, driver, frame; } result_t;   /* cls 0..10 (GameOut.rank)、ranking 0 = 圏外、frame は呼ぶ側が増やす */
+typedef struct { int total, customers, cls, ranking, driver, timed, frame, state, t, count, wait; } result_t;   /* cls 0..10 (GameOut.rank)、ranking 0 = 圏外、timed = WORK FOR n MINUTES。frame から後ろは result_step() が使う */
+int  result_step(result_t *r, int button);                        /* 1/60秒ごと。button = A か START が今押された。1 = 終わり */
 void result_draw(const result_t *r);
 #endif

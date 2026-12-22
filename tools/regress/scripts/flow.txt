@@ -1,0 +1,42 @@
+# input rules of the original's menus (docs/UI.md): A does nothing on the title, no button counts while rows slide, a held direction repeats every 15 steps
+log MENU screen 0
+wait 0.5
+press A
+wait 0.5
+absent MENU screen 1
+press START
+log MENU screen 1
+press A
+wait 0.6
+absent MENU screen 2
+hold DOWN
+wait 0.6
+hold -
+wait 0.3
+shot flow_hold
+press UP
+press UP
+press UP
+wait 0.2
+shot flow_top
+press A
+log MENU screen 2
+wait 0.6
+press A
+log MENU screen 3
+wait 0.6
+press A
+log GAME phase 0 -> 1
+press START
+wait 0.3
+hold DOWN
+wait 0.35
+hold -
+wait 0.1
+shot flow_pause
+press DOWN
+press LEFT
+wait 0.2
+press RIGHT
+wait 0.2
+shot flow_vibration

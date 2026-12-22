@@ -1314,14 +1314,17 @@ static void hud_events(void) {
     hs.cust_on = go.phase == GP_CARRY; hs.cust_time = go.ride; hs.cust_fast = game.fast; hs.cust_slow = game.slow;
     hs.arrow_on = go.arrow_mode == GA_ARROW; hs.arrow_scale = go.arrow_scale; memcpy(hs.arrow_rgb, go.arrow_rgb, sizeof(hs.arrow_rgb));
     hs.city = play.city; hs.ndest = go.phase == GP_CARRY && go.dest >= 0; hs.dest[0] = go.dest; hs.dist[0] = go.dest_dist;
-    hs.chosen = hs.ndest && (dest != go.dest || phase != GP_CARRY);
+    if(cx_rule(CXR_TOUR)) { hs.city = cx_stage(cx_now)->city; hs.ndest = go.dest >= 0 && cx.state == CX_RUN && cx.hold != 2; }      /* 3-B 0x66450 has the photo; S-S 0x66860 has none, only the name of a place that was reached */
+    if(cx_rule(CXR_FREE)) hs.city = cx_stage(cx_now)->city;
+    if(hs.ndest) dest = go.dest;
+    if((hs.chosen = cx_tour() ? cx.hold == 2 : go.phase == GP_ALIGHT)) hs.dest[0] = cx_rule(CXR_FREE) ? go.dest : dest;      /* 0x5A039, 0x666FD, 0x66B59 */
     hs.gear = drive_gear() != 0; /* 0x52AB7: at once, also while the car still rolls the other way */ hs.speed = -1; hs.warn = go.hint; hs.cls = go.rank;
     if(phase == GP_COUNTDOWN && go.phase != GP_COUNTDOWN) msg_left = 60;
-    if(go.phase == GP_RESULT) { if(phase != GP_RESULT) msg_left = 180; hs.msg = HUD_MSG_CLASS; }
-    else hs.msg = go.phase == GP_OVER ? HUD_MSG_TIMEUP : msg_left > 0 ? HUD_MSG_GO : HUD_MSG_NONE;
+    hs.msg = go.phase == GP_OVER || go.phase == GP_RESULT ? HUD_MSG_TIMEUP : msg_left > 0 ? HUD_MSG_GO : HUD_MSG_NONE;      /* 0x576F0: the result follows TIME UP, the word for the class (0x54CC0) belongs to replays and Crazy X */
+    if(go.phase == GP_COUNTDOWN && go.countdown > 0) hs.msg = cx_now >= 0 ? (go.countdown <= 80 ? HUD_MSG_READY : HUD_MSG_NONE) : go.countdown <= 14 ? HUD_MSG_WE : go.countdown <= 40 ? HUD_MSG_HERE : HUD_MSG_NONE;      /* 0x52B00 */
     if(msg_left > 0) msg_left--;
-    phase = go.phase; dest = go.dest;
-    if(cx_now >= 0) { hs.total = -1; hs.fare_on = 0; hs.ndest = 0; hs.chosen = 0; if(go.phase == GP_OVER && (cx.why != 1 || end_loaded(END_STAGE))) hs.msg = HUD_MSG_NONE; }
+    phase = go.phase;
+    if(cx_now >= 0) { hs.total = -1; hs.fare_on = 0; if(!cx_tour()) hs.ndest = hs.chosen = 0; if(go.phase == GP_OVER && (cx.why != 1 || end_loaded(END_STAGE))) hs.msg = HUD_MSG_NONE; }
     hud_step(&hs);
 }
 
@@ -1352,7 +1355,7 @@ static void read_land(void) {                           /* disc thread */
     static int bad;
     int n = land_ask, ok = 0;
     if(n < 0) return;
-    file_t f = fs_open(fn[play.city], O_RDONLY);
+    file_t f = fs_open(fn[cx_tour() ? cx_stage(cx_now)->city : play.city], O_RDONLY);
     if(f != FILEHND_INVALID) {
         fs_seek(f, n * UI_LAND_SIZE, SEEK_SET);
         ok = fs_read(f, land_buf, UI_LAND_SIZE) == UI_LAND_SIZE;
@@ -1517,7 +1520,7 @@ static uint32_t pad_press(cont_state_t *st) {
         if(abs(c->joyy) > abs(in.joyy)) in.joyy = c->joyy;
     MAPLE_FOREACH_END()
     diag_pad(&in);
-    uint32_t b = in.buttons | (in.joyy < -60 ? CONT_DPAD_UP : 0) | (in.joyy > 60 ? CONT_DPAD_DOWN : 0) | (in.joyx < -60 ? CONT_DPAD_LEFT : 0) | (in.joyx > 60 ? CONT_DPAD_RIGHT : 0), p = b & ~pad_old;
+    uint32_t b = in.buttons | (in.joyy <= -95 ? CONT_DPAD_UP : 0) | (in.joyy >= 95 ? CONT_DPAD_DOWN : 0) | (in.joyx <= -95 ? CONT_DPAD_LEFT : 0) | (in.joyx >= 95 ? CONT_DPAD_RIGHT : 0), p = b & ~pad_old;      /* 0xAED9D, 0x3FD02: 21000 after the dead zone = 95 of 127 */
     pad_old = b;
     { static int down; const uint32_t all = CONT_A | CONT_B | CONT_X | CONT_Y | CONT_START; int c = (in.buttons & all) == all; if(c && !down) quit_all = 1; down = c; }
     if(quit_all) { p = 0; memset(&in, 0, sizeof(in)); }
@@ -1575,7 +1578,7 @@ static void ui_frame(const menu_t *m, const result_t *r) {
 /* full-screen movie, nothing else may read the disc. 1 = stopped with a button. A disc without the file goes on at once */
 static void movie_tick(void) { crash_watchdog(10); disc_check(); }
 static int show_movie(const char *fn, int frames) {
-    movie_opts o = { CONT_START | CONT_A, 255, 0, 0, 0, 0, movie_tick, frames };
+    movie_opts o = { CONT_START, 255, 0, 0, 0, 0, movie_tick, frames };
     crash_stage("movie");
     sound_quiet();
     while(land_ask >= 0) thd_pass();
@@ -1602,7 +1605,7 @@ static void film_step(int cut) {                        /* every step of a demon
 static int film_show(void) {
     static const char *const fn[3][3] = { { "ac1", "ac2", "ac3" }, { "lv1", "lv2", "lv3" }, { "sa3", "sa1", "sa2" } };
     static const uint8_t end[3][3] = { { 99, 95, 95 }, { 118, 110, 114 }, { 98, 100, 72 } };
-    movie_opts o = { CONT_START | CONT_A, prog_volume(PROG_VOL_SE), 0, 0, 0, 0, movie_tick, end[rp->city % 3][film_now - 1] };
+    movie_opts o = { CONT_START, prog_volume(PROG_VOL_SE), 0, 0, 0, 0, movie_tick, end[rp->city % 3][film_now - 1] };
     char f[16];
     snprintf(f, sizeof(f), "/cd/%s.ctm", fn[rp->city % 3][film_now - 1]); film_now = 0;
     sound_volume(0, prog_volume(PROG_VOL_SE), prog_volume(PROG_VOL_VOICE)); do_sound(NULL, 0, 0);      /* the song is silent and waits: nobody reads it (0x82E80) */
@@ -1626,6 +1629,19 @@ static int menu_steps(uint64_t *last) {                 /* 1/60 s steps since th
 static uint32_t ui_buttons(uint32_t b) {
     return (b & CONT_X ? UI_BTN_X : 0) | (b & CONT_Y ? UI_BTN_Y : 0) | (b & CONT_DPAD_UP ? UI_BTN_UP : 0) | (b & CONT_DPAD_DOWN ? UI_BTN_DOWN : 0) | (b & CONT_DPAD_LEFT ? UI_BTN_LEFT : 0) | (b & CONT_DPAD_RIGHT ? UI_BTN_RIGHT : 0) | (b & CONT_A ? UI_BTN_A : 0) | (b & CONT_B ? UI_BTN_B : 0) | (b & CONT_START ? UI_BTN_START : 0);
 }
+/* one step of a menu. 0x3FCE0 0x3FD50 0x3FDC0 0x3FE70: a direction counts at once and, while it is held, again every 15 steps, each for itself */
+static uint8_t rep_t[4];
+static uint32_t ui_repeat(uint32_t p) {
+    static const uint32_t way[4] = { UI_BTN_UP, UI_BTN_DOWN, UI_BTN_LEFT, UI_BTN_RIGHT };
+    uint32_t held = ui_buttons(pad_old);
+    for(int i = 0; i < 4; i++) {
+        if(p & way[i]) rep_t[i] = 0;
+        if(!((p | held) & way[i])) { rep_t[i] = 0; continue; }
+        p = rep_t[i] ? p & ~way[i] : p | way[i];
+        rep_t[i] = (uint8_t)((rep_t[i] + 1) % 15);
+    }
+    return p;
+}
 
 /* settings, records, memory card: from the title menu and back */
 static void run_options(int screen) {
@@ -1637,9 +1653,11 @@ static void run_options(int screen) {
     printf("OPTIONS screen %d\n", screen);
     opt_init(&o, screen);
     uint64_t last = timer_us_gettime64();
+    uint32_t p = 0;                                     /* kept until a step takes it: some pictures have none */
     for(int leave = 0; !leave; ) {
-        uint32_t p = ui_buttons(pad_press(NULL));
+        p |= ui_buttons(pad_press(NULL));
         for(int n = menu_steps(&last); n > 0 && !leave; n--, p = 0) {
+            p = ui_repeat(p);
             if(auto_menu) { if(o.frame % 60 == 59) p |= UI_BTN_DOWN; if(o.frame > 300) p |= UI_BTN_B; }
             progress(1);
             int ev = opt_step(&o, p);
@@ -1748,12 +1766,14 @@ static int run_card(void) {
     static const int list[3] = { PVR_LIST_OP_POLY, PVR_LIST_PT_POLY, PVR_LIST_TR_POLY };
     uint64_t last = timer_us_gettime64();
     int ev = RM_NONE, frames = 0;
+    uint32_t p = 0;
     crash_stage("replay card");
     rmInit(rec_ok ? &rec : NULL);
     while(ev == RM_NONE) {
-        uint32_t p = ui_buttons(pad_press(NULL));
+        p |= ui_buttons(pad_press(NULL));
         if(quit_all && rmQuit()) { idle_pvr(); ja_free(JA_CARD); return 0; }      /* only when the card no longer reads the recording */
         for(int n = menu_steps(&last), snd; n > 0 && ev == RM_NONE && !quit_all; n--, p = 0) {
+            p = ui_repeat(p);
             if(card_test) p |= rmTest(frames++);
             progress(1);
             ev = rmStep(p, &snd);
@@ -1812,14 +1832,14 @@ static int run_menu(void) {
     if(card_test && rec_ok) { ui_frame(&m, NULL); wait_pvr(); if(run_card()) return 1; }
     if(open_card) { open_card = 0; ui_frame(&m, NULL); idle_pvr(); if(run_card()) { if(rp_card) { ui_frame(&m, NULL); idle_pvr(); } return 1; } }
     uint64_t last = timer_us_gettime64();
+    uint32_t p = 0;                                     /* kept until a step takes it: some pictures have none */
     for(;;) {
-        uint32_t b = pad_press(NULL), p = 0;
+        p |= ui_buttons(pad_press(NULL));
         if(quit_all) { if(m.screen == MENU_TITLE) leave_game(); idle_pvr(); return 1; }
         if(diag_jump) return 1;                         /* benchmark */
-        if(b) idle = 0;
-        p = ui_buttons(b);
         if(m.screen == MENU_STAGES && !m.kind && (p & 15)) p |= ui_buttons(pad_old) & 15;      /* the map has diagonal ways too */
         for(int n = menu_steps(&last); n > 0; n--, p = 0) {
+            p = menu_ready(&m) ? ui_repeat(p) : 0;      /* 0x3FF20: nothing counts while the rows or the car slide in */
             if(auto_menu) {                             /* city, rules and driver change from round to round */
                 int want = m.screen == MENU_MODE ? auto_round % 5 : m.screen == MENU_STAGES ? auto_round / 5 % (m.kind ? 7 : CX_STAGES) : m.screen == MENU_DRIVER ? auto_round % 4 : 0;
                 if(m.screen == MENU_STAGES && !m.kind && win_loaded(WIN_MAP)) m.cursor = want; else
@@ -1850,9 +1870,9 @@ static int run_menu(void) {
                 rp_row = m.stage; auto_round++;
                 ui_frame(&m, NULL); idle_pvr();
                 if(m.stage == rec_ok ? run_card() : replay_open(m.stage < rec_ok ? -1 : m.stage - rec_ok - 1)) { if(rp_card) { ui_frame(&m, NULL); idle_pvr(); } return 1; }
-                menu_open_replays(&m, rp_row); last = timer_us_gettime64(); idle = 0; break;
+                menu_open_replays(&m, rp_row); last = timer_us_gettime64(); idle = 0; p = 0; break;
             }
-            if(ev == MENU_EV_OPTIONS || ev == MENU_EV_RECORDS) { run_options(ev == MENU_EV_OPTIONS ? OPT_OPTIONS : OPT_RECORDS); last = timer_us_gettime64(); idle = 0; break; }
+            if(ev == MENU_EV_OPTIONS || ev == MENU_EV_RECORDS) { run_options(ev == MENU_EV_OPTIONS ? OPT_OPTIONS : OPT_RECORDS); last = timer_us_gettime64(); idle = 0; p = 0; break; }
             if(m.screen == MENU_TITLE && ++idle > 300) { static int c; play.another = 0; cx_now = -1; play.city = c; c = (c + 1) % 3; play.driver = number[play.city == 0 ? 0 : play.city == 1 ? 8 : 4]; play.ride = play.minutes = 0; return 0; }
         }
         if(m.screen == MENU_DEST) menu_land(&m);
@@ -1865,16 +1885,16 @@ static void run_result(int total, int served, int rank) {
     if(play.quick) { total = 250000 + auto_round * 1000; printf("RESULT test amount\n"); }      /* the short test rounds earn nothing: something to put on the memory card */
     prog_arcade(play.city, prog_rule(play.minutes, play.another), total, play.place, RIDE_IS(play.ride) ? play.ride - 11 : 0, &pr);
     static const uint8_t place[12] = { 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3 };         /* original driver number -> place in the menu */
-    result_t r = { total, served, rank, pr.top100, place[play.driver % 12], 0 };
+    result_t r = { .total = total, .customers = served, .cls = rank, .ranking = pr.top100, .driver = place[play.driver % 12], .timed = play.minutes != 0 };
     crash_stage("result");
     printf("RESULT total %d served %d rank %d, place %d\n", total, served, rank, pr.top100);
     ui_load_file(UI_SET_MENU, "/cd/menu.pak"); ui_load_file(UI_SET_RESULT, "/cd/result.pak");
     uint64_t last = timer_us_gettime64();
-    for(;;) {
-        uint32_t b = pad_press(NULL);
-        { int n = menu_steps(&last); r.frame += n; progress(n); }
+    uint32_t b = 0;
+    for(int done = 0; !done; ) {                        /* it ends by itself, A and START only shorten it */
+        b |= pad_press(NULL);
+        for(int n = menu_steps(&last); n > 0 && !done; n--, b = 0) { progress(1); done = result_step(&r, (b & (CONT_START | CONT_A)) != 0); }
         if(quit_all) break;
-        if(r.frame > 60 && ((b & (CONT_START | CONT_A)) || r.frame > (auto_menu ? 400 : 1800))) break;
         ui_frame(NULL, &r);
     }
     idle_pvr(); ui_free(UI_SET_RESULT); ui_free(UI_SET_MENU);
@@ -2047,6 +2067,7 @@ static int stage_over(uint32_t press, int frames) {
     if(auto_menu) { cxg.state = CX_CLEAR; cxg.frames = 0; printf("STAGE test: counted as cleared\n"); return 0; }      /* nobody drives well enough in the menu test */
     ask_frame += frames;
     uint32_t p = ui_buttons(press);
+    for(int i = 0; i < frames || !i; i++) p |= ui_repeat(i ? 0 : p) & 15;
     if(p & (UI_BTN_UP | UI_BTN_DOWN)) { ask_at ^= 1; sound_play(0x3001C); }
     if(ask_frame > 1 && (p & (UI_BTN_A | UI_BTN_START))) { sound_play(0x30019); sound_say(ask_at ? END_SAY_NO : END_SAY_YES); return 1 + ask_at; }
     return 0;
@@ -2259,13 +2280,15 @@ load_failed:
         if(quit_all) goto new_round;
         if(diag_jump) { demo = 1; goto new_round; }
         if(diag_bench_on()) demo = 1;
-        if(attract && (press & (CONT_START | CONT_A | CONT_B | CONT_X | CONT_Y))) goto new_round;
+        if(attract && (press & CONT_START)) goto new_round;     /* 0x857B0 */
         if(showing && ((press & CONT_START) || (auto_menu && show.frame > 900))) end_show_step(&show, 1);
         if(showing && show.state != END_SHOW_ROLL) { ending_close(); goto new_round; }
         int had = paused && !mode && win_loaded(WIN_PAUSE);      /* the pause menu (0x738E0) was open before this picture */
         if(press & CONT_START && !showing && !asking() && !had) { if(mode) { mode = colbuf ? 0 : 1; paused = 0; cull_mode = 3; far_dist = hd.draw_distance; }      /* Y and B of the view */ else { paused = !paused; pause_init(&pz, rp != NULL, menus && rec_ok && rp_number == -1, prog_opt()->vibration); if(paused) rumble_stop(); } }
         if(had) {
-            int q = pause_step(&pz, ui_buttons(press), (int)(dt * 60.0f + 0.5f));
+            uint32_t p = ui_buttons(press); int n = (int)(dt * 60.0f + 0.5f), fire = 0;
+            for(int i = 0; i < n || !i; i++, p &= ~15u) fire |= (int)ui_repeat(p) & 15;
+            int q = pause_step(&pz, (ui_buttons(press) & ~15u) | (uint32_t)fire, n);
             if(pz.sound) sound_play((unsigned)pz.sound);
             if(q == PAUSE_VIBRATION) { prog_opt()->vibration = (uint8_t)pz.vibration; prog_touch(); rumble_on(pz.vibration); }
             if(q == PAUSE_SAVE && menus) { open_card = 1; goto new_round; }
@@ -2312,7 +2335,7 @@ load_failed:
                 record_stop(); start_game(seg = 0, cam); drive_song(ci); record_start(); last = timer_us_gettime64();
             }
             if(card_test && rec_on && rec.tick >= (uint32_t)card_test) goto new_round;
-            if(have_game && go.phase == GP_RESULT && msg_left <= 0) {
+            if(have_game && go.phase == GP_RESULT) {
                 if(menus && !attract) { int tot = go.total, n = go.served, k = go.rank; drop_city(); run_result(tot, n, k); open_main = 1; if(k > 4 || play.minutes || !ending_open()) run_over(); }      /* 0x24B30: classes 0..4 of the two games without a time limit see the ending */
                 if(menus) goto new_round;
                 printf("GAME result total %d rank %d served %d\n", go.total, go.rank, go.served); start_game(seg = 0, cam); drive_song(ci);
@@ -2397,6 +2420,7 @@ load_failed:
                     stuck = v < 4.0f && (!have_game || go.can_drive) ? stuck + 1 : 0;
                     if(stuck > 180) { stuck = 0; resets++; seg = seg + 3 < npath - 1 ? seg + 3 : 0; start_car(seg, cam); }
                 }
+                if(have_game && go.phase == GP_COUNTDOWN && go.countdown == 1) drive_hold(0);      /* 0x245F0: the rules come before the physics, the car is free in the step of GO */
                 int fell = drive_step(st, ac, br, pad.gear_d, pad.gear_r, pad.hop);
                 resets += fell; step_world(fell);
                 if(cx_now >= 0) cxo_camera(&batcam, &cxobj);

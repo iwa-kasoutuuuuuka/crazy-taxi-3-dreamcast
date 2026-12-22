@@ -3,10 +3,13 @@ log MENU screen 0
 wait 1
 press START
 log MENU screen 1
+wait 0.6
 press A
 log MENU screen 2
+wait 0.6
 press A
 log MENU screen 3
+wait 0.6
 press A
 log GAME phase 0 -> 1
 trig 0 255
@@ -25,12 +28,14 @@ title
 wait 1
 press START
 log MENU screen 1
+wait 0.6
 press DOWN
 press DOWN
 press DOWN
 press DOWN
 press A
 log MENU screen 5
+wait 0.6
 press DOWN
 press A
 wait 1

@@ -3,6 +3,7 @@ log MENU screen 0
 wait 1
 press START
 log MENU screen 1
+wait 0.6
 press DOWN
 press DOWN
 press DOWN
@@ -22,6 +23,7 @@ wait 0.3
 shot ja_advice2
 press B
 log MENU screen 1
+wait 0.6
 # the notice of the memory card below the help line
 set carddelay=300000
 press DOWN

@@ -1,6 +1,7 @@
 # the menus press their own buttons (start.txt mq): a round of 12 seconds, TIME UP, class, result, menu, and the same again in the next city
 log GAME phase
-log -> 7
+log -> 6
+wait 0.5
 shot over
 wait 1
 shot over2

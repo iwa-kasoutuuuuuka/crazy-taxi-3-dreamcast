@@ -206,7 +206,7 @@ int opt_step(options_t *o, uint32_t p) {
                 case 0: ch = dial(&s->time_setting, 8, p); break;
                 case 1: ch = dial(&s->time_difficulty, 8, p); break;
                 case 2: ch = dial(&s->traffic_difficulty, 8, p); break;
-                case 3: if(p & (UI_BTN_LEFT | UI_BTN_RIGHT)) { s->vibration = !s->vibration; ch = 1; } break;
+                case 3: ch = dial(&s->vibration, 1, p); break;                              /* 0x6E11B、0x6E1B3 */
                 case 7: if(ok) { o->changed |= memcmp(s, &o->undo, sizeof *s) != 0; return leave(o, MENU_SND_CANCEL); } break;
                 default: if(ok) { o->changed |= memcmp(s, &o->undo, sizeof *s) != 0; o->sound = MENU_SND_OK; n = o->cursor == 4 ? OPT_CONTROL : o->cursor == 5 ? OPT_SOUND : OPT_SAVE; if(n == OPT_SAVE && o->changed) { prog_touch(); o->changed = 0; } go(o, n, 0); o->sound = MENU_SND_OK; }
             }
