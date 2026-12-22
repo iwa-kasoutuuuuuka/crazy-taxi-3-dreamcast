@@ -57,7 +57,7 @@ static void box(int id, float x, float y, float w, float h, float sx, float sy, 
     zq += 0.5f;
     if(!sent || last[0] != w2 || last[1] != tcw) {
         uint32_t *q = (uint32_t *)pvr_dr_target(*drp);
-        q[0] = 0x80840000u | 2u << 24 | 8 | 2; q[1] = 6u << 29 | 1u << 25 | 1u << 23; q[2] = last[0] = w2; q[3] = last[1] = tcw; q[4] = q[5] = q[6] = q[7] = 0;
+        q[0] = 0x808C0000u | 2u << 24 | 8 | 2; q[1] = 6u << 29 | 1u << 25 | 1u << 23; q[2] = last[0] = w2; q[3] = last[1] = tcw; q[4] = q[5] = q[6] = q[7] = 0;
         pvr_dr_commit(q); sent += 32;
     }
     float iu = 1.0f / (float)(8u << (tsp >> 3 & 7)), iv = 1.0f / (float)(8u << (tsp & 7));

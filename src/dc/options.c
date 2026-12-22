@@ -67,7 +67,7 @@ static void quad(int t, int bank, const vt_t v[4]) {
     uint32_t w1 = 6u << 29 | (t >= 0 ? 1u << 25 : 0) | 1u << 23, w2 = 2u << 22 | (t >= 0 ? 1u << 13 | 3u << 15 | tex[t].tsp : 0) | 3u << 6 | (list == UI_TR ? 1u << 29 | 5u << 26 | 1u << 20 : 1u << 29), w3 = t < 0 ? 0 : tex[t].tcw | (f == 5 ? (uint32_t)bank << 21 : 0);
     if(!sent || last[0] != w1 || last[1] != w2 || last[2] != w3) {
         uint32_t *h = (uint32_t *)pvr_dr_target(*drp);
-        h[0] = 0x80840000u | (uint32_t)no[list] << 24 | (t >= 0 ? 8 : 0) | 2; h[1] = last[0] = w1; h[2] = last[1] = w2; h[3] = last[2] = w3; h[4] = h[5] = h[6] = h[7] = 0;
+        h[0] = 0x808C0000u | (uint32_t)no[list] << 24 | (t >= 0 ? 8 : 0) | 2; h[1] = last[0] = w1; h[2] = last[1] = w2; h[3] = last[2] = w3; h[4] = h[5] = h[6] = h[7] = 0;
         pvr_dr_commit(h); sent += 32;
     }
     for(int i = 0; i < 4; i++) {

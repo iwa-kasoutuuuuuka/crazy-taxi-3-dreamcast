@@ -223,7 +223,7 @@ static void header(const ctpk_mesh_t *m, int back) {
         tsp |= 1u << 13 | (uint32_t)(x->mip_adjust & 15) << 8 | (uint32_t)(__builtin_ctz(x->width) - 3) << 3 | (uint32_t)(__builtin_ctz(x->height) - 3);
         h3 = x->tcw | (((uint32_t)txaddr[m->texture] & 0x7fffff) >> 3);
     }
-    h[0] = 0x80840000u | lists[m->list] << 24 | (t ? 8 : 0) | 2;
+    h[0] = 0x808C0000u | lists[m->list] << 24 | (t ? 8 : 0) | 2;
     /* the opaque dome ignores the depth: KOS's background plane lies at 1/w = 0.0001, in front of everything beyond 10000 units */
     h[1] = (back && m->list == CTPK_LIST_OP ? 7u : 6u) << 29 | ((m->flags & CTPK_MESH_TWO_SIDED) ? 0u : 3u) << 27 | (t ? 1u << 25 : 0) | 1u << 23;
     h[2] = back ? tsp : li_tsp(tsp); h[3] = h3;

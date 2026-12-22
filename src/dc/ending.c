@@ -64,7 +64,7 @@ static void quad(int id, float p[4][2], float sx, float sy, float sw, float sh, 
     uint32_t w1 = 6u << 29 | 1u << 25 | 1u << 23, w2 = 2u << 22 | 1u << 13 | 3u << 15 | tsp | 3u << 6 | (s->mode == 2 ? 2u << 29 : list == UI_TR ? 1u << 29 | 5u << 26 | 1u << 20 : 1u << 29);
     if(!sent || last[0] != w1 || last[1] != w2 || last[2] != tcw) {
         uint32_t *h = (uint32_t *)pvr_dr_target(*drp);
-        h[0] = 0x80840000u | (list == UI_TR ? 2u << 24 : 0) | 8 | 2; h[1] = last[0] = w1; h[2] = last[1] = w2; h[3] = last[2] = tcw; h[4] = h[5] = h[6] = h[7] = 0;
+        h[0] = 0x808C0000u | (list == UI_TR ? 2u << 24 : 0) | 8 | 2; h[1] = last[0] = w1; h[2] = last[1] = w2; h[3] = last[2] = tcw; h[4] = h[5] = h[6] = h[7] = 0;
         pvr_dr_commit(h); sent += 32;
     }
     float iu = 1.0f / (float)(8u << (tsp >> 3 & 7)), iv = 1.0f / (float)(8u << (tsp & 7));

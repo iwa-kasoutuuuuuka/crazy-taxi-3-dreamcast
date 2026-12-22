@@ -56,11 +56,11 @@
 #include "props_ref.h"
 #include <malloc.h>
 
-#define VBUF_BYTES   (1280 * 1024)
+#define VBUF_BYTES   (1152 * 1024)  /* most ever stored: 857 KB with strips of 6, docs/GPU.md */
 #define CAP_OP       32000          /* TA vertices (32 B) allowed after each list */
-#define CAP_PT       36000
-#define CAP_TR       38000
-#define CAP_HARD     40000          /* VBUF_BYTES / 32 minus a margin */
+#define CAP_PT       34000
+#define CAP_TR       35000
+#define CAP_HARD     36000          /* VBUF_BYTES / 32 minus a margin */
 #define RAM_BUDGET   (4 * 1024 * 1024)
 #define NEAR_W       4.0f
 #define MAX_VERTS    8192
@@ -438,6 +438,7 @@ static int load_city(const char *name) {
     slot = calloc(hd.chunk_count, sizeof(*slot));
     txaddr = calloc(hd.texture_count, sizeof(*txaddr));
     if(!read_at(hd.chunk_dir_offset, dir, hd.chunk_count * sizeof(*dir)) || !read_at(hd.texture_dir_offset, tex, hd.texture_count * sizeof(*tex))) return 0;
+    { float *z = cd_zones(), t[CD_ZONES * 4] __attribute__((aligned(32))); if(hd.reserved[0] && read_at(hd.reserved[0], t, sizeof(t))) memcpy(z, t, sizeof(t)); }
     if(!load_textures(&hd, tex, txaddr)) return 0;
     int town = !strcmp(name, "lv") ? 1 : !strcmp(name, "sa") ? 2 : 0;
     for(uint32_t i = 0; town && i < hd.texture_count; i++) if(tex[i].source_index == bigscreen_source(town) && tex[i].width == 128 && tex[i].height == 128) {
@@ -652,7 +653,7 @@ static void send_header(const ctpk_mesh_t *m) {
     if(last_head[0] == h1 && last_head[1] == tsp && last_head[2] == h3 && last_head[3] == m->reserved && !(lit && mul_on)) return;
     last_head[0] = lit && mul_on ? 0 : h1; last_head[3] = m->reserved; last_head[1] = tsp; last_head[2] = h3;
     h = (uint32_t *)pvr_dr_target(dr);
-    h[0] = 0x80840000u | lists[m->list] << 24 | (t ? 8 : 0) | 2; h[1] = h1; h[2] = li_tsp(tsp); h[3] = h3;
+    h[0] = 0x808C0000u | lists[m->list] << 24 | (t ? 8 : 0) | 2; h[1] = h1; h[2] = li_tsp(tsp); h[3] = h3;
     if(lit) { h[0] |= 0x20; li_face(h, m->reserved, mul_on ? mul_c : NULL); } else h[4] = h[5] = h[6] = h[7] = 0;
     pvr_dr_commit(h);
     sent++;                                             /* headers use the vertex buffer too */
@@ -2075,7 +2076,7 @@ static void choose_50hz(void) { }
 /* ---------------------------------------------------------------- main */
 int main(void) {
     static const char *city[3] = { "ac", "lv", "sa" };
-    pvr_init_params_t pp = { { PVR_BINSIZE_32, PVR_BINSIZE_0, PVR_BINSIZE_16, PVR_BINSIZE_0, PVR_BINSIZE_16 }, VBUF_BYTES, 0, 0, 0, 2, 0 };
+    pvr_init_params_t pp = { { PVR_BINSIZE_32, PVR_BINSIZE_0, PVR_BINSIZE_16, PVR_BINSIZE_0, PVR_BINSIZE_16 }, VBUF_BYTES, 0, 0, 0, 1, 0 };     /* spare tile lists: one block of 76800 bytes, 56 KB are used at most */
     int ci = 0, frame = 0, mode, seg = 0, demo = 1, stuck = 0, resets = 0, steps = 0, posed = 0;
     float acc = 0, cam[2] = { 0, 1 }, far_from_route = 0;
     float t = 0, yaw = 0, roll = 0;
@@ -2398,7 +2399,7 @@ load_failed:
         {                                               /* second textures only while the chip has time for them: at the measured 13.5 ms they get less room, below 12 more again.  Below 0 = none at all, for 5 s: large meshes always reach the camera */
             pvr_stats_t st;
             pvr_get_stats(&st);
-            if(st.rnd_last_time > 13500000u) cd_detail_far = cd_detail_far > 60.0f ? cd_detail_far - 60.0f : -1200.0f; else if(st.rnd_last_time < 12000000u && cd_detail_far < 900.0f) cd_detail_far += 4.0f;
+            if(st.rnd_last_time > 12000000u) cd_detail_far = cd_detail_far > 60.0f ? cd_detail_far - 60.0f : -1200.0f; else if(st.rnd_last_time < 10500000u && cd_detail_far < 900.0f) cd_detail_far += 4.0f;
         }
         if(mode == 0 && !cx_own()) {                    /* how far to look. In the outer part of LV the original sees further than in town (0x2C100, docs/LOOK.md) */
             static float room = 6000.0f;                /* gets smaller while the vertex buffer is nearly full, so that nothing is left out */

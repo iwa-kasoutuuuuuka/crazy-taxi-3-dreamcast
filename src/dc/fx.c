@@ -394,7 +394,7 @@ static void header(uint32_t which) {
     if(which == now_hdr) return;
     now_hdr = which;
     uint32_t t = tex[which], *h = (uint32_t *)pvr_dr_target(*dr);
-    h[0] = 0x82840000u | (t ? 8 : 0) | 2;
+    h[0] = 0x828C0000u | (t ? 8 : 0) | 2;
     h[1] = 6u << 29 | (t ? 1u << 25 : 0) | 1u << 26 | 1u << 23;           /* depth test, no depth write, no culling */
     h[2] = (uint32_t)src[which] << 29 | (uint32_t)dst[which] << 26 | 2u << 22 | 1u << 20 | 3u << 6 | (t ? 1u << 13 | 3u << 15 | tex_tsp[t - 1] : 0);
     h[3] = t ? tex_tcw[t - 1] : 0;

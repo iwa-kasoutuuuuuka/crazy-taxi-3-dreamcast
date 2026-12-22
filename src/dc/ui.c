@@ -127,7 +127,7 @@ static int begin_poly(uint32_t tcw, uint32_t tsp, int kind, int translucent) {
     if(kind >= 3) tcw = 0;
     if(last[0] != w1 || last[1] != w2 || last[2] != tcw || !sent) {
         uint32_t *h = (uint32_t *)pvr_dr_target(*drp);
-        h[0] = 0x80840000u | (uint32_t)listno[list] << 24 | (kind < 3 ? 8 : 0) | 2;
+        h[0] = 0x808C0000u | (uint32_t)listno[list] << 24 | (kind < 3 ? 8 : 0) | 2;
         h[1] = last[0] = w1; h[2] = last[1] = w2; h[3] = last[2] = tcw; h[4] = h[5] = h[6] = h[7] = 0;
         pvr_dr_commit(h); sent += 32;
     }

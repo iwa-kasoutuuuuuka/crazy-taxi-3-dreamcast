@@ -101,16 +101,19 @@ ssize_t fs_read(file_t f, void *b, size_t n) {
 size_t fs_total(file_t f) { if(!okf(f, "size")) return 0; off_t c = lseek(f, 0, 1), e = lseek(f, 0, 2); lseek(f, c, 0); return e; }
 
 /* ---------------------------------------------------------------- VRAM: best fit, 32 bytes in front of every block like pvr_mem_core.c */
-static size_t vtop, vlimit, tn, vbytes, ta_max, vlow; static int ta_max_at;
-static struct { uint32_t at, n; int used, seen; } blk[8192]; static int nblk, vfailed, in_scene, in_list, finished;
-void pvr_init(pvr_init_params_t *p) { size_t opb = 0; for(int i = 0; i < 5; i++) opb += p->opb_sizes[i] * 4 * 300; vbytes = p->vertex_buf_size; vlimit = (8 << 20) - 2 * 640 * 480 * 2 - 2 * vbytes - 2 * opb * (1 + p->opb_overflow_count); vlow = vlimit; }
+static size_t vtop, vlimit, tn, vbytes, ta_max, vlow, opb_room; static int ta_max_at;
+static struct { uint32_t at, n; int used, seen; void *who; } blk[8192], low[8192]; static int nlow, low_at; static size_t low_hole, hole_min = 1u << 31; static int hole_at;
+static size_t largest(void);
+static int nblk, vfailed, in_scene, in_list, finished;
+void pvr_init(pvr_init_params_t *p) { size_t opb = 0; for(int i = 0; i < 5; i++) opb += p->opb_sizes[i] * 4 * 300; vbytes = p->vertex_buf_size; vlimit = (8 << 20) - 2 * 640 * 480 * 2 - 2 * vbytes - 2 * opb * (1 + p->opb_overflow_count) - 14560; vlow = vlimit; opb_room = opb * p->opb_overflow_count; }      /* 14560: tile matrices */
 pvr_ptr_t pvr_mem_malloc(size_t want) {
     size_t n = ((want + 31) & ~31u) + 32; int b = -1;
     if(!nblk) { blk[0].at = 0; blk[0].n = vlimit; nblk = 1; }
     for(int i = 0; i < nblk; i++) if(!blk[i].used && blk[i].n >= n && (b < 0 || blk[i].n < blk[b].n)) b = i;
     if(b < 0) { size_t g = 0; for(int i = 0; i < nblk; i++) if(!blk[i].used && blk[i].n > g) g = blk[i].n; vfailed++; fprintf(stdout, "NOVRAM [%.2f] %zu bytes refused, free %zu, largest hole %zu\n", clk, want, vlimit - vtop, g); where(); return NULL; }
     if(blk[b].n > n && nblk < 8192) { memmove(blk + b + 2, blk + b + 1, (nblk - b - 1) * sizeof(blk[0])); blk[b + 1].at = blk[b].at + n; blk[b + 1].n = blk[b].n - n; blk[b + 1].used = 0; blk[b].n = n; nblk++; }
-    blk[b].used = 1; blk[b].seen = -9; vtop += blk[b].n; if(vlimit - vtop < vlow) vlow = vlimit - vtop;
+    blk[b].used = 1; blk[b].seen = -9; blk[b].who = __builtin_return_address(0); vtop += blk[b].n;
+    if(vlimit - vtop < vlow) { vlow = vlimit - vtop; low_at = frame; low_hole = largest(); nlow = nblk; memcpy(low, blk, nblk * sizeof(blk[0])); }
     memset(vram + blk[b].at, 0xE3, blk[b].n);            /* a picture that was never loaded shows as noise of one colour */
     return (void *)(uintptr_t)(0xa4000000u + blk[b].at + 32);
 }
@@ -125,6 +128,7 @@ void pvr_mem_free(pvr_ptr_t p) {
     if(i && !blk[i - 1].used) { blk[i - 1].n += blk[i].n; memmove(blk + i, blk + i + 1, (nblk - i - 1) * sizeof(blk[0])); nblk--; }
 }
 size_t pvr_mem_available(void) { return vlimit - vtop; }
+static size_t largest(void) { size_t g = 0; for(int i = 0; i < nblk; i++) if(!blk[i].used && blk[i].n > g) g = blk[i].n; return g > 32 ? g - 32 : 0; }
 void pvr_txr_load(const void *s, pvr_ptr_t d, uint32_t n) {
     uint32_t a = (uintptr_t)d & 0x7fffff; int i = nblk ? find(a) : -1; n &= ~31u;                 /* only whole 32-byte blocks arrive */
     if(i < 0 || !blk[i].used || a + n > blk[i].at + blk[i].n) { check("texture of %u bytes to %06x: outside a live block", n, a); return; }
@@ -166,10 +170,42 @@ static void picture(void) {
     *want = 0;
 }
 static long long sum_v, sum_t;
+/* What the TA writes to VRAM: 12 bytes per piece of a strip (Strip_Len triangles) and 24 or 16 per vertex, and one pointer per piece and tile it touches; blocks of 32 (opaque) or 16 pointers.
+ * [0] with the strip length of the headers, [1..4] as if all headers said 1, 2, 4, 6 */
+static size_t st_max[5], st_now[5], sp_max[5], sp_now[5]; static int st_at, sp_at;
+static void stored(void) {
+    static uint16_t cnt[5][3][300]; static const int SL[4] = { 1, 2, 4, 6 }; int st = -1, L = 2, li = 0, tex = 24; size_t n = tn < sizeof ta ? tn : sizeof ta;
+    memset(cnt, 0, sizeof cnt); memset(st_now, 0, sizeof st_now); memset(sp_now, 0, sizeof sp_now);
+    for(size_t o = 0; o + 32 <= n; o += 32) {
+        uint32_t w = *(uint32_t *)(ta + o);
+        if(w >> 29 == 4) { int l = w >> 24 & 7; li = l == 0 ? 0 : l == 4 ? 1 : 2; if(w >> 23 & 1) L = SL[w >> 18 & 3]; tex = w >> 3 & 1 ? w >> 2 & 1 ? 28 : 24 : 16; st = -1; continue; }
+        if(w >> 29 != 7) continue;
+        if(st < 0) st = o / 32; if(!(w >> 28 & 1)) continue;
+        int k = o / 32 - st - 1, per = tex;
+        for(int c = 0; c < 5 && k > 0; c++) { int len = c ? SL[c - 1] : L;
+            for(int g = 0; g < k; g += len) { int m = k - g < len ? k - g : len, any = 0; uint32_t row[15] = { 0 };
+                for(int i = g; i < g + m; i++) { float *a = (float *)(ta + (st + i) * 32), *b = a + 8, *d = b + 8, x0 = fminf(a[1], fminf(b[1], d[1])), x1 = fmaxf(a[1], fmaxf(b[1], d[1])), y0 = fminf(a[2], fminf(b[2], d[2])), y1 = fmaxf(a[2], fmaxf(b[2], d[2]));
+                    if(!(x1 >= 0 && x0 < 640 && y1 >= 0 && y0 < 480)) continue;
+                    int a0 = x0 < 0 ? 0 : (int)x0 >> 5, a1 = x1 >= 640 ? 19 : (int)x1 >> 5, b0 = y0 < 0 ? 0 : (int)y0 >> 5, b1 = y1 >= 480 ? 14 : (int)y1 >> 5; any = 1;
+                    for(int y = b0; y <= b1; y++) row[y] |= (2u << a1) - (1u << a0); }
+                if(any) { st_now[c] += 12 + (m + 2) * per; for(int y = 0; y < 15; y++) for(uint32_t q = row[y]; q; q &= q - 1) cnt[c][li][y * 20 + __builtin_ctz(q)]++; } } }
+        st = -1;
+    }
+    for(int c = 0; c < 5; c++) { for(int l = 0; l < 3; l++) { int B = l ? 16 : 32; for(int i = 0; i < 300; i++) { int b = (cnt[c][l][i] + 1 + B - 2) / (B - 1); if(b > 1) sp_now[c] += (b - 1) * B * 4; } }
+        if(st_now[c] > st_max[c]) { st_max[c] = st_now[c]; if(!c) st_at = frame + 1; } if(sp_now[c] > sp_max[c]) { sp_max[c] = sp_now[c]; if(!c) sp_at = frame + 1; } }
+    size_t h = largest(); if(h < hole_min) hole_min = h, hole_at = frame + 1;
+    if(sp_now[0] > opb_room) { static int said; if(!said++) check("tile lists: %zu bytes of spare blocks wanted, %zu there", sp_now[0], opb_room); }
+}
+static void memory_file(void) {
+    char b[600]; snprintf(b, sizeof b, "%s/memory.txt", out); FILE *f = fopen(b, "w"); if(!f) return;
+    fprintf(f, "stored %zu %zu %zu %zu %zu at %d\nspare %zu %zu %zu %zu %zu at %d\nspace %zu\nlowest %zu hole %zu at %d\nsmallest_hole_drawing %zu at %d\n", st_max[0], st_max[1], st_max[2], st_max[3], st_max[4], st_at, sp_max[0], sp_max[1], sp_max[2], sp_max[3], sp_max[4], sp_at, vlimit, vlow, low_hole, low_at, hole_min, hole_at);
+    for(int i = 0; i < nlow; i++) if(low[i].used) fprintf(f, "blk %u %u %lx\n", low[i].at, low[i].n, (long)low[i].who); else fprintf(f, "hole %u %u\n", low[i].at, low[i].n);
+    fclose(f);
+}
 void pvr_scene_finish(void) {
     float p[3], r[3][3]; int t = tris[0] + tris[4] + tris[2]; static double last;
     if(!in_scene || in_list) check("scene closed wrongly");
-    in_scene = 0; finished = 1; if(tn > ta_max) { ta_max = tn; ta_max_at = frame + 1; } if(tn > vbytes && !over++) check("vertex buffer overflow: %zu of %zu bytes", tn, vbytes);
+    in_scene = 0; finished = 1; stored(); if(st_now[0] > ta_max) { ta_max = st_now[0]; ta_max_at = frame + 1; } if(st_now[0] > vbytes && !over++) check("vertex buffer overflow: %zu of %zu bytes", st_now[0], vbytes);
     frame++; sum_v += verts; sum_t += t; drive_pose(p, r);
     fprintf(trace, "%d %zu %d %d %d %d %d %.2f %.2f %.2f\n", frame, tn, hdrs, verts, tris[0], tris[4], tris[2], p[0], p[1], p[2]);
     for(int i = 0; i < nshots; i++) if(shots[i] == frame) snprintf(want, sizeof want, "%05d", frame);
@@ -199,7 +235,7 @@ static void finish(int code) {
     char b[600]; snprintf(b, sizeof b, "%s/stat.txt", out); FILE *f = fopen(b, "w"); code = code ? code : checks ? 3 : 0;
     fprintf(f, "exit %d\nframes %d\nseconds %.2f\nchecks %d\nta_max %zu\nta_max_at %d\nta_size %zu\noverflow %d\nbad_vertices %d\nbad_textures %d\nram_refused %d\nvram_refused %d\nheap_peak %zu\nheap_end %zu\nvram_free_min %zu\nfiles_max %d\ndisc_opens %d\ndisc_reads %d\ndisc_seeks %d\ndisc_kb %lld\nverts_mean %lld\ntris_mean %lld\nshots %d\n",
         code, frame, clk, checks, ta_max, ta_max_at, vbytes, over, bad_v, bad_t, mem_failed, vfailed, peak, live, vlow, fd_max, nopen, nread, nseek, rbytes / 1024, sum_v / (frame ? frame : 1), sum_t / (frame ? frame : 1), nshot);
-    fclose(f); fclose(trace); fflush(stdout); _exit(code);
+    fclose(f); memory_file(); fclose(trace); fflush(stdout); _exit(code);
 }
 static double kv(const char *s);
 static int set_machine(const char *s) {

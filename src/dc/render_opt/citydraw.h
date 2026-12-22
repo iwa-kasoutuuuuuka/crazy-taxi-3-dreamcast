@@ -27,6 +27,8 @@ void cd_light_chunk(void *chunk);
 extern float cd_detail_far;                             /* second textures (blend 2 * layer * picture) are drawn up to here, < 0 = none */
 
 /* per frame: camera (unit vectors, rgt = fwd x up). Resets cd_stat. */
+#define CD_ZONES 16                     /* leaves of Crazy X 2-I: cd_zones() clears the table and returns it (4 floats each: x, z, radius, height); radius 0 = no zones */
+float *cd_zones(void);
 void cd_begin(const float eye[3], const float fwd[3], const float rgt[3], const float upv[3], float far_dist);
 /* per frame: picks the visible chunks, near ones first. chunk(i) returns the data or NULL while it is not loaded. */
 void cd_collect(const ctpk_dir_t *dir, int n, const void *(*chunk)(int));

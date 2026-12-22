@@ -53,11 +53,11 @@ static void bil(tex_t *t, int k, float u, float v, int mu, int mv, float *o) {
     int xa = wr(x0, w, mu), xb = wr(x0 + 1, w, mu), ya = wr(y0, h, mv) * w, yb = wr(y0 + 1, h, mv) * w; const u8 *l = t->l[k], *p = l + (ya + xa) * 4, *q = l + (ya + xb) * 4, *r = l + (yb + xa) * 4, *s = l + (yb + xb) * 4;
     for(int c = 0; c < 4; c++) o[c] = ((p[c] * (1 - a) + q[c] * a) * (1 - b) + (r[c] * (1 - a) + s[c] * a) * b) * (1 / 255.f);
 }
-typedef struct { float x, y, z, u, v, c[4]; } sv_t;
+typedef struct { float x, y, z, u, v, c[4], o[3]; } sv_t;
 typedef struct { float z; u8 c[4]; int next; u8 src, dst; } frag_t;
 static float zb[W * H]; static u8 col[W * H][4]; static int head[W * H]; enum { MAXFRAG = 8 << 20 }; static frag_t frag[MAXFRAG]; static int nfrag;
 u32 soft_fog[131];                                        /* fog table, 128 = density register, 129 = colour */
-static struct { int fog, inten; float face[4]; tex_t *t; int env, mu, mv, use_a, always, cull, src, dst, tr; float ref, lodk; } S;
+static struct { int off, fog, inten; float face[4]; tex_t *t; int env, mu, mv, use_a, always, cull, src, dst, tr; float ref, lodk; } S;
 static inline float cl(float x) { return x < 0 ? 0 : x > 1 ? 1 : x; }
 static void tri(const sv_t *a, const sv_t *b, const sv_t *c) {
     double ar = ((double)b->x - a->x) * ((double)c->y - a->y) - ((double)c->x - a->x) * ((double)b->y - a->y);
@@ -65,11 +65,11 @@ static void tri(const sv_t *a, const sv_t *b, const sv_t *c) {
     float fy0 = fminf(a->y, fminf(b->y, c->y)), fy1 = fmaxf(a->y, fmaxf(b->y, c->y)), fx0 = fminf(a->x, fminf(b->x, c->x)), fx1 = fmaxf(a->x, fmaxf(b->x, c->x));
     if(fx1 < 0 || fy1 < 0 || fx0 > W || fy0 > H) return;
     int y0 = fy0 < 0 ? 0 : (int)ceilf(fy0 - .5f), y1 = fy1 > H ? H - 1 : (int)floorf(fy1 - .5f); if(y1 > H - 1) y1 = H - 1;
-    double inv = 1 / ar, ax = a->x, ay = a->y, ex[3], ey[3], e0[3], gx[7], gy[7], g0[7];
+    double inv = 1 / ar, ax = a->x, ay = a->y, ex[3], ey[3], e0[3], gx[10], gy[10], g0[10]; int na = S.off ? 10 : 7;
     ex[1] = (c->y - ay) * inv; ey[1] = -(c->x - ax) * inv; ex[2] = -(b->y - ay) * inv; ey[2] = (b->x - ax) * inv;
     e0[1] = -ex[1] * ax - ey[1] * ay; e0[2] = -ex[2] * ax - ey[2] * ay; ex[0] = -ex[1] - ex[2]; ey[0] = -ey[1] - ey[2]; e0[0] = 1 - e0[1] - e0[2];
     const float *pa = &a->z, *pb = &b->z, *pc = &c->z;
-    for(int i = 0; i < 7; i++) { double qa = i ? (double)pa[i] * a->z : a->z, qb = i ? (double)pb[i] * b->z : b->z, qc = i ? (double)pc[i] * c->z : c->z; gx[i] = (qb - qa) * ex[1] + (qc - qa) * ex[2]; gy[i] = (qb - qa) * ey[1] + (qc - qa) * ey[2]; g0[i] = qa - gx[i] * ax - gy[i] * ay; }
+    for(int i = 0; i < na; i++) { double qa = i ? (double)pa[i] * a->z : a->z, qb = i ? (double)pb[i] * b->z : b->z, qc = i ? (double)pc[i] * c->z : c->z; gx[i] = (qb - qa) * ex[1] + (qc - qa) * ex[2]; gy[i] = (qb - qa) * ey[1] + (qc - qa) * ey[2]; g0[i] = qa - gx[i] * ax - gy[i] * ay; }
     for(int y = y0; y <= y1; y++) {
         double py = y + .5, lo = 0, hi = W; int none = 0;
         for(int i = 0; i < 3; i++) { double e = e0[i] + ey[i] * py; if(ex[i] > 0) { double x = -e / ex[i]; if(x > lo) lo = x; } else if(ex[i] < 0) { double x = -e / ex[i]; if(x < hi) hi = x; } else if(e < 0 || (e == 0 && ey[i] <= 0)) none = 1; }
@@ -78,8 +78,8 @@ static void tri(const sv_t *a, const sv_t *b, const sv_t *c) {
         for(int x = x0; x <= x1; x++) {
             int k = y * W + x; double px = x + .5, q = g0[0] + gx[0] * px + gy[0] * py; if(!(q > 0)) continue;
             float z = (float)q; if(!S.always && z < zb[k]) continue;
-            double w = 1 / q; float t[7], o[4], T[4];
-            for(int i = 1; i < 7; i++) t[i] = (float)((g0[i] + gx[i] * px + gy[i] * py) * w);
+            double w = 1 / q; float t[10], o[4], T[4];
+            for(int i = 1; i < na; i++) t[i] = (float)((g0[i] + gx[i] * px + gy[i] * py) * w);
             for(int i = 0; i < 4; i++) o[i] = cl(t[3 + i]);
             if(!S.use_a) o[3] = 1;
             if(S.t) {
@@ -88,6 +88,7 @@ static void tri(const sv_t *a, const sv_t *b, const sv_t *c) {
                 bil(S.t, l, t[1], t[2], S.mu, S.mv, T);
                 if(S.env == 0) memcpy(o, T, 16); else if(S.env == 2) for(int i = 0; i < 3; i++) o[i] += (T[i] - o[i]) * T[3]; else { for(int i = 0; i < 3; i++) o[i] *= T[i]; o[3] = S.env == 1 ? T[3] : T[3] * o[3]; }
             }
+            if(S.off) for(int i = 0; i < 3; i++) o[i] = cl(o[i] + t[7 + i]);       /* offset colour */
             if(S.ref > 0 && o[3] < S.ref) continue;
             if(S.fog) {                                  /* table fog: 1/w * scale -> exponent and 4 bits of mantissa, then between the two values of the entry */
                 u32 den = soft_fog[128]; float g = z * (float)(den >> 8 & 255) / 128.f * ldexpf(1, (int8_t)(den & 255)); g = g < 1 ? 1 : g > 255.9999f ? 255.9999f : g;
@@ -114,10 +115,11 @@ void soft_render(const u8 *ta, size_t tn, const u8 *vr, const u32 *pl, int pt_re
         if(w[0] >> 29 == 4) {
             u32 list = w[0] >> 24 & 7, tsp = w[2], isp = w[1]; n = 0; skip = isp >> 29 == 0; S.t = w[0] & 8 ? get(w[3], tsp) : NULL;
             S.env = tsp >> 6 & 3; S.mu = tsp >> 16 & 1 ? 2 : tsp >> 18 & 1; S.mv = tsp >> 15 & 1 ? 2 : tsp >> 17 & 1; S.always = isp >> 29 == 7; S.cull = isp >> 27 & 3; S.use_a = tsp >> 20 & 1; S.src = tsp >> 29; S.dst = tsp >> 26 & 7; S.tr = list == 2;
-            S.fog = (tsp >> 22 & 3) == 0; S.inten = (w[0] >> 4 & 3) == 2; if(S.inten) { S.face[0] = f[5]; S.face[1] = f[6]; S.face[2] = f[7]; S.face[3] = f[4]; }
+            S.off = w[0] >> 2 & 1; S.fog = (tsp >> 22 & 3) == 0; S.inten = (w[0] >> 4 & 3) == 2; if(S.inten) { S.face[0] = f[5]; S.face[1] = f[6]; S.face[2] = f[7]; S.face[3] = f[4]; }
             S.lodk = (tsp >> 8 & 15) / 4.f; if(S.lodk <= 0) S.lodk = 1; S.ref = list == 4 ? pt_ref / 255.f : 0;
         } else if(w[0] >> 29 == 7) {
             sv_t p = { f[1], f[2], f[3], f[4], f[5], { (w[6] >> 16 & 255) / 255.f, (w[6] >> 8 & 255) / 255.f, (w[6] & 255) / 255.f, (w[6] >> 24) / 255.f } };
+            if(S.off) for(int i = 0; i < 3; i++) p.o[i] = (w[7] >> (16 - 8 * i) & 255) / 255.f;
             if(S.inten) { for(int i = 0; i < 3; i++) p.c[i] = cl(cl(f[6]) * S.face[i]); p.c[3] = cl(S.face[3]); }
             if(n >= 2 && !skip) { if(n & 1) tri(&v[1], &v[0], &p); else tri(&v[0], &v[1], &p); }
             if(n >= 2) { v[0] = v[1]; v[1] = p; } else v[n] = p;

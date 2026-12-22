@@ -18,6 +18,8 @@ typedef struct {                        /* 32 B */
 #define CTPK2_PAINT     4u              /* convert_parts2.py: the texture has colour variants, see cd_textures() */
 #define CTPK2_PAINT1    8u              /* the same, but the colours start at paint 1 (2 or 3 colours, the taxi's is not among them) */
 #define CTPK2_LIT       16u             /* moving things: the light of the place acts on it. In the file only a mark */
+#define CTPK2_ZONES     64u             /* reserved = zones of the course in which the mesh is drawn, elsewhere others hide it (tools/gpu/leaf_zones.py) */
+#define CTPK2_SUM       128u            /* picture + colour in place of picture * colour; reserved 1: a + b - a * b (tools/gpu/glass_sum.py) */
 #define CTPK2_HUE       32u             /* set by cd_light_chunk(): argb of the vertices is a float brightness, the colour is tri_ratio << 16 | reserved */
 typedef struct {                        /* 32 B = one cache line */
     int16_t  center[3];                 /* bounding sphere, chunk units */

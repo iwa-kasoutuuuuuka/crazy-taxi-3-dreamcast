@@ -30,7 +30,8 @@ static float eye[3], fwd[3], rgt[3], upv[3], far_dist;
 static struct { const ctpk2_chunk_t *c; const ctpk_dir_t *d; } vis[MAX_CHUNKS];
 static int nvis;
 static uint32_t last_hdr[4];
-static int lit, odd;                     /* the vertices of this mesh have a brightness instead of a colour; or many hues: the light is multiplied into every vertex */
+static int lit, odd;
+static int sum;                                         /* the colour of the vertices is added to the picture (1) or a + b - a * b (2) */                     /* the vertices of this mesh have a brightness instead of a colour; or many hues: the light is multiplied into every vertex */
 
 #ifdef __sh__
 #define PREF(p) __asm__ __volatile__("pref @%0" : : "r"(p))
@@ -73,10 +74,19 @@ void cd_light_chunk(void *chunk) {
     }
 }
 
+static float zones[CD_ZONES][4]; static uint32_t zone_bit = 0xFFFF;                 /* x, z, radius, height */
+float *cd_zones(void) { memset(zones, 0, sizeof(zones)); return zones[0]; }
+
 void cd_begin(const float e[3], const float f[3], const float r[3], const float u[3], float dist) {
     memcpy(eye, e, 12); memcpy(fwd, f, 12); memcpy(rgt, r, 12); memcpy(upv, u, 12);
     far_dist = dist; nvis = 0;
     memset(&cd_stat, 0, sizeof(cd_stat));
+    zone_bit = 0xFFFF;                                  /* outside of all zones: everything is drawn */
+    float best = 1e18f;
+    for(int i = 0; i < CD_ZONES && zones[0][2] > 0; i++) {
+        float x = e[0] - zones[i][0], z = e[2] - zones[i][1], d = x * x + z * z;
+        if(d < best) { best = d; zone_bit = d < zones[i][2] * zones[i][2] && e[1] < zones[i][3] ? 1u << i : 0xFFFF; }
+    }
 }
 
 void cd_collect(const ctpk_dir_t *dir, int n, const void *(*chunk)(int)) {
@@ -126,22 +136,24 @@ static void load_matrix(const float (*rot)[3], const float *pos, float s) {
     mat_load(&m);
 }
 
-static inline void put(uint32_t cmd, float x, float y, float z, float u, float v, uint32_t argb) {
+static inline void put(uint32_t cmd, float x, float y, float z, float u, float v, uint32_t argb, uint32_t oargb) {
     pvr_vertex_t *o = (pvr_vertex_t *)pvr_dr_target(cd_dr);
-    o->flags = cmd; o->x = x; o->y = y; o->z = z; o->u = u; o->v = v; o->argb = argb; o->oargb = 0;
+    o->flags = cmd; o->x = x; o->y = y; o->z = z; o->u = u; o->v = v; o->argb = argb; o->oargb = oargb;
     pvr_dr_commit(o);
     cd_stat.sent++;
 }
-void cd_put(uint32_t cmd, float x, float y, float z, float u, float v, uint32_t argb) { put(cmd, x, y, z, u, v, argb); last_hdr[0] = 0; }
+void cd_put(uint32_t cmd, float x, float y, float z, float u, float v, uint32_t argb) { put(cmd, x, y, z, u, v, argb, 0); last_hdr[0] = 0; }
 
 static void header(int list, const ctpk2_mesh_t *m) {
     static const uint8_t lists[3] = { 0, 4, 2 };        /* OP, PT, TR */
-    uint32_t t = m->flags & CTPK2_TEXTURED, pcw = 0x80840002u | (uint32_t)lists[list] << 24 | (t ? 8 : 0);
+    uint32_t t = m->flags & CTPK2_TEXTURED, pcw = 0x808C0002u | (uint32_t)lists[list] << 24 | (t ? 8 : 0);
     uint32_t isp = 6u << 29 | (uint32_t)((m->flags & CTPK2_TWO_SIDED) ? 0 : cd_cull) << 27 | (t ? 1u << 25 : 0) | 1u << 23;
     uint32_t tcw = m->tcw;
     if(own_tcw && t) tcw = own_tcw[tcw + (!own_paint || !(m->flags & (CTPK2_PAINT | CTPK2_PAINT1)) ? 0 : (m->flags & CTPK2_PAINT) ? own_paint : own_paint - 1)];
     uint32_t hue = m->flags & CTPK2_HUE ? (uint32_t)m->tri_ratio << 16 | m->reserved : 0;
-    lit = hue != 0; odd = li_on && (m->flags & (CTPK2_LIT | CTPK2_HUE)) == CTPK2_LIT;
+    sum = m->flags & CTPK2_SUM ? 1 + m->reserved : 0;
+    if(sum) pcw |= 4, isp |= 1u << 24;                  /* offset colour */
+    lit = hue != 0; odd = sum ? 2 : li_on && (m->flags & (CTPK2_LIT | CTPK2_HUE)) == CTPK2_LIT;
     if(last_hdr[0] == isp && last_hdr[1] == m->tsp && last_hdr[2] == tcw && last_hdr[3] == hue) return;
     last_hdr[0] = isp; last_hdr[1] = m->tsp; last_hdr[2] = tcw; last_hdr[3] = hue;
     uint32_t *h = (uint32_t *)pvr_dr_target(cd_dr);
@@ -419,7 +431,10 @@ static uint32_t mixc(uint32_t a, uint32_t b, float t) {
     return r;
 }
 
-static inline void put_cv(uint32_t cmd, const cv_t *p, float zk) { float q = frsqrt(p->w * p->w); put(cmd, p->X * q, p->Y * q, q * zk, p->u, p->v, p->c); }
+static inline void put_cv(uint32_t cmd, const cv_t *p, float zk) { float q = frsqrt(p->w * p->w); 
+    if(sum) put(cmd, p->X * q, p->Y * q, q * zk, p->u, p->v, sum > 1 ? p->c ^ 0xFFFFFF : p->c | 0xFFFFFF, p->c & 0xFFFFFF);
+    else put(cmd, p->X * q, p->Y * q, q * zk, p->u, p->v, p->c, 0);
+}
 
 static void clip_tri(const cv_t *const in[3], float zk) {
     cv_t o[4];
@@ -455,7 +470,7 @@ static void slow(const ctpk2_vertex_t *p, int n, float us, float vs, float zk, i
     for(; n; n--, p++) {
         float x = p->x, y = p->y, z = p->z, w = 1.0f;
         mat_trans_nodiv(x, y, z, w);
-        t[k].X = x; t[k].Y = y; t[k].w = w; t[k].u = p->u * us; t[k].v = p->v * vs; t[k].c = odd ? li_mul(p->argb) : p->argb;
+        t[k].X = x; t[k].Y = y; t[k].w = w; t[k].u = p->u * us; t[k].v = p->v * vs; t[k].c = odd == 1 ? li_mul(p->argb) : p->argb;
         near += !(w > NEAR_W); k++;
         if(p->cmd & 0x1000) { piece(t, k, near, zk, cap); k = near = 0; }
         else if(k == MAX_STRIP) {                       /* an even number of vertices keeps the winding */
@@ -491,7 +506,7 @@ static void draw_chunk(const ctpk2_chunk_t *c, int list, const float e[3], float
     for(; m < end; m++) {
         PREF(m + 2);
         int f = classify(m->center, m->radius, s, small, (m->tsp >> 26) == DETAIL && far_dist > cd_detail_far ? (cd_detail_far < 0 ? -1e6f : cd_detail_far) : far_dist), sent0 = 0, first = 1;
-        if(f == OUT) continue;
+        if(f == OUT || ((m->flags & CTPK2_ZONES) && !(m->reserved & zone_bit))) continue;       /* zones: others hide it from here */
         const ctpk2_cluster_t *k = cl0 + m->first_cluster, *kend = k + m->cluster_count;
         const ctpk2_vertex_t *v = vb + m->first_vertex, *next;
         float us = pow2f(m->u_exp), vs = pow2f(m->v_exp), zk = 1.0f + (int)m->z_bias * 0.0004f;
