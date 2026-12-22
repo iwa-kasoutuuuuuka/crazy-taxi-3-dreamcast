@@ -6,7 +6,7 @@ DIAG_WRAP = $(foreach f,fs_iso9660_init vmu_fs_init maple_wait_scan malloc callo
 all: $(TARGET)
 include $(KOS_BASE)/Makefile.rules
 $(TARGET): $(OBJS)
-	kos-cc $(DIAG_WRAP) -Wl,--wrap=cdrom_read_toc,--wrap=fs_open,--wrap=fs_read,--wrap=cdrom_read_sectors_ex,--wrap=maple_dev_status,--wrap=cdrom_get_status,--wrap=cdrom_reinit -o $@ $^ -lm
+	kos-cc $(DIAG_WRAP) -Wl,--wrap=cdrom_read_toc,--wrap=fs_open,--wrap=fs_read,--wrap=cdrom_read_sectors_ex,--wrap=maple_dev_status,--wrap=maple_dma_irq_hnd,--wrap=cdrom_get_status,--wrap=cdrom_reinit -o $@ $^ -lm
 viewer.o: zones.c zones.h
 crash.o: crash.h
 disc.o viewer.o: disc.h crash.h

@@ -17,6 +17,7 @@
 #include <kos/dbgio.h>
 #include "crash.h"
 #include "diag.h"
+#include "pads.h"
 
 #define WHITE  0xffff
 #define YELLOW 0xffe0
@@ -659,6 +660,7 @@ void diag_ready(const diag_calls_t *c) {
 #endif
 }
 
+int diag_driving;
 void diag_pad(cont_state_t *in) {
     static uint32_t old;
     static uint64_t t_place;
@@ -678,7 +680,9 @@ void diag_pad(cont_state_t *in) {
         diag_sec_t s = { .place = -1, .name = "MENU", .pvrerr = cur.pvrerr, .late = cur.late, .failed = cur.failed, .held = cur.held };
         diag_second(&s);
     }
-    if(in->ltrig > 128 && in->rtrig > 128) { press = dpad & ~old; in->buttons &= ~(CONT_DPAD_UP | CONT_DPAD_DOWN | CONT_DPAD_LEFT | CONT_DPAD_RIGHT); }
+    /* driving: the cross steers, also with both pedals down. Only up and down belong to this file then */
+    uint32_t mine = CONT_DPAD_UP | CONT_DPAD_DOWN | (diag_driving && !has_opt('c') ? 0 : CONT_DPAD_LEFT | CONT_DPAD_RIGHT);
+    if(in->ltrig > 128 && in->rtrig > 128) { press = dpad & ~old & mine; in->buttons &= ~mine; }
     old = dpad;
     if(opt[0] && t_place && t - t_place > 7000000) {   /* test images: once */
         t_place = 0;
@@ -699,5 +703,6 @@ void diag_pad(cont_state_t *in) {
     else if(press & CONT_DPAD_DOWN) pages(0);
     else if(press & CONT_DPAD_LEFT) hardware();
     else if(!bench) { bench = 1; diag_jump = 1; close_page(); }
+    pads_drop();
     memset(in, 0, sizeof(*in));
 }

@@ -30,6 +30,7 @@ typedef struct {
 #define diag_bench_on() 0
 #define diag_bench_next(c, s) ((void)(c), (void)(s), 0)
 #define diag_jump 0
+static int diag_driving __attribute__((unused));
 #else
 #include <kos.h>
 void diag_start(void);                          /* first line of main(), before pvr_init: black screen with the build number */
@@ -38,6 +39,7 @@ void diag_quiet(void);                          /* nothing to the serial port an
 void diag_ready(const diag_calls_t *c);         /* everything is set up */
 void diag_load(int on, int place);              /* 1 = a place is being loaded, 0 = driving begins */
 void diag_second(const diag_sec_t *s);          /* once a second, outside a scene */
+extern int diag_driving;                       /* 1 = the player drives: L+R with left or right is steering */
 void diag_pad(cont_state_t *in);                /* once a frame, outside a scene, right after reading the controller; opens the pages, hides its own buttons */
 void diag_draw(pvr_dr_state_t *dr);             /* inside the opaque list */
 void diag_stop(const char *title, const char *detail) __noreturn;    /* cannot go on: the crash screen */

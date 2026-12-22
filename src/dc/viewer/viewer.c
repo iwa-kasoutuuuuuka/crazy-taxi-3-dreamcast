@@ -1433,6 +1433,7 @@ static void start_game(int seg, float *cam) {
     if(play.quick) game.time = 12 * 60;
     hud_reset(); fare_left = msg_left = 0; memset(&hs, 0, sizeof(hs)); hs.gear = 1; hs.speed = -1; hs.tip_kind = -1; hs.rating = HUD_RATE_NONE; land_got = land_shown = -1;
     pvr_wait_ready(); ui_free(UI_SET_OVER); over_asked = 0;
+    pads_drop();
 }
 
 static pvr_ptr_t note_tex;
@@ -2232,11 +2233,14 @@ load_failed:
         last = now;
         if(dt > 0.1f) dt = 0.1f;
 
+        diag_driving = mode == 0 && !paused && !attract && !rp;
         press = pad_press(&in);
+        diag_driving = 0;
+        if(mode) pads_drop();
         if(quit_all) goto new_round;
         if(diag_jump) { demo = 1; goto new_round; }
         if(diag_bench_on()) demo = 1;
-        if(attract && (press & (CONT_START | CONT_A))) goto new_round;
+        if(attract && (press & (CONT_START | CONT_A | CONT_B | CONT_X | CONT_Y))) goto new_round;
         if(showing && ((press & CONT_START) || (auto_menu && show.frame > 900))) end_show_step(&show, 1);
         if(showing && show.state != END_SHOW_ROLL) { ending_close(); goto new_round; }
         int had = paused && !mode && win_loaded(WIN_PAUSE);      /* the pause menu (0x738E0) was open before this picture */
@@ -2256,6 +2260,7 @@ load_failed:
             press &= CONT_X;                            /* the rest was for the menu */
         }
         else if(paused && !mode && !win_loaded(WIN_PAUSE) && (press & CONT_B) && menus) { open_main = 1; goto new_round; }
+        uint32_t held = let_go;                         /* for the states between two pictures, below */
         let_go &= in.buttons; in.buttons &= ~let_go;
         if(press & CONT_X && !rp && (mode || paused)) { if(!mode && cx_now < 0) { seg = view_seg(); t = 0; } mode = mode == 1 ? 2 : 1; yaw = atan2f(fwd[0], fwd[2]); }      /* view along the route, free view */
         if(press & CONT_X && night && have_game && mode == 0 && !paused && !rp && !attract && !showing && !asking()) lamps_off ^= 1;
@@ -2295,8 +2300,9 @@ load_failed:
             }
             ProgPad pad;
             prog_pad(in.rtrig, in.ltrig, !!(in.buttons & CONT_A), !!(in.buttons & CONT_B), !!(in.buttons & CONT_Y), &pad);     /* layout A or B of the settings */
-            int st = in.joyx + 128, ac = pad.accel, br = pad.brake;
-            if(ac > 30 || br > 30 || in.joyx > 40 || in.joyx < -40 || (in.buttons & (CONT_A | CONT_B | CONT_Y))) demo = attract;
+            static int wheel = 128;                     /* as the original keeps it: 0..255, moves by quarters */
+            int st = wheel, ac = pad.accel, br = pad.brake;
+            if(ac > 30 || br > 30 || in.joyx > 40 || in.joyx < -40 || (in.buttons & (CONT_A | CONT_B | CONT_Y | CONT_DPAD_LEFT | CONT_DPAD_RIGHT))) demo = attract;
             crash_stage("drive");
             static int trig;
             int cut = 0, tr = (in.ltrig > 128) | (in.rtrig > 128) << 1, tp = tr & ~trig;
@@ -2334,7 +2340,17 @@ load_failed:
             }
             if(film_now && attract && rp) { if(film_show()) goto new_round; last = timer_us_gettime64(); acc = 0; dt = 0; }
             if(rp) { acc += dt * 60.0f; dt = 0; fov = rfov; memcpy(tgt, rtgt, sizeof(tgt)); }
-            for(acc += dt * 60.0f; !rp && acc >= 1.0f; acc -= 1.0f) {
+            acc += dt * 60.0f;
+            cont_state_t each[16];
+            int nstep = !rp && !paused ? (int)acc : 0, got = 0, istep = 0;
+            if(nstep > 16) nstep = 16;
+            if(nstep) got = pads_take(each, nstep); else if(rp || paused) pads_drop();
+            for(; !rp && acc >= 1.0f; acc -= 1.0f, istep++) {
+                const cont_state_t *q0 = istep < got ? &each[istep] : &in;
+                uint32_t b = q0->buttons;
+                if(istep < got) { held &= b; b &= ~held; }
+                prog_pad(q0->rtrig, q0->ltrig, !!(b & CONT_A), !!(b & CONT_B), !!(b & CONT_Y), &pad);
+                st = wheel = pad_wheel(wheel, q0->joyx, !!(b & CONT_DPAD_LEFT), !!(b & CONT_DPAD_RIGHT)); ac = pad.accel; br = pad.brake;
                 drive_pose(p, r);
                 if(nscript) {                               /* recorded input, for comparing machines */
                     const uint8_t *q = script + 4 * steps;
@@ -2463,6 +2479,9 @@ load_failed:
                    (unsigned long)resident, pend, seg, failed_reads, (int)eye[0], (int)eye[1], (int)eye[2], resets, (int)fsqrt(far_from_route), drive_attr(), drive_grounded(), drive_hits(), (unsigned long)pvr_err, (unsigned long)pvr_late, sound_ms(), sound_holds(),
                    (unsigned long)(steps > step0 ? step_us / (steps - step0) : 0), drive_cars() ? (long)((const Traffic *)drive_cars())->count : 0L, ntpart, nthing, npeople);
             printf("STEP %s\n", drive_profile());
+#ifdef _arch_dreamcast
+            { static unsigned was; printf("PADS %u in %d pictures\n", pads_seen - was, n); was = pads_seen; }
+#endif
             { const Traffic *tr = drive_cars();
               diag_sec_t q = { here, here == DIAG_STAGE ? place : city[ci], { (int)eye[0], (int)eye[1], (int)eye[2] }, worst, tris, dropped, pend, failed_reads, seg, mode ? 0 : (int)drive_kmh(), tr ? tr->count : 0, nthing, npeople,
                                (int)(steps > step0 ? step_us / (steps - step0) : 0), sound_ms(), sound_holds(), (int)pvr_err, (int)pvr_late };

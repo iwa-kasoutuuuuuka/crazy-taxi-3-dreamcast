@@ -179,6 +179,7 @@ static void others(int watch) {
       } if (!watch) { hitToCar(&o, &C); if (o.hit & 0xc0000000u) hits++; } }
 }
 #endif
+static float gas[3];                                         /* the pedal in the last steps */
 int drive_step(int steer, int accel, int brake, int d, int r, int hop) {
     Pad p; int bad;
     p.steer = steer; p.accel = accel; p.brake = brake; p.pad = 0; p.d = d; p.r = r; p.hop = hop;
@@ -188,6 +189,9 @@ int drive_step(int steer, int accel, int brake, int d, int r, int hop) {
 #endif
     profT = timer_us_gettime64(); profN++;
     bad = carFrame(&C, &T, &W, &p); LAP(P_CAR);
+    /* Ours: gas and gear pressed "at once" are a dash too if the gas was up to 3 steps earlier. The controller answers in 3 of 4 vertical blanks, so their order is chance */
+    if ((p.dPress || p.rPress) && (C.dash == 1 || C.dash == 3)) for (int i = 0; i < 3; i++) if (gas[i] < C.accelAtShift) C.accelAtShift = gas[i];
+    gas[2] = gas[1]; gas[1] = gas[0]; gas[0] = C.accel;
 #ifdef CT3_HIT
     others(0);
     if (bad && nSpot) { camHold = 0; camChase(&cam, &chase, &C, &T, &W, 0); return 1; }
