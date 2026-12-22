@@ -9,7 +9,7 @@
 /* below LOW ms the disc thread refills the whole buffer in one go: few seeks, about 0.2 round trips per second */
 #define LOW 2500
 static mutex_t lock = MUTEX_INITIALIZER;        /* opening the music (main thread) against refilling it (disc thread) */
-static aud_bank *drive, *hud, *engine, *extra, *say, *traffic;
+static aud_bank *drive, *hud, *engine, *extra, *say, *traffic, *rails;
 static file_t say_file = FILEHND_INVALID, speech = FILEHND_INVALID;
 static volatile uint32_t say_want, say_got, long_want, load_want;      /* line for the disc thread to load; loaded, to be started; stream to be opened; line to load without starting it */
 static volatile int long_hold; static int say_h, spin, fount;      /* the stream waits for sound_begin; handles: line of say.vox, 0x50001, water */
@@ -101,7 +101,7 @@ void sound_quiet(void) {                                 /* no music and no engi
     if(!on) return;
     carsound_stop(); stage_sound_stop();
     if(tick) { aud_stop(tick); tick = 0; }
-    sound_spin(0); sound_fountain(-1, 0, NULL, NULL);
+    sound_spin(0); sound_fountain(-1, 0, NULL, NULL); for(int k = 0; k < 4; k++) sound_loop(k, 0, NULL, NULL, NULL, 0);
     mutex_lock(&lock);
     song_ms = fade_at = 0; frozen = 0; nlist = 0; asked = -1; song_want = NOTHING; mute = waiting = 0;
     stop_song(0); stop_song(1);
@@ -196,6 +196,7 @@ void sound_frame(const drive_info_t *d, unsigned hit, int steps) {
     if(!on) return;
     if(nlist && !waiting && !frozen && plays(cur)) song_ms += now - was < 100 ? (uint32_t)(now - was) : 100;
     was = now;
+    if(!d) for(int k = 0; k < 4; k++) sound_loop(k, 0, NULL, NULL, NULL, 0);
     if(!d && fount) { aud_stop(fount); fount = 0; }         /* menus and results after a stage in a city */
     if(tick && now - tick_at >= 16) { aud_stop(tick); tick = 0; }
     for(int s = 0; s < 2; s++) aud_stream_volume(SONG[s], music_vol(s));       /* pause, end of a song; no command while nothing changes */
@@ -221,13 +222,33 @@ void sound_at(unsigned id, const float pos[3], const float ear[3], float rot[3][
     int vol, pan;
     if(!on) return;
     carsound_3d(pos, ear, rot, &vol, &pan);
-    aud_play(traffic, id, vol, pan, 256, AUD_STEAL);
+    aud_play(id >> 16 == 10 ? rails : traffic, id, vol, pan, 256, AUD_STEAL);
 }
 void sound_traffic(int want) {
     if(!on || !want == !traffic) return;
     if(!want) { aud_bank_free(traffic); traffic = NULL; return; }
     traffic = bank("/cd/traf.snd");
     printf("CT3DC: sounds of the traffic %d\n", !!traffic);
+}
+void sound_rail(int city) {
+    static const char *const fn[3] = { "/cd/railac.snd", "/cd/raillv.snd", "/cd/railsa.snd" };
+    if(!on) return;
+    for(int k = 0; k < 4; k++) sound_loop(k, 0, NULL, NULL, NULL, 0);
+    aud_bank_free(rails); rails = NULL;
+    if(city < 0 || city > 2 || (rails = bank(fn[city]))) return;
+    sound_scene(-1); rails = bank(fn[city]);                /* no piece that large: the engine is in the middle. The caller loads it again behind this bank */
+    printf("CT3DC: rail sounds %d in the second try\n", !!rails);
+}
+void sound_loop(int k, unsigned id, const float pos[3], const float ear[3], float rot[3][3], int pitch) {
+    static struct { unsigned id; int h; } L[4];
+    int vol, pan;
+    if(!on) return;
+    if(L[k].id != id && L[k].h) { aud_stop(L[k].h); L[k].h = 0; }
+    L[k].id = id;
+    if(!id) return;
+    carsound_3d(pos, ear, rot, &vol, &pan);
+    if(!L[k].h || !aud_playing(L[k].h)) { if(!(L[k].h = aud_play(drive, id, vol, pan, pitch, 0))) L[k].h = aud_play(rails, id, vol, pan, pitch, 0); }
+    else { aud_volume(L[k].h, vol); aud_pan(L[k].h, pan); }
 }
 int sound_say(unsigned id) {
     if(!on || !aud_has(say, id)) return 0;
@@ -259,7 +280,7 @@ void sound_also(unsigned id) { if(on) aud_play(say, id, CARSOUND_2D, 128, 256, A
 void sound_cheer(int want) { if(!on || (!want && !extra)) return; aud_bank_free(extra); extra = want ? bank("/cd/ride.snd") : NULL; if(want && !extra) printf("CT3DC: no ride.snd\n"); }
 int sound_turn(void) { return on && nlist ? aud_stream_turn(SONG[cur]) : -1; }
 void sound_spin(int want) { if(!on || !want == !spin) return; if(want) spin = aud_play(drive, 0x50001, CARSOUND_2D, 128, 256, AUD_STEAL); else { aud_stop(spin); spin = 0; } }
-void sound_result(int want) { if(!on) return; aud_bank_free(extra); extra = want ? bank("/cd/result.snd") : NULL; if(want && !extra) printf("CT3DC: no result.snd\n"); }
+void sound_result(int want) { if(!on) return; if(want) sound_rail(-1); aud_bank_free(extra); extra = want ? bank("/cd/result.snd") : NULL; if(want && !extra) printf("CT3DC: no result.snd\n"); }
 /* 0x2FAB0 ac, 0x30360 lv: 0x90002 without a place; 0x30D20 sa: 0x90000 at the nearest of four. Up to 2000 away, height does not count; volume 1 - (d/2000)^2 */
 void sound_fountain(int city, int layer, const float ear[3], float rot[3][3]) {
     static const struct { uint32_t id; int n; float at[4][3]; } F[3] = {
@@ -278,7 +299,7 @@ void sound_fountain(int city, int layer, const float ear[3], float rot[3][3]) {
     if(!fount || fount_id != F[city].id || !aud_playing(fount)) { if(fount) aud_stop(fount); fount_id = F[city].id; fount = aud_play(drive, fount_id, vol, pan, 256, 0); }
     else { aud_volume(fount, vol); aud_pan(fount, pan); }
 }
-void sound_bank(const char *fn) { if(!on) return; if(fn) sound_traffic(0); aud_bank_free(extra); extra = fn ? bank(fn) : NULL; if(fn && !extra) printf("CT3DC: no %s\n", fn); }
+void sound_bank(const char *fn) { if(!on) return; if(fn) { sound_rail(-1); sound_traffic(0); } aud_bank_free(extra); extra = fn ? bank(fn) : NULL; if(fn && !extra) printf("CT3DC: no %s\n", fn); }
 static aud_bank *vox(const char *fn, file_t *f) {       /* stays open: lines are read one by one */
     if((*f = fs_open(fn, O_RDONLY)) == FILEHND_INVALID) return NULL;
     aud_bank *b = aud_vox_open(rd, f);

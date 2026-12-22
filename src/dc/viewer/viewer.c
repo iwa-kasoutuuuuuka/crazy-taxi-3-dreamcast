@@ -920,7 +920,7 @@ static int load_pack(pack_t *p, const char *fn) {
     int ok = 0;
     drop_pack(p);
     if((fd = fs_open(fn, O_RDONLY)) != FILEHND_INVALID) {
-        if(read_at(0, &h, sizeof(h)) && h.magic == CTPK_MAGIC && h.version == CTPK_VERSION) {
+        if(read_at(0, &h, sizeof(h)) && h.magic == CTPK_MAGIC && (h.version == CTPK_VERSION || h.version == CTPK2_VERSION)) {
             uint32_t top = (h.texture_data_offset + 31) & ~31u, rest = h.file_size - h.chunk_data_offset;
             p->size = top + rest; p->moved = h.chunk_data_offset - top;
             if((p->mem = memalign(32, (p->size + 31) & ~31u)) && read_at(0, p->mem, h.texture_data_offset) && read_at(h.chunk_data_offset, p->mem + top, rest)) {
@@ -987,6 +987,7 @@ static int in_view(const float *p, float r) {
     float d[3] = { p[0] - eye[0], p[1] - eye[1], p[2] - eye[2] }, f = dot(d, fwd), s = dot(d, rgt), u = dot(d, upv);
     return f > -r && fabsf(s) < (f > 0 ? f * 0.78f * WIDE : 0) + r * 1.3f && fabsf(u) < (f > 0 ? f * 0.6f * WIDE : 0) + r * 1.3f;
 }
+#include "rail_glue.h"
 static CxObjs cxobj;                                    /* the moving things of a stage */
 static CxCam batcam;                                    /* 1-B: the ball is watched from beside the home base */
 static struct { float c[4]; int on; } thing_c[sizeof(thing) / sizeof(thing[0])];
@@ -1281,7 +1282,7 @@ static void step_world(int placed) {
     rumble_extra(water, water_y, drive_dust());
     taxi_wet = water; wet_y = water_y;
     if(!rp) rumble_step(&d, drive_touch(), placed);
-    car_now = d; car_hit |= d.hit; sound_step(&d, water);
+    car_now = d; car_hit |= d.hit; sound_step(&d, water); rail_step();
     { float at[3], p[3], r[3][3]; unsigned q = drive_clash(at); if(q) { drive_pose(p, r); sound_at(q, at, p, r); } }
     if(play.ride) {
         if(placed) ride_init(&ride, play.ride);
@@ -1470,6 +1471,7 @@ static void start_car(int seg, float *cam) {
 static void start_game(int seg, float *cam) {
     lamps_off = 0;                                      /* 0x22FA0 */
     if(trfbuf) drive_traffic(trfbuf, trflen, ++tseed);
+    if(trfbuf) rail_start(cx_now < 0 ? play.city : cx_stage(cx_now)->city, tseed);
     start_car(seg, cam);
     GameCfg cfg;
     int lv[4];
@@ -1587,7 +1589,7 @@ static void drop_city(void) {                           /* everything that belon
     crash_watchdog(60); crash_stage("leave city");
     idle_pvr(); pvr_set_bg_color(0, 0, 0);
     while(land_ask >= 0) thd_pass();
-    pass_close(); unload_city(); scenery_free(); drive_traffic(NULL, 0, 0); drive_people(NULL, 0, NULL); drop_pack(&prp); drop_pack(&pedpak); nthing = npeople = 0;
+    pass_close(); unload_city(); scenery_free(); drive_traffic(NULL, 0, 0); drive_people(NULL, 0, NULL); drop_pack(&prp); drop_pack(&pedpak); rail_drop(); nthing = npeople = 0;
     free(wallbuf); wallbuf = NULL; free(gambuf); gambuf = NULL; have_game = 0;
     for(uint32_t i = 0; i < ttexn; i++) if(ttx[i]) pvr_mem_free(ttx[i]);
     ttexn = 0; free(trfbuf); trfbuf = NULL;
@@ -1669,7 +1671,7 @@ static void ahead_poll(void) {                          /* once a frame: of the 
     free(d); fs_close(f);
 }
 static void ahead_round(int place, int car, int start) {     /* car = vehicle * 16 + driver, -1 = not known yet; start 0 = a replay, it begins somewhere else */
-    static const char *const part[] = { "%s.sky", "%s.cam", "%s.zon", "%s.wal", "%s.cl2", "%s.gam", "%s.trf", "%s.prp", "scr_%s.ctm", "%s.lit" };
+    static const char *const part[] = { "%s.sky", "%s.cam", "%s.zon", "%s.wal", "%s.cl2", "%s.gam", "%s.trf", "%s.prp", "%s.ral", "rail%s.snd", "scr_%s.ctm", "%s.lit" };
     static int again;                                   /* the last four of the common files stay in memory anyway */
     static const char *const common[] = { "trafcar.pak", "peds.pak", "chars.map", "man.mot", "ped.mot", "pw.mot" };
     char fn[40];
@@ -2224,7 +2226,7 @@ static int run_stage_result(void) {
     ui_load_file(UI_SET_MENU, "/cd/menu.pak");
     if(!cx_own()) {                                     /* 700 KB of pictures do not fit beside a whole city */
         while(io_chunk >= 0) thd_sleep(1);
-        drive_traffic(NULL, 0, 0); drive_people(NULL, 0, NULL); drop_pack(&prp); drop_pack(&pedpak); nthing = npeople = 0;
+        drive_traffic(NULL, 0, 0); drive_people(NULL, 0, NULL); drop_pack(&prp); drop_pack(&pedpak); rail_drop(); nthing = npeople = 0;
         for(uint32_t i = 0; i < ttexn; i++) if(ttx[i]) pvr_mem_free(ttx[i]);
         ttexn = 0; free(trfbuf); trfbuf = NULL; stage_dropped = 1;
     }
@@ -2506,9 +2508,10 @@ bench:
     have_car = load_car(vehicle());
     load_tick(); have_man = have_car && load_man(play.driver); load_tick();
     int cars = cx_now < 0 || !cx_own() || cx_falls() || cx_stage(cx_now)->stage == 5;       /* as load_traffic: 3-A 3-B S-S, 1-D, 1-F */
-    if(!cars) sound_traffic(0);                         /* crazyx.snd and traf.snd do not fit together: first one goes, then the other comes */
+    sound_rail(-1); if(!cars) sound_traffic(0);                         /* crazyx.snd and traf.snd do not fit together: first one goes, then the other comes */
     stage_sound_load(cx_now >= 0 ? cx_stage(cx_now)->stage : -1);
     if(cars) sound_traffic(1);
+    sound_rail(cx_now < 0 ? ci : cx_own() ? -1 : cx_stage(cx_now)->city);
     sound_scene(vehicle());
     idle_pvr(); ui_free(UI_SET_TITLE);
     if(attract && rp && win_loaded(WIN_PAUSE) && film_room(1)) ;      /* no display in the demonstration */
@@ -2532,7 +2535,7 @@ load_failed:
     crash_stage("game data");
     load_game(ci);
     if(menus && !have_game) goto load_failed;           /* without the rules the round would never end */
-    load_tick(); load_traffic(ci); load_tick(); load_people(ci);
+    load_tick(); load_traffic(ci); load_tick(); load_people(ci); load_rail(ci);
     if(rp && rp_file) { film_n = 0; film_t = -1; ahead_scenes(); while(ra_busy()) { load_tick(); do_sound(NULL, 0, 0); thd_sleep(10); } }      /* the first cuts come within seconds */
     load_close();
     if(rp && rp_number > 2) sound_city(ci, SOUND_ENDING); else if(attract || (rp && rp_number >= 0)) sound_city(ci, SOUND_DEMO); else drive_song(ci);     /* after the last long read: the music needs aud_update */
@@ -2628,7 +2631,7 @@ load_failed:
             else if(cx_now >= 0 && ((cx.state == CX_CLEAR && cx.frames > 180) || (cx.state == CX_FAIL && cx.retry))) {
                 int q = menus ? run_stage_result() : 0;
                 if(q) { stage_dropped = 0; open_stages = q == 1 ? cx_stage(cx_now)->stage + 1 : 0; cx_now = -1; goto new_round; }
-                if(stage_dropped) { stage_dropped = 0; note_frame("LOADING"); load_traffic(ci); load_people(ci); }
+                if(stage_dropped) { stage_dropped = 0; note_frame("LOADING"); load_traffic(ci); load_people(ci); load_rail(ci); }
                 if(menus) { ui_load_file(UI_SET_HUD, "/cd/hud.pak"); pvr_set_bg_color(0.45f, 0.60f, 0.85f); }
                 record_stop(); start_game(seg = 0, cam); drive_song(ci); record_start(); last = timer_us_gettime64();
             }
@@ -2786,7 +2789,7 @@ load_failed:
         bigscreen_frame(eye, fwd, paused ? 0 : steps - posed);
         sound_mute(paused || asking());                 /* 0x5EB4A: pause and "Try again?" */
         do_sound(mode == 0 ? &car_now : NULL, car_hit, steps - posed); car_hit = 0;
-        { float p[3], r[3][3]; drive_pose(p, r); sound_fountain(mode == 0 && !paused && !attract && !(rp && rp_number >= 0) ? cx_now < 0 ? play.city : cx_stage(cx_now)->city : -1, car_layer, p, r); }     /* silent in the demonstration, the ending and the pause: 2BA388, 2BA37C */
+        { float p[3], r[3][3]; drive_pose(p, r); sound_fountain(mode == 0 && !paused && !attract && !(rp && rp_number >= 0) ? cx_now < 0 ? play.city : cx_stage(cx_now)->city : -1, car_layer, p, r); sound_rails(mode == 0 && !paused && !attract && !(rp && rp_number >= 0)); }     /* silent in the demonstration, the ending and the pause: 2BA388, 2BA37C */
         wait_pvr();
         if(have_game && mode == 0) hud_view(steps - posed);
         uint64_t c0 = timer_us_gettime64();
@@ -2800,13 +2803,13 @@ load_failed:
         if(mode == 0) pass_frame(steps - posed);
         posed = steps;
         begin_scenery((uint32_t)(now * 3 / 50000));
-        if(mode == 0) { collect_cars(); collect_people(); }
+        if(mode == 0) { collect_cars(); collect_people(); collect_rail(); }
         if(mode == 0) { fx_begin(view_m, eye, rgt, upv); mark_fires(); mark_game((uint32_t)(now * 3 / 50000)); }
         pvr_scene_begin();
         pvr_dr_init(&dr);
-        pvr_list_begin(PVR_LIST_OP_POLY); sent += scenery_draw(CTPK_LIST_OP, &dr, CAP_OP - sent); if(mode == 0) { draw_car(CTPK_LIST_OP); draw_cars(CTPK_LIST_OP); draw_people(CTPK_LIST_OP); draw_pass(CTPK_LIST_OP); } cd_draw_city(CTPK_LIST_OP, CAP_OP); diag_draw(&dr); pvr_list_finish();
-        pvr_list_begin(PVR_LIST_PT_POLY); sent += scenery_draw(CTPK_LIST_PT, &dr, CAP_PT - sent); if(mode == 0) { draw_car(CTPK_LIST_PT); draw_cars(CTPK_LIST_PT); draw_people(CTPK_LIST_PT); draw_pass(CTPK_LIST_PT); } cd_draw_city(CTPK_LIST_PT, CAP_PT); pvr_list_finish();
-        pvr_list_begin(PVR_LIST_TR_POLY); sent += scenery_draw(CTPK_LIST_TR, &dr, CAP_TR - sent); if(mode == 0) { draw_car(CTPK_LIST_TR); draw_cars(CTPK_LIST_TR); draw_people(CTPK_LIST_TR); draw_pass(CTPK_LIST_TR); } cd_draw_city(CTPK_LIST_TR, CAP_TR); if(mode == 0) sent += fx_draw(&dr, CAP_TR + 600 - sent); sent += li_under_draw(&dr); if(showing) sent += end_show_draw(&show, &dr, UI_TR) / 32; if(cx_now >= 0 && have_game && mode == 0 && end_loaded(END_STAGE)) sent += stage_over_draw() / 32; if(rp && !showing && mode == 0) { ui_begin(&dr, UI_TR); replay_text(!attract && steps - rp_step0 < 600); ui_end(); } if(have_game && mode == 0) { ui_begin(&dr, UI_TR); hud_draw(&hs); if(cx_now >= 0) stage_text(); sent += ui_end() / 32; } if(mode || (paused && !(rp && win_loaded(WIN_PAUSE))) || attract) note_draw(); if(paused && !mode) sent += pause_draw(&pz, &dr) / 32; pvr_list_finish();
+        pvr_list_begin(PVR_LIST_OP_POLY); sent += scenery_draw(CTPK_LIST_OP, &dr, CAP_OP - sent); if(mode == 0) { draw_car(CTPK_LIST_OP); draw_cars(CTPK_LIST_OP); draw_rail(CTPK_LIST_OP); draw_people(CTPK_LIST_OP); draw_pass(CTPK_LIST_OP); } cd_draw_city(CTPK_LIST_OP, CAP_OP); diag_draw(&dr); pvr_list_finish();
+        pvr_list_begin(PVR_LIST_PT_POLY); sent += scenery_draw(CTPK_LIST_PT, &dr, CAP_PT - sent); if(mode == 0) { draw_car(CTPK_LIST_PT); draw_cars(CTPK_LIST_PT); draw_rail(CTPK_LIST_PT); draw_people(CTPK_LIST_PT); draw_pass(CTPK_LIST_PT); } cd_draw_city(CTPK_LIST_PT, CAP_PT); pvr_list_finish();
+        pvr_list_begin(PVR_LIST_TR_POLY); sent += scenery_draw(CTPK_LIST_TR, &dr, CAP_TR - sent); if(mode == 0) { draw_car(CTPK_LIST_TR); draw_cars(CTPK_LIST_TR); draw_rail(CTPK_LIST_TR); draw_people(CTPK_LIST_TR); draw_pass(CTPK_LIST_TR); } cd_draw_city(CTPK_LIST_TR, CAP_TR); if(mode == 0) sent += fx_draw(&dr, CAP_TR + 600 - sent); sent += li_under_draw(&dr); if(showing) sent += end_show_draw(&show, &dr, UI_TR) / 32; if(cx_now >= 0 && have_game && mode == 0 && end_loaded(END_STAGE)) sent += stage_over_draw() / 32; if(rp && !showing && mode == 0) { ui_begin(&dr, UI_TR); replay_text(!attract && steps - rp_step0 < 600); ui_end(); } if(have_game && mode == 0) { ui_begin(&dr, UI_TR); hud_draw(&hs); if(cx_now >= 0) stage_text(); sent += ui_end() / 32; } if(mode || (paused && !(rp && win_loaded(WIN_PAUSE))) || attract) note_draw(); if(paused && !mode) sent += pause_draw(&pz, &dr) / 32; pvr_list_finish();
         pvr_dr_finish();
         bigscreen_upload();
         pvr_scene_finish();

@@ -23,7 +23,7 @@ int drive_walls(const void *file, size_t len) {
     b += 40; walls.wall = (const void *)b; b += h[6]*32; walls.pole = (const void *)b; b += h[7]*28; spot = (const void *)b; b += h[9]*6;
     walls.grid = (const void *)b; b += h[4]*2; walls.list = (const void *)b; nSpot = h[9]; walls.count = h[4]; return 1;
 }
-static Traffic traf; static int haveTraf, scrape, passed; static float passSpeed; static int32_t passState[TF_MAX], passSerial[TF_MAX];
+static Traffic traf; static int haveTraf, haveRail, scrape, passed; static float passSpeed; static int32_t passState[TF_MAX], passSerial[TF_MAX];
 static int trafGround(void *u, const TfVec *p, float tol, float *y, TfVec *n) {
     int a = groundAt(u, V(p->x, p->y, p->z), tol, y); if (a != -1) memcpy(n, &groundN, 12); return a;
 }
@@ -137,7 +137,7 @@ static void pins(void) {                                     /* 0x80D40, what pr
     }
 }
 void drive_traffic_level(const int v[4]) { if (haveTraf == 1) { traf.dens = traf.densMin = v[0]; traf.densMax = v[1]; traf.densPeriod = v[2]; } }
-int drive_traffic(const void *trf, size_t len, uint32_t seed) { memset(passState, 0, sizeof passState); passed = 0; return haveTraf = trf && tfInit(&traf, trf, len, trafGround, &W, seed); }
+int drive_traffic(const void *trf, size_t len, uint32_t seed) { haveRail = river = 0; memset(passState, 0, sizeof passState); passed = 0; return haveTraf = trf && tfInit(&traf, trf, len, trafGround, &W, seed); }
 #endif
 static void place(Vec3 p, int32_t yaw) {
 #ifdef CT3_HIT
@@ -155,27 +155,32 @@ static void place(Vec3 p, int32_t yaw) {
 static int actsOn;                                          /* the other cars of this replay come from the file */
 void drive_start(int car, const float p[3], const float a[3]) { actsOn = 0; T.id = car; memset(&old, 0, sizeof old); place(V(p[0], p[1], p[2]), atanAng(a[0], a[2])); }
 #ifdef CT3_HIT
+/* the player's car against one car of the traffic, a tram or a wagon */
+static void struckBy(const TfCar *c, int32_t *state, int32_t *serial) {
+    const HitObj *h = (const HitObj *)&c->hit; int q;
+    if (*serial != c->serial) { *serial = c->serial; *state = 0; }
+    if (h->hit & 1 && h->o->lateral >= -.1f && h->o->lateral <= .05f) scrape = 1;          /* 0x75F2D */
+    if (h->hit & 1 && !(h->o->lateral >= -.1f && h->o->lateral <= .05f) && !clashWait) {     /* 0x75F37: how hard, table 0x1A36A4 */
+        static const uint8_t T[11] = { 0x13, 0x14, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x15 };
+        float w = h->push * 1.5f; clash = 0x20000u | T[w > 10 ? 10 : w > 0 ? (int)w : 0]; memcpy(clashAt, &h->pos, 12); clashWait = 10;
+    }
+    q = throughFrame(state, h); if (q < 0) passed = -1; else if (q > 0 && passed >= 0) { passed = 1; if (h->o->closing > passSpeed) passSpeed = h->o->closing; }
+}
+#include "drive_rail.h"
 /* everybody else for one step, and the hits between all of them; watch = 1: a replay, the player's car is not changed */
 static void others(int watch) {
     scrape = 0; int k; if (clashWait) clashWait--;
-    { static HitObj *list[TF_MAX + 1 + PROP_MAX]; HitObj o; Orient r; int n = 1; list[0] = &o;
+    { static HitObj *list[TF_MAX + 1 + PROP_MAX + RAIL_CLASH]; HitObj o; Orient r; int n = 1; list[0] = &o;
       if (havePeople) { propsGroups(&props, (const PrpVec *)(const void *)&C.pos); LAP(P_GROUP); pedIn(); pedsStep(&peds, &pin); LAP(P_PED); }
       if (haveTraf) { float p3[3], v3[3]; memcpy(p3, &C.pos, 12); memcpy(v3, &C.vel, 12); if (actsOn) {} else if (haveTraf == 2) rushSpawn(&traf, p3, C.rot[1]); else if (haveTraf == 3) fallSpawn(&traf, &placed, p3, v3, C.rot[1], fallClock); else if (haveTraf == 4) carsSpawn(&traf, &placed, p3, v3, C.rot[1]); else tfSpawn(&traf, p3, v3, C.rot[1]); for (k = 0; k < traf.count; k++) list[n++] = (HitObj *)&traf.car[traf.order[k]].hit; }
       if (havePeople) n += propsHitList(&props, (PropHit **)(void *)&list[n], PROP_MAX);
-      LAP(P_SPAWN);
+      n += railList(&list[n]); LAP(P_SPAWN);
       hitFromCar(&C, &o, &r); hitFrame(walls.count ? &walls : NULL, list, n); LAP(P_HIT);
       if (haveTraf) {
           for (k = 0; k < traf.count; k++) {
-              int s = traf.order[k], q; const HitObj *h = (const HitObj *)&traf.car[s].hit;
-              if (passSerial[s] != traf.car[s].serial) { passSerial[s] = traf.car[s].serial; passState[s] = 0; }
-              if (h->hit & 1 && h->o->lateral >= -.1f && h->o->lateral <= .05f) scrape = 1;          /* 0x75F2D */
-              if (h->hit & 1 && !(h->o->lateral >= -.1f && h->o->lateral <= .05f) && !clashWait) {     /* 0x75F37: how hard, table 0x1A36A4 */
-                  static const uint8_t T[11] = { 0x13, 0x14, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x15 };
-                  float w = h->push * 1.5f; clash = 0x20000u | T[w > 10 ? 10 : w > 0 ? (int)w : 0]; memcpy(clashAt, &h->pos, 12); clashWait = 10;
-              }
-              q = throughFrame(&passState[s], h); if (q < 0) passed = -1; else if (q > 0 && passed >= 0) { passed = 1; if (h->o->closing > passSpeed) passSpeed = h->o->closing; }
+              struckBy(&traf.car[traf.order[k]], &passState[traf.order[k]], &passSerial[traf.order[k]]);
           }
-          if (actsOn) {} else if (haveTraf == 2) { float p3[3], v3[3]; memcpy(p3, &C.pos, 12); memcpy(v3, &C.vel, 12); rushMove(&traf, p3, v3, C.state != 0 && C.state != 3); } else if (haveTraf >= 3) carsMove(&traf, &placed); else tfMove(&traf); LAP(P_MOVE);
+          if (actsOn) {} else if (haveTraf == 2) { float p3[3], v3[3]; memcpy(p3, &C.pos, 12); memcpy(v3, &C.vel, 12); rushMove(&traf, p3, v3, C.state != 0 && C.state != 3); } else if (haveTraf >= 3) carsMove(&traf, &placed); else tfMove(&traf); railHits(); LAP(P_MOVE);
       }
       if (havePeople) {
           propsStep(&props, (const PrpVec *)(const void *)&C.pos); pins(); LAP(P_PROP); nSay = 0;

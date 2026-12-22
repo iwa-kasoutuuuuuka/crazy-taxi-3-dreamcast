@@ -30,5 +30,6 @@ void scenery_begin(const matrix_t view, const float eye[3], uint32_t frame, floa
  * The matrix register XMTRX is overwritten. */
 int  scenery_draw(int list, pvr_dr_state_t *dr, int max_verts);
 
+void scenery_turn(const float at[3], int angle);    /* the object that stands there: its angle about y, 65536 = full turn. The turntables of the trams (rail_ref.c) */
 extern int scenery_tris, scenery_dropped;   /* since scenery_begin */
 #endif
