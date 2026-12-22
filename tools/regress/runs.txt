@@ -29,3 +29,8 @@ car08 | - | start=sai frames=40 shots=40
 car09 | - | start=saj frames=40 shots=40
 car10 | - | start=sak frames=40 shots=40
 car11 | - | start=sal frames=40 shots=40
+attract | attract.txt |
+ending0 | - | start=e0 frames=1200 shots=60,300,600,900,1200
+ending1 | - | start=e1 frames=600 shots=60,300,600
+ending2 | - | start=e2 frames=600 shots=60,300,600
+notices | - | start=n0 frames=540 shots=30,150,270,390,510

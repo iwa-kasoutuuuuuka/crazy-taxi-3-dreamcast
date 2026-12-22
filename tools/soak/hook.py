@@ -16,7 +16,8 @@ r('    while(n-- > 0) ev |= prog_step();\n', '    if(host_unlock) { prog_unlock_
 if kind == 'dc':
     r('#define VBUF_BYTES ', '#include "dcscript.h"\n#define VBUF_BYTES ')
     r('    MAPLE_FOREACH_END()\n    uint32_t b = ', '    MAPLE_FOREACH_END()\n    soak_input(&in);\n    uint32_t b = ')
-if kind == 'host': r('static int tex_slot; ', 'void host_notex(int, int);\nstatic ctpk_texture_t *ttex; static pvr_ptr_t *ttx; typedef struct { uint8_t *mem; const ctpk_header_t *h; const ctpk_dir_t *dir; const ctpk_texture_t *tex; pvr_ptr_t *addr; size_t size; uint32_t moved; } pack_t; static pack_t prp, pedpak;\nstatic int tex_slot; '); r('typedef struct { uint8_t *mem; const ctpk_header_t *h; const ctpk_dir_t *dir; const ctpk_texture_t *tex; pvr_ptr_t *addr; size_t size; uint32_t moved; } pack_t;\nstatic void drop_pack', 'static void drop_pack')
+ANCHOR = 'static int tex_slot; ' if 'static int tex_slot; ' in s else 'static int send_header(' if s.count('static int send_header(') == 1 else 'static void send_header('
+if kind == 'host': r(ANCHOR, 'void host_notex(int, int);\nstatic ctpk_texture_t *ttex; static pvr_ptr_t *ttx; typedef struct { uint8_t *mem; const ctpk_header_t *h; const ctpk_dir_t *dir; const ctpk_texture_t *tex; pvr_ptr_t *addr; size_t size; uint32_t moved; } pack_t; static pack_t prp, pedpak;\n' + ANCHOR); r('typedef struct { uint8_t *mem; const ctpk_header_t *h; const ctpk_dir_t *dir; const ctpk_texture_t *tex; pvr_ptr_t *addr; size_t size; uint32_t moved; } pack_t;\nstatic void drop_pack', 'static void drop_pack')
 open(f, 'w', encoding='utf8', newline='\n').write(s)
 if kind == 'dc':                                        # the game switches the serial port off without start.txt; the log of the script goes there
     s = open(f, encoding='utf8').read(); q = "if(!c[0] || c[0] == '-') { fflush(stdout); dbgio_disable(); }"

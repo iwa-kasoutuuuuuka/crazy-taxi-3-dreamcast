@@ -6,8 +6,8 @@
 #include <dc/sound/aica_comm.h>
 #include "audio.h"
 #define FS 44100
-enum { C_MUSIC, C_ENGINE, C_TYRE, C_CAR, C_CRASH, C_HUD, C_PROP, C_ANNOUNCE, C_PASS, C_DRIVER, NC };
-static const char *const CN[NC] = { "music", "engine", "tyre/road", "gear/brake/hop", "crash", "hud", "props", "announcer", "customers", "driver" };
+enum { C_MUSIC, C_ENGINE, C_TYRE, C_CAR, C_CRASH, C_HUD, C_PROP, C_ANNOUNCE, C_PASS, C_DRIVER, C_STAGE, C_LONG, C_CHEER, NC };
+static const char *const CN[NC] = { "music", "engine", "tyre/road", "gear/brake/hop", "crash", "hud", "props", "announcer", "customers", "driver", "stage", "stream 1", "stream 2" };
 typedef struct { int on, armed, h, s, lh, ls, have, prev, cur, cat, pan, tl, type, loop, env; double frac, step; uint32_t base, p, n, lsa, lea; float vl, vr; } CH;
 static CH ch[64]; static uint8_t ram[2 << 20]; static int used[64]; static pthread_mutex_t mx = PTHREAD_MUTEX_INITIALIZER;
 static double at; static FILE *wav, *lg; static uint32_t frames, clip, clipsec[4096], cmds, cmdmax, cmdframe, starts, most, bad, wild; static double pk; static double e2[NC], sec2[NC]; static double pks[NC]; static uint32_t act[NC], win[NC]; static float loud[NC][8192]; static uint32_t nblk, bn; static double b2[NC];
@@ -49,7 +49,7 @@ void sim_picture(void) { if(cmdframe > cmdmax) cmdmax = cmdframe; cmdframe = 0; 
 extern double sim_clock(void);
 uint64_t timer_ms_gettime64(void) { return (uint64_t)(sim_clock() * 1000); }
 int snd_init(void) { init(); return 0; }
-uint32_t snd_mem_malloc(size_t n) { init(); n = (n + 31) & ~31u; for(int i = 0; i < nmb; i++) if(!mb[i].used && mb[i].n >= n) { if(mb[i].n > n) { memmove(mb + i + 2, mb + i + 1, (nmb - i - 1) * sizeof *mb); mb[i + 1].at = mb[i].at + n; mb[i + 1].n = mb[i].n - n; mb[i + 1].used = 0; mb[i].n = n; nmb++; } mb[i].used = 1; return mb[i].at; } printf("SIM no sound RAM for %zu\n", n); return 0; }
+uint32_t snd_mem_malloc(size_t n) { init(); n = (n + 31) & ~31u; for(int i = 0; i < nmb; i++) if(!mb[i].used && mb[i].n >= n) { if(mb[i].n > n) { memmove(mb + i + 2, mb + i + 1, (nmb - i - 1) * sizeof *mb); mb[i + 1].at = mb[i].at + n; mb[i + 1].n = mb[i].n - n; mb[i + 1].used = 0; mb[i].n = n; nmb++; } mb[i].used = 1; return mb[i].at; } printf("SIM no sound RAM for %zu\n", n), fflush(stdout); return 0; }
 void snd_mem_free(uint32_t a) { for(int i = 0; i < nmb; i++) if(mb[i].at == a && mb[i].used) { mb[i].used = 0; if(i + 1 < nmb && !mb[i + 1].used) { mb[i].n += mb[i + 1].n; memmove(mb + i + 1, mb + i + 2, (nmb - i - 2) * sizeof *mb); nmb--; } if(i && !mb[i - 1].used) { mb[i - 1].n += mb[i].n; memmove(mb + i, mb + i + 1, (nmb - i - 1) * sizeof *mb); nmb--; } return; } bad++; }
 uint32_t snd_mem_available(void) { uint32_t m = 0; for(int i = 0; i < nmb; i++) if(!mb[i].used && mb[i].n > m) m = mb[i].n; return m; }
 int snd_sfx_chn_alloc(void) { for(int i = 0; i < 64; i++) if(!used[i]) { used[i] = 1; return i; } return -1; } void snd_sfx_chn_free(int c) { used[c] = 0; }
@@ -57,7 +57,7 @@ void snd_sh4_to_aica_start(void) {} void snd_sh4_to_aica_stop(void) {}
 void spu_memload_sq(uintptr_t d, void *s, size_t n) { pthread_mutex_lock(&mx); if(d < 0x30000 || d + n > sizeof ram || d & 31 || (uintptr_t)s & 31) bad++; else { memcpy(ram + d, s, n); fresh[d >> 11] = 1; } pthread_mutex_unlock(&mx); }
 uint16_t snd_get_pos(unsigned c) { return ch[c].p; }
 int snd_sh4_to_aica(void *p, uint32_t sz) { aica_cmd_t *k = p; aica_channel_t *a = (void *)k->cmd_data; uint32_t w = a->cmd & 15; pthread_mutex_lock(&mx); CH *c = &ch[k->cmd_id & 63]; (void)sz; cmds++; cmdframe++;
-    if(w == 1 && a->cmd & AICA_CH_START_SYNC) { for(int i = 0; i < 32; i++) if(k->cmd_id >> i & 1) { if(!ch[i].armed) bad++; ch[i].on = 1; ch[i].armed = 0; } }
+    if(w == 1 && a->cmd & AICA_CH_START_SYNC) { for(int i = 0; i < 32; i++) if(k->cmd_id >> i & 1) { if(!ch[i].armed) bad++; if(i > 1 && i < 2 * AUD_STREAMS) { ch[i].cat = i < 4 ? C_LONG : C_CHEER; fprintf(lg, "%.3f %s begins vol %d pan %d rate 0 ok\n", at, CN[ch[i].cat], ch[i].tl, ch[i].pan); } ch[i].on = 1; ch[i].armed = 0; } }
     else if(w == 1) { int cat = c->cat; memset(c, 0, sizeof *c); c->cat = cat; c->s = 127; c->base = a->base; c->type = a->type; c->loop = a->loop; c->lsa = a->loopstart & 0xffff; c->lea = (a->loopend & 0xffff) - lea_minus * !!a->loop; c->step = pitch(a->freq); c->tl = TLV[a->vol & 255]; c->pan = a->pan; gains(c); c->on = !(a->cmd & AICA_CH_START_DELAY); c->armed = !c->on; starts++; if(a->length > 65535 || a->vol > 255 || a->pan > 255 || c->step > 2) bad++; }
     else if(w == 2) c->on = c->armed = 0;
     else if(w == 3) { if(a->cmd & AICA_CH_UPDATE_SET_FREQ) { c->step = pitch(a->freq); if(c->step > 2) bad++; } if(a->cmd & AICA_CH_UPDATE_SET_VOL) c->tl = TLV[a->vol & 255]; if(a->cmd & AICA_CH_UPDATE_SET_PAN) c->pan = a->pan; gains(c); }
@@ -65,6 +65,6 @@ int snd_sh4_to_aica(void *p, uint32_t sz) { aica_cmd_t *k = p; aica_channel_t *a
 /* ---- every sound asked for by the game */
 extern aud_bank *sim_engine;
 int sim_play(aud_bank *b, uint32_t id, int vol, int pan, int pitch, int flags) {
-    int h = aud_play(b, id, vol, pan, pitch, flags), g = id >> 16, cat = b && b == sim_engine ? C_ENGINE : g == 1 || g == 9 ? C_TYRE : g == 2 ? C_CRASH : g == 3 || g == 4 ? C_HUD : g == 10 ? C_PROP : g >> 8 == 2 ? C_DRIVER : g == 0x101 ? C_ANNOUNCE : g >> 8 == 1 ? C_PASS : C_CAR;
-    if(h) { pthread_mutex_lock(&mx); ch[4 + (h & 255) - 1].cat = cat; pthread_mutex_unlock(&mx); }
+    int h = aud_play(b, id, vol, pan, pitch, flags), g = id >> 16, cat = b && b == sim_engine ? C_ENGINE : g == 1 || g == 9 ? C_TYRE : g == 2 ? C_CRASH : g == 3 || g == 4 ? C_HUD : g == 10 ? C_PROP : g >> 8 == 3 ? C_STAGE : g >> 8 == 2 ? C_DRIVER : g == 0x101 ? C_ANNOUNCE : g >> 8 == 1 ? C_PASS : C_CAR;
+    if(h) { pthread_mutex_lock(&mx); ch[2 * AUD_STREAMS + (h & 255) - 1].cat = cat; pthread_mutex_unlock(&mx); }
     fprintf(lg, "%.3f %s %07x vol %d pan %d rate %d %s\n", sim_clock(), CN[cat], id, vol, pan, pitch, h ? "ok" : b ? "REFUSED" : "NOBANK"); return h; }

@@ -7,6 +7,9 @@ python3 - "$W/src" <<'Y'
 import re,sys
 r=sys.argv[1]
 p=r+'/dc/viewer/sound.h'; t=open(p).read(); a=t.index('#ifdef CT3_HOST'); b=t.index('#else',a); t=t[:a]+t[b+5:].replace('#endif\n#endif','#endif',1); open(p,'w').write(t)
+import os
+p=r+'/dc/viewer/stage_sound.h'
+if os.path.exists(p): t=open(p).read(); a=t.index('#ifdef CT3_HOST'); b=t.index('#else',a); t=t[:a]+t[b+5:].replace('#endif\n#endif','#endif',1); open(p,'w').write(t)
 p=r+'/host/host.c'; t=open(p).read()
 t=t.replace('#define READ_SEEK 0.15','static double READ_SEEK = 0.15, late_t, late_every; static double last_late; void sim_run(double); void sim_finish(void); void sim_picture(void); double sim_clock(void);')
 t=t.replace('static void wait_disc(double t) { if(pthread_equal(pthread_self(), mainthr)) clk += t;','double sim_clock(void) { return clk; }\nstatic void wait_disc(double t) { if(late_t > 0 && clk > 30 && clk - last_late > late_every) { last_late = clk; t += late_t; } if(pthread_equal(pthread_self(), mainthr)) { clk += t; sim_run(clk); }')
@@ -31,11 +34,11 @@ for f in dc/options dc/progress dc/save reference/save_ref reference/crazyx_ref 
 for f in dc/ride dc/rumble dc/bigscreen dc/ending reference/crazyx_obj reference/crazyx_cars; do grep -q "$(basename $f).o" src/dc/viewer/Makefile && echo "gcc $F -DCT3_HOST -c src/$f.c -o $(basename $f).o"; done >> jobs
 for f in dc/ui dc/render_opt/citydraw dc/viewer/drive host/host; do echo "gcc $F -DCT3_HOST -c src/$f.c -o $(basename $f).o"; done >> jobs
 echo "gcc $F -DCT3_HOST -Dmain=viewer_main -c src/dc/viewer/viewer.c -o viewer.o" >> jobs
-for f in dc/voice dc/carsound dc/viewer/sound; do echo "gcc $F -Daud_play=sim_play -c src/$f.c -o $(basename $f).o"; done >> jobs
+for f in dc/voice dc/carsound dc/viewer/sound dc/viewer/stage_sound; do [ -f src/$f.c ] && echo "gcc $F -Daud_play=sim_play -c src/$f.c -o $(basename $f).o"; done >> jobs
 cp "$P/tools/audio_check/aica_sim.c" .; echo "gcc $F -c aica_sim.c -o aica_sim.o" >> jobs
-rm -f *.o; xargs -P 4 -I{} sh -c "{}" < jobs || exit 1
+rm -f *.o; xargs -P ${JOBS:-1} -I{} sh -c "{}" < jobs || exit 1
 [ -f crazyx_cars.o ] && rm -f crazyx_rush.o      # crazyx_cars.c includes it
 gcc $SAN *.o -o sim -lm -lpthread || exit 1
-D="$P/build/data"; for f in "$D"/fx.pak "$D"/replay/*.rpy "$D"/pass/* "$D"/v2/trafcar.pak "$D"/vq/{peds.pak,ac.prp,lv.prp,sa.prp} "$D"/chars/{ped.mot,chars.map,lite.mot,ride.mot} "$D"/v2/{ac,lv,sa}.pak "$D"/vq/{car??,d??}.pak "$D"/ui/* "$D"/ui2/opt.pak "$D"/*.{cam,cl2,sky,wal,gam,trf} "$P"/build/work_cx/x??.{pak,sky,cl2,wal} "$D"/audio/*.{snd,str,vox} "$P/build/work_audio2/over_$N"/*; do [ -f "$f" ] && ln -sf "$f" d/; done
+D="$P/build/data"; for f in "$D"/fx.pak "$D"/replay/*.rpy "$D"/pass/* "$D"/v2/trafcar.pak "$D"/vq/{peds.pak,ac.prp,lv.prp,sa.prp} "$D"/chars/{ped.mot,chars.map,lite.mot,ride.mot} "$D"/v2/{ac,lv,sa}.pak "$D"/vq/{car??,d??}.pak "$D"/ui/* "$D"/ui2/opt.pak "$D"/*.{cam,cl2,sky,wal,gam,trf} "$P"/build/work_cx/x??.{pak,sky,cl2,wal,prp} "$D"/audio/*.{snd,str,vox} "$P/build/work_audio2/over_$N"/*; do [ -f "$f" ] && ln -sf "$f" d/; done
 for c in ${CITIES:-ac lv sa}; do { mkdir -p d_$c; rm -f d_$c/*; ln -s "$PWD"/d/* d_$c/; rm -f d_$c/start.txt; printf "%s" "${START:-$c}" > d_$c/start.txt; SIM_LOG="$O/${N}_$c.txt" SIM_WAV="$O/${N}_$c.wav" timeout 400 ./sim d_$c . $c $(awk "BEGIN{print int(${SECS:-100}*${SIM_FPS:-30})}") 999999 > $c.log 2>&1; echo "exit $?" >> $c.log; } & done; wait
-for c in ${CITIES:-ac lv sa}; do echo "== $N $c"; grep "^SIM\|exit\|no sound\|no /cd\|no eng\|sound banks\|rror" $c.log | head -30; done
+for c in ${CITIES:-ac lv sa}; do echo "== $N $c"; grep "^SIM\|exit\|no sound\|no /cd\|no eng\|sound banks\|stage sounds\|STAGE\|no x0\|RESULT\|rror" $c.log | head -30; done

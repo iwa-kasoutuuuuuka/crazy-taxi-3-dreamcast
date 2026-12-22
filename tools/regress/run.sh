@@ -1,20 +1,20 @@
 #!/bin/bash
 # tools/regress/run.sh [SRC_DIR]      is this state as good as the last accepted one? docs/REGRESS.md. From Git Bash or WSL.
 #   exit 0 = the same, 1 = something changed (look, then accept.sh), 2 = fault, 3 = could not run
-#   RUNS="ac menus x" only these (x = all Crazy X stages)    JOBS=4    NODC=1 without the Dreamcast compiler    KEEP=1 all pictures to build/regress/pics    TOL=150 tolerated pixels
+#   RUNS="ac menus x" only these (x = all Crazy X stages)    JOBS=4    NODC=1 without the Dreamcast compiler    KEEP=1 all pictures to build/regress/pics    TOL=150 tolerated pixels    DATA=~/dc/regress/refdata the data files of the reference (WSL path)
 {   # read as a whole before it starts: the file may be replaced while it runs
 if ! grep -qi microsoft /proc/version 2>/dev/null || [ -n "$MSYSTEM" ]; then
   export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'; w() { case $1 in [a-zA-Z]:*) echo "/mnt/$(echo ${1:0:1} | tr A-Z a-z)$(echo "${1:2}" | tr '\\' /)";; /[a-zA-Z]/*) echo "/mnt$1";; *) echo "$1";; esac; }
-  D="$(cd "$(dirname "$0")" && pwd)"; exec wsl -d Ubuntu-24.04 -- env "RUNS=$RUNS" "JOBS=$JOBS" "NODC=$NODC" "KEEP=$KEEP" "TOL=$TOL" "NAME=$NAME" bash "$(w "$D")/$(basename "$0")" ${1:+"$(w "$1")"}; fi
+  D="$(cd "$(dirname "$0")" && pwd)"; exec wsl -d Ubuntu-24.04 -- env "RUNS=$RUNS" "JOBS=$JOBS" "NODC=$NODC" "KEEP=$KEEP" "TOL=$TOL" "NAME=$NAME" "DATA=$DATA" bash "$(w "$D")/$(basename "$0")" ${1:+"$(w "$1")"}; fi
 R="$(dirname "$(readlink -f "$0")")"; P="$(readlink -f "$R/../..")"; S="${1:-$P/src}"; export JOBS=${JOBS:-4} R P; T0=$SECONDS
 [ -d "$S/dc/viewer" ] || { echo "no sources in $S"; exit 3; }
 if [ -z "$NAME" ]; then [ "$(readlink -f "$S")" = "$P/src" ] && NAME=live || NAME=other; fi
-B=~/dc/regress; export W=$B/$NAME D=$B/data; mkdir -p $W "$P/build/regress"; exec 9> $B/lock; flock -n 9 || { echo "another check is running, waiting"; flock 9; }
+B=~/dc/regress; export W=$B/$NAME D=${DATA:-$B/data}; mkdir -p $W "$P/build/regress"; exec 9> $B/lock; flock -n 9 || { echo "another check is running, waiting"; flock 9; }
 rm -rf $W/out $W/state; mkdir -p $W/out; O="$P/build/regress/$([ $NAME = live ] && echo last || echo $NAME)"; rm -rf "$O"; mkdir -p "$O"
 # a copy that is one moment of the tree: copy again until nothing changed in between
 date '+%F %T' > $W/when; mkdir -p $W/src
 for i in 1 2 3 4 5 6; do rsync -rtc --delete --exclude '*.orig' --out-format=%n "$S/" $W/src/ > $W/rsync.log 2>&1 && [ $i -gt 1 ] && [ ! -s $W/rsync.log ] && break; [ $i = 1 ] || sleep 2; done
-bash "$R/data.sh" $D > $W/data.log 2>&1 || { cat $W/data.log; exit 3; }
+[ -n "$DATA" ] && : > $W/data.log || bash "$R/data.sh" $D > $W/data.log 2>&1 || { cat $W/data.log; exit 3; }
 ( cd $D && md5sum * ) > $W/data.md5
 T1=$SECONDS; bash "$R/build.sh" $W > $W/build.log; [ -x $B/pics ] && [ $B/pics -nt "$R/pics.c" ] || gcc -O2 -o $B/pics "$R/pics.c" || exit 3
 T2=$SECONDS

@@ -101,3 +101,7 @@ fix('10_city_stage_result_black',        # 3-A 3-B S-S: result.pak finds no room
     printf("STAGE result VRAM'''),
     (V, 'if(menus) { ui_load_file(UI_SET_HUD, "/cd/hud.pak");', 'if(stage_dropped) { stage_dropped = 0; note_frame("LOADING"); load_traffic(ci); load_people(ci); }\n                if(menus) { ui_load_file(UI_SET_HUD, "/cd/hud.pak");'),
     (V, 'if(q) { open_stages = q == 1', 'if(q) { stage_dropped = 0; open_stages = q == 1'))
+fix('11_traffic_no_memory',              # ttx = NULL with ttexn still set when its calloc is refused
+    (V, '''        for(uint32_t i = 0; i < ttexn; i++) if(ttx[i]) pvr_mem_free(ttx[i]);
+        ttexn = 0; free(tcar);''', '''        for(uint32_t i = 0; ttx && i < ttexn; i++) if(ttx[i]) pvr_mem_free(ttx[i]);
+        ttexn = 0; free(tcar);'''))

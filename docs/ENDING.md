@@ -8,7 +8,7 @@
 | `src/dc/ending.c` `.h`、`src/dc/ending_data.h`(生成物) | 通知4種、スタッフ名と献辞、CLEARED / NEW RECORD / FAILED / Try again? |
 | `tools/dc/convert_ending.py` | 素材の変換(約6秒)→ `build/work_end/out/` |
 | `tools/dc/ending_test.c` `.sh` `.py` | PC での検査と、元の記録との比較 |
-| `build/work_end/make_patch.py` → `patches/ending.diff` | 既存ファイルへの差分(8ファイル) |
+| `build/work_end/make_patch.py` → `patches/ending.diff` | 既存ファイルへの差分(9ファイル) |
 | `build/work_end/build.sh` | プロジェクトを変えずに、差分を当てた版を作る(WSL の `~/dc/work_end`) |
 
 ## 組み込み方
@@ -17,7 +17,7 @@ python build/work_end/make_patch.py            今のソースから差分を作
 python build/work_end/make_patch.py --apply    今のソースへ書き込む
 ```
 置き換える場所が1つでも見つからなければ、その場所を表示し、何も書かずに終わる。その後は `build_viewer.sh` → `build_disc.sh` → `build_gdi.sh`。
-変わる物: `ui.c/.h`(`hud_message`)、`sound.c/.h`(`sound_say` `sound_long` `sound_bank`)、`viewer.c`、`Makefile`、`build_viewer.sh`、`build_disc.sh`。
+変わる物: `ui.c/.h`(`hud_message`)、`sound.c/.h`(`sound_say` `sound_long` `sound_bank`)、`viewer.c`、`Makefile`、`build_viewer.sh`、`build_disc.sh`、`host_viewer.sh`。
 
 試験用の `start.txt`: `e0` `e1` `e2` = その都市のエンディングから始める。`n0` = 通知4種と GAME OVER を続けて見せる。
 
@@ -68,6 +68,7 @@ python build/work_end/make_patch.py --apply    今のソースへ書き込む
 ## クレイジーX [確]
 - 成功: 0ステップで看板(1位なら NEW RECORD!!)と声(1位 `93`、ほかはステージで `46` `47` `4D` `44` `92`)、60で記録と上位3つの表が滑り込み、300で通知かステージ選択へ
 - 失敗: FAILED の看板、20で理由の声(`94` `95` `96` `97` `45` `48` `49` `4A`)、180で声 `98` と「Try again?」。YES は声 `99` で再開、NO は `9A` でステージ選択(番号は `0x10100xx`)
+- 看板は窓が出た後も描き続ける(`0x694CC` は毎ステップ)
 - 時間切れの時に TIME UP を重ねない [推]
 - 記録に乗り物の種類も渡す。`run_result` の `prog_arcade` は今も 0 を渡している(この差分では触っていない)
 
@@ -85,7 +86,7 @@ python build/work_end/make_patch.py --apply    今のソースへ書き込む
 | stage.pak | 68 KB(クレイジーX中) | - | 70 KB |
 | say.vox、長い声4本 | - | 客の声と同じ場所 | 0.8 MB |
 
-- 曲 05 10 15 はすでに入っている。主RAMの追加は pak を読む間だけ(最大310KB)で、常駐は数KB
+- 曲 05 10 15 はすでに入っている。主RAMの追加は pak を読む間だけ(最大310KB)で、常駐はプログラムと表で約30KB
 - 描画列は最大 90KB(スタッフ名が最も多い時)
 
 ## 検査
@@ -95,7 +96,11 @@ python build/work_end/make_patch.py --apply    今のソースへ書き込む
   - スタッフ名と献辞 7416 枚: 差 0
   - クレイジーX 691 枚: 差は最大 1 画素
 - kos-cc `-O3 -ffast-math -Wall -Wextra`: 新しいコードの警告 0(出る1件は以前からの `physics_col2.c:287`)
-@EMU@
+- PC 版のビューアー(`build/work_end/host.sh`、ASan / UBSan): 通知、エンディング全編、街とクレイジーXの自動の周回で違反 0、頂点のあふれ 0(最大 1.13MB / 1.25MB)
+- Flycast: `n0`(通知 → GAME OVER → モード選択)、`e0`(WC のエンディング全編 7554 ステップ、献辞、モード選択まで。平均 58.4fps、曲の途切れ 0、PVR エラー 0)、`mx`(CLEARED と表)、`x0q`(FAILED と Try again?)。絵は `build/work_end/png/emu_*.png`
+- 自動の操作では通らない所 [未]: Try again? の YES / NO をパッドで選ぶ、START でエンディングを飛ばす、実際の成功で段階が上がって通知へ進む、級 0〜4 を取ってエンディングへ進む、LV / SA と乗り物 12〜14 のエンディング(LV / SA は時刻と声だけ PC の検査で確認)
+- [未] 音は耳で聴いていない。読み込みの失敗が記録に出ないことだけ確認
+- 上の Flycast の確認の後、他の担当の変更が `viewer.c` などに入った。その版ではコンパイルとリンクだけ確認
 ## 残り
 - **場面の間の動画**: 変換済み(`ac1`〜`3`、`lv1`〜`3`、`sa1`〜`3.ctm`)。場面の頭から AC 190/129/160、LV 356/261/285、SA 181/243/132 ステップで切り替わる。都市を載せたまま再生すると主RAMが 1.2〜1.45MB 要るので入れていない
 - 一時停止のメニュー、ステージ選択の図、読込中の動画

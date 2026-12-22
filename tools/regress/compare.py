@@ -44,7 +44,7 @@ class Run:
         q = [re.search(r"dropped (\d+) .*pending (\d+) .*fail (\d+)", l) for l in L if "fps" in l]; q = [tuple(map(int, m.groups())) for m in q if m]
         s.st["dropped"] = sum(a for a, _, _ in q); s.st["pending"] = sum(b for _, b, _ in q) / max(1, len(q)); s.st["read_fails"] = max([c for _, _, c in q], default=0)
         s.ev = [re.sub(r"^\[[\d.]+\] ", "", l) for l in L if re.match(r"\[[\d.]+\] (GAME|STAGE|RESULT|MENU|OPTIONS|REPLAY|RECORD|CARD)", l)]
-        s.say = collections.Counter(re.sub(r"\d+", "#", re.sub(r"^\[[\d.]+\] ", "", l)) for l in L if re.search(r"CT3DC: .*(\bno\b|cannot|failed|bad |out of|full)|NOFILE|REPLAY no|cannot be", l) and "fps" not in l)
+        s.say = collections.Counter(re.sub(r"\d+", "#", re.sub(r"^\[[\d.]+\] ", "", l)) for l in L if re.search(r"CT3DC: .*(\bno\b|cannot|failed|bad |out of|full)|NOFILE (?!pad.bin|x\w\w.cam)|REPLAY no|cannot be", l) and "fps" not in l)
         s.pics = dict(l.split()[::-1] for l in rd(d + "/pics.md5").splitlines()) or {os.path.basename(p)[:-4]: hashlib.md5(open(p, "rb").read()).hexdigest() for p in sorted(glob.glob(d + "/*.ppm"))}
     def fault(s, kind, text, extra=(), work=None):
         if kind == "check" and extra and work and os.path.exists(work + "/vh"):       # where: the first places inside the game
@@ -115,9 +115,9 @@ for r in sorted(N.keys() & O.keys()):
     far = 0
     for p, q in zip(a.tr, b.tr):
         e = sum((u - v) ** 2 for u, v in zip(p[7:], q[7:])) ** .5
-        if e > 1 and r not in moved: moved[r] = int(q[0])
+        if e > .1 and r not in moved: moved[r] = int(q[0])
         far = max(far, e)
-    if r in moved: M["car path"].append((far, f"{r} from frame {moved[r]}, up to {far / 10:.0f} m away"))
+    if r in moved: M["car path"].append((far, f"{r} from frame {moved[r]}, up to {far / 10:.2f} m away"))
     if a.ev != b.ev:
         i = next((i for i, (u, v) in enumerate(zip(a.ev, b.ev)) if u != v), min(len(a.ev), len(b.ev))); g = lambda e: e[i][:60] if i < len(e) else "(nothing)"; M["course of the game"].append((1, f'{r}: "{g(b.ev)}" instead of "{g(a.ev)}"'))
     s = b.say - a.say

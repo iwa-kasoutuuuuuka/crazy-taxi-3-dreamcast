@@ -384,6 +384,7 @@ static void draw_msg(void) {
     }
 }
 
+void hud_message(int msg, int frame) { only_tr = 1; H.msg = msg; H.msg_t = frame; draw_msg(); only_tr = 0; }
 void hud_draw(const hud_state_t *s) {
     only_tr = 1;
     if(s->arrow_on) draw_arrow(s);

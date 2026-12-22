@@ -1,5 +1,5 @@
 TARGET = viewer.elf
-OBJS = viewer.o ui.o crash.o citydraw.o drive.o chars.o ride.o scenery.o audio.o carsound.o sound.o bigscreen.o rumble.o fx.o game_ref.o crazyx_cars.o crazyx_ref.o crazyx_obj.o replay_ref.o passenger.o voice.o passenger_ref.o passenger_voice.o prp_ground.o gdrom.o peds_ref.o props_ref.o movie.o options.o progress.o save.o save_ref.o
+OBJS = viewer.o ui.o crash.o citydraw.o drive.o chars.o ride.o scenery.o audio.o carsound.o sound.o bigscreen.o rumble.o fx.o game_ref.o crazyx_cars.o crazyx_ref.o crazyx_obj.o replay_ref.o passenger.o voice.o passenger_ref.o passenger_voice.o prp_ground.o gdrom.o peds_ref.o props_ref.o movie.o options.o ending.o progress.o save.o save_ref.o
 KOS_CFLAGS += -O3 -ffast-math -Wall -Wextra -std=gnu11 -DCT3_COL2
 all: $(TARGET)
 include $(KOS_BASE)/Makefile.rules
@@ -16,6 +16,7 @@ scenery.o: scenery.h ctpack.h
 audio.o carsound.o sound.o: audio.h carsound.h sound.h drive.h
 fx.o: fx.h ctpack.h
 movie.o viewer.o: movie.h audio.h
+ending.o viewer.o: ending.h ending_data.h ui.h progress.h save_ref.h game_ref.h
 options.o viewer.o: options.h options_data.h ui.h progress.h
 progress.o options.o viewer.o save.o save_ref.o: progress.h progress_data.h save_ref.h game_ref.h
 game_ref.o: game_ref.h
