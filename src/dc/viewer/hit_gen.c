@@ -275,13 +275,20 @@ static void hitPair(HitObj *a, HitObj *b, float ratio, int player) {
 /* 元コードは種類の組ごとに全物体を見る。物が100個を超えると遅いので、先に種類別(登録順)に並べ、届かない組は平方根の前に除く。
  * 判定の順番と結果は元と同じ(tools/hit_order_check.py)。 */
 #define HIT_MAX 512
-static void hitRow(HitObj *a, HitObj **obj, const int16_t *it, int n, int tb, float ratio) {
-    const HitType *A = &hitType[a->type], *B = &hitType[tb]; uint32_t k = A->mask & B->mask; float r = A->radius + B->radius, q; int j;
+static float hitAt[HIT_MAX][2];      /* it[] の順の x, z。hitPair が動かした物は書き直す */
+static void hitRow(HitObj *a, HitObj **obj, const int16_t *it, int n, int tb, float ratio, int ia, int ib) {      /* ia, ib: a と it[0] の hitAt の番号 */
+    const HitType *A = &hitType[a->type], *B = &hitType[tb]; uint32_t k = A->mask & B->mask; float r = A->radius + B->radius, q; int j; const float (*at)[2] = (const float (*)[2])hitAt + ib; float x = a->pos.x, z = a->pos.z;
     if (k & 0xffff0000u || !(k & 0xffff)) return;
     q = A->near + B->radius; if (q > r) r = q;
     q = A->radius + B->near; if (q > r) r = q;
     r = r * r * 1.001f;
-    for (j = 0; j < n; j++) { HitObj *b = obj[it[j]]; Vec3 d = sub(a->pos, b->pos); if (dot(d, d) > r) continue; hitPair(a, b, ratio, 0); }
+    for (j = 0; j < n; j++) {
+        HitObj *b; Vec3 d; float dx = x - at[j][0], dz = z - at[j][1];
+        if (dx*dx + dz*dz > r) continue;                /* 高さは後。r の余裕 0.1% は丸めの差よりずっと大きい */
+        b = obj[it[j]]; d = sub(a->pos, b->pos); if (dot(d, d) > r) continue;
+        hitPair(a, b, ratio, 0);
+        x = hitAt[ia][0] = a->pos.x; z = hitAt[ia][1] = a->pos.z; hitAt[ib + j][0] = b->pos.x; hitAt[ib + j][1] = b->pos.z;
+    }
 }
 API void hitFrame(const Ikenai *k, HitObj **obj, int count) {
     int i, j, ta, tb, first[31]; int16_t it[HIT_MAX]; HitObj *me = 0;
@@ -295,12 +302,13 @@ API void hitFrame(const Ikenai *k, HitObj **obj, int count) {
         if (tb == 29) b->dist = distOf(me, b);
         else hitPair(me, b, hitType[tb].mass / (hitType[0].mass + hitType[tb].mass), 1);
     }
+    for (i = 0; i < first[30]; i++) { const HitObj *b = obj[it[i]]; hitAt[i][0] = b->pos.x; hitAt[i][1] = b->pos.z; }
     for (ta = 1; ta < 29; ta++) if (first[ta + 1] > first[ta]) for (tb = ta + 1; tb < 29; tb++) if (first[tb + 1] > first[tb]) {
         float ratio = hitType[tb].mass / (hitType[ta].mass + hitType[tb].mass);
-        for (i = first[ta]; i < first[ta + 1]; i++) hitRow(obj[it[i]], obj, it + first[tb], first[tb + 1] - first[tb], tb, ratio);
+        for (i = first[ta]; i < first[ta + 1]; i++) hitRow(obj[it[i]], obj, it + first[tb], first[tb + 1] - first[tb], tb, ratio, i, first[tb]);
     }
     for (ta = 1; ta < 29; ta++) if (!(hitType[ta].mask & 0xffff0000u))
-        for (i = first[ta]; i < first[ta + 1]; i++) hitRow(obj[it[i]], obj, it + i + 1, first[ta + 1] - i - 1, ta, .5f);
+        for (i = first[ta]; i < first[ta + 1]; i++) hitRow(obj[it[i]], obj, it + i + 1, first[ta + 1] - i - 1, ta, .5f, i, i + 1);
     if (k) for (ta = 0; ta < 24; ta++) for (i = first[ta]; i < first[ta + 1]; i++) obj[it[i]]->hit |= hitWalls(k, obj[it[i]]);
 }
 

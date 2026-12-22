@@ -518,8 +518,11 @@ static int stream(void) {
     int best = -1, pending = 0;
     float bd = 1e9f;
     for(uint32_t i = 0; i < hd.chunk_count; i++) {
-        float d = chunk_dist(i);
-        if(slot[i].state == 0 && d < far_dist) {
+        if(slot[i].state == 0) {
+            /* most are far away: no square root for them */
+            if(fabsf(eye[0] - dir[i].origin[0]) - dir[i].half[0] >= far_dist || fabsf(eye[2] - dir[i].origin[2]) - dir[i].half[2] >= far_dist) continue;
+            float d = chunk_dist(i);
+            if(d >= far_dist) continue;
             pending++;
             float vx = dir[i].origin[0] - eye[0], vz = dir[i].origin[2] - eye[2];
             if(vx * fwd[0] + vz * fwd[2] < -dir[i].radius) d += 1500.0f;       /* behind the camera: later */
@@ -2243,6 +2246,11 @@ load_failed:
         cont_state_t in = { 0 };
         last = now;
         if(dt > 0.1f) dt = 0.1f;
+        {   /* the clock is read at varying places of a picture: 14 ms, then 19 ms. Taken as they are, one picture gets no step and the next one two. Whole steps, the rest is kept: no time is lost */
+            static float rest;
+            float k = dt * 60.0f + rest; int n = (int)(k + 0.5f);
+            if(n >= 1 && n < 6 && fabsf(k - n) < 0.3f) { rest = k - n; dt = n / 60.0f; } else { if(k > 0) dt = k / 60.0f; rest = 0; }
+        }
 
         diag_driving = mode == 0 && !paused && !attract && !rp;
         press = pad_press(&in);

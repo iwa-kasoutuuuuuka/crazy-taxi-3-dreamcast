@@ -11,8 +11,7 @@
 float cd_detail_far = 900.0f;                           /* viewer.c makes it shorter while the graphics chip is busy */
 #define MAX_STRIP 128                   /* near-plane path only; longer strips are cut into overlapping pieces */
 
-cd_stats_t cd_stat;
-pvr_dr_state_t cd_dr;
+struct cd_hot cd_hot __attribute__((aligned(16384)));
 int cd_cull = 3;
 float cd_min_px = 0.5f;
 
@@ -26,12 +25,18 @@ void cd_view_angle(float deg) {
     MARGIN_X = sqrtf(320.0f * 320.0f + cd_focal * cd_focal); MARGIN_Y = sqrtf(240.0f * 240.0f + cd_focal * cd_focal);
 }
 
-static float eye[3], fwd[3], rgt[3], upv[3], far_dist;
+#define eye      cd_hot.h.eye
+#define fwd      cd_hot.h.fwd
+#define rgt      cd_hot.h.rgt
+#define upv      cd_hot.h.upv
+#define far_dist cd_hot.h.far
+#define last_hdr cd_hot.h.last_hdr
+#define lit      cd_hot.h.lit
+#define odd      cd_hot.h.odd
 static struct { const ctpk2_chunk_t *c; const ctpk_dir_t *d; } vis[MAX_CHUNKS];
 static int nvis;
-static uint32_t last_hdr[4];
-static int lit, odd;
-static int sum;                                         /* the colour of the vertices is added to the picture (1) or a + b - a * b (2) */                     /* the vertices of this mesh have a brightness instead of a colour; or many hues: the light is multiplied into every vertex */
+#define sum      cd_hot.h.sum
+                                                        /* the colour of the vertices is added to the picture (1) or a + b - a * b (2) */                     /* the vertices of this mesh have a brightness instead of a colour; or many hues: the light is multiplied into every vertex */
 
 #ifdef __sh__
 #define PREF(p) __asm__ __volatile__("pref @%0" : : "r"(p))
