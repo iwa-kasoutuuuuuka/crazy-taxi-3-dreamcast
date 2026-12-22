@@ -56,7 +56,7 @@ int main(int c, char **v) {
         i.paused = 1; run(&i, 1); CK(on() == 0); i.paused = 0; run(&i, 3); CK(on() > 0); carsound_stop(); CK(on() == 0); aud_bank_free(e); }
     carsound_init(d, NULL, 0); carsound_in i = base(); run(&i, 5); CK(on() == 0);
 #define SNAP(set, n) do { i = base(); run(&i, 120); set; int g = began(&i); if(g != (n)) { fails++; printf("  FAILED: %s started %d, expected %d\n", #set, g, n); } } while(0)
-    SNAP(i.gear = 0, 1); SNAP(i.gear = 4, 0); SNAP(i.hop = 2, 1); i.hop = 4; CK(began(&i) == 1); i.hop = 0; CK(began(&i) == 1); SNAP(i.dash = 2, 0); SNAP(i.dash = 4, 1);
+    SNAP(i.gear = 0, 1); SNAP(i.gear = 4, 0); SNAP(i.hop = 2, 1); i.hop = 4; CK(began(&i) == 1); i.hop = 0; CK(began(&i) == 1); SNAP(i.dash = 2, 1); SNAP(i.dash = 4, 1);
     SNAP((i.brake = 1, i.speed = 6), 1); CK(began(&i) == 0); SNAP((i.brake = 1, i.speed = 3), 1); SNAP((i.brake = 1, i.speed = .5f), 0); SNAP((i.brake = 1, i.speed = 3, i.attr[2] = 9), 2);
     SNAP(i.slipF = .5f, 1); CK(on() == 1); i.slipF = 0; run(&i, 1); CK(on() == 0); SNAP(i.slipR = .39f, 0);
     SNAP((i.attr[0] = 3, i.speed = -4), 1); i.speed = 0; run(&i, 11); CK(on() == 1); run(&i, 2); CK(on() == 0);
@@ -64,6 +64,10 @@ int main(int c, char **v) {
     SNAP((i.hit = 4, i.speed = 2), 1); int n = nstart; run(&i, 30); CK(nstart == n); i.hit = 0; run(&i, 6); i.hit = 4; CK(began(&i) == 1); SNAP((i.hit = 4), 0); SNAP(i.hit = 0x80000000u, 1); SNAP((i.hit = 0x80, i.speed = -2), 1); SNAP((i.hit = 0x84, i.speed = 2), 1);
     SNAP((i.attr[1] = 23, i.speed = 5), 1); n = nstart; run(&i, 100); CK(nstart - n >= 3 && nstart - n <= 4); SNAP(i.water = 1, 1); SNAP((i.roof = 1, i.speed = 2), 1);
     SNAP((i.attr[0] = 5, i.vel = 1), 2); i.vel = 0; CK(began(&i) == 1); i.vel = 1; CK(began(&i) == 1); i.attr[0] = 1; CK(began(&i) == 1); run(&i, 400); CK(on() == 0); for(int k = 0; k < 64; k++) if(ch[k].on) printf("  still on: 0x%X loop %d vol %d\n", ch[k].c.base, (int)ch[k].c.loop, (int)ch[k].c.vol);
+    /* two pictures of 3 steps at 20 fps: a dash, a hop and a knock that begin and end between them are heard only with carsound_step */
+    for(int by = 0; by < 2; by++) { carsound_stop(); carsound_init(d, NULL, 0); i = base(); run(&i, 10); int n0 = nstart;
+        for(int k = 0; k < 3; k++) { i.dash = k == 1 ? 2 : 0; i.gear = k == 1 ? 0 : 1; i.hit = k == 1 ? 0x80000000u : 0; if(by) { i.steps = 1; carsound_step(&i); } }
+        i.steps = 3; if(!by) i.hit = 0x80000000u; carsound_frame(&i); printf("20 fps, %s: %d sounds of 4\n", by ? "every step" : "every picture", nstart - n0); CK(nstart - n0 == (by ? 4 : 1)); }
     brk_ = keep; aud_bank *e = bank("eng_axel.snd"); srand(5);       /* nonsense input must not break anything */
     for(int k = 0; k < 40000; k++) { if(k % 2000 == 0) carsound_init(d, k % 4000 ? e : NULL, k % 6000 ? 8 : (int)rand()); uint32_t w[sizeof(i) / 4]; for(unsigned q = 0; q < sizeof(i) / 4; q++) w[q] = (uint32_t)rand() * 65539u ^ (uint32_t)rand();
         if(k & 1) { static const uint32_t s[6] = {0x7FC00000, 0x7F800000, 0xFF800000, 0x7F7FFFFF, 0, 0x80000001}; for(int q = 2; q < 8; q++) w[q] = s[rand() % 6]; } memcpy(&i, w, sizeof i); if(k & 2) i.steps &= 3; i.paused = k % 50 == 0; carsound_frame(&i); if(k % 5 == 0) { aud_update(); mix(NULL, 50); } }

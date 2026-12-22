@@ -67,6 +67,7 @@ typedef struct {
     int cap, slow, fast, started, done, finished, hint_wait, hint_show;           /* 2bb368 2bb36c 2bb370 2bb37c 2bb378 2bb334 2bb380 2bb384 */
     float seg[3], seg_acc; int seg_ride;                                          /* 2bb388 2bb30c 2bb318 */
     int pend_fare, pend_tip, bonus, shown, total;                                 /* 2bb34c 2bb350 2bb348 2bb344 2bb340 */
+    int near_snd, end_snd;                                                       /* 2bb448; 2bb168 */
     int mstate, mqueue, mcount, mwait; float mtimer;                              /* 2bb208 2bb20c 2bb210 2bb1f4 2bb158 */
     int combo; struct { int t, cents; } fly[G_MAXTIP];
     int air_cnt, air_lv, air_bad, drift_cnt, drift_lv;                            /* 2b8a10 2b89ac 2b8940 2b89a0 2b8980 */

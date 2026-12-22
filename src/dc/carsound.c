@@ -86,7 +86,7 @@ static const char *const NAME[CARS] = { "eng_angel.snd", "eng_bixbite.snd", "eng
 
 typedef struct { int h, wave, vol, left, layer; } voice;        /* layer < 0: fading out */
 static struct {
-    aud_bank *drive, *eng; int car, frame, first;
+    aud_bank *drive, *eng; int car, frame, first, stepped;
     voice e[ML + 5];
     int gear, hop, dash, brake;                                 /* previous values; brake: 1 = the pedal sound was played */
     int bump, bumpon; float bumpc;                              /* attribute 0x17 */
@@ -116,6 +116,7 @@ int carsound_value(int car, const carsound_in *in, int frame) {
     return v > 254 ? 254 : v;
 }
 
+int carsound_track = 127;
 int carsound_layer(int car, int pr, int li, int x, int *wave, int *cb, int *pitch) {
     const prog *p; const layer *l; const vpt *v; const ppt *q;
     int s, a, t;
@@ -126,7 +127,7 @@ int carsound_layer(int car, int pr, int li, int x, int *wave, int *cb, int *pitc
     if(x <= 0 || x < l->lo || x > l->hi) return 0;
     for(v = l->v, s = l->lo; x > v->hi; v++) s = v->hi + 1;     /* 0xAF7B0: volume */
     a = (((x - s) * v->slope) >> 8) + v->base;
-    t = (127 * 2 * VT[a & 127]) >> 8; if(t) t++;                /* track volume 127 */
+    t = (carsound_track * 2 * VT[a & 127]) >> 8; if(t) t++;     /* track volume, message 0xA5100000: a step of it is 0.4 dB, so half is not -6 but about -15 dB */
     t = (p->vol * 2 * t) >> 8; if(t) t++;
     t = (t ^ 255) & 255; if(t != 255) t >>= 1;
     *cb = -((t >> 7) * 4800 + (t >> 6 & 1) * 2400 + (t >> 5 & 1) * 1200 + (t >> 4 & 1) * 600 + (t >> 3 & 1) * 300 + (t >> 2 & 1) * 150 + (t >> 1 & 1) * 80 + (t & 1) * 40);
@@ -160,7 +161,7 @@ static void engine(int v, int steps) {
         if(!e && same) { e = same; e->layer = k; }              /* same wave in the other program: go on instead of a second voice */
         if(!e && f) {
             float r = exp2f((float)pit[k] / 4096.f);
-            int h = aud_play(S.eng, (uint32_t)wave[k], vol[k], 128, (int)(r * 256.f + .5f), 0);
+            int h = aud_play(S.eng, (uint32_t)wave[k], vol[k], 128, (int)(r * 256.f + .5f), AUD_OWN);
             if(h) { e = f; e->h = h; e->wave = wave[k]; e->layer = k; }
         }
         if(e) { aud_volume(e->h, vol[k]); aud_rate(e->h, (uint32_t)(exp2f((float)pit[k] / 4096.f) * 65536.f)); e->vol = vol[k]; }
@@ -242,25 +243,33 @@ void carsound_init(aud_bank *drive, aud_bank *engine_bank, int car) {
 }
 void carsound_stop(void) { silence(); S.drive = S.eng = NULL; }
 
-void carsound_frame(const carsound_in *in) {
-    float sp; int st;
-    if(!in || in->steps <= 0) return;
-    if(in->paused) { silence(); return; }
-    st = in->steps > 30 ? 30 : in->steps; S.frame += st; S.rnd += (uint32_t)st;
-    sp = ab(fin(in->speed));
+static void events(const carsound_in *in, float sp, int st) {
     if(S.first) { S.gear = in->gear; S.hop = in->hop; S.dash = in->dash; S.brake = 1; S.first = 0; }
-    engine(carsound_value(S.car, in, S.frame), st);
     if(!in->gear != !S.gear) play(in->gear ? 3 : 2, 0);         /* 0x1CF90: into and out of reverse only */
     if(in->hop != S.hop) {                                      /* 0x1EAE0 */
         if(in->hop == 2) play(4, AUD_STEAL);
         else if(in->hop == 4) play(0, AUD_STEAL);
         else if(S.hop == 4) play(1, AUD_STEAL);
     }
+    if(in->dash == 2 && S.dash != 2) play(0xB, AUD_STEAL);      /* 0x44145: the first step of a Crazy Dash */
     if(in->dash == 4 && S.dash != 4) play(7, 0);
     surface(in, sp, st); water(in); hits(in, sp, st);
     S.gear = in->gear; S.hop = in->hop; S.dash = in->dash;
 }
-
+void carsound_step(const carsound_in *in) {
+    if(!in || in->paused) return;
+    S.stepped = 1; S.rnd++;
+    events(in, ab(fin(in->speed)), 1);
+}
+void carsound_frame(const carsound_in *in) {
+    int st, done = S.stepped;
+    if(!in || in->steps <= 0) return;
+    S.stepped = 0;
+    if(in->paused) { silence(); return; }
+    st = in->steps > 30 ? 30 : in->steps; S.frame += st; if(!done) S.rnd += (uint32_t)st;
+    engine(carsound_value(S.car, in, S.frame), st);
+    if(!done) events(in, ab(fin(in->speed)), st);
+}
 void carsound_3d(const float pos[3], const float car[3], float rot[3][3], int *vol, int *pan) {
     float d[3], l[3], r; int i;
     for(i = 0; i < 3; i++) d[i] = fin(pos[i]) - fin(car[i]);

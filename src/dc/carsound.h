@@ -25,12 +25,15 @@ typedef struct {
 
 const char *carsound_bank(int car);     /* file with the engine sounds of car 0..14 ("eng_axel.snd"), NULL if there is none */
 void carsound_init(aud_bank *drive, aud_bank *engine, int car);  /* banks may be NULL: those sounds are left out */
-void carsound_frame(const carsound_in *in);                      /* game thread, once per frame, 30..60 fps */
+void carsound_step(const carsound_in *in);                       /* game thread, after every 1/60 s step: all but the engine. steps = 1, hit of this step only */
+void carsound_frame(const carsound_in *in);                      /* game thread, once per frame: the engine; without carsound_step since the last call also the rest */
 void carsound_stop(void);                                        /* before the banks are freed (aud_bank_free ends the short sounds) */
 
 /* Sound at `pos` heard from the car (the original's listener): volume and pan for aud_play/aud_volume/aud_pan.
    rot: v_world = v * rot + car (drive_pose). Right of the car is -X. */
 void carsound_3d(const float pos[3], const float car[3], float rot[3][3], int *vol, int *pan);
+
+extern int carsound_track;                                       /* 0..127: the setting for effects as the engine gets it, 0x1C090 */
 
 /* parts of the above, open for tests */
 int carsound_value(int car, const carsound_in *in, int frame);                  /* 0x1C3C0: 0..254 */

@@ -1254,7 +1254,8 @@ static void step_world(int placed) {
     rumble_extra(water, water_y, drive_dust());
     taxi_wet = water; wet_y = water_y;
     if(!rp) rumble_step(&d, drive_touch(), placed);
-    car_now = d; car_hit |= d.hit;
+    car_now = d; car_hit |= d.hit; sound_step(&d, water);
+    { float at[3], p[3], r[3][3]; unsigned q = drive_clash(at); if(q) { drive_pose(p, r); sound_at(q, at, p, r); } }
     if(play.ride) {
         if(placed) ride_init(&ride, play.ride);
         drive_ride(&ride_now);
@@ -1303,7 +1304,7 @@ static void step_world(int placed) {
     if(was == GP_COUNTDOWN && go.phase != GP_COUNTDOWN) sound_go();     /* 0x57509 */
     if(go.phase == GP_RESULT && was != GP_RESULT) sound_music(-1);      /* 0x57734 */
     if(have_pass) for(int i = 0; i < go.nsound; i++) if(go.sound[i] == 0x1010065) drEmpty(&dg);        /* PICK UP A CUSTOMER: he looks around */
-    for(int i = 0; i < go.nsound; i++) if(!sound_say(go.sound[i]) && (!have_pass || !vo_game(&vo, go.sound[i]))) sound_play(go.sound[i]);
+    for(int i = 0; i < go.nsound; i++) if(!(play.minutes && go.sound[i] == 0x1010063) && !sound_say(go.sound[i]) && (!have_pass || !vo_game(&vo, go.sound[i]))) sound_play(go.sound[i]);
     world_sounds();
     if(go.phase != was) printf("GAME phase %d -> %d time %d cust %d dest %d total %d served %d\n", was, go.phase, go.time / 60, go.cust, go.dest, go.total, go.served);
 }
@@ -1688,12 +1689,14 @@ static void ahead_load(int start) {                     /* the round begins: the
 static void ahead_end(void) { ra_hurry(0); ra_drop(RA_DRIVER); ahead_place = ahead_car = -1; ahead_step = 0; ahead_left = 1; crash_watchdog(60); ra_print("loaded"); }
 
 /* full-screen movie, nothing else may read the disc. 1 = stopped with a button. A disc without the file goes on at once */
-static void movie_tick(void) { crash_watchdog(10); disc_check(); ahead_poll(); }
-static int show_movie(const char *fn, int frames) {
-    movie_opts o = { CONT_START, 255, 0, 0, 0, 0, movie_tick, frames };
+static void movie_tick(void) { crash_watchdog(10); disc_check(); ahead_poll(); do_sound(NULL, 0, 0); }
+static void movie_song(void) { sound_go(); }
+static int show_movie(const char *fn, int frames, int song) {     /* song: the picture where the song of the demonstration begins, 0 = none */
+    movie_opts o = { CONT_START, 255, 0, 0, 0, 0, movie_tick, frames, song, song ? movie_song : NULL };
     crash_stage("movie");
     sound_quiet();
     while(land_ask >= 0) thd_pass();
+    if(song) sound_city(play.city, SOUND_DEMO);
     idle_pvr(); pvr_set_bg_color(0, 0, 0);
     int r = movie_play(fn, &o);
     printf("MOVIE %s result %d shown %lu late %lu\n", fn, r, (unsigned long)movie_last.shown, (unsigned long)movie_last.late);
@@ -1717,10 +1720,10 @@ static void film_step(int cut) {                        /* every step of a demon
 static int film_show(void) {
     static const char *const fn[3][3] = { { "ac1", "ac2", "ac3" }, { "lv1", "lv2", "lv3" }, { "sa3", "sa1", "sa2" } };
     static const uint8_t end[3][3] = { { 99, 95, 95 }, { 118, 110, 114 }, { 98, 100, 72 } };
-    movie_opts o = { CONT_START, prog_volume(PROG_VOL_SE), 0, 0, 0, 0, movie_tick, end[rp->city % 3][film_now - 1] };
+    movie_opts o = { CONT_START, prog_volume(PROG_VOL_SE), 0, 0, 0, 0, movie_tick, end[rp->city % 3][film_now - 1], 0, NULL };
     char f[16];
     snprintf(f, sizeof(f), "/cd/%s.ctm", fn[rp->city % 3][film_now - 1]); film_now = 0;
-    sound_volume(0, prog_volume(PROG_VOL_SE), prog_volume(PROG_VOL_VOICE)); do_sound(NULL, 0, 0);      /* the song is silent and waits: nobody reads it (0x82E80) */
+    sound_volume(prog_volume(PROG_VOL_MUSIC), 0, 0); do_sound(NULL, 0, 0);      /* only effects and voices are silent (0x82E80), the song goes on: movie_tick */
     while(io_chunk >= 0 || land_ask >= 0) thd_pass();
     idle_pvr(); film_room(0);
     ra_hold(1);                                         /* its first 256 KB are there; the rest needs the drive for itself */
@@ -1776,6 +1779,7 @@ static void run_options(int screen) {
             int ev = opt_step(&o, p);
             if(o.sound == MENU_SND_MOVE) sound_play(0x3001C);
             if(o.sound == MENU_SND_OK) sound_play(0x30019);
+            if(o.sound == MENU_SND_CANCEL) sound_play(0x3001F);
             if(ev == OPT_EV_APPLY) sound_volume(prog_volume(PROG_VOL_MUSIC), prog_volume(PROG_VOL_SE), prog_volume(PROG_VOL_VOICE));
             if(ev == OPT_EV_EXIT) leave = 1;
         }
@@ -1968,6 +1972,18 @@ static void menu_land(menu_t *m) {                      /* the picture of the pl
     if(play.city == m->city && land_got == d) { idle_pvr(); if(hud_landmark(0, DEST_PHOTO(m->city, d), land_buf)) m->photo = DEST_PHOTO(m->city, d); }
     else { play.city = m->city; land_shown = -1; land_ask = d; sem_signal(&io_sem); }
 }
+/* the announcer in the menus; was = the screen before this step */
+static void menu_voice(const menu_t *m, int was, int ev) {
+    static const uint8_t name[12] = { 0x5f, 0x60, 0x62, 0x61, 0x83, 0x84, 0x85, 0x86, 0x1d, 0x1e, 0x1f, 0x20 };        /* 0x1CDEE8 */
+    static const uint8_t stage[25] = { 0x21, 0x26, 0x25, 0x3b, 0x23, 0x24, 0x28, 0x2b, 0x2e, 0x29, 0x22, 0x2a, 0x2d, 0x2c, 0x42, 0x33, 0x30, 0x31, 0x36, 0x35, 0x32, 0x34, 0x37, 0x38, 0x39 };     /* 0x1CDE48 */
+    static int wait;
+    if(m->screen == MENU_MODE && was == MENU_TITLE) sound_say(0x1010075);       /* 0x6A1DF */
+    if(m->screen == MENU_DRIVER && was == MENU_RULES) { sound_say(0x1010000 | (m->minutes == 3 ? 0xb3 : m->minutes == 5 ? 0xb4 : m->minutes ? 0xb5 : 0xb2)); wait = 130; }     /* 0x6C6E7 */
+    if(m->screen != MENU_DRIVER) wait = 0; else if(wait && !--wait) sound_say(0x101005e);       /* 0x6AF6C: with the next screen, here after the line before */
+    if(ev == MENU_EV_START) sound_say_now(0x1010000 | (m->stage >= 0 ? stage[m->stage % 25] : name[m->driver % 12]));      /* 0x6C91E, 0x6EA27 */
+    if(ev == MENU_EV_REPLAY) sound_say_now(0x101007c);      /* 0x6FF98 */
+}
+
 static int run_menu(void) {
     static const uint8_t number[12] = { 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3 };        /* place in the menu -> original driver number */
     static menu_t m;
@@ -2022,15 +2038,18 @@ static int run_menu(void) {
             if(m.screen != MENU_TITLE) hello = 0;
             if(hello && m.frame == 30) sound_say(END_SAY_TITLE);
             if(hello && m.frame == 180) sound_say(END_SAY_TITLE2);
-            if(m.sound == MENU_SND_MOVE) sound_play(0x3001C);
+            if(m.sound == MENU_SND_MOVE) sound_play(m.screen == MENU_DEST ? 0x30002 : 0x3001C);
             if(m.sound == MENU_SND_OK) sound_play(0x30019);
-            sound_music(ev == MENU_EV_START || m.screen == MENU_TITLE ? -1 : m.screen == MENU_DRIVER && m.stage < 0 ? 1 + 5 * m.city : m.screen == MENU_LOADING && !(ev == MENU_EV_REPLAY && m.stage == rec_ok) ? -1 : 0);     /* 0x6A1C1, 0x6AF32, 0x6FF8D */
+            if(m.sound == MENU_SND_CANCEL) sound_play(0x3001F);     /* 0x3FFD7 */
+            menu_voice(&m, screen, ev);
+            if(ev != MENU_EV_START || m.stage < 0) sound_music(ev == MENU_EV_START || m.screen == MENU_TITLE ? -1 : m.screen == MENU_DRIVER && m.stage < 0 ? 1 + 5 * m.city : m.screen == MENU_LOADING && !(ev == MENU_EV_REPLAY && m.stage == rec_ok) ? -1 : 0);     /* 0x6A1C1, 0x6AF32, 0x6FF8D */
             if(m.screen != screen) { screen = m.screen; idle = 0; printf("MENU screen %d city %d driver %d minutes %d\n", m.screen, m.city, m.driver, m.mode ? m.minutes : 0); }
             if(ev == MENU_EV_START) {
                 cx_now = m.stage >= 0 ? cx_by_stage(m.stage) : -1;
                 play.another = m.another_day; play.place = m.driver % 12;
                 play.city = m.city; play.driver = number[m.driver % 12]; play.minutes = m.mode ? m.minutes : 0; play.ride = m.ride ? 11 + m.ride : 0;
                 printf("MENU start city %d driver %d minutes %d\n", play.city, play.driver, play.minutes);
+                if(m.stage >= 0) { sound_fade(300); for(int i = 0; i < 20; i++) ui_frame(&m, NULL); }       /* 0x24421 */
                 ui_frame(&m, NULL); idle_pvr(); auto_round++;
                 return 1;
             }
@@ -2350,7 +2369,7 @@ int main(void) {
     { char d[3] = ""; if(small_file("/cd/start.txt", d, 2) == 2 && d[0] == 'e' && d[1] >= '0' && d[1] < '3') { play.city = d[1] - '0'; ending_open(); }     /* e0..e2: the ending of that city, then the menu */
       if(d[0] == 'n' && d[1] == '0') { run_notices(0, 4); run_over(); open_main = 1; } }                                    /* n0: the four notices and GAME OVER */
     if(menus) { ra_want("drive.snd", 0, 0, RA_CITY); ra_want("hud.snd", 0, 0, RA_CITY); ahead_always(); }
-    if(menus && !showing && !open_main && !diag_bench_on()) show_movie("/cd/logo.ctm", 0);
+    if(menus && !showing && !open_main && !diag_bench_on()) show_movie("/cd/logo.ctm", 0, 0);
     ra_hurry(1); sound_banks(); ra_hurry(0);
 new_round:
     rumble_stop();
@@ -2378,16 +2397,17 @@ bench:
     if(quit_all) goto new_round;
     if(attract) {                                       /* the original cuts two of them short (docs/MOVIE.md) */
         static const char *fn[3] = { "/cd/ac.ctm", "/cd/lv.ctm", "/cd/sa.ctm" };
-        static const int frames[3] = { 0, 516, 468 };
+        static const int frames[3] = { 0, 516, 468 }, song[3] = { 255, 207, 215 };      /* 0x1BB7E0..: steps 510, 415, 430 */
         ahead_round(ahead_this(), -1, 0);
-        if(show_movie(fn[ci], frames[ci])) goto new_round;
+        if(show_movie(fn[ci], frames[ci], song[ci])) goto new_round;
+        sound_freeze();
         replay_open(ci);                                /* the original shows these; without the file our own driver takes over */
     }
     for(int i = 0; i < UI_SETS; i++) if(i != UI_SET_TITLE) ui_free(i);
     win_free(WIN_MAP); dest_free();
     if(!menus) note_frame("LOADING");
     load_open(0); load_tick();
-    if(menus) sound_quiet();                            /* nobody feeds the sound chip while loading */
+    if(menus && !attract) sound_quiet();                /* nobody feeds the sound chip while loading */
     int here = cx_now >= 0 ? DIAG_STAGE : ci;
     diag_load(1, here); crash_watchdog(60); crash_stage("car");
     if(rp && rp_file) ra_drop(RA_MENU);                 /* 2.5 MB for the scenes to come */
@@ -2395,6 +2415,7 @@ bench:
     load_ride(play.ride);
     have_car = load_car(vehicle());
     load_tick(); have_man = have_car && load_man(play.driver); load_tick();
+    sound_traffic(cx_now < 0);
     stage_sound_load(cx_now >= 0 ? cx_stage(cx_now)->stage : -1);
     sound_scene(vehicle());
     idle_pvr(); ui_free(UI_SET_TITLE);

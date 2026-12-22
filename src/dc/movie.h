@@ -17,6 +17,7 @@ typedef struct {
     float x, y, w, h;           /* place on the screen, w = 0: 0,0,640,480 as in the original */
     void (*tick)(void);         /* called once per frame (watchdog), may be NULL */
     int frames;                 /* stop after this many pictures, 0 = play all (the demo cuts two of its movies: docs/MOVIE.md) */
+    int cue; void (*on_cue)(void);      /* called once when that picture is reached, NULL = nothing */
 } movie_opts;
 int movie_play(const char *path, const movie_opts *o);
 

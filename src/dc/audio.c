@@ -30,11 +30,11 @@ typedef struct { char magic[4]; uint32_t count, data, size, big, leak, pad[2]; }
 struct aud_bank { uint32_t ram, count, data; aud_read_fn rd; void *user; ent *e; uint8_t *keep; uint32_t k0, k1; };     /* keep: bytes k0..k1 of the data, in main RAM */
 typedef struct { char magic[4]; uint32_t rate, ch, frames, loop, blk, vol, leak, pad; } strhdr;
 
-typedef struct { int ch, gen, on, loop, rate, base, vol, pan, slot; uint32_t group, n, serial, freq; float left; uint64_t t, end; const aud_bank *b; } voice;
+typedef struct { int ch, gen, on, own, loop, rate, base, vol, pan, slot; uint32_t group, n, serial, freq; float left; uint64_t t, end; const aud_bank *b; } voice;
 typedef struct { aud_bank *b; uint32_t id; } vslot;
 typedef struct {
     int ch[2]; uint32_t ram, size; uint8_t *fifo; aud_read_fn rd; void *user; strhdr h; int vol, pan, err;
-    volatile int open, playing, wait, cut;
+    volatile int open, playing, wait, cut, frozen;
     uint32_t next, wr;              /* I/O thread: next file frame, frames put into the FIFO */
     volatile uint32_t in, eof;      /* published copies of wr; eof = frame count at the end (0: none) */
     volatile uint32_t rdp;          /* game thread: frames taken from the FIFO */
@@ -136,6 +136,7 @@ static const ent *find(const aud_bank *b, uint32_t id) {
     while(lo < hi) { uint32_t m = (lo + hi) / 2; if(b->e[m].id < id) lo = m + 1; else hi = m; }
     return lo < b->count && b->e[lo].id == id ? &b->e[lo] : NULL;
 }
+int aud_has(const aud_bank *b, uint32_t id) { return b && find(b, id); }
 static int kept(const aud_bank *b, const ent *e) { return b->keep && e->off >= b->k0 && e->off + ((e->bytes + 31) & ~31) <= b->k1; }
 int aud_vox_kept(const aud_bank *b, uint32_t id) { const ent *e = b && b->keep ? find(b, id) : NULL; return e && kept(b, e); }
 int aud_vox_keep(aud_bank *b, uint32_t first, uint32_t last) {
@@ -227,7 +228,7 @@ void aud_bank_free(aud_bank *b) {
 }
 
 int aud_effects = 255, aud_voices = 255;
-static int level(const aud_bank *b, int base, int vol) { return clampi(clampi(vol, 0, 510) * (b->ram ? aud_effects : aud_voices) / 255, 0, 255) * base / 255; }
+static int level(const aud_bank *b, int own, int base, int vol) { return own ? clampi(vol, 0, 255) : clampi(clampi(vol, 0, 510) * (b->ram ? aud_effects : aud_voices) / 255, 0, 255) * base / 255; }
 int aud_play(aud_bank *b, uint32_t id, int vol, int pan, int pitch, int flags) {
     const ent *e = b ? find(b, id) : NULL;
     voice *v = NULL, *old = NULL;
@@ -244,16 +245,16 @@ int aud_play(aud_bank *b, uint32_t id, int vol, int pan, int pitch, int flags) {
     if(!b->ram && (s = slot_of(b, id)) < 0) { irq_restore(irq); return 0; }
     v->on = 1; v->slot = s;
     irq_restore(irq);
-    v->b = b; v->gen = (v->gen + 1) & 0x3FFFFF; v->loop = e->loop; v->rate = e->rate; v->base = e->vol; v->group = id >> 16; v->serial = ++serial; v->n = e->n;
+    v->b = b; v->own = flags & AUD_OWN; v->gen = (v->gen + 1) & 0x3FFFFF; v->loop = e->loop; v->rate = e->rate; v->base = e->vol; v->group = id >> 16; v->serial = ++serial; v->n = e->n;
     c.base = b->ram ? b->ram + e->off : vram + s * VSIZE;
     c.type = AICA_SM_ADPCM; c.length = e->n; c.loop = e->loop; c.loopstart = e->loop ? e->ls : 0; c.loopend = AUD_LOOPEND(e->n, 1);
-    c.freq = (e->rate * (uint32_t)clampi(pitch, 1, 4096)) >> 8; c.vol = v->vol = level(b, e->vol, vol); c.pan = v->pan = clampi(pan, 0, 255);
+    c.freq = (e->rate * (uint32_t)clampi(pitch, 1, 4096)) >> 8; c.vol = v->vol = level(b, v->own, e->vol, vol); c.pan = v->pan = clampi(pan, 0, 255);
     v->t = timer_ms_gettime64(); v->left = (float)e->n; vend(v, c.freq);
     chcmd(v->ch, AICA_CH_CMD_START, &c);
     return v->gen << 8 | ((int)(v - V) + 1);
 }
 void aud_stop(int h) { voice *v = get(h); if(v) vstop(v); }
-void aud_volume(int h, int vol) { voice *v = get(h); if(v && (vol = level(v->b, v->base, vol)) != v->vol) chset(v->ch, AICA_CH_UPDATE_SET_VOL, v->vol = vol); }     /* unchanged: no command */
+void aud_volume(int h, int vol) { voice *v = get(h); if(v && (vol = level(v->b, v->own, v->base, vol)) != v->vol) chset(v->ch, AICA_CH_UPDATE_SET_VOL, v->vol = vol); }     /* unchanged: no command */
 void aud_pan(int h, int pan) { voice *v = get(h); if(v && (pan = clampi(pan, 0, 255)) != v->pan) chset(v->ch, AICA_CH_UPDATE_SET_PAN, v->pan = pan); }
 void aud_pitch(int h, int pitch) { aud_rate(h, (uint32_t)clampi(pitch, 1, 4096) << 8); }
 void aud_rate(int h, uint32_t q16) {
@@ -277,7 +278,7 @@ int aud_stream_open(int s, aud_read_fn rd, void *user, int vol) {
     memcpy(&t->h, sec, sizeof(t->h));
     if(memcmp(t->h.magic, "CTBM", 4) || t->h.blk != BLK || t->h.ch < 1 || t->h.ch > 2 || !t->h.frames || (t->h.loop != 0xFFFFFFFF && t->h.loop >= t->h.frames)) return -1;
     t->rd = rd; t->user = user; t->vol = clampi(vol, 0, 255); t->pan = 128; t->err = 0; t->next = t->wr = t->in = t->eof = t->rdp = t->put = t->done = 0;
-    t->lastslot = t->held = t->playing = t->wait = t->cut = 0;
+    t->lastslot = t->held = t->playing = t->wait = t->cut = t->frozen = 0;
     __sync_synchronize();
     t->open = 1;
     return 0;
@@ -349,7 +350,7 @@ static void pump(stream *t) {
         else break;
     }
     if(!t->playing) {
-        if(t->wait || (t->put < START && !(t->eof && t->rdp == t->eof))) return;
+        if(t->wait || t->frozen || (t->put < START && !(t->eof && t->rdp == t->eof))) return;
         k.type = AICA_SM_ADPCM_LS; k.length = SLOTS * FSMP; k.loop = 1; k.loopend = AUD_LOOPEND(SLOTS * FSMP, 0); k.freq = t->h.rate; k.vol = t->vol * t->h.vol / 255;
         snd_sh4_to_aica_stop();
         for(c = 0; c < t->h.ch; c++) {
@@ -362,6 +363,7 @@ static void pump(stream *t) {
         return;
     }
     left = (int)(t->put - t->done) * FSMP - (int)(pos % FSMP); t->left = left; t->seen = now;
+    if(t->frozen) return;
     if(!t->held && left < HOLD) { aud_underruns++; hold(t, 1); }
     else if(t->held && (left >= START * FSMP || (t->eof && t->rdp == t->eof))) hold(t, 0);
 }
@@ -384,6 +386,12 @@ void aud_stream_close(int s) {
 }
 int  aud_stream_active(int s) { return S[s].open; }
 void aud_stream_wait(int s, int on) { S[s].wait = on; }
+void aud_stream_freeze(int s, int on) {
+    stream *t = &S[s];
+    mutex_lock(&slock);
+    if(t->open) { if(on && t->playing && !t->held) hold(t, 1); t->frozen = on; }        /* off: pump() lets it go on as after an empty buffer */
+    mutex_unlock(&slock);
+}
 int  aud_stream_cut(int s) { return S[s].cut; }
 
 void aud_update(void) {

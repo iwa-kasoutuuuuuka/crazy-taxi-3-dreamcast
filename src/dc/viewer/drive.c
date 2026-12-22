@@ -74,6 +74,8 @@ static int dust;
 int drive_dust(void) { int d = dust; dust = 0; return d; }
 unsigned drive_sound(void) { return nSay > 0 ? say[--nSay] : 0; }
 const void *drive_cars(void) { return haveTraf ? &traf : NULL; }
+static unsigned clash; static float clashAt[3]; static int clashWait;       /* 0x2D1E4C */
+unsigned drive_clash(float pos[3]) { unsigned r = clash; clash = 0; if (r) memcpy(pos, clashAt, 12); return r; }
 int drive_passed(float *v) { int r = passed; *v = passSpeed; passed = 0; passSpeed = 0; return r; }
 static void afterFall(Car *c) {                              /* 0x3B400: nearest route point, 30 above it */
     float best = FMAX; int i, k = -1;
@@ -155,7 +157,7 @@ void drive_start(int car, const float p[3], const float a[3]) { actsOn = 0; T.id
 #ifdef CT3_HIT
 /* everybody else for one step, and the hits between all of them; watch = 1: a replay, the player's car is not changed */
 static void others(int watch) {
-    scrape = 0; int k;
+    scrape = 0; int k; if (clashWait) clashWait--;
     { static HitObj *list[TF_MAX + 1 + PROP_MAX]; HitObj o; Orient r; int n = 1; list[0] = &o;
       if (havePeople) { propsGroups(&props, (const PrpVec *)(const void *)&C.pos); LAP(P_GROUP); pedIn(); pedsStep(&peds, &pin); LAP(P_PED); }
       if (haveTraf) { float p3[3], v3[3]; memcpy(p3, &C.pos, 12); memcpy(v3, &C.vel, 12); if (actsOn) {} else if (haveTraf == 2) rushSpawn(&traf, p3, C.rot[1]); else if (haveTraf == 3) fallSpawn(&traf, &placed, p3, v3, C.rot[1], fallClock); else if (haveTraf == 4) carsSpawn(&traf, &placed, p3, v3, C.rot[1]); else tfSpawn(&traf, p3, v3, C.rot[1]); for (k = 0; k < traf.count; k++) list[n++] = (HitObj *)&traf.car[traf.order[k]].hit; }
@@ -167,6 +169,10 @@ static void others(int watch) {
               int s = traf.order[k], q; const HitObj *h = (const HitObj *)&traf.car[s].hit;
               if (passSerial[s] != traf.car[s].serial) { passSerial[s] = traf.car[s].serial; passState[s] = 0; }
               if (h->hit & 1 && h->o->lateral >= -.1f && h->o->lateral <= .05f) scrape = 1;          /* 0x75F2D */
+              if (h->hit & 1 && !(h->o->lateral >= -.1f && h->o->lateral <= .05f) && !clashWait) {     /* 0x75F37: how hard, table 0x1A36A4 */
+                  static const uint8_t T[11] = { 0x13, 0x14, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x15 };
+                  float w = h->push * 1.5f; clash = 0x20000u | T[w > 10 ? 10 : w > 0 ? (int)w : 0]; memcpy(clashAt, &h->pos, 12); clashWait = 10;
+              }
               q = throughFrame(&passState[s], h); if (q < 0) passed = -1; else if (q > 0 && passed >= 0) { passed = 1; if (h->o->closing > passSpeed) passSpeed = h->o->closing; }
           }
           if (actsOn) {} else if (haveTraf == 2) { float p3[3], v3[3]; memcpy(p3, &C.pos, 12); memcpy(v3, &C.vel, 12); rushMove(&traf, p3, v3, C.state != 0 && C.state != 3); } else if (haveTraf >= 3) carsMove(&traf, &placed); else tfMove(&traf); LAP(P_MOVE);

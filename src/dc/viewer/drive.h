@@ -41,6 +41,7 @@ int  drive_rush(uint32_t seed);                             /* oncoming cars of 
 void drive_traffic_level(const int v[4]);                   /* prog_traffic(): how the gaps between cars shrink with time */
 const char *drive_profile(void);                            /* microseconds per step since the last call: car, groups, people, traffic, hits, moves, and cells unpacked */
 int  drive_passed(float *closing);                          /* since the last call: 1 = near miss (its speed), -1 = crash that ends a combo, 0 */
+unsigned drive_clash(float pos[3]);                         /* number and place of the sound of this step's hit against another car, 0 = none */
 void drive_start(int car, const float pos[3], const float ahead[3]);
 int  drive_step(int steer, int accel, int brake, int d, int r, int hop);  /* 0..255, held buttons; 1 = fell out, was put back */
 void drive_pose(float pos[3], float rot[3][3]);             /* v_world = v * rot + pos */

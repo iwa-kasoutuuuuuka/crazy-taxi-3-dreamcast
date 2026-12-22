@@ -10,6 +10,7 @@ typedef int (*aud_read_fn)(void *user, uint32_t off, void *dst, uint32_t len);
 #define AUD_READ_MAX 16384
 
 typedef struct aud_bank aud_bank;
+#define AUD_OWN   2             /* volume 0..255 goes to the chip as it is, without aud_effects: the engine has the setting in its own curve */
 #define AUD_STEAL 1             /* group is full: cut its oldest sound instead of refusing (the original's 2nd argument) */
 
 int  aud_init(void);            /* after snd_init()/pvr_init(); 0 = ok */
@@ -17,6 +18,7 @@ void aud_shutdown(void);
 void aud_update(void);          /* once per frame: moves music to sound RAM, ends finished sounds */
 
 aud_bank *aud_bank_load(aud_read_fn rd, void *user);   /* .snd: everything goes to sound RAM */
+int  aud_has(const aud_bank *b, uint32_t id);           /* 1 = the bank has that sound */
 aud_bank *aud_vox_open(aud_read_fn rd, void *user);    /* .vox: only the table; sounds are loaded one by one */
 int  aud_vox_load(aud_bank *b, uint32_t id);           /* I/O thread. Loads one line into a sound RAM slot; 0 = ready for aud_play */
 int  aud_vox_keep(aud_bank *b, uint32_t first, uint32_t last);     /* while loading: keeps the lines first..last of a .vox in main RAM, with one read of any length. Returns the bytes used, 0 = none */
@@ -46,6 +48,7 @@ void aud_stream_pan(int s, int pan);     /* one-channel streams; opening sets th
 void aud_stream_close(int s);   /* I/O thread */
 int  aud_stream_active(int s);
 void aud_stream_wait(int s, int on);     /* after aud_stream_open: 1 = fill the ring but do not begin, 0 = begin */
+void aud_stream_freeze(int s, int on);   /* 1 = silent, stays at its place for up to 12 s while nobody calls aud_update (loading), 0 = go on */
 int  aud_stream_cut(int s);     /* 1 = the stream did not reach its end: nobody called aud_update for too long, or the loop end was corrected */
 extern int aud_loop_end[2];     /* loop end of n samples on this chip, streams and effects, measured in the first seconds: 0 = n, 1 = n-1, -1 = not known (n is used) */
 extern unsigned aud_underruns;  /* times a stream had to be held because no data arrived */

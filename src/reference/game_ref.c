@@ -236,7 +236,9 @@ static void money(Game *g, GameOut *o) {
     for (i = 0; i < G_MAXTIP; i++) if (g->fly[i].t && --g->fly[i].t == 0) g->pend_tip += g->fly[i].cents;
     switch (g->mstate) {
     case 0: if (--g->mwait <= 0) { g->mstate = 1; g->mwait = 40; } break;
-    case 1: if (--g->mwait <= 0) g->mstate = 4; break;
+    case 1: if (g->mwait == 40 || g->mwait == 20 || g->mwait == 1) SND(o, g->mwait == 1 ? 0x3000f : 0x3000c);   /* 55c9f 55cb9 */
+        if (--g->mwait <= 0) g->mstate = 4;
+        break;
     case 2: if ((g->mtimer += 0.25f) >= 1.0f) { g->mstate = 3; g->mtimer = 0; } break;
     case 3: if ((g->mtimer += 0.25f) >= 1.0f) { g->mstate = 4; g->mtimer = 0; } break;
     case 4: if (g->mqueue != 4) { g->mstate = g->mqueue; g->mqueue = 4; g->mtimer = 1; SND(o, 0x3000d); } break;
@@ -274,6 +276,8 @@ static int fare_end(Game *g, GameOut *o) {                                      
     int r = game_rating(g->ride, g->slow, g->fast);
     if (r) g->time_add += r == 1 ? 120 : 300;
     g->bonus = g->ride * 10; g->carrying = 0; g->ride = 0; g->fares_flag = 1; g->done++; g->finished++; g->hint_wait = 900; g->hint_show = 0;
+    if (r) SND(o, 0x1010063);                                                        /* 53b1d */
+    SND(o, 0x30017); g->end_snd = 31;                                                /* 53aec: 最後の1人だけ */
     g->mstate = 9; g->mtimer = 1; SND(o, 0x3000f); return r;                         /* 515e0 */
 }
 static void fare_lost(Game *g) {                                                     /* 57cb0, 51610 */
@@ -285,7 +289,8 @@ static void fare_lost(Game *g) {                                                
 
 /* ================= 時計 578e0 [確] ================= */
 static void clocks(Game *g, GameOut *o) {
-    if (g->phase == 0) { if (--g->counter <= 0) { g->time--; g->phase = 1; g->clock_mode = 1; } return; }
+    if (g->end_snd > 0 && --g->end_snd == 0) SND(o, 0x30018);                          /* 53ce9 */
+    if (g->phase == 0) { if (g->counter == 233) SND(o, 0x1010087); if (g->counter == 40) SND(o, 0x1010088); if (--g->counter <= 0) { g->time--; g->phase = 1; g->clock_mode = 1; } return; }
     if (g->phase == 2) { if (g->counter > 0 && --g->counter == 0) g->result = 1; return; }
     if (g->time_add > 0) { g->time += g->time_add; g->time_add = 0; }
     if (g->carrying && g->ride > 0 && g->ride_run) g->ride--;
@@ -350,6 +355,7 @@ static void arrow(Game *g, const GameIn *in, GameOut *o, const GDest *t, int ins
 static void riding(Game *g, const GameIn *in, GameOut *o, const GCust *c) {
     const GDest *t; float d; int k, in_; o->rating = -1;
     if (g->cstate == 1) {                                                            /* 乗車中: 車は動けない。時計は両方進む [確] */
+        g->near_snd = 0;
         if (g->cfg.ext_anim ? in->board_done : --g->anim <= 0) { g->boarding = 0; g->cstate = 2; }
         return;
     }
@@ -357,20 +363,21 @@ static void riding(Game *g, const GameIn *in, GameOut *o, const GCust *c) {
     if (g->cstate == 2 || g->cstate == 4) {
         int best = g->cur; float bd = 1e30f;                                         /* 59730: 近い行き先を選ぶ。今の行き先は0.75倍で優遇、変更後300フレーム固定 */
         if (!(g->hold > 0 && g->alive[g->cur])) for (k = 0; k < g->party; k++) if (g->alive[k]) { d = sqrtf(hd2(g->d.dest[g->cdest[k]].c, in->pos)); if (k == g->cur) d *= 0.75f; if (d < bd) bd = d, best = k; }
-        if (best != g->cur) g->cur = best, g->hold = 300; else g->hold--;
+        if (best != g->cur) g->cur = best, g->hold = 300, g->near_snd = 0; else g->hold--;
         t = g->d.dest + g->cdest[g->cur]; d = sqrtf(hd2(t->c, in->pos)); in_ = game_inside(in->pos, g->d.vert + t->vfirst, t->nv);
         o->dest = t->id; o->dest_poly = g->d.vert + t->vfirst; o->dest_verts = t->nv; cp3(o->dest_pos, t->c); o->dest_radius = t->r; o->dest_dist = d; o->inside = in_;
         arrow(g, in, o, t, in_, d);
         if (g->cstate == 2) {
+            if (!g->near_snd && (in_ || d < 1200.f)) { g->near_snd = 1; SND(o, 0x3000a); }   /* 5885c */
             if (in_) {
                 if (d < t->r && fabsf(in->speed) <= 0.15f && in->yaw_rate < 0x40 && in->yaw_rate > -0x40 && (fabsf(in->pos[1] - t->c[1]) < 40.0f || (g->d.h->city == 0 && t->id == 15)) && g->phase != 2 && in->on_ground) {
                     static const int S[3] = {0x30009, 0x30008, 0x30007};
                     g->clock_mode = 2; g->left--; g->served++;
                     if (g->left == 0) { o->rating = fare_end(g, o); g->combo = 0; }
                     else { g->ride_run = 0; o->rating = fare_part(g, c, t->c); }
-                    g->alive[g->cur] = 0; g->last_rating = o->rating; g->cstate = 4; g->anim = g->cfg.alight_frames < 60 ? 60 : g->cfg.alight_frames; g->wrong = 0; SND(o, 0x30017); k = g->cfg.driver; SND(o, k < 12 ? 5 : k == 12 ? 0x30000 : k == 13 ? 0x30005 : S[o->rating]);
+                    g->alive[g->cur] = 0; g->last_rating = o->rating; g->cstate = 4; g->anim = g->cfg.alight_frames < 60 ? 60 : g->cfg.alight_frames; g->wrong = 0; k = g->cfg.driver; SND(o, k < 12 ? 5 : k == 12 ? 0x30000 : k == 13 ? 0x30005 : S[o->rating]);
                 }
-            } else if (d > t->r + 120.0f && g->ride <= 0) { g->cstate = 3; g->combo = 0; g->anim = g->cfg.flee_frames; o->rating = -2; }   /* 時間切れ: 客が逃げる */
+            } else if (d > t->r + 120.0f && g->ride <= 0) { if (g->time > 0) { SND(o, 0x30017); g->end_snd = 31; } g->cstate = 3; g->combo = 0; g->anim = g->cfg.flee_frames; o->rating = -2; }   /* 時間切れ: 客が逃げる */
             return;
         }
     }

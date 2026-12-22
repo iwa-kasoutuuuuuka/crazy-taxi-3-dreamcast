@@ -31,7 +31,8 @@ void cx_game(const CxGame *g, Game *v) {
 
 /* ================= 時計 574c0 57550 [確] ================= */
 static void clocks(CxGame *g, GameOut *o) {
-    if (g->phase == 0) { if (--g->counter <= 0) { g->time--; g->phase = 1; g->clock_mode = 1; g->drive = 1; } return; }
+    if (g->end_snd > 0 && --g->end_snd == 0) SND(o, 0x30018);
+    if (g->phase == 0) { if (g->counter == 80) SND(o, 0x1010090); if (g->counter == 1) SND(o, 0x1010091); if (--g->counter <= 0) { g->time--; g->phase = 1; g->clock_mode = 1; g->drive = 1; } return; }
     if (g->clock_mode == 1 && g->time > 0) g->time--;
     if (g->clock_mode == 1 && g->time < 600) {                                       /* 51fae */
         int p = g->time >= 360 ? 60 : g->time >= 180 ? 30 : 10; if (g->time == 599) SND(o, 0x1010066); if (g->time % p == p - 1) SND(o, 0x30004);
@@ -104,7 +105,7 @@ static void customers(CxGame *g, const GameIn *in, GameOut *o) {
 static void riding(CxGame *g, const GameIn *in, GameOut *o) {
     static const int S[3] = {0x30009, 0x30008, 0x30007};
     const GCust *c = &xcust[g->s->cust0 + g->cust]; const GDest *t = &xdest[g->s->dest0 + c->dest[0][0]]; float d; int in_, k;
-    if (g->cstate == 1) { if (g->cfg.ext_anim ? in->board_done : --g->anim <= 0) { g->cstate = 2; g->drive = 1; } return; }   /* 59ddf */
+    if (g->cstate == 1) { g->near_snd = 0; if (g->cfg.ext_anim ? in->board_done : --g->anim <= 0) { g->cstate = 2; g->drive = 1; } return; }   /* 59ddf */
     if (g->cstate == 4) {
         if (g->anim > 0) g->anim--;
         if (g->cfg.ext_anim ? !in->alight_done || (g->anim > 0 && g->cfg.alight_frames - g->anim < 60) : g->anim > 0) return;
@@ -113,9 +114,10 @@ static void riding(CxGame *g, const GameIn *in, GameOut *o) {
     d = sqrtf(hd2(t->c, in->pos)); in_ = game_inside(in->pos, &xvert[t->vfirst], t->nv);
     o->dest = t->id; o->dest_poly = &xvert[t->vfirst]; o->dest_verts = t->nv; cp3(o->dest_pos, t->c); o->dest_radius = t->r; o->dest_dist = d; o->inside = in_;
     arrow(g, in, o, t, in_, d);
+    if (!g->near_snd && (in_ || d < 1200.f)) { g->near_snd = 1; SND(o, 0x3000a); }        /* 5885c */
     if (in_ && d < t->r && fabsf(in->speed) <= 0.15f && in->yaw_rate < 0x40 && in->yaw_rate > -0x40 && fabsf(in->pos[1] - t->c[1]) < 40.0f && g->phase != 2 && in->on_ground) {
         g->clock_mode = 2; g->drive = 0; g->carrying = 0; o->rating = g->time > 0 ? 2 : 0; g->combo = 0; g->wrong = 0; g->cstate = 4;   /* 59f54 */
-        g->anim = g->cfg.alight_frames < 60 ? 60 : g->cfg.alight_frames; SND(o, 0x30017); k = g->cfg.driver; SND(o, k < 12 ? 5 : k == 12 ? 0x30000 : k == 13 ? 0x30005 : S[o->rating]);
+        g->anim = g->cfg.alight_frames < 60 ? 60 : g->cfg.alight_frames; SND(o, 0x30017); g->end_snd = 31; k = g->cfg.driver; SND(o, k < 12 ? 5 : k == 12 ? 0x30000 : k == 13 ? 0x30005 : S[o->rating]);
     }
 }
 

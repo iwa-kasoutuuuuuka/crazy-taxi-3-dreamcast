@@ -289,11 +289,11 @@ static void *read_thread(void *a) {
 }
 
 int movie_play(const char *path, const movie_opts *o) {
-    static const movie_opts none = { 0, 255, 0, 0, 0, 0, NULL, 0 };
+    static const movie_opts none = { 0, 255, 0, 0, 0, 0, NULL, 0, 0, NULL };
     reader r;
     kthread_t *th;
     uint32_t old = ~0u, now;
-    int st = 0, res, stuck = 0, last = -1;
+    int st = 0, res, stuck = 0, last = -1, cued = 0;
     if(!o) o = &none;
     memset(&r, 0, sizeof(r)); memset(&movie_last, 0, sizeof(movie_last));
     if(!(r.m = movie_open(path, o->vol))) return MOVIE_FAILED;
@@ -303,6 +303,7 @@ int movie_play(const char *path, const movie_opts *o) {
         pvr_wait_ready();
         aud_update();
         if((st = movie_frame(r.m))) { if(st < 0) res = MOVIE_FAILED; break; }
+        if(o->on_cue && !cued && movie_shown(r.m) >= o->cue) { cued = 1; o->on_cue(); }
         if(o->frames > 0 && movie_shown(r.m) >= o->frames) break;
         if(r.idle && movie_room(r.m)) { r.idle = 0; sem_signal(&r.sem); }
         if(movie_shown(r.m) == last && ++stuck > 1200) { printf("CT3DC: movie: no data for 20 s\n"); res = MOVIE_FAILED; break; }
