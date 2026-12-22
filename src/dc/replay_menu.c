@@ -120,6 +120,7 @@ static void finished(RcErr e) {
     }
     if(e == RC_CANCEL) go(S_LIST, 0); else say(message(e), "");
 }
+int rmFast(void) { return S.state == S_LIST; }
 int rmStep(uint32_t p, int *sound) {
     int ok = (p & (UI_BTN_A | UI_BTN_START)) != 0, back = (p & UI_BTN_B) != 0, old = S.cursor, m;
     *sound = MENU_SND_NONE; S.frame++;
@@ -147,6 +148,7 @@ int rmStep(uint32_t p, int *sound) {
         if(!(m >> S.slot & 1)) { if(m) for(S.slot = 0; !(m >> S.slot & 1); S.slot++) {} S.listed = 0; if(m) rescan(); else go(S_LIST, 0); rows(); return RM_NONE; }
         if(!S.listed) { rescan(); rows(); return RM_NONE; }
     }
+    if(p & UI_BTN_AGAIN && (p & UI_BTN_UP ? !old : p & UI_BTN_DOWN && old == S.n - 1)) return RM_NONE;      /* 押し続けた時は端で止まる (0x40FF0) */
     if(p & UI_BTN_UP) S.cursor = (S.cursor + S.n - 1) % S.n;
     if(p & UI_BTN_DOWN) S.cursor = (S.cursor + 1) % S.n;
     if(S.cursor != old) { *sound = MENU_SND_MOVE; return RM_NONE; }

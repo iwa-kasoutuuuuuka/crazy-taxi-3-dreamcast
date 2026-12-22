@@ -1,0 +1,70 @@
+# how long the menus wait after the choice of the rules and of the driver (0x1CDE20, 0x1CDEB8), and a direction held in the lists: 15 steps, then every 6 (0x40220). Compare the numbers after "at"
+log MENU screen 0
+wait 1
+press START
+log MENU screen 1
+set see=1
+wait 1
+press A
+log MENU screen 2
+wait 1
+press A
+wait 0.2
+shot rules_flash
+wait 1
+shot rules_chosen
+log MENU screen 3
+wait 2
+press B
+log MENU screen 2
+wait 1
+press DOWN
+press A
+log MENU screen 3
+wait 2
+press RIGHT
+wait 1
+press A
+wait 1
+shot driver_chosen
+press B
+press A
+log MENU start city 0 driver 9 minutes 3
+log GAME phase 0 -> 1
+wait 1
+press START
+wait 0.3
+press DOWN
+press DOWN
+press A
+press DOWN
+press A
+log MENU screen
+wait 1
+title
+wait 1
+press START
+log MENU screen 1
+wait 1
+repeat 4
+press DOWN
+wait 0.2
+end
+press A
+log MENU screen 5
+wait 1
+hold DOWN
+wait 3
+hold -
+wait 0.3
+shot list_end
+press DOWN
+wait 0.3
+shot list_first
+hold UP
+wait 1
+hold -
+wait 0.3
+shot list_up
+press B
+log MENU screen 1

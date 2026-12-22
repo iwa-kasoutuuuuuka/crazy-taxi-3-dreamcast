@@ -76,6 +76,7 @@ int  hud_landmark(int slot, int dest, const void *data);          /* 32バイト
 #define UI_BTN_START 64u
 #define UI_BTN_X     128u
 #define UI_BTN_Y     256u
+#define UI_BTN_AGAIN 512u                                       /* 押し続けた方向の 2 回目から。長い一覧は端で止まる */
 enum { MENU_TITLE, MENU_MODE, MENU_RULES, MENU_DRIVER, MENU_LOADING, MENU_STAGES, MENU_DEST };
 enum { MENU_EV_NONE, MENU_EV_START, MENU_EV_CRAZYX, MENU_EV_REPLAY, MENU_EV_OPTIONS, MENU_EV_RECORDS };   /* START 以外は行き先が未実装。画面はそのまま */
 enum { MENU_SND_NONE, MENU_SND_MOVE, MENU_SND_OK, MENU_SND_CANCEL };
@@ -89,12 +90,14 @@ typedef struct {
     int hold; float photo_x;
     const char *const *stages; int nstages, stage;                /* クレイジーX: 呼ぶ側が menu_init の後に名前を入れる。stage = 選んだ番号、-1 = 街 */
     const char *const *replays; int nreplays, kind;               /* リプレイの一覧。MENU_STAGES の画面を kind = 1 で使い、選ぶと stage = 番号で MENU_EV_REPLAY */
+    int wait, waited;                                             /* 規則か運転手を決めた後、次へ進むまでのステップ数 (0 = 待っていない) と過ぎた数。その間ボタンは効かない */
 } menu_t;
 void menu_open_replays(menu_t *m, int cursor);
 void menu_open_stages(menu_t *m, int cursor);                     /* 題名を飛ばしてステージ選択から始める */
 void stage_result_draw(const char *name, const char *line1, const char *line2, int cursor, int frame);      /* 独自の画面。UI_SET_MENU と UI_SET_RESULT。行は RETRY / STAGE SELECTION / EXIT */
 void ui_panel_draw(const char *head, const char *const *row, int n, int cursor, const uint8_t *off, int frame, const char *l1, const char *l2, float part);      /* 独自の画面 (リプレイの保存)。UI_SET_MENU。off[i] = 選べない行、part = 進み具合 0..1 (負 = 出さない) */
 void menu_init(menu_t *m, int unlock_day, int all_drivers);       /* unlock_day: ANOTHER DAY を出す、all_drivers: 12人から選ぶ */
+int  menu_fast(const menu_t *m);                                  /* 1 = 一覧: 押し続けると 6 ステップごと (0x40220) */
 int  menu_ready(const menu_t *m);                                 /* 0 = 行や車が滑っている間。元はボタンを見ない (0x3FF20) */
 int  menu_step(menu_t *m, uint32_t pressed);                      /* 1/60秒ごと。pressed = 今押された UI_BTN_*。戻り値 MENU_EV_* */
 void menu_draw(const menu_t *m);

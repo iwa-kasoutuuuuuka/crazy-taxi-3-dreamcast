@@ -1692,6 +1692,7 @@ static void ahead_menu(const menu_t *m, const uint8_t *number) {     /* what the
     else if(m->screen == MENU_DRIVER) { place = m->stage >= 0 ? 3 + m->stage : m->city; car = (m->ride ? 11 + m->ride : number[m->driver % 12]) * 16 + number[m->driver % 12]; }
     int now = place * 1024 + car;
     if(now != ahead_was) { ahead_was = now; still = 0; }
+    if(m->screen == MENU_DRIVER && m->wait && still < 19) still = 19;       /* chosen: read it during the wait */
     if(++still == 20) {
         if(place < 3 && place != ahead_song) {          /* it loops, and nothing but the music would interrupt the reading for the city: all of it in RAM, one at a time */
             char fn[16];
@@ -1777,16 +1778,17 @@ static int menu_steps(uint64_t *last) {                 /* 1/60 s steps since th
 static uint32_t ui_buttons(uint32_t b) {
     return (b & CONT_X ? UI_BTN_X : 0) | (b & CONT_Y ? UI_BTN_Y : 0) | (b & CONT_DPAD_UP ? UI_BTN_UP : 0) | (b & CONT_DPAD_DOWN ? UI_BTN_DOWN : 0) | (b & CONT_DPAD_LEFT ? UI_BTN_LEFT : 0) | (b & CONT_DPAD_RIGHT ? UI_BTN_RIGHT : 0) | (b & CONT_A ? UI_BTN_A : 0) | (b & CONT_B ? UI_BTN_B : 0) | (b & CONT_START ? UI_BTN_START : 0);
 }
-/* one step of a menu. 0x3FCE0 0x3FD50 0x3FDC0 0x3FE70: a direction counts at once and, while it is held, again every 15 steps, each for itself */
+/* one step of a menu. 0x3FCE0 0x3FD50 0x3FDC0 0x3FE70: a direction counts at once and, while it is held, again every 15 steps, each for itself. fast = a list (0x40220 0x402B0): after the first 15 every 6 */
 static uint8_t rep_t[4];
-static uint32_t ui_repeat(uint32_t p) {
+static uint32_t ui_repeat(uint32_t p, int fast) {
     static const uint32_t way[4] = { UI_BTN_UP, UI_BTN_DOWN, UI_BTN_LEFT, UI_BTN_RIGHT };
     uint32_t held = ui_buttons(pad_old);
     for(int i = 0; i < 4; i++) {
         if(p & way[i]) rep_t[i] = 0;
         if(!((p | held) & way[i])) { rep_t[i] = 0; continue; }
-        p = rep_t[i] ? p & ~way[i] : p | way[i];
-        rep_t[i] = (uint8_t)((rep_t[i] + 1) % 15);
+        int again = rep_t[i] >= 15;
+        p = rep_t[i] && !again ? p & ~way[i] : p | way[i] | (again ? UI_BTN_AGAIN : 0);
+        rep_t[i] = (uint8_t)((again ? fast ? 9 : 0 : rep_t[i]) + 1);
     }
     return p;
 }
@@ -1805,7 +1807,7 @@ static void run_options(int screen) {
     for(int leave = 0; !leave; ) {
         p |= ui_buttons(pad_press(NULL));
         for(int n = menu_steps(&last); n > 0 && !leave; n--, p = 0) {
-            p = ui_repeat(p);
+            p = ui_repeat(p, 0);
             if(auto_menu) { if(o.frame % 60 == 59) p |= UI_BTN_DOWN; if(o.frame > 300) p |= UI_BTN_B; }
             progress(1);
             int ev = opt_step(&o, p);
@@ -1977,7 +1979,7 @@ static int run_card(void) {
         p |= ui_buttons(pad_press(NULL));
         if(quit_all && rmQuit()) { idle_pvr(); ja_free(JA_CARD); return 0; }      /* only when the card no longer reads the recording */
         for(int n = menu_steps(&last), snd; n > 0 && ev == RM_NONE && !quit_all; n--, p = 0) {
-            p = ui_repeat(p);
+            p = ui_repeat(p, rmFast());
             if(card_test) p |= rmTest(frames++);
             progress(1);
             ev = rmStep(p, &snd);
@@ -2010,9 +2012,11 @@ static void menu_voice(const menu_t *m, int was, int ev) {
     static const uint8_t stage[25] = { 0x21, 0x26, 0x25, 0x3b, 0x23, 0x24, 0x28, 0x2b, 0x2e, 0x29, 0x22, 0x2a, 0x2d, 0x2c, 0x42, 0x33, 0x30, 0x31, 0x36, 0x35, 0x32, 0x34, 0x37, 0x38, 0x39 };     /* 0x1CDE48 */
     static int wait;
     if(m->screen == MENU_MODE && was == MENU_TITLE) sound_say(0x1010075);       /* 0x6A1DF */
-    if(m->screen == MENU_DRIVER && was == MENU_RULES) { sound_say(0x1010000 | (m->minutes == 3 ? 0xb3 : m->minutes == 5 ? 0xb4 : m->minutes ? 0xb5 : 0xb2)); wait = 130; }     /* 0x6C6E7 */
-    if(m->screen != MENU_DRIVER) wait = 0; else if(wait && !--wait) sound_say(0x101005e);       /* 0x6AF6C: with the next screen, here after the line before */
-    if(ev == MENU_EV_START) sound_say_now(0x1010000 | (m->stage >= 0 ? stage[m->stage % 25] : name[m->driver % 12]));      /* 0x6C91E, 0x6EA27 */
+    if(m->screen == MENU_RULES && m->wait && !m->waited) sound_say(0x1010000 | (m->minutes == 3 ? 0xb3 : m->minutes == 5 ? 0xb4 : m->minutes ? 0xb5 : 0xb2));     /* 0x6C6E7 */
+    if(m->screen == MENU_DRIVER && was == MENU_RULES) wait = 45;
+    if(m->screen != MENU_DRIVER) wait = 0; else if(wait && !--wait) sound_say(0x101005e);       /* 0x6AF6C: with the next screen, on top of the end of the line before; here after it, there is one voice */
+    if(m->screen == MENU_DRIVER && m->wait && !m->waited) { wait = 0; sound_say(0x1010000 | name[m->driver % 12]); }      /* 0x6EA27 */
+    if(ev == MENU_EV_START && m->stage >= 0) sound_say_now(0x1010000 | stage[m->stage % 25]);      /* 0x6C91E */
     if(ev == MENU_EV_REPLAY) sound_say_now(0x101007c);      /* 0x6FF98 */
 }
 
@@ -2055,7 +2059,7 @@ static int run_menu(void) {
         if(diag_jump) return 1;                         /* benchmark */
         if(m.screen == MENU_STAGES && !m.kind && (p & 15)) p |= ui_buttons(pad_old) & 15;      /* the map has diagonal ways too */
         for(int n = menu_steps(&last); n > 0; n--, p = 0) {
-            p = menu_ready(&m) ? ui_repeat(p) : 0;      /* 0x3FF20: nothing counts while the rows or the car slide in */
+            p = menu_ready(&m) ? ui_repeat(p, menu_fast(&m)) : 0;      /* 0x3FF20: nothing counts while the rows or the car slide in */
             if(auto_menu) {                             /* city, rules and driver change from round to round */
                 int want = m.screen == MENU_MODE ? auto_round % 5 : m.screen == MENU_STAGES ? auto_round / 5 % (m.kind ? 7 : CX_STAGES) : m.screen == MENU_DRIVER ? auto_round % 4 : 0;
                 if(m.screen == MENU_STAGES && !m.kind && win_loaded(WIN_MAP)) m.cursor = want; else
@@ -2074,7 +2078,7 @@ static int run_menu(void) {
             if(m.sound == MENU_SND_OK) sound_play(0x30019);
             if(m.sound == MENU_SND_CANCEL) sound_play(0x3001F);     /* 0x3FFD7 */
             menu_voice(&m, screen, ev);
-            if(ev != MENU_EV_START || m.stage < 0) sound_music(ev == MENU_EV_START || m.screen == MENU_TITLE ? -1 : m.screen == MENU_DRIVER && m.stage < 0 ? 1 + 5 * m.city : m.screen == MENU_LOADING && !(ev == MENU_EV_REPLAY && m.stage == rec_ok) ? -1 : 0);     /* 0x6A1C1, 0x6AF32, 0x6FF8D */
+            if(ev != MENU_EV_START || m.stage < 0) sound_music(ev == MENU_EV_START || m.screen == MENU_TITLE || (m.screen == MENU_RULES && m.wait) ? -1 : m.screen == MENU_DRIVER && m.stage < 0 ? 1 + 5 * m.city : m.screen == MENU_LOADING && !(ev == MENU_EV_REPLAY && m.stage == rec_ok) ? -1 : 0);     /* 0x6A1C1, 0x6AF32, 0x6FF8D */
             if(m.screen != screen) { screen = m.screen; idle = 0; printf("MENU screen %d city %d driver %d minutes %d\n", m.screen, m.city, m.driver, m.mode ? m.minutes : 0); }
             if(ev == MENU_EV_START) {
                 cx_now = m.stage >= 0 ? cx_by_stage(m.stage) : -1;
@@ -2166,7 +2170,7 @@ static int run_stage_result(void) {
     cx_title(name, sizeof(name), s);
     if(cx.state == CX_CLEAR) {
         int t = prog_pack_time(cx.elapsed);
-        prog_crazy(s->stage, s->kind == CXK_TIME ? cx.elapsed : cx.record, play.place, 0, &pr);
+        prog_crazy(s->stage, s->kind == CXK_TIME ? cx.elapsed : cx.record, play.place, RIDE_IS(play.ride) ? play.ride - 11 : 0, &pr);
         if(s->kind == CXK_METRE) snprintf(l1, sizeof(l1), "CLEAR  %d.%02d m", cx.record / 100, cx.record % 100);
         else if(s->kind == CXK_POINT) snprintf(l1, sizeof(l1), "CLEAR  %d POINTS", cx.record);
         else snprintf(l1, sizeof(l1), "CLEAR  %d:%02d.%02d", t / 10000, t / 100 % 100, t % 100);
@@ -2292,11 +2296,11 @@ static int stage_over(uint32_t press, int frames) {
     if(cx.state == CX_CLEAR) {
         if(!clr_on) {
             ProgResult pr = { 0 };
-            int stage = cx_stage(cx_now)->stage;
-            if(!diag_bench_on()) prog_crazy(stage, cx.elapsed, play.place, RIDE_IS(play.ride) ? play.ride - 11 : 0, &pr);
-            end_clear_init(&clr, stage, cx.elapsed, pr.rank); sound_say(end_clear_voice(&clr));
+            const int stage = cx_stage(cx_now)->stage, v = cx.kind == CXK_TIME ? cx.elapsed : cx.record;      /* time in steps, distance in cm, points (0x698C6) */
+            if(!diag_bench_on()) prog_crazy(stage, v, play.place, RIDE_IS(play.ride) ? play.ride - 11 : 0, &pr);
+            end_clear_init(&clr, stage, v, pr.rank); sound_say(end_clear_voice(&clr));
             clr_on = 1; clr_from = pr.level_old; clr_to = pr.level_new;
-            printf("STAGE clear stage %d time %d rank %d level %d -> %d\n", stage, cx.elapsed, pr.rank, clr_from, clr_to);
+            printf("STAGE clear stage %d value %d rank %d level %d -> %d\n", stage, v, pr.rank, clr_from, clr_to);
         }
         return cx.frames > END_CLEAR_FRAMES ? 2 : 0;
     }
@@ -2304,7 +2308,7 @@ static int stage_over(uint32_t press, int frames) {
     if(auto_menu) { cxg.state = CX_CLEAR; cxg.frames = 0; printf("STAGE test: counted as cleared\n"); return 0; }      /* nobody drives well enough in the menu test */
     ask_frame += frames;
     uint32_t p = ui_buttons(press);
-    for(int i = 0; i < frames || !i; i++) p |= ui_repeat(i ? 0 : p) & 15;
+    for(int i = 0; i < frames || !i; i++) p |= ui_repeat(i ? 0 : p, 0) & 15;
     if(p & (UI_BTN_UP | UI_BTN_DOWN)) { ask_at ^= 1; sound_play(0x3001C); }
     if(ask_frame > 1 && (p & (UI_BTN_A | UI_BTN_START))) { sound_play(0x30019); sound_say(ask_at ? END_SAY_NO : END_SAY_YES); return 1 + ask_at; }
     return 0;
@@ -2536,10 +2540,10 @@ load_failed:
         if(showing && ((press & CONT_START) || (auto_menu && show.frame > 900))) end_show_step(&show, 1);
         if(showing && show.state != END_SHOW_ROLL) { ending_close(); goto new_round; }
         int had = paused && !mode && win_loaded(WIN_PAUSE);      /* the pause menu (0x738E0) was open before this picture */
-        if(press & CONT_START && !showing && !asking() && !had) { if(mode) { mode = colbuf ? 0 : 1; paused = 0; cull_mode = 3; far_dist = hd.draw_distance; }      /* Y and B of the view */ else { paused = !paused; pause_init(&pz, rp != NULL, menus && rec_ok && rp_number == -1, prog_opt()->vibration); if(paused) rumble_stop(); } }
+        if(press & CONT_START && !showing && !asking() && !clr_on && !had) { if(mode) { mode = colbuf ? 0 : 1; paused = 0; cull_mode = 3; far_dist = hd.draw_distance; }      /* Y and B of the view */ else { paused = !paused; pause_init(&pz, rp != NULL, menus && rec_ok && rp_number == -1, prog_opt()->vibration); if(paused) rumble_stop(); } }
         if(had) {
             uint32_t p = ui_buttons(press); int n = (int)(dt * 60.0f + 0.5f), fire = 0;
-            for(int i = 0; i < n || !i; i++, p &= ~15u) fire |= (int)ui_repeat(p) & 15;
+            for(int i = 0; i < n || !i; i++, p &= ~15u) fire |= (int)ui_repeat(p, 0) & 15;
             int q = pause_step(&pz, (ui_buttons(press) & ~15u) | (uint32_t)fire, n);
             if(pz.sound) sound_play((unsigned)pz.sound);
             if(q == PAUSE_VIBRATION) { prog_opt()->vibration = (uint8_t)pz.vibration; prog_touch(); rumble_on(pz.vibration); }
@@ -2560,7 +2564,7 @@ load_failed:
         if(press & CONT_X && !hs.ndest && night && have_game && mode == 0 && !paused && !rp && !attract && !showing && !asking()) lamps_off ^= 1;
         if(press & (CONT_START | CONT_X) && !showing && !asking()) note_text(mode ? "" : paused && win_loaded(WIN_PAUSE) ? (rp ? "" : "X: VIEW CHECK") : paused && rp ? "PAUSE  START:RETURN B:MENU" : paused ? "PAUSE  START:RETURN B:TITLE X:VIEW" : "");
         if(want_pause) {
-            if(mode == 0 && !paused && !attract && !showing && !asking()) {
+            if(mode == 0 && !paused && !attract && !showing && !asking() && !clr_on) {      /* 0x69E41: no pause while CLEARED is shown, the notice after it would be lost */
                 int w = win_loaded(WIN_PAUSE);
                 paused = 1; pause_init(&pz, rp != NULL, menus && rec_ok && rp_number == -1, prog_opt()->vibration); rumble_stop();
                 note_text(want_pause == 2 ? (w ? "" : "PAUSE  START:RETURN B:TITLE X:VIEW") : w ? "CONTROLLER REMOVED" : "CONTROLLER REMOVED  START:RETURN B:TITLE");

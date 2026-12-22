@@ -7,6 +7,8 @@
  *     jitter=MS    the clock is read up to so much later in some pictures     rnd=MS  render time the chip reports     stepshots=7,19   pictures after these steps (7+12k exist at 60, 30, 20 and 15)
  *     steps=N      stop after N steps      writes OUT/steps.txt (car, traffic) and OUT/events.txt (sounds, display, game), a line per game step: tools/regress/fps.py compares two of them
  * built with -DSOAK (tools/soak/build_host.sh) also: failread= shortread= failopen= failnth= failfile=NAME:N slow= missing= failmem= failmemnth= failvram= pads= idlepad= card0=... (docs/SOAK.md)
+ *   cardN=plug unplug pull freeN rderr ok wrerrN garble empty swap verN   memory card N; swap = another card in its place, ver = number of the format     cardfile=FILE   card 0 from that file, and back at the end
+ *   clear=VALUE  the Crazy X stage counts as cleared with that record (steps, cm or points)     earn=CENTS  the round in the city ends with that sum     (the results are the game's own, src/ knows nothing of it: ld --wrap)
  * One thread runs at a time and time is a counter, so a run repeats exactly. Writes OUT/trace.txt (a line per frame), OUT/stat.txt, OUT/NAME.ppm. */
 #include "kos.h"
 #undef printf
@@ -269,8 +271,10 @@ static void mark(int compare) {
     } else if(compare) printf("SAME heap %zu in %d, VRAM %zu\n", live, nlive, vtop);
     n0 = by_site(s0); l0 = live; v0 = vtop; k0 = nlive; f0 = nfd;
 }
+static char card_file[300];                             /* cardfile=: the card in the first place, kept for the next run */
 static void finish(int code) {
     static int once; if(once++) _exit(code);
+    if(*card_file) { FILE *f = fopen(card_file, "wb"); if(f) { fwrite(&C[0], sizeof C[0], 1, f); fclose(f); } }
     char b[600]; snprintf(b, sizeof b, "%s/stat.txt", out); FILE *f = fopen(b, "w"); code = code ? code : checks ? 3 : 0;
     fprintf(f, "exit %d\nframes %d\nseconds %.2f\nchecks %d\nta_max %zu\nta_max_at %d\nta_size %zu\noverflow %d\nbad_vertices %d\nbad_textures %d\nram_refused %d\nvram_refused %d\nheap_peak %zu\nheap_end %zu\nvram_free_min %zu\nfiles_max %d\ndisc_opens %d\ndisc_reads %d\ndisc_seeks %d\ndisc_kb %lld\nverts_mean %lld\ntris_mean %lld\nshots %d\n",
         code, frame, clk, checks, ta_max, ta_max_at, vbytes, over, bad_v, bad_t, mem_failed, vfailed, peak, live, vlow, fd_max, nopen, nread, nseek, rbytes / 1024, sum_v / (frame ? frame : 1), sum_t / (frame ? frame : 1), nshot);
@@ -293,12 +297,14 @@ static int set_machine(const char *s) {
     else if(!strncmp(s, "shortread=", 10)) short_read = kv(s); else if(!strncmp(s, "failopen=", 9)) fail_open = kv(s); else if(!strncmp(s, "failmem=", 8)) fail_mem = kv(s); else if(!strncmp(s, "failmemnth=", 11)) fail_after = (int)kv(s); else if(!strncmp(s, "failvram=", 9)) fail_vram = kv(s);
     else if(!strncmp(s, "failfile=", 9)) { snprintf(fail_file, 40, "%s", s + 9); char *q = strchr(fail_file, ':'); fail_file_n = q ? atoi(q + 1) : 1; if(q) *q = 0; }
     else if(!strncmp(s, "missing=", 8)) snprintf(missing, sizeof missing, "%s", s + 8); else if(!strncmp(s, "pads=", 5)) npad = (int)kv(s); else if(!strncmp(s, "idlepad=", 8)) idle_pad = (int)kv(s); else if(!strncmp(s, "vmudelay=", 9)) delay_us = (int)(kv(s) * 1e6);
+#endif
     else if(!strncmp(s, "card", 4) && isdigit((unsigned char)s[4])) {
         card_t *c = &C[s[4] - '0']; const char *v = s + 6;
         if(!strcmp(v, "plug")) c->plug = 1; else if(!strcmp(v, "unplug")) c->plug = 0; else if(!strcmp(v, "pull")) c->pull = 1; else if(!strncmp(v, "free", 4)) c->freeb = atoi(v + 4); else if(!strcmp(v, "rderr")) c->rderr = 1; else if(!strcmp(v, "ok")) c->rderr = c->wrerr = 0;
-        else if(!strncmp(v, "wrerr", 5)) c->wrerr = atoi(v + 5); else if(!strcmp(v, "garble")) for(int i = 0; i < 2; i++) { if(c->on[i]) memset(c->d[i] + 700, 0x5a, 64); } else if(!strcmp(v, "empty")) { memset(c->on, 0, sizeof c->on); c->freeb = 200; } else return 0; }
-#endif
-    else if(!strncmp(s, "card0=", 6)) C[0].plug = strcmp(s + 6, "unplug") != 0;
+        else if(!strncmp(v, "wrerr", 5)) c->wrerr = atoi(v + 5); else if(!strcmp(v, "garble")) for(int i = 0; i < 2; i++) { if(c->on[i]) memset(c->d[i] + 700, 0x5a, 64); } else if(!strcmp(v, "empty")) { memset(c->on, 0, sizeof c->on); c->freeb = 200; } else if(!strcmp(v, "swap")) { card_t t = C[0]; C[0] = C[1]; C[1] = t; C[0].plug = 1; C[1].plug = 0; }     /* another card in the same place; the first one waits in C[1] */
+        else if(!strncmp(v, "ver", 3)) { for(int i = 0; i < 2; i++) if(c->on[i]) c->d[i][640 + 4] = (uint8_t)atoi(v + 3); }     /* number of the format */
+        else return 0; }
+    else if(!strncmp(s, "cardfile=", 9)) { snprintf(card_file, sizeof card_file, "%s", s + 9); FILE *f = fopen(card_file, "rb"); if(f) { if(fread(&C[0], sizeof C[0], 1, f) != 1) C[0] = (card_t){ .plug = 1, .freeb = 200 }; fclose(f); } }
     else return 0;
     return 1;
 }

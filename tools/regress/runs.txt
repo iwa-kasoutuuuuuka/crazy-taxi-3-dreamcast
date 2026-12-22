@@ -3,6 +3,8 @@ menus | menus.txt |
 dest | dest.txt |
 card | card.txt |
 ja | ja.txt |
+waits | waits.txt |
+cards | cards.txt |
 round | round.txt | start=mq
 stage | stage.txt | start=mx
 drive | drive.txt | start=ac

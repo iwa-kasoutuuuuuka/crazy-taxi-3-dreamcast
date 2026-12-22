@@ -57,8 +57,11 @@ typedef enum {
     SV_BROKEN,                                                                    /* ファイルはあるが両方壊れている。d は初期値 */
     SV_NEWER,                                                                     /* 新しい版がある。書き込みは拒否する */
     SV_FULL,                                                                      /* 空きが足りない。1 回目に 4、2 回目にさらに 4 ブロック使う */
-    SV_IO } SaveVmu;
+    SV_IO,
+    SV_CHANGED } SaveVmu;                                                         /* 書く直前の確認が断った: 調べた後でカードが替わった。何も書いていない */
 SaveVmu save_vmu_load(int port, int unit, SaveData *d);
+/* 書く直前、最後に読み直した中身 (st が SV_OK の時だけ old が有効) を見て 0 を返すと書かずに SV_CHANGED。NULL = 確認なし */
+extern int (*save_vmu_check)(SaveVmu st, const SaveData *old);
 /* 古い方か壊れた方のファイルに書いて読み直す。成功すると d->serial が進む。icon は 32x32 4bpp、pal は ARGB4444 */
 SaveVmu save_vmu_store(int port, int unit, SaveData *d, const uint16_t pal[16], const uint8_t icon[512]);
 #endif

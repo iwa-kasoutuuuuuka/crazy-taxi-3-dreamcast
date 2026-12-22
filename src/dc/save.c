@@ -38,15 +38,23 @@ SaveVmu save_vmu_load(int port, int unit, SaveData *d) {
     return v ? scan(v, d, &s) : SV_NOCARD;
 }
 
+int (*save_vmu_check)(SaveVmu st, const SaveData *old);
 SaveVmu save_vmu_store(int port, int unit, SaveData *d, const uint16_t pal[16], const uint8_t icon[512]) {
     static SaveData old, back;                                         /* 大きいのでスタックに置かない。複数スレッドから呼ばないこと */
     static uint8_t raw[SAVE_SIZE];
-    maple_device_t *v = card(port, unit); state s; vmu_pkg_t p; uint8_t *out = NULL; int len = 0, w, r; uint32_t serial = d->serial;
+    maple_device_t *v = card(port, unit); state s; vmu_pkg_t p; uint8_t *out = NULL; int len = 0, w, r, was; uint32_t serial = d->serial;
     if(!v) return SV_NOCARD;
-    r = scan(v, &old, &s);
+    was = r = scan(v, &old, &s);
     if(r == SV_IO || r == SV_NEWER) return r;
     w = s.which == 0;                                                  /* 使用中でない方。両方だめなら A */
-    if(!s.found[w] && vmufs_free_blocks(v) < BLOCKS) return SV_FULL;
+    if(!s.found[w]) {
+        const int n = vmufs_free_blocks(v), w0 = w;
+        if(n < 0) return SV_IO;                                        /* 読めないのは満杯ではない */
+        if(n < BLOCKS) return SV_FULL;
+        was = r = scan(v, &old, &s);                                   /* 数える間にも替わりうる。確認は書く直前の中身で */
+        if(r == SV_IO || r == SV_NEWER) return r;
+        if((w = s.which == 0) != w0) return SV_CHANGED;
+    }
     d->serial = s.which >= 0 ? old.serial + 1 : 1;
     memset(&p, 0, sizeof p);
     strcpy(p.desc_short, "CRAZY TAXI 3"); strcpy(p.desc_long, "CRAZY TAXI 3 OPTIONS & RECORDS"); strcpy(p.app_id, "CT3DC");
@@ -54,6 +62,7 @@ SaveVmu save_vmu_store(int port, int unit, SaveData *d, const uint16_t pal[16], 
     p.eyecatch_type = VMUPKG_EC_NONE; p.eyecatch_data = raw;           /* 長さ 0 の memcpy に渡るだけ */
     p.data = raw; p.data_len = SAVE_SIZE;
     if(!save_encode(d, raw, sizeof raw) || vmu_pkg_build(&p, &out, &len) < 0) { d->serial = serial; return SV_IO; }
+    if(save_vmu_check && !save_vmu_check(was, &old)) { free(out); d->serial = serial; return SV_CHANGED; }
     r = vmufs_write(v, NAME[w], out, len, VMUFS_OVERWRITE);
     free(out);
     if(r == 0 && scan(v, &back, &s) == SV_OK && s.which == w && back.serial == d->serial) return SV_OK;

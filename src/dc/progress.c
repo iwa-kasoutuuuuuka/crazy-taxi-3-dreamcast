@@ -12,6 +12,7 @@
  * メインが J を埋めて jst = 1 にし、合図を送る。スレッドは終わると jst = 2 にする。jst が 1 の間 J に触るのはスレッドだけ。 */
 enum { J_BOOT, J_SCAN, J_LOAD, J_STORE, J_QUIT, J_CALL };
 static struct { int op, slot, overwrite; uint32_t expect, tried; SaveData d; SaveVmu st; int free_blocks, other; uint32_t sum; void (*fn)(void *); void *arg; } J;
+static int gone;                                                  /* 書く仕事の間にカードが無かった事がある。メインが立て、スレッドが書く直前に見る */
 static int jst;                                                   /* 0 空き 1 仕事中 2 済み */
 static semaphore_t go, quit_done;
 static int have_thread;
@@ -28,12 +29,16 @@ static uint32_t sum_of(const SaveData *d) {
     for(int i = 0; i < 4; i++) v |= (uint32_t)b[12 + i] << 8 * i;
     return v ? v : 1;
 }
-static int free_of(int slot) { maple_device_t *v = dev(slot); int n = v ? vmufs_free_blocks(v) : 0; return n < 0 ? 0 : n; }
+static int free_of(int slot) { maple_device_t *v = dev(slot); return v ? vmufs_free_blocks(v) : 0; }      /* 負 = 読めない */
 static SaveVmu peek(int slot, SaveData *d) {                      /* 読みそこないは 1 回やり直す */
     SaveVmu s = save_vmu_load(slot >> 1, (slot & 1) + 1, d);
     if(s == SV_IO || s == SV_BROKEN) s = save_vmu_load(slot >> 1, (slot & 1) + 1, d);
     if(s == SV_IO && !dev(slot)) s = SV_NOCARD;
     return s;
+}
+static struct { SaveVmu st; uint32_t sum; } seen;                  /* 上書きしてよいと決めた時の中身 */
+static int still(SaveVmu st, const SaveData *old) {               /* 調べてから書くまでの間に差し替えられたカードには書かない */
+    return !__atomic_load_n(&gone, __ATOMIC_ACQUIRE) && st == seen.st && (st != SV_OK || sum_of(old) == seen.sum);
 }
 static void job(void) {
     static SaveData t;
@@ -45,7 +50,7 @@ static void job(void) {
         for(int s = 0; s < PROG_SLOTS; s++) {
             if(!dev(s)) continue;
             SaveVmu r = peek(s, &t);
-            if(r == SV_NONE && free_of(s) < 8) r = SV_FULL;
+            if(r == SV_NONE) { int n = free_of(s); if(n < 0) n = free_of(s); if(n < 8) r = n < 0 ? SV_IO : SV_FULL; }
             if(score[r] <= score[J.st]) continue;
             J.st = r; J.slot = s;
             if(r == SV_OK) { J.d = t; J.sum = sum_of(&t); break; }
@@ -61,10 +66,12 @@ static void job(void) {
             if(r == SV_NONE) r = SV_OK;                           /* 前は有ったセーブが消えた: 別のカード */
             J.other = r == SV_OK; J.st = r; return;
         }
-        J.expect = was;
+        J.expect = was; seen.st = r; seen.sum = was;
         uint32_t n0 = J.d.serial;                                 /* 失敗と返っても中身は書けていることがある。次に見た時に別のカードと間違えないよう、書くはずの中身を覚える */
         J.d.serial = r == SV_OK ? t.serial + 1 : 1; J.tried = sum_of(&J.d); J.d.serial = n0;
+        save_vmu_check = still;
         J.st = save_vmu_store(J.slot >> 1, (J.slot & 1) + 1, &J.d, PROG_ICON_PAL, PROG_ICON);
+        if(J.st == SV_CHANGED) { J.st = dev(J.slot) ? SV_IO : SV_NOCARD; J.tried = 0; return; }      /* 何も書いていない。次の回に最初から調べる: 元のカードなら書き、別のカードなら PROG_OTHER */
         if(J.st == SV_IO && !dev(J.slot)) J.st = SV_NOCARD;
         if(J.st == SV_OK) J.sum = sum_of(&J.d);
         J.free_blocks = free_of(J.slot);
@@ -89,7 +96,7 @@ static void *worker(void *arg) {
 static int post(int op, int slot) {
     if(!have_thread || __atomic_load_n(&jst, __ATOMIC_ACQUIRE)) return 0;
     if(J.slot != slot) J.tried = 0;
-    J.op = op; J.slot = slot;
+    J.op = op; J.slot = slot; __atomic_store_n(&gone, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&jst, 1, __ATOMIC_RELEASE);
     sem_signal(&go);
     return 1;
@@ -146,10 +153,12 @@ int prog_start(void) {
 }
 void prog_stop(void) {
     if(!have_thread) return;
-    for(;;) {                                                     /* 始まった物と、残っている自動保存を終わらせる */
+    for(int again = 0; ; ) {                                      /* 始まった物と、残っている自動保存を終わらせる */
         while(__atomic_load_n(&jst, __ATOMIC_ACQUIRE) == 1) thd_sleep(10);
         prog_step();
-        if(!__atomic_load_n(&jst, __ATOMIC_ACQUIRE)) break;
+        if(__atomic_load_n(&jst, __ATOMIC_ACQUIRE)) continue;
+        if(!autosave || !wait || gen == saved_gen || slot < 0 || !dev(slot) || ++again > 4) break;      /* 失敗した後の待ち時間だった: カードがあるなら、待たずにもう一度 */
+        wait = 0; thd_sleep(100);
     }
     post(J_QUIT, 0); sem_wait(&quit_done);
     have_thread = 0; jst = 0; sem_destroy(&go); sem_destroy(&quit_done);
@@ -183,7 +192,7 @@ static int finish(void) {
     if(s >= 0) {
         ProgSlot *q = &info[s];
         q->known = 1; q->present = J.st != SV_NOCARD; q->st = J.st;
-        if(J.op != J_BOOT) q->free_blocks = J.free_blocks;
+        if(J.op != J_BOOT) q->free_blocks = J.free_blocks < 0 ? 0 : J.free_blocks;
         q->same = slot == s && J.st == SV_OK && J.sum == expect;
     }
     switch(J.op) {
@@ -225,10 +234,11 @@ int prog_step(void) {
     if(show > 0) show--;
     if(wait > 0) wait--;
     if(!have_thread) return 0;
+    if(__atomic_load_n(&jst, __ATOMIC_ACQUIRE) == 1 && J.op == J_STORE && !dev(J.slot)) __atomic_store_n(&gone, 1, __ATOMIC_RELEASE);
     if(__atomic_load_n(&jst, __ATOMIC_ACQUIRE) == 2) { ev = finish(); __atomic_store_n(&jst, 0, __ATOMIC_RELEASE); }
     if(__atomic_load_n(&jst, __ATOMIC_ACQUIRE)) return ev;
     if(want_load) { int s = want_load - 1; want_load = 0; manual = 1; post(J_LOAD, s); }
-    else if(want_save) { int s = want_save - 1; want_save = 0; manual = 1; J.overwrite = want_over; J.expect = s == slot ? expect : 0; J.d = D; job_gen = gen; show = 90; post(J_STORE, s); }
+    else if(want_save) { int s = want_save - 1; want_save = 0; manual = 1; J.overwrite = want_over; J.expect = s == slot && !(info[s].known && info[s].st == SV_NONE) ? expect : 0; /* セーブの無い別のカードには、手で保存できる */ J.d = D; job_gen = gen; show = 90; post(J_STORE, s); }
     else if(want_scan) { int s = want_scan - 1; want_scan = 0; post(J_SCAN, s); }
     else if(autosave && !hold && !wait && slot >= 0 && gen != saved_gen) {
         if(!dev(slot)) { if(state != PROG_REMOVED) complain(PROG_REMOVED, slot); state = PROG_REMOVED; wait = 60; return ev; }
