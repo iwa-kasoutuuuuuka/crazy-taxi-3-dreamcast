@@ -67,7 +67,8 @@ float game_locate(const GameData *d, const float p[3], int *line, int *idx) {
         const GLine *l; V3 q; i = pass < 0 ? cur : pass; if (pass >= 0 && i == cur) continue;
         l = d->line + i; q = &d->point[l->first];
         for (k = 0; k < l->n; k++) {
-            float t;
+            float t = p[0] - q[k][0];
+            if (t*t >= best) continue;                                               /* x だけでもう遠い */
             if (pass < 0 ? mode == 4 && !(q[k][1] < lim) : mode >= 3 ? !(q[k][1] < lim) : mode == 2 && !(q[k][1] > lim)) continue;
             t = d2(p, q[k]); if (mode == 1) { float y = (q[k][1] - p[1]) * v; t += y*y; }
             if (t < best) { best = t; *line = i; *idx = k; }

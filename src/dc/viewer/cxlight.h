@@ -6,10 +6,10 @@ static struct { uint32_t seed; int t, n; float amb[3], dif[3]; uint32_t base[CXL
 static int cxl_rnd(void) { cxl.seed = cxl.seed * 214013u + 2531011u; return (int)(cxl.seed >> 16 & 0x7fff); }
 
 static void cxl_start(uint32_t seed) {                  /* once per round; the colour differs a little every time */
-    static const float a[3] = { .08f, .04f, .01f }, ar[3] = { .02f, .02f, .01f }, d[3] = { .8f, .4f, .1f }, dr[3] = { .2f, .2f, .1f };
+    static const float a[3] = { .08f, .04f, .01f }, ar[3] = { .02f, .02f, .01f }, d[3] = { .8f, .4f, .1f }, vary[3] = { .2f, .2f, .1f };
     cxl.seed = seed; cxl.t = 0; cxl.n = cxl_rnd() % 15 + 15;
     for(int i = 0; i < 3; i++) cxl.amb[i] = (float)cxl_rnd() * (1.0f / 32768.0f) * ar[i] + a[i];
-    for(int i = 0; i < 3; i++) cxl.dif[i] = (float)cxl_rnd() * (1.0f / 32768.0f) * dr[i] + d[i];
+    for(int i = 0; i < 3; i++) cxl.dif[i] = (float)cxl_rnd() * (1.0f / 32768.0f) * vary[i] + d[i];
     memset(cxl.last, 0, sizeof(cxl.last));
 }
 

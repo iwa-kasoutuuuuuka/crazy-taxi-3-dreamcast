@@ -14,8 +14,12 @@ typedef struct {
     int chunks, meshes, clusters;       /* tested */
     int meshes_in, drawn, headers, slow;/* visible meshes, drawn clusters, headers sent, vertices on the near-plane path */
 } cd_stats_t;
-extern cd_stats_t cd_stat;
-extern pvr_dr_state_t cd_dr;
+/* What is written or read for every mesh, in one place.  It starts at a multiple of 16 KB, the size of the data cache: the stack ends at one, so the two never push each other out.
+ * Otherwise the place the linker happens to choose decides about up to 0.7 ms per picture (in the model of tools/hw) */
+typedef struct { cd_stats_t stat; pvr_dr_state_t dr; float eye[3], fwd[3], rgt[3], upv[3], far; uint32_t last_hdr[4]; int lit, odd, sum; } cd_hot_t;
+extern struct cd_hot { cd_hot_t h; } cd_hot;
+#define cd_stat cd_hot.h.stat
+#define cd_dr   cd_hot.h.dr
 extern int cd_cull;                     /* PVR culling mode: 3 = normal; 0 or 2 (debugging) also turn the cluster test off */
 extern float cd_min_px;                 /* spheres with a smaller radius on screen are skipped; 0 = off */
 
