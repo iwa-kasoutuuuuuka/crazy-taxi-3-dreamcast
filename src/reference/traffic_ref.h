@@ -8,7 +8,7 @@
 #define TF_MAX 100              /* 同時に存在できる台数(荷台を含む) */
 #define TF_MAX_LINES 330
 #define TF_MAX_OCC 1300         /* 占有表の語数。ac=全線の (点数+31)/32 の合計 */
-#define TF_TYPES 27             /* 0..24=車、25,26=トラック24の荷台 */
+#define TF_TYPES 35             /* 0..24=車、25,26=トラック24の荷台、27..34=置いてあるだけの物(CRAZY X) */
 
 typedef struct { float x, y, z; } TfVec;
 

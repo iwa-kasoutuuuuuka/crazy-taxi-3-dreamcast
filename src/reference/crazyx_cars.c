@@ -10,7 +10,7 @@ static int mixType(Traffic *t, int row) { int k = tfMix[t->city][row][rnd(t) & 1
 static TfCar *carPut(Traffic *t, CxCars *w, int type, int wave, int line, TfVec p, int yaw, int flip) {
     int q = rnd(t) << 4, k; TfCar *c;
     if (t->count >= t->maxCars) return 0;
-    if (type >= TF_TYPES) { w->skipped++; return 0; }                                /* 27..34: traffic_ref に無い型 */
+    if (type >= TF_TYPES) { w->skipped++; return 0; }
     if (type >= 24) q &= ~0x8000;
     if ((q & 0x8000) || !t->h || line >= t->h->lines) line = 0;                      /* AC の線 284..288 は .trf に無い: 走り出さずに止まったまま [仮] */
     c = carNew(t, type, line, p); if (!c) return 0;

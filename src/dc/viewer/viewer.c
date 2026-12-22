@@ -550,6 +550,8 @@ static void fill(float dist, int tries) {               /* waits until everythin
 
 /* ---------------------------------------------------------------- drawing */
 static const void *ready_chunk(int i) { return slot[i].state == 2 && zone_shows(i, dir[i].origin[1]) ? slot[i].data : NULL; }
+#include "cxlight.h"
+static int cxl_on;                                      /* 1-H */
 
 #define WIDE (415.692f / cd_focal)                      /* 1 at the normal angle of view, less through a long lens */
 static float cur_scale;                                 /* chunk units -> world of the loaded matrix */
@@ -779,22 +781,23 @@ static void load_traffic(int city) {
     int ok = 0;
     if((fd = fs_open("/cd/trafcar.pak", O_RDONLY)) != FILEHND_INVALID) {
         if(read_at(0, &h, sizeof(h)) && h.magic == CTPK_MAGIC && h.version == CTPK2_VERSION && h.chunk_count < 224) {
-            uint32_t end = 0;
+            uint32_t end = 0, use = cx_now >= 0 && !cx_own() && city < 2 ? h.chunk_count : h.reserved[0] ? h.reserved[0] : h.chunk_count;      /* the last parts only stand about in 3-A and 3-B */
+            if(tcar && ntcar != (int)use) { free(tcar); tcar = NULL; free((void *)tdir); tdir = NULL; ntcar = 0; }
             free(ttex); free(ttx); free(ttcw);
             ttex = memalign(32, h.texture_count * sizeof(*ttex)); ttx = calloc(h.texture_count, sizeof(*ttx)); ttcw = calloc(h.texture_count, sizeof(*ttcw));
             ok = read_at(h.texture_dir_offset, ttex, h.texture_count * sizeof(*ttex));
             if(!tcar) {
-                ctpk_dir_t *d = memalign(32, h.chunk_count * sizeof(*d));
-                ok = ok && read_at(h.chunk_dir_offset, d, h.chunk_count * sizeof(*d));
-                for(uint32_t i = 0; ok && i < h.chunk_count; i++) if(d[i].offset + d[i].size > end) end = d[i].offset + d[i].size;
+                ctpk_dir_t *d = memalign(32, use * sizeof(*d));
+                ok = ok && read_at(h.chunk_dir_offset, d, use * sizeof(*d));
+                for(uint32_t i = 0; ok && i < use; i++) if(d[i].offset + d[i].size > end) end = d[i].offset + d[i].size;
                 ok = ok && (tcar = memalign(32, end - h.chunk_data_offset)) && read_at(h.chunk_data_offset, tcar, end - h.chunk_data_offset);
-                for(uint32_t i = 0; ok && i < h.chunk_count; i++) d[i].offset -= h.chunk_data_offset;
-                tdir = d; ntcar = ok ? h.chunk_count : 0;
+                for(uint32_t i = 0; ok && i < use; i++) d[i].offset -= h.chunk_data_offset;
+                tdir = d; ntcar = ok ? use : 0;
                 memset(tfind, 0, sizeof(tfind));
                 for(int i = 0; i < ntcar; i++) { uint32_t q = TFIND(d[i].id); while(tfind[q]) q = (q + 1) & 255; tfind[q] = i + 1; }
             }
             if(!ok) { free(tcar); tcar = NULL; free((void *)tdir); tdir = NULL; ntcar = 0; }      /* nothing half read may stay for the next round */
-            ttexn = h.texture_count; tex_mask = cx_falls() ? 7u : cx_own() ? 1u | 4u : 1u << city;      /* the trucks of 1-F are cars of SMALL APPLE */
+            ttexn = h.texture_count; tex_mask = cx_falls() ? 7u : cx_own() ? 1u | 4u : 1u << city | (cx_now >= 0 && city < 2 ? 8u : 0u);      /* the trucks of 1-F are cars of SMALL APPLE */
             ok = ok && load_textures(&h, ttex, ttx);
             tex_mask = 0;
             for(uint32_t i = 0; ok && i < ttexn; i++) ttcw[i] = cd_tcw(&ttex[i], ttx[i]);
@@ -941,6 +944,7 @@ static int in_view(const float *p, float r) {
     return f > -r && fabsf(s) < (f > 0 ? f * 0.78f * WIDE : 0) + r * 1.3f && fabsf(u) < (f > 0 ? f * 0.6f * WIDE : 0) + r * 1.3f;
 }
 static CxObjs cxobj;                                    /* the moving things of a stage */
+static CxCam batcam;                                    /* 1-B: the ball is watched from beside the home base */
 static struct { float c[4]; int on; } thing_c[sizeof(thing) / sizeof(thing[0])];
 static void add_thing(int chunk, float m[4][3]);
 static void collect_cx(void) {
@@ -1382,6 +1386,7 @@ static void start_game(int seg, float *cam) {
         cx_init(&cxg, cx_now, &cfg);
         if(!cx_own() && (!gambuf || game_data(&cxgd, gambuf))) printf("CT3DC: bad game data\n");
         cx_bind(&cxg, &cxobj, &world, &cxgd, ++tseed);
+        if((cxl_on = !strcmp(cx_stage(cx_now)->file, "x1h"))) cxl_start(tseed);
         if(play.quick) cxg.time = 12 * 60;
     }
     else if(have_game && game_init(&game, gambuf, &cfg, path[seg])) { have_game = 0; printf("CT3DC: bad game data\n"); }
@@ -2320,6 +2325,7 @@ load_failed:
                 }
                 int fell = drive_step(st, ac, br, pad.gear_d, pad.gear_r, pad.hop);
                 resets += fell; step_world(fell);
+                if(cx_now >= 0) cxo_camera(&batcam, &cxobj);
                 if(rec_on) { RpyCar c; drive_replay_get(&c); c.aux[0] = go.total; c.aux[1] = go.time; pass_keep(c.aux); rpyRecTick(&rec, &c, fell || rec_on == 2); rec_on = 1;
                     if(rec.acts && (rec.tick - 1) % RPA_STEP == 0) { static RpaCar l[RPA_MAX]; rpaRecTick(&arec, rec.tick - 1, c.pos, l, drive_acts_get(l, RPA_MAX)); } }
                 steps++;
@@ -2328,6 +2334,7 @@ load_failed:
             step_us += timer_us_gettime64() - s0;
             if(rp) memcpy(r[0], tgt, sizeof(tgt)); else drive_camera(eye, r[0], &roll);
             if(have_pass && pcam_on) { memcpy(eye, pcam.v.eye, sizeof(eye)); memcpy(r[0], pcam.v.target, sizeof(r[0])); roll = pcam.v.roll * (6.2831853f / 65536.0f); }
+            if(!rp && cx_now >= 0 && batcam.on) { memcpy(eye, batcam.eye, sizeof(eye)); memcpy(r[0], batcam.at, sizeof(r[0])); fov = batcam.fov; roll = 0; }
             cd_view_angle(fov);
             for(int i = 0; i < 3; i++) fwd[i] = r[0][i] - eye[i];
             norm(fwd);
@@ -2385,6 +2392,7 @@ load_failed:
         uint64_t c0 = timer_us_gettime64();
         crash_stage("draw");
         if(mode) zone_bits = NULL; else zones_at(eye);      /* the free camera sees everything */
+        if(cxl_on && cx_now >= 0) cxl_frame(steps - posed);
         cd_begin(eye, fwd, rgt, upv, far_dist);
         cd_collect(dir, hd.chunk_count, ready_chunk);
         { float tp[3], tr[3][3]; if(mode == 0) { drive_pose(tp, tr); li_at(tp); } else li_at(eye); }

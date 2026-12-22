@@ -214,6 +214,22 @@ drag:
     shadow(b, o->p[0], y + 3.5f, o->p[2]);
 }
 
+int cxo_camera(CxCam *k, const CxObjs *b) {                                               /* 65031 */
+    const CxObj *o = 0; float x, y, z; int i;
+    if (b->stage != 1 || b->left == 0 || b->left == 1) { k->on = 0; return 0; }          /* 2=飛んでいる、3 と -1=終わった。その後もそのまま */
+    for (i = 0; i < b->n; i++) if (b->o[i].kind == O_BAT) o = &b->o[i];
+    if (!o || (!k->on && b->left != 2)) return k->on;                                       /* 空振りでは変わらない */
+    if (!k->on) {                                                                            /* 65117: 球の横の動きと反対側の、本塁の横に置く */
+        k->on = 1; k->eye[0] = o->v[0] >= 0 ? -700.f : 700.f; k->eye[1] = 40.f; k->eye[2] = -600.f; k->fov = 60.f;
+        memcpy(k->at, o->p, 12); memcpy(k->goal, o->p, 12); k->v[0] = k->v[1] = k->v[2] = 0; return 1;
+    }
+    if (b->left == 2) memcpy(k->goal, o->p, 12);                                            /* 結果が出た後は、最後の位置へ寄り切るだけ */
+    for (i = 0; i < 3; i++) { k->v[i] = k->v[i]*.28f + (k->goal[i] - k->at[i])*.78f; k->at[i] += k->v[i]; }      /* 15470, 15d30。係数は走行カメラの 4f094 のまま */
+    if (b->left != 2) return 1;
+    x = o->p[0] - k->eye[0]; y = o->p[1] - k->eye[1]; z = o->p[2] - k->eye[2]; x = sqrtf(x*x + y*y + z*z) - 1200.f; x = x > 1800.f ? 1800.f : x < 0 ? 0 : x;
+    x = (1800.f - x)*(1.f/1800.f); k->fov = x*x*40.f + 15.f; return 1;                       /* 652eb: 遠いほど望遠 */
+}
+
 /* ================= 全体 ================= */
 void cxo_init(CxObjs *b, int stage, const CxWorld *w, uint32_t seed) { memset(b, 0, sizeof *b); b->stage = stage; if (w) b->w = *w; b->rnd = b->crt = seed ? seed : 1; }
 void cxo_begin(CxObjs *b) {
