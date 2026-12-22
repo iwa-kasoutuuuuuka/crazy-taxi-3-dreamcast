@@ -7,10 +7,10 @@
 #include "../reference/game_ref.h"
 #include "../reference/passenger_ref.h"
 
-enum { PAS_GROUPS = 4, PAS_MODELS = 8, PAS_PEOPLE = 8, PAS_TEX = 10 };      /* groups alive, figure files in memory, people drawn */
+enum { PAS_GROUPS = 4, PAS_MODELS = 8, PAS_PEOPLE = 8, PAS_TEX = 10, PAS_HOLD = 8, PAS_DRAWS = PAS_PEOPLE + 2 };      /* groups alive, figure files in memory, people drawn, things held, PasDraw entries: people, all diving masks, the things */
 /* memory: one RAM block (32-byte aligned) and one VRAM block, both kept for the whole game */
 #define PAS_RAM_WAIT  70304u            /* pw.mot, always there */
-#define PAS_RAM_RIDE  279136u           /* ps.mot, or pg.mot + the largest gNN.mot */
+#define PAS_RAM_RIDE  296544u           /* ps.mot, or pg.mot + the largest gNN.mot (convert_gesture.py: with the driver's farewells and the things held) */
 #define PAS_RAM_GEOM  98304u            /* parts of the figures: 9,856..19,008 each */
 #define PAS_RAM_READ  57344u            /* one file on its way */
 #define PAS_RAM  (PAS_RAM_WAIT + PAS_RAM_RIDE + PAS_RAM_GEOM + PAS_RAM_READ)
@@ -34,12 +34,15 @@ typedef struct {                        /* a figure file in memory */
 typedef struct { PgGroup g; const ct_figure *fig[PG_PARTY]; int idx, slot; uint8_t use, want, seen; float dist; } PasGroup;    /* use: 0 free, 1 waiting, 2 the customer of the game, 3 walking away. want 1/2 = ps / pg motions */
 typedef struct { const PasModel *model; int n; ct_part part[CT_NODES]; } PasDraw;   /* one person: n parts, ct_part_matrix(&part[i]) and the meshes of part[i].chunk */
 
+typedef struct { uint32_t motion, object; float at[4][3]; int t; uint8_t kind, on; } PasProp;       /* a thing a customer holds (0x975C0), placed in the car */
 typedef struct {
     PasIo io; uint8_t *ram; uint32_t vram, vram_n; const void *map; size_t map_n; int city, driver;
     PgWorld w; PasGroup grp[PAS_GROUPS]; PasGroup *cur; int watch;
     PasModel model[PAS_MODELS]; ct_motions mot[3]; uint8_t mot_state[3]; int ride_kind, ride_type; uint32_t ride_used;    /* 0 pw, 1 ps or pg, 2 gNN; state as in PasModel */
     int job, again; uint32_t job_max; uint32_t frame; int hold; uint8_t full;     /* hold: no new groups for so many frames; full: something did not fit; job: 0 none, 1..3 motion set, 4.. model */
-    PasDraw draw[PAS_PEOPLE]; int ndraw; ct_mtx node[PAS_PEOPLE][CT_NODES];
+    PasDraw draw[PAS_DRAWS]; int ndraw; ct_mtx node[PAS_DRAWS][CT_NODES];
+    PasProp prop[PAS_HOLD]; const ct_figure *held;      /* held: the set of the group in the taxi, NULL = none */
+    float head[3], hip[3]; int have_head;               /* the first customer in the taxi, in the world: where the remaining time floats (0x98290) */
     uint32_t miss_id;                                   /* last motion that was looked for and not there */
     uint32_t st_miss, st_evict, st_fail; int st_hidden; /* motions not in memory yet, models thrown out, files that failed; people left out of the last pasPose */
 } Pas;

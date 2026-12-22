@@ -21,6 +21,14 @@ int cx_init(CxGame *g, int i, const GameCfg *cfg) {
     return 0;
 }
 
+void cx_game(const CxGame *g, Game *v) {
+    const CxStage *s = g->s; int i;
+    v->d.cust[0] = v->d.cust[1] = &xcust[s->cust0]; v->d.dest = &xdest[s->dest0]; v->cfg.variant = 0;
+    v->cust = g->cust; v->cstate = g->cstate; v->party = 1; v->cur = 0; v->alive[0] = 0; v->clock_mode = g->clock_mode; v->slow = v->fast = 0;
+    v->cdest[0] = (int8_t)(g->cust >= 0 ? xcust[s->cust0 + g->cust].dest[0][0] : 0);
+    for (i = 0; i < s->ncust && i < 8; i++) v->slot[i] = g->slot[i] & 15;
+}
+
 /* ================= 時計 574c0 57550 [確] ================= */
 static void clocks(CxGame *g, GameOut *o) {
     if (g->phase == 0) { if (--g->counter <= 0) { g->time--; g->phase = 1; g->clock_mode = 1; g->drive = 1; } return; }
@@ -30,20 +38,20 @@ static void clocks(CxGame *g, GameOut *o) {
     }
 }
 /* チップの段階。お金にはならないが、コンボの数と表示は動く */
-static void tip(CxGame *g, GameOut *o, int level) { if (g->combo < 99) g->combo++; if (level > 0) { o->tip_now = game_tip(g->combo, level); o->tip_combo = g->combo; SND(o, 0x40009); } }
+static void tip(CxGame *g, GameOut *o, int kind, int level) { if (g->combo < 99) g->combo++; if (level > 0) { o->tip_now = game_tip(g->combo, level); o->tip_combo = g->combo; o->tip_kind = kind; o->tip_level = level; SND(o, 0x40009); } }
 static void stunts(CxGame *g, const GameIn *in, GameOut *o) {                        /* 47900 後半 */
     unsigned a = (unsigned)(in->yaw - in->heading) & 0xffff, r = (unsigned)in->roll & 0xffff; int carry = g->cust >= 0 && g->cstate == 2;
     if (in->wheels_air >= 4) {
         g->drift_cnt = 30; g->drift_lv = 1;
-        if (--g->air_cnt == 0) { if (!g->air_bad) { if (carry) tip(g, o, g->air_lv); g->air_cnt = 20; g->air_lv++; } }
+        if (--g->air_cnt == 0) { if (!g->air_bad) { if (carry) tip(g, o, 1, g->air_lv); g->air_cnt = 20; g->air_lv++; } }
         if (in->air_contact) g->air_bad = 1;
     } else {
         g->air_cnt = 40; g->air_lv = 1; g->air_bad = 0;
-        if ((r < 0x800 || r > 0xf800) && a > 0x1800 && a < 0xe800 && in->velocity * in->velocity > 2.0f) { if (--g->drift_cnt == 0) { if (carry) tip(g, o, g->drift_lv); g->drift_cnt = 15; g->drift_lv++; } }
+        if ((r < 0x800 || r > 0xf800) && a > 0x1800 && a < 0xe800 && in->velocity * in->velocity > 2.0f) { if (--g->drift_cnt == 0) { if (carry) tip(g, o, 2, g->drift_lv); g->drift_cnt = 15; g->drift_lv++; } }
         else g->drift_cnt = 20, g->drift_lv = 1;
     }
     if (in->crash) g->combo = 0;
-    if (in->near_miss > 0 && carry) tip(g, o, (int)(in->near_miss * 0.2f + 0.5f) + 1);
+    if (in->near_miss > 0 && carry) tip(g, o, 0, (int)(in->near_miss * 0.2f + 0.5f) + 1);
 }
 
 /* ================= 案内矢印 3d150 [確] ================= */

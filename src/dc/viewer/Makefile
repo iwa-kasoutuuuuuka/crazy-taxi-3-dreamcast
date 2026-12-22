@@ -1,5 +1,5 @@
 TARGET = viewer.elf
-OBJS = viewer.o ui.o crash.o citydraw.o drive.o chars.o ride.o scenery.o audio.o carsound.o sound.o stage_sound.o bigscreen.o rumble.o fx.o game_ref.o crazyx_cars.o crazyx_ref.o crazyx_obj.o replay_ref.o passenger.o voice.o passenger_ref.o passenger_voice.o prp_ground.o gdrom.o peds_ref.o props_ref.o movie.o options.o ending.o progress.o save.o save_ref.o
+OBJS = viewer.o ui.o crash.o citydraw.o drive.o chars.o ride.o scenery.o audio.o carsound.o sound.o stage_sound.o bigscreen.o rumble.o fx.o game_ref.o crazyx_cars.o crazyx_ref.o crazyx_obj.o replay_ref.o passenger.o voice.o driver_ref.o pass_cam.o passenger_ref.o passenger_voice.o prp_ground.o gdrom.o peds_ref.o props_ref.o movie.o options.o ending.o progress.o save.o save_ref.o
 KOS_CFLAGS += -O3 -ffast-math -Wall -Wextra -std=gnu11 -DCT3_COL2
 all: $(TARGET)
 include $(KOS_BASE)/Makefile.rules
@@ -26,8 +26,10 @@ crazyx_ref.o viewer.o crazyx_obj.o: crazyx_ref.h crazyx_tab.h crazyx_obj.h game_
 peds_ref.o props_ref.o: prp.h peds_ref.h props_ref.h
 viewer.o drive.o: peds_ref.h props_ref.h prp.h
 crazyx_obj.o: KOS_CFLAGS += -fbuiltin -fno-inline-functions   # sh-elf-gcc 13.2.0 stops with an internal error without the second one
-crazyx_cars.o peds_ref.o props_ref.o passenger.o voice.o passenger_ref.o passenger_voice.o prp_ground.o: KOS_CFLAGS += -fbuiltin
+crazyx_cars.o peds_ref.o props_ref.o passenger.o voice.o driver_ref.o pass_cam.o passenger_ref.o passenger_voice.o prp_ground.o: KOS_CFLAGS += -fbuiltin
 drive.o: physics_col2.c hit_gen.c camera_gen.c col2.c col2.h drive.h
 replay_ref.o drive.o viewer.o: replay_ref.h replay_glue.h drive_replay.h
 passenger.o viewer.o voice.o: passenger.h voice.h passenger_ref.h chars.h audio.h
 passenger_ref.o passenger_voice.o: passenger_ref.h passenger_tab.h passenger_vtab.h prp.h
+driver_ref.o viewer.o: driver_ref.h driver_vtab.h passenger_ref.h
+pass_cam.o viewer.o: pass_cam.h passenger_ref.h

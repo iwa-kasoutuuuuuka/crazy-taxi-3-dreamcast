@@ -5,12 +5,13 @@
 #include <dc/sound/aica_comm.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #include "audio.h"
 
 #define VOICES   24
 /* What the AICA calls the loop end: samples played, or that minus 1. KallistiOS uses n for effects and n-1 for streams and explains neither.
    A wrong value shifts the ADPCM data by one sample per ring pass, so probe() below looks at the chip itself. Until it knows: n. */
-#define AUD_LOOPEND(n) ((n) - (aud_loop_end == 1))
+#define AUD_LOOPEND(n, fx) ((n) - (aud_loop_end[fx] == 1))
 #define PROBE    8                  /* samples in the loop of the probe */
 #define BLK      2048               /* bytes per channel in one frame */
 #define FSMP     4096               /* samples in one frame */
@@ -48,7 +49,7 @@ static int ready;
 static mutex_t slock = MUTEX_INITIALIZER;   /* stream open/close against aud_update */
 static uint8_t silence[BLK] __attribute__((aligned(32)));
 unsigned aud_underruns;
-int aud_loop_end = -1;
+int aud_loop_end[2] = { -1, -1 };
 static int probe_ch = -1;
 
 static int clampi(int v, int a, int b) { return v < a ? a : v > b ? b : v; }
@@ -178,22 +179,38 @@ static voice *get(int h) {
     int i = (h & 255) - 1;
     return h > 0 && i >= 0 && i < VOICES && V[i].on && V[i].gen == h >> 8 ? &V[i] : NULL;
 }
-/* A silent loop of 8 samples at the lowest rate (172 Hz, 6 ms per sample). The position of the chip reaches 8 only if the loop end itself is played */
+/* A silent loop of 8 samples at 172.27 Hz (6 ms per sample), first as the streams play, then as the effects do: with which loop end, 8 or 7, does it
+   come round after 8 samples? For every length 4..12 the positions read are compared with a clock of that length: only the true one stays in step.
+   The numbers themselves are not trusted (Flycast never shows more than loop end - 3; a chip may show steps of 4), and gaps between the reads do no harm. */
+static int redo;
 static void probe(uint64_t now) {
-    static uint64_t next;
-    static int n, seen[PROBE + 2];
+    static uint64_t next, t0;
+    static int n, m, e, hits[PROBE + 2];
+    static float re[13], im[13];
     aica_channel_t c = {0};
+    int l, p, got = 0;
     if(probe_ch < 0 || now < next) return;
     if(!n) {
-        c.type = AICA_SM_ADPCM_LS; c.base = vram; c.length = PROBE; c.loop = 1; c.loopend = PROBE; c.freq = 172; c.pan = 128;
-        chcmd(probe_ch, AICA_CH_CMD_START, &c); next = now + 100; n = 1; return;
+        memset(re, 0, sizeof(re)); memset(im, 0, sizeof(im)); memset(hits, 0, sizeof(hits));
+        c.type = m ? AICA_SM_ADPCM : AICA_SM_ADPCM_LS; c.base = vram; c.length = PROBE; c.loop = 1; c.loopend = PROBE - e; c.freq = 172; c.pan = 128;
+        chcmd(probe_ch, AICA_CH_CMD_START, &c); t0 = now; next = now + 100; n = 1; return;
     }
     next = now + 11;                                        /* the driver copies the position about every 10 ms */
-    { int p = snd_get_pos(probe_ch); seen[p <= PROBE ? p : PROBE + 1]++; }
+    p = snd_get_pos(probe_ch); hits[p <= PROBE ? p : PROBE + 1]++;
+    for(l = 4; l <= 12; l++) {
+        uint32_t clock = (uint32_t)((now - t0) * 112896 / 10 % ((uint64_t)l << 16));                   /* samples since the start, 16.16 */
+        float a = 6.2831853f * ((float)p - (float)clock / 65536.f) / (float)l;
+        re[l] += cosf(a); im[l] += sinf(a);
+    }
     if(++n <= 120) return;
-    chcmd(probe_ch, AICA_CH_CMD_STOP, NULL); snd_sfx_chn_free(probe_ch); probe_ch = -1;
-    if(!seen[PROBE + 1] && seen[PROBE - 1] >= 3 && seen[1] >= 3) { if(seen[PROBE] >= 3) aud_loop_end = 1; else if(!seen[PROBE]) aud_loop_end = 0; }
-    printf("CT3DC: AICA loop end %d (positions %d %d %d %d %d %d %d %d, end %d, beyond %d)\n", aud_loop_end, seen[0], seen[1], seen[2], seen[3], seen[4], seen[5], seen[6], seen[7], seen[8], seen[9]);
+    chcmd(probe_ch, AICA_CH_CMD_STOP, NULL);
+    for(l = 12; l >= 4 && !got; l--) if(re[l] * re[l] + im[l] * im[l] > .36f * 120 * 120) got = l;     /* the longest: its divisors are in step too */
+    printf("CT3DC: AICA channel %d %s loop end %d: %d samples (8: %d%% 9: %d%%, positions %d %d %d %d %d %d %d %d %d, beyond %d)\n", probe_ch, m ? "effect" : "stream", PROBE - e, got,
+        (int)(sqrtf(re[8] * re[8] + im[8] * im[8]) / 1.2f), (int)(sqrtf(re[9] * re[9] + im[9] * im[9]) / 1.2f), hits[0], hits[1], hits[2], hits[3], hits[4], hits[5], hits[6], hits[7], hits[8], hits[9]);
+    if(got == PROBE) { aud_loop_end[m] = e; redo = !m && e; }
+    if(got == PROBE || e) { m++; e = 0; } else e = 1;       /* neither fits: stays -1, n is used */
+    n = 0; next = now + 50;
+    if(m == 2) { snd_sfx_chn_free(probe_ch); probe_ch = -1; m = 0; printf("CT3DC: AICA loop end minus: streams %d effects %d\n", aud_loop_end[0], aud_loop_end[1]); }
 }
 static void vstop(voice *v) { if(v->on) chcmd(v->ch, AICA_CH_CMD_STOP, NULL); v->on = 0; v->slot = -1; }
 /* a sound without a loop ends by the clock: `left` samples from time t at `freq` */
@@ -228,7 +245,7 @@ int aud_play(aud_bank *b, uint32_t id, int vol, int pan, int pitch, int flags) {
     irq_restore(irq);
     v->b = b; v->gen = (v->gen + 1) & 0x3FFFFF; v->loop = e->loop; v->rate = e->rate; v->base = e->vol; v->group = id >> 16; v->serial = ++serial; v->n = e->n;
     c.base = b->ram ? b->ram + e->off : vram + s * VSIZE;
-    c.type = AICA_SM_ADPCM; c.length = e->n; c.loop = e->loop; c.loopstart = e->loop ? e->ls : 0; c.loopend = AUD_LOOPEND(e->n);
+    c.type = AICA_SM_ADPCM; c.length = e->n; c.loop = e->loop; c.loopstart = e->loop ? e->ls : 0; c.loopend = AUD_LOOPEND(e->n, 1);
     c.freq = (e->rate * (uint32_t)clampi(pitch, 1, 4096)) >> 8; c.vol = v->vol = level(b, e->vol, vol); c.pan = v->pan = clampi(pan, 0, 255);
     v->t = timer_ms_gettime64(); v->left = (float)e->n; vend(v, c.freq);
     chcmd(v->ch, AICA_CH_CMD_START, &c);
@@ -328,7 +345,7 @@ static void pump(stream *t) {
     }
     if(!t->playing) {
         if(t->put < START && !(t->eof && t->rdp == t->eof)) return;
-        k.type = AICA_SM_ADPCM_LS; k.length = SLOTS * FSMP; k.loop = 1; k.loopend = AUD_LOOPEND(SLOTS * FSMP); k.freq = t->h.rate; k.vol = t->vol * t->h.vol / 255;
+        k.type = AICA_SM_ADPCM_LS; k.length = SLOTS * FSMP; k.loop = 1; k.loopend = AUD_LOOPEND(SLOTS * FSMP, 0); k.freq = t->h.rate; k.vol = t->vol * t->h.vol / 255;
         snd_sh4_to_aica_stop();
         for(c = 0; c < t->h.ch; c++) {
             k.base = t->ram + c * SLOTS * BLK; k.pan = t->h.ch == 2 ? c * 255 : (uint32_t)t->pan;
@@ -363,6 +380,7 @@ void aud_update(void) {
     probe(now);
     for(i = 0; i < VOICES; i++) if(V[i].on && !V[i].loop && now >= V[i].end) vstop(&V[i]);
     if(mutex_trylock(&slock)) return;                       /* being closed: next frame */
+    if(redo) { redo = 0; if(S[0].playing) { sstop(&S[0]); S[0].open = 0; } }                      /* the music began with the wrong loop end: sound.c opens a song again */
     for(i = 0; i < AUD_STREAMS; i++) if(S[i].open) pump(&S[i]);
     mutex_unlock(&slock);
 }

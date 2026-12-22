@@ -13,7 +13,7 @@
 #include "drive.h"
 #ifdef CT3_HIT
 /* walls, poles and respawn points (.wal, tools/dc/convert_walls.py); the file stays in memory */
-static Ikenai walls; static const int16_t *spot; static int nSpot, hits; static Cam cam; static Chase chase;
+static Ikenai walls; static const int16_t *spot; static int nSpot, hits; static Cam cam; static Chase chase; static int camHold;       /* 1 = another camera is shown, the chase camera waits (docs/DETAIL.md) */
 int drive_walls(const void *file, size_t len) {
     const int32_t *h = file; const uint8_t *b = file; size_t need;
     walls.count = nSpot = 0;
@@ -145,7 +145,7 @@ static void place(Vec3 p, int32_t yaw) {
     if (groundAt(&W, V(p.x, p.y + 20.f, p.z), 0, &y) != -1) p.y = y + 5.f;
     C.pos = C.prevPos = C.colPos = p; C.rot[1] = C.prevRot[1] = C.heading = yaw & 0xffff; C.state = 1; safe = p; safeYaw = yaw;
 #ifdef CT3_HIT
-    hitInit(id); hitStuck = 0; camReset(&cam); camChase(&cam, &chase, &C, &T, &W, 1);
+    hitInit(id); hitStuck = 0; camHold = 0; camReset(&cam); camChase(&cam, &chase, &C, &T, &W, 1);
 #endif
 }
 void drive_start(int car, const float p[3], const float a[3]) { T.id = car; memset(&old, 0, sizeof old); place(V(p[0], p[1], p[2]), atanAng(a[0], a[2])); }
@@ -180,13 +180,13 @@ int drive_step(int steer, int accel, int brake, int d, int r, int hop) {
     p.steer = steer; p.accel = accel; p.brake = brake; p.pad = 0; p.d = d; p.r = r; p.hop = hop;
     p.dPress = d && !old.d; p.rPress = r && !old.r; p.hopPress = hop && !old.hop; p.hopRelease = !hop && old.hop; old = p;
 #ifdef CT3_HIT
-    camApply(&cam);
+    if (!camHold) camApply(&cam);
 #endif
     profT = timer_us_gettime64(); profN++;
     bad = carFrame(&C, &T, &W, &p); LAP(P_CAR);
 #ifdef CT3_HIT
     others(0);
-    if (bad && nSpot) { camChase(&cam, &chase, &C, &T, &W, 0); return 1; }
+    if (bad && nSpot) { camHold = 0; camChase(&cam, &chase, &C, &T, &W, 0); return 1; }
 #endif
     if (!(fabsf(C.pos.y) < 20000.f)) bad = 1;
     if (bad) { place(safe, safeYaw); return 1; }             /* only without respawn points, or if the position is no longer a number */
@@ -194,7 +194,7 @@ int drive_step(int steer, int accel, int brake, int d, int r, int hop) {
     spin[0] += C.axleF * (6.283185f / 3600.f); spin[1] += C.axleR * (6.283185f / 3600.f);      /* rpm -> rad per 1/60 s */
     for (int i = 0; i < 2; i++) { if (spin[i] > 6.283185f) spin[i] -= 6.283185f; if (spin[i] < 0) spin[i] += 6.283185f; }
 #ifdef CT3_HIT
-    camChase(&cam, &chase, &C, &T, &W, 0);
+    if (!camHold) camChase(&cam, &chase, &C, &T, &W, 0);
 #endif
     return 0;
 }
@@ -247,5 +247,11 @@ void drive_replay_step(const RpyCar *q, int cut) {
 #endif
 #ifdef CT3_COL2
 void *drive_col2(void) { return &c2; }
+int drive_ray_at(void *u, const float from[3], const float d[3], float at[3]) { float t; int i; (void)u; if (cast(&W, V(from[0], from[1], from[2]), V(d[0], d[1], d[2]), 0, &t) == -1) return 0; for (i = 0; i < 3; i++) at[i] = from[i] + d[i] * t; return 1; }
+void drive_camera_state(float eye[3], float eyeVel[3], float eyeGoal[3], float target[3], float targetVel[3], float targetGoal[3], float *roll) {
+    memcpy(eye, &cam.eye, 12); memcpy(eyeVel, &cam.eyeVel, 12); memcpy(eyeGoal, &cam.eyeGoal, 12);
+    memcpy(target, &cam.target, 12); memcpy(targetVel, &cam.targetVel, 12); memcpy(targetGoal, &cam.targetGoal, 12); *roll = (float)cam.roll;
+}
+void drive_camera_hold(int on) { if (camHold && !on) { memset(&cam.eyeVel, 0, 12); memset(&cam.targetVel, 0, 12); cam.rollVel = 0; } camHold = on; }
 int drive_ray(void *u, const float from[3], const float d[3]) { float t; (void)u; return cast(&W, V(from[0], from[1], from[2]), V(d[0], d[1], d[2]), 0, &t) != -1; }
 #endif

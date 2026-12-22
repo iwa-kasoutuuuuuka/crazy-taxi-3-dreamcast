@@ -62,6 +62,7 @@ typedef struct {
     uint8_t on[4]; float push[4][2];
 } CxGame;
 
+void cx_game(const CxGame *g, Game *v);                         /* 専用コースの客を pasStep に渡すための Game (使われる欄だけ) */
 const CxStage *cx_stage(int i);                                 /* 0..CX_STAGES-1。範囲外は NULL */
 int  cx_by_stage(int st);                                       /* 元のステージ番号 0..24 (1-A 1-B … S-S の順) → 番号。無ければ -1 */
 /* cfg は board_frames, alight_frames, ext_anim, driver だけ使う。NULL で標準。戻り値0=成功 */

@@ -201,11 +201,11 @@ int game_init(Game *g, const void *gam, const GameCfg *cfg, const float start[3]
 }
 
 /* ================= チップ 553c0 / 47900 ================= */
-static void tip(Game *g, GameOut *o, int level) {
+static void tip(Game *g, GameOut *o, int kind, int level) {
     int i, k, c;
     if (g->combo < 99) g->combo++;                                                   /* 段階0でもコンボは増える [確] */
     if (level == 0 || g->left <= 0) return;
-    c = game_tip(g->combo, level); o->tip_now = c; o->tip_combo = g->combo;
+    c = game_tip(g->combo, level); o->tip_now = c; o->tip_combo = g->combo; o->tip_kind = kind; o->tip_level = level;
     SND(o, g->left == 1 ? 0x40009 : 0x4000a);
     for (k = 0; k < g->left; k++) {                                                  /* コインが飛んでから加算 (24〜27フレーム) [推] */
         g->rnd = g->rnd * 214013u + 2531011u;
@@ -218,15 +218,15 @@ static void stunts(Game *g, const GameIn *in, GameOut *o) {                     
     int drift = (r < 0x800 || r > 0xf800) && a > 0x1800 && a < 0xe800 && in->velocity * in->velocity > 2.0f;
     if (in->wheels_air >= 4) {
         g->drift_cnt = 30; g->drift_lv = 1;
-        if (--g->air_cnt == 0) { if (!g->air_bad) { if (carry) tip(g, o, g->air_lv); g->air_cnt = 20; g->air_lv++; } }
+        if (--g->air_cnt == 0) { if (!g->air_bad) { if (carry) tip(g, o, 1, g->air_lv); g->air_cnt = 20; g->air_lv++; } }
         if (in->air_contact) g->air_bad = 1;
     } else {
         g->air_cnt = 40; g->air_lv = 1; g->air_bad = 0;
-        if (drift) { if (--g->drift_cnt == 0) { if (carry) tip(g, o, g->drift_lv); g->drift_cnt = 15; g->drift_lv++; } }
+        if (drift) { if (--g->drift_cnt == 0) { if (carry) tip(g, o, 2, g->drift_lv); g->drift_cnt = 15; g->drift_lv++; } }
         else g->drift_cnt = 20, g->drift_lv = 1;
     }
     if (in->crash) g->combo = 0;                                                     /* 75f45 */
-    if (in->near_miss > 0 && carry) tip(g, o, (int)(in->near_miss * 0.2f + 0.5f) + 1);   /* 75ef0 */
+    if (in->near_miss > 0 && carry) tip(g, o, 0, (int)(in->near_miss * 0.2f + 0.5f) + 1);   /* 75ef0 */
 }
 
 /* ================= お金の表示機械 556a0 [確] ================= */

@@ -12,6 +12,8 @@
 #include "ui.h"
 #include "drive_replay.h"
 #include "passenger.h"
+#include "pass_cam.h"
+#include "driver_ref.h"
 #include "voice.h"
 #ifdef CT3_HOST
 #define crash_init()
@@ -276,7 +278,7 @@ static int load_man(int n) {                            /* driver 0..11, same nu
     for(uint32_t i = 0; i < man_texn; i++) if(mtx_addr[i]) pvr_mem_free(mtx_addr[i]);
     free(mtx_addr); free(man_pak); mtx_addr = NULL; man_texn = 0; man_parts = 0; man_no = n;
     if(!map) map = whole_file("/cd/chars.map", &nm);
-    if(!mot) mot = whole_file("/cd/lite.mot", &nt);
+    if(!mot) if(!(mot = whole_file("/cd/man.mot", &nt))) mot = whole_file("/cd/lite.mot", &nt);
     sprintf(name, "d%02d", n); sprintf(fn, "/cd/%s.pak", name);
     uint8_t *pak = man_pak = whole_file(fn, &np);
     const ct_figure *f = map ? ct_figure_find(map, nm, name) : NULL;
@@ -308,6 +310,28 @@ static void pose_ride(void) {
 }
 
 /* once a frame: steering motion, its time follows the wheel by 7.5 % per 1/60 s */
+/* the driver's gestures while customers get in, tip and get out (docs/DETAIL.md) */
+static Pas pas;
+static int have_pass;
+static DrMan dg;
+static const ct_motion *man_find(uint32_t id, const ct_motions **s) {       /* man.mot has what every ride needs, the group's file its own farewells */
+    const ct_motion *m = ct_motion_find(*s = &mots, id);
+    if(!m && pas.mot[2].count) m = ct_motion_find(*s = &pas.mot[2], id);
+    return m;
+}
+static int man_frames(void *u, uint32_t id) { const ct_motions *s; const ct_motion *m = man_find(id, &s); (void)u; return m ? (int)m->frames : 0; }
+static int man_gesture(float *a, int *rig) {                                /* channels, 0 = only steering */
+    const ct_motions *s, *s2; const ct_motion *m, *m2; float b[CT_MAX_CH];
+    if(!have_pass || !(m = man_find(dg.p_motion, &s))) return 0;
+    int n = ct_motion_eval(s, m, dg.p_time, CT_MAX_CH, a), n2;
+    *rig = m->rig;
+    if(dg.p_next != 0xffffffffu && dg.p_blend > 0 && (m2 = man_find(dg.p_next, &s2)) != NULL && (m2->rig == CT_RIG_FK39) == (*rig == CT_RIG_FK39) && (n2 = ct_motion_eval(s2, m2, dg.p_next_time, CT_MAX_CH, b)) >= 30) {
+        ct_motion_blend(a, b, dg.p_blend, n < n2 ? n : n2, *rig);           /* 0x95940: the channels both have, the others become 0 */
+        if(n2 > n) { int t = n; n = n2; n2 = t; *rig = m2->rig; }
+        for(int i = n2; i < n; i++) a[i] = 0;
+    }
+    return n < 30 ? 0 : n;
+}
 static void pose_man(int steps) {
     float ch[CT_MAX_CH], p[3];
     static ct_mtx node[CT_NODES];                       /* the parts point into it until they are drawn */
@@ -318,10 +342,11 @@ static void pose_man(int steps) {
     man_parts = 0;
     if(!m) return;
     for(float want = ct_steer_time(drive_steer(), rev); steps > 0; steps--) man_t += (want - man_t) * 0.075f;
-    int n = ct_motion_eval(&mots, m, man_t, CT_MAX_CH, ch);
+    int rig = m->rig, n = man_gesture(ch, &rig);
+    if(!n) { rig = m->rig; n = ct_motion_eval(&mots, m, man_t, CT_MAX_CH, ch); }
     drive_pose(p, car); memcpy(car[3], p, sizeof(p));
     ct_driver_seat(man_no, man_no, seat); ct_mul(seat, car, root);
-    ct_pose(ch, n, m->rig, (const ct_mtx *)&root, node); ct_hands(ch, n, sel);
+    ct_pose(ch, n, rig, (const ct_mtx *)&root, node); ct_hands(ch, n, sel);
     man_parts = ct_char_parts(&man, (const ct_mtx *)node, sel, 0xffff, man_part);
 }
 
@@ -984,6 +1009,11 @@ static void pass_close(void) {
     if(pas_vram) pvr_mem_free(pas_vram);
     pas_vram = NULL;
 }
+/* the camera while customers get in and out, 0x8FB90-0x91DC0 (docs/DETAIL.md) */
+static PassCam pcam;
+static int pcam_on;
+static void pcam_now(PcView *v) { memset(v, 0, sizeof(*v)); drive_camera_state(v->eye, v->eye_v, v->eye_goal, v->target, v->target_v, v->target_goal, &v->roll); v->roll_goal = v->roll; }
+static void pcam_off(void) { pcInit(&pcam, drive_ray_at, prpGroundCol2, drive_col2()); pcam_on = 0; drive_camera_hold(0); }
 static int pass_open(void) {                            /* a new round in a city; 0 = without figures and voices */
     static const PasIo io = { NULL, pas_load, pas_texture };
     static const void *map;
@@ -994,11 +1024,14 @@ static int pass_open(void) {                            /* a new round in a city
     if(!map) map = whole_file("/cd/chars.map", &nm);
     if(!pas_ram) pas_ram = memalign(32, PAS_RAM);
     if(!pas_vram && (pvr_mem_available() < PAS_VRAM_USUAL + 112 * 1024 || !(pas_vram = pvr_mem_malloc(nv = PAS_VRAM_USUAL)))) pas_vram = pvr_mem_malloc(nv = PAS_VRAM_MIN);
-    int e = !map || !pas_ram || !pas_vram ? -1 : pasInit(&pas, &io, pas_ram, (uintptr_t)pas_vram, nv, map, nm, play.city, play.driver, seed++, prpGroundCol2, drive_ray, drive_col2());
+    int e = !map || !pas_ram || !pas_vram ? -1 : pasInit(&pas, &io, pas_ram, (uintptr_t)pas_vram, nv, map, nm, cx_own() ? 2 : play.city, play.driver, seed++,        /* the customers of the stages are SMALL APPLE's */
+                                                                    prpGroundCol2, drive_ray, drive_col2());
     if(e) { printf("CT3DC: no customers (%d)\n", e); return 0; }
     if(play.ride) for(int i = 0; i < 6; i++) { ct_mtx m; ct_passenger_seat(play.ride, i, m); memcpy(pas.w.seat[i], m[3], 12); }
     sound_voices(vo_driver_file[play.driver], &a, &b); vo_init(&vo, a, b);
     pas_ask = 0; have_pass = 1;
+    pcam_off();
+    drInit(&dg, man_frames, NULL); dg.voices = 1;
     printf("CT3DC: customers, voices %d %d, VRAM free %lu\n", a != NULL, b != NULL, (unsigned long)pvr_mem_available());
     return 1;
 }
@@ -1012,10 +1045,19 @@ static void pass_step(const drive_info_t *d, GameIn *in) {      /* after game_st
     memcpy(c.m[3], p, 12); memcpy(c.pos, d->pos, 12);
     for(int i = 0; i < 4; i++) for(int k = 0; k < 3; k++) c.foot[k] += 0.25f * d->contact[i][k];
     c.yaw = d->rot[1]; c.speed = d->speed; c.hit = hit; hit = d->hit;
-    c.ride = go.ride; c.slow = game.slow; c.playing = game.clock_mode == 1; c.reverse = drive_reverse();
+    c.ride = go.ride; c.slow = game.slow; c.playing = game.clock_mode == 1; c.reverse = dg.state == DR_REVERSE;
     c.driver_talks = vo_driver_busy(&vo); c.pass_talks = vo_pass_busy(&vo);
     if(pas_ask == 2) { pas_ask = 0; pasLoaded(&pas, pas_got); }
+    pcam_on = pcStep(&pcam, &c, go.phase == GP_BOARDING || go.phase == GP_ALIGHT);
     pasStep(&pas, &c, &game, &go, in);
+    if(pas.cur && !pcam_on && cx_now < 0) {                   /* 0x911B0, 0x91220: not in Crazy X */
+        PcView v;
+        pcam_now(&v);
+        if(go.rating >= 0 && go.phase == GP_ALIGHT) pcAlight(&pcam, &pas.cur->g, &v);
+        else for(int i = 0; i < pas.w.nev; i++) if(pas.w.ev[i].op == PG_EV_BOARD) pcBoard(&pcam, &pas.cur->g, &v);
+    }
+    drive_camera_hold(pcam.view != 0);
+    drStep(&dg, &pas.w, drive_steer(), !drive_reverse(), eye);
     vo_events(&vo, &pas.w);
     for(int i = 0; i < pas.w.nev; i++) if(pas.w.ev[i].op == PG_EV_SOUND) sound_play(pas.w.ev[i].id);
 }
@@ -1062,6 +1104,7 @@ static void step_world(int placed) {
         ride_now.lamps = night ? 1 : -1;
         ride_step(&ride, &ride_now);
     }
+    if(placed && have_pass) pcam_off();
     if(placed) fx_reset();
     memset(&f, 0, sizeof(f)); f.car = vehicle();
     drive_pose(f.pos, f.rot); memcpy(f.vel, d.vel, sizeof(f.vel)); f.speed = d.speed; f.heading = d.heading; f.yaw = d.rot[1]; f.roll = d.rot[2];
@@ -1090,12 +1133,15 @@ static void step_world(int placed) {
         if(cx.dens) drive_traffic_ease(cx.dens);
         if(cx.slow) drive_slow();
         drive_floor(cx.on, (const float (*)[2])cx.push); drive_fall_clock(cx.clock);
-        if(cx.state != cs) printf("STAGE state %d -> %d why %d time %d\n", cs, cx.state, cx.why, cx.elapsed); }
+        if(cx.state != cs) printf("STAGE state %d -> %d why %d time %d\n", cs, cx.state, cx.why, cx.elapsed);
+        if(have_pass) { cx_game(&cxg, &game); pass_step(&d, &in); done[0] = in.board_done; done[1] = in.alight_done; } }
     else { game_step(&game, &in, &go); if(have_pass) { pass_step(&d, &in); done[0] = in.board_done; done[1] = in.alight_done; } }
     if(play.minutes) { game.time_add = 0; go.time = game.time; }
     hud_events();
     hs.ranking = play.minutes || cx_now >= 0 ? 0 : prog_top100(play.city, play.another, go.total);
+    if(cx_now < 0 && go.phase == GP_CARRY && go.ride % 60 == 1 && go.ride > 60 && go.ride <= game.slow && go.time >= 600) sound_play(0x30016);       /* 0x98290: the customer's seconds */
     drive_hold(!go.can_drive);
+    if(have_pass) for(int i = 0; i < go.nsound; i++) if(go.sound[i] == 0x1010065) drEmpty(&dg);        /* PICK UP A CUSTOMER: he looks around */
     for(int i = 0; i < go.nsound; i++) if(!sound_say(go.sound[i]) && (!have_pass || !vo_game(&vo, go.sound[i]))) sound_play(go.sound[i]);
     world_sounds();
     if(go.phase != was) printf("GAME phase %d -> %d time %d cust %d dest %d total %d served %d\n", was, go.phase, go.time / 60, go.cust, go.dest, go.total, go.served);
@@ -1107,7 +1153,7 @@ static void hud_events(void) {
     hs.time = go.time; hs.clock_mode = play.minutes != 0; hs.total = go.total; hs.fare = go.fare;
     if(go.phase == GP_CARRY || go.phase == GP_BOARDING) fare_left = 120; else if(fare_left > 0) fare_left--;
     hs.fare_on = fare_left > 0;
-    hs.tip = go.tip_now; hs.combo = go.tip_combo; hs.tip_kind = -1; hs.rating = go.rating;
+    hs.tip = go.tip_now; hs.combo = go.tip_combo; hs.tip_kind = go.tip_now > 0 ? go.tip_kind : -1; hs.tip_level = go.tip_level; hs.tip_count = cx_now >= 0 ? 0 : go.aboard; hs.rating = go.rating;
     hs.cust_on = go.phase == GP_CARRY; hs.cust_time = go.ride; hs.cust_fast = game.fast; hs.cust_slow = game.slow;
     hs.arrow_on = go.arrow_mode == GA_ARROW; hs.arrow_scale = go.arrow_scale; memcpy(hs.arrow_rgb, go.arrow_rgb, sizeof(hs.arrow_rgb));
     hs.city = play.city; hs.ndest = go.phase == GP_CARRY && go.dest >= 0; hs.dest[0] = go.dest; hs.dist[0] = go.dest_dist;
@@ -1132,6 +1178,12 @@ static void hud_view(void) {
     for(int i = 0; i < 3; i++) d[i] = car_now.pos[i] + (i == 1 ? 12.0f : 0.0f) - eye[i];
     f = dot(d, fwd); if(f < 1.0f) f = 1.0f;
     hs.cust_x = 320.0f + FOCAL * dot(d, rgt) / f; hs.cust_y = 240.0f - FOCAL * dot(d, upv) / f;
+    if(cx_now >= 0) hs.cust_on = 0;                             /* 0x9835B: not in Crazy X */
+    if((hs.cust_near = have_pass && pas.have_head) != 0) for(int k = 0; k < 2; k++) {        /* the remaining time floats beside the customer's head */
+        for(int i = 0; i < 3; i++) d[i] = (k ? pas.head : pas.hip)[i] - eye[i];
+        f = dot(d, fwd); if(f < 1.0f) f = 1.0f;
+        *(k ? &hs.cust_x : &hs.cust_hx) = 320.0f + FOCAL * dot(d, rgt) / f; *(k ? &hs.cust_y : &hs.cust_hy) = 240.0f - FOCAL * dot(d, upv) / f;
+    }
     if(hs.ndest && land_shown != hs.dest[0] && land_ask < 0) {
         if(land_got == hs.dest[0]) { hud_landmark(0, land_got, land_buf); land_shown = land_got; }
         else { land_ask = hs.dest[0]; sem_signal(&io_sem); }
@@ -1199,7 +1251,7 @@ static void start_game(int seg, float *cam) {
     GameCfg cfg;
     int lv[4];
     prog_game_cfg(&cfg, play.another, play.driver); prog_traffic(1, lv); drive_traffic_level(lv);
-    if(cx_now < 0 && have_game && !rp && pass_open()) cfg.ext_anim = 1;
+    if((cx_now < 0 || (cx_own() && cx_stage(cx_now)->ncust > 0)) && have_game && !rp && pass_open()) cfg.ext_anim = 1;
     memset(&cx, 0, sizeof(cx));
     if(cx_now >= 0) {
         static const CxWorld world = { NULL, drive_ground_n, drive_sweep };
@@ -1902,6 +1954,7 @@ load_failed:
             drive_pose(p, r);
             step_us += timer_us_gettime64() - s0;
             if(rp) memcpy(r[0], tgt, sizeof(tgt)); else drive_camera(eye, r[0], &roll);
+            if(have_pass && pcam_on) { memcpy(eye, pcam.v.eye, sizeof(eye)); memcpy(r[0], pcam.v.target, sizeof(r[0])); roll = pcam.v.roll * (6.2831853f / 65536.0f); }
             cd_view_angle(fov);
             for(int i = 0; i < 3; i++) fwd[i] = r[0][i] - eye[i];
             norm(fwd);

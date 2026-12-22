@@ -23,7 +23,8 @@ enum {
     PG_EV_FAREWELL,     /* id, id2 = モーション、slot = 評価 (0x8D6B0)。id2 = 0xFFFFFFFF は無し */
     PG_EV_LATE,         /* 0x8D750 (モーション 39878) */
     PG_EV_NUDGE,        /* slot = 0/1 (0x8D7C0) */
-    PG_EV_ALONE         /* 誰も居なくなった (0x8D730) */
+    PG_EV_ALONE,        /* 誰も居なくなった (0x8D730) */
+    PG_EV_PROP          /* 持ち物が動き始める (0x975C0)。id = モーション、id2 = 0x5000xxx、slot = 0 普通 1 拡大も使う 2 形が6つを回る、*at = 車から見た置き場所 float[4][3] (このステップの間だけ有効) */
 };
 typedef struct { uint8_t op, slot, seat, special; uint32_t id, id2; const float *at; } PgEvent;     /* special: 種別106の声(別の再生方法) */
 

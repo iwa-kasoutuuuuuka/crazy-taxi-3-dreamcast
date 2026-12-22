@@ -35,9 +35,12 @@ typedef struct {
     int   fare_on, fare;            /* 運賃機械を出すか、運賃。0..9,999,999 */
     int   ranking;                  /* 0 = 出さない、1..99 */
     int   tip, combo, tip_kind;     /* このステップに発生したチップ(0=なし)、その時のコンボ、0 すり抜け 1 ジャンプ 2 ドリフト 3 Finish -1 言葉なし */
+    int   tip_level, tip_count;     /* 技の段階 (コインの色: 1 銅 2 銀 3以上 金)、乗っている人数 (コインの数。Crazy X は 0 = 言葉だけ、0x55407) */
     int   rating;                   /* このステップに出た評価。HUD_RATE_* */
     int   cust_on, cust_time;       /* 客の残り時間(フレーム)を出すか */
     int   cust_fast, cust_slow;     /* 色の境目 (Game.fast, Game.slow) */
+    int   cust_near;                /* 1 = cust_x/y は客の頭、cust_hx/hy は腰を投影した点 (0x98290 の動きをする)。0 = 前の置き方 */
+    float cust_hx, cust_hy;
     float cust_x, cust_y;           /* 表示の基準点 = 客か車を画面に投影した点。両方0なら (420,250) */
     int   arrow_on, arrow_yaw;      /* 矢印。カメラから見た向き = 目標の向き - カメラの向き (0 = 奥) */
     float arrow_scale;              /* 0 = 自動 (遠い時 2.8、1800 未満は 3.8 +- 1 で脈打つ)。GameOut.arrow_scale を渡せる */

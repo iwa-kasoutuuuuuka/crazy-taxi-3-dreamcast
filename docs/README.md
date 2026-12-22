@@ -42,8 +42,8 @@ Xbox版『クレイジータクシー3 ハイローラー』のデータとプ�
 
 | 場所 | 用途 | 大きさ | 版 |
 |---|---|---|---|
-| `build/disc/gdemu/02/` | **GDEMU用** | 約247MB | 最新 |
-| `build/disc/gdi/ct3dc.gdi` と `track01`〜`03` | エミュレーター用 | 約215MB | 最新 |
+| `build/disc/gdemu/02/` | **GDEMU用** | 約255MB | 最新 |
+| `build/disc/gdi/ct3dc.gdi` と `track01`〜`03` | エミュレーター用 | 約222MB | 最新 |
 | `build/disc/ct3cd/ct3cd.cdi` | CD-R用の予備 | 約180MB | **古い版**。隠し車種、全25ステージ、エンディング、高速化などは入っていない |
 
 ## 2. GDEMUで遊ぶ
@@ -144,6 +144,7 @@ OPTIONS の CONTROLLER SETTING で、A型とB型を選べます。
 - **客の輪の色**: 赤、橙、黄、黄緑、緑の順に行き先が遠くなります。青系は複数人の客です。
 - **料金**: 行き先までの距離で決まります。早く届けるほど賞金と追加の時間が多くなります。
 - **チップ**: ジャンプ、ドリフト、ほかの車のすれすれを抜ける技でもらえます。続けるとコンボで増え、強くぶつかると0に戻ります。
+- **乗り降り**: 乗車時は専用のカメラに切り替わり、運転手が客に身振りで応えます。楽器や荷物などを持つ客もいます。
 - **時間切れ**: 運んでいる途中の客の料金は入りません。
 
 細かい計算式は [GAME.md](GAME.md) にあります。
@@ -237,7 +238,7 @@ Dreamcastの処理を模した計算では、街の**約4分の1のコマ**が60
 | 速さ | 街の重い場面を軽くする |
 | 街の絵 | 混んだ場面で、部品の一部が描かれないコマがある(最も多いコマで171個)。街全体の点検も続けている |
 | クレイジーX | ピン倒しの 2-F は、試験運転では70本中54本まで。1-B も自動の試験運転ではほとんど成功しない。1-B の専用カメラが無い |
-| 客と運転手 | 手に持つ物、運転手の身振り、乗車時のカメラ、乳母車での客の向き |
+| 客と運転手 | 乳母車での客の向き、台本のある客だけの特別な身振り |
 | リプレイ | カードへの保存、近くの車の再現 |
 | 画面 | 日本語の案内文、元のポーズ画面、クレイジーXの地図、目的地の一覧 |
 | 隠し車両 | 街で隠し車両を使った記録が、タクシーの記録として残る |
@@ -392,7 +393,7 @@ python tools/dc/make_cdi.py build/work_disc/ct3cd.iso build/disc/ct3cd/ct3cd.cdi
 | 運転 | [PHYSICS](PHYSICS.md)、[HIT](HIT.md)、[CAMERA](CAMERA.md)、[TRAFFIC](TRAFFIC.md) |
 | 絵 | [RENDER](RENDER.md)、[SCENERY](SCENERY.md)、[FX](FX.md)、[PVR_NOTES](PVR_NOTES.md)、[DCSPLAT](DCSPLAT.md) |
 | 速さと実機対策 | [SPEED](SPEED.md)、[HWMODEL](HWMODEL.md)、[HARDWARE](HARDWARE.md)、[HWSAFE](HWSAFE.md) |
-| 人と物 | [CHARS](CHARS.md)、[MOTION](MOTION.md)、[PEDS](PEDS.md)、[PASSENGER](PASSENGER.md)、[CARS12](CARS12.md) |
+| 人と物 | [CHARS](CHARS.md)、[MOTION](MOTION.md)、[PEDS](PEDS.md)、[PASSENGER](PASSENGER.md)、[DETAIL](DETAIL.md)、[CARS12](CARS12.md) |
 | 遊びの規則 | [GAME](GAME.md)、[MODES](MODES.md)、[CRAZYX](CRAZYX.md)、[CRAZYX2](CRAZYX2.md)、[ENDING](ENDING.md)、[REPLAY](REPLAY.md) |
 | 画面と設定 | [UI](UI.md)、[OPTIONS](OPTIONS.md)、[MISC](MISC.md) |
 | 音と動画 | [AUDIO](AUDIO.md)、[AUDIOCHECK](AUDIOCHECK.md)、[MOVIE](MOVIE.md) |

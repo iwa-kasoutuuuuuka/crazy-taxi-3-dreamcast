@@ -9,7 +9,7 @@ extern const uint8_t pgKind[107];
 #define N(a) ((int)(sizeof(a) / sizeof(a)[0]))
 #define NONE 0xFFFFFFFFu
 #define TURN 10430.378f                         /* 65536 / 2pi */
-enum { F_AWAY = 1, F_MOVE = 4, F_POINT = 8, F_SCARED = 0x10, F_TIP = 0x20, F_SWAY = 0x40, F_SPECIAL = 0x80, F_OUT = 0x100, F_LEAVING = 0x200, F_EVADE = 0x2000, F_SIDE = 0x4000, F_SEATED = 0x8000, F_CRAZY = 0x10000 };   /* 人の +104 */
+enum { F_AWAY = 1, F_MOVE = 4, F_POINT = 8, F_SCARED = 0x10, F_TIP = 0x20, F_SWAY = 0x40, F_SPECIAL = 0x80, F_OUT = 0x100, F_LEAVING = 0x200, F_EVADE = 0x2000, F_SIDE = 0x4000, F_SEATED = 0x8000, F_CRAZY = 0x10000, F_MASK = 0x1000 };   /* 人の +104 */
 enum { P_CHANGE = 1, P_DONE = 8, P_FLEE = 0x10, P_LATE = 0x20, P_NOTICE = 0x40, P_FOREIGN = 0x100, P_WANT = 0x10000 };                /* 組の +78 */
 typedef const float (*CM)[3];
 #define P(i) (&g->p[g->who[i]])
@@ -70,8 +70,10 @@ static void hipNode(const PgWorld *w, const PgPerson *p, float o[4][3]) {       
 }
 
 /* ---- 地面 */
-static void floorTo(const PgWorld *w, const float *v, float *o) {                                            /* 2A2D0(v, 18) の点 */
-    PrpVec q, n; float y = v[1]; q.x = v[0]; q.y = v[1]; q.z = v[2]; if (w->ground && w->ground(w->user, &q, 18.f, &y, &n) != -1) { o[0] = v[0]; o[1] = y; o[2] = v[2]; } else if (o != v) memcpy(o, v, 12);
+static int floorTo(const PgWorld *w, const float *v, float *o) {                                            /* 2A2D0(v, 18) の点 */
+    PrpVec q, n; float y = v[1]; int a; q.x = v[0]; q.y = v[1]; q.z = v[2]; if (w->ground && (a = w->ground(w->user, &q, 18.f, &y, &n)) != -1) { o[0] = v[0]; o[1] = y; o[2] = v[2]; return a; }
+    if (o != v) memcpy(o, v, 12);
+    return -1;
 }
 static void stand(const PgWorld *w, const PgGroup *g, PgPerson *p, const float *v) {                         /* 97F60 */
     PrpVec q, n; float y = 0; int ok, force = g->state == PG_BOARDING || p->fl & F_LEAVING; q.x = v[0]; q.y = v[1]; q.z = v[2];
@@ -352,7 +354,9 @@ static void riding(PgWorld *w, PgGroup *g, PgPerson *p) {                       
     case 15:                                                                                                 /* 9C2D0 チップの身振り */
         if (g->count == 1) { play(p, PG_TIP[p->tip & 3], 0, 0); pvTip(w, g, p->tip); if (!p->index && p->tip == 3) { pgEmit(w, PG_EV_TIP, 0, 0, 0, 0, 0); pvDriver(w, PV_D_TIP, 0); } }
         else if (p->tip_combo % 5 == 0 && p->type >= 60) {
-            play(p, PG_GESTURE[p->type - 60][g->count - 1].m[p->seat & 3], 0, 0); if (!p->index) { pvTip(w, g, p->tip); pvDriver(w, PV_D_TIP, 0); } p->fl &= ~(uint32_t)F_SWAY;
+            const PgGesture *q = &PG_GESTURE[p->type - 60][g->count - 1]; int i = q->props;
+            play(p, q->m[p->seat & 3], 0, 0); if (!(p->seat & 3) && i >= 0) for (; PG_GPROPS[i][0] != NONE; i++) pgEmit(w, PG_EV_PROP, 0, 0, PG_GPROPS[i][0], PG_GPROPS[i][1], p->m[0]);
+            if (!p->index) { pvTip(w, g, p->tip); pvDriver(w, PV_D_TIP, 0); } p->fl &= ~(uint32_t)F_SWAY;
         } else { play(p, PG_TIP[pgRand(w) % 3], 0, 0); if (!p->index) pvTip(w, g, p->tip); }
         p->sub++; break;
     case 16: if (p->done) { sit(p, 20); p->sub++; } break;                                                   /* 97580 */
@@ -415,8 +419,16 @@ static void exits(PgWorld *w, PgGroup *g, int side) {                           
     else if (d2 == NONE && res == 2 && !crazy) { const uint32_t *t = PG_DRVEXIT[2 + side]; d2 = t[1 + pgRand(w) % t[0]]; }
     pgEmit(w, PG_EV_FAREWELL, res, side, d1, d2, 0); pvAlight(w, g, crazy);
 }
-static void soundsOf(PgWorld *w, PgPerson *p) {                                                              /* 小物の音 975C0 と 9EF50 の表。小物の形は描かない */
-    if (p->prop >= 0) { int i = p->prop; for (;;) { if (PG_PROPS[i].at >= 0 && PG_PROPS[i].sound != NONE && (float)p->prop_t >= PG_PROPS[i].at && (float)p->prop_t < PG_PROPS[i].at + 1) pgEmit(w, PG_EV_SOUND, 0, 0, PG_PROPS[i].sound, 0, p->hip); if (PG_PROPS[i].flags >> 31) break; i++; } p->prop_t++; }
+static void soundsOf(PgWorld *w, PgPerson *p) {                                                              /* 小物 975C0 と音、9EF50 の表 */
+    if (p->prop >= 0 && (p->prop_t || p->time == 0)) {                                                        /* 9C6F0: モーションの頭 (つなぎの後) で始まる */
+        const PgPropRec *q = &PG_PROPS[p->prop]; float t = (float)p->prop_t;
+        for (;; q++) {
+            if (!p->prop_t && !(q->flags >> 8 & 0xFF)) pgEmit(w, PG_EV_PROP, (int)(q->flags & 0xFF), 0, q->motion, q->object, p->m[0]);
+            if (q->at >= 0 && q->sound != NONE && t >= q->at && t < q->at + 1) pgEmit(w, PG_EV_SOUND, 0, 0, q->sound, 0, p->hip);
+            if (q->flags >> 31) break;
+        }
+        p->prop_t++;
+    }
     if (p->sound >= 0 && !p->blending) while (PG_SOUNDS[p->sound].at >= 0 && (float)PG_SOUNDS[p->sound].at <= p->time) { pgEmit(w, PG_EV_SOUND, 0, 0, PG_SOUNDS[p->sound].id, 0, p->hip); p->sound++; }
 }
 static void alighting(PgWorld *w, PgGroup *g, PgPerson *p) {                                                 /* 9F610、表 1B616C */
@@ -547,8 +559,8 @@ void pgPlace(PgWorld *w, PgGroup *g, int type, int n, const float pos[3], int no
             v.y = y; { float t[3] = { v.x, v.y, v.z }; for (j = 0; j < i && !(dist2(t, g->p[j].m[3]) > 225); j++) ; }      /* 元のまま: 先の誰か1人から離れていればよい */
             if (j < i) { q[1] = y; memcpy(c, q, 12); break; }
         }
-        p->index = p->seat = (int16_t)i; p->speed = 1; p->prop = p->sound = -1; p->m[0][0] = p->m[1][1] = p->m[2][2] = 1; floorTo(w, q, p->m[3]); p->n[1] = 1; memcpy(p->home, q, 12);
-        loop(p, 0x4BA50, 0, 0); k = pgKind[type]; p->fl = (k & 1 ? 0 : 0x400u) | (k & 2 ? 0x800u : 0);
+        p->index = p->seat = (int16_t)i; p->speed = 1; p->prop = p->sound = -1; p->m[0][0] = p->m[1][1] = p->m[2][2] = 1; attr = floorTo(w, q, p->m[3]); p->n[1] = 1; memcpy(p->home, q, 12);
+        loop(p, 0x4BA50, 0, 0); k = pgKind[type]; p->fl = (k & 1 ? 0 : 0x400u) | (k & 2 ? 0x800u : 0) | (attr == 5 || attr == 14 ? F_MASK : 0);        /* 96FC5: 海の底ならシュノーケル */
     }
 }
 void pgBoard(PgWorld *w, PgGroup *g, int dest) {                                                             /* 96A10。よけている人が居れば立ち直るまで待つ (96960) */

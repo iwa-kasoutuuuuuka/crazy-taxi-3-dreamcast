@@ -190,12 +190,13 @@ static struct {
     int t, low;                             /* 経過、10秒未満になってから */
     float dig[17];                          /* 運賃機械の数字の位置: 0 空白、1..10 = 数字 0..9 */
     int fare, rank;                         /* 板が出てからのステップ数。引っ込む時は減る */
-    int rate_t, rate; int tip_t, tip_kind, tip_combo, tip_cents; float slide;
-    struct { int t, cents; float x, y, vx, vy; } coin[4]; int ncoin;
+    int rate_t, rate; int tip_t, tip_kind, tip_combo, tip_cents; float slide, word;
+    struct { int t, cents, level, n; float x, y, vy; } coin[8]; int ncoin, tip_last;
+    int cu, cu_b, cu_old, cu_v; float cu_x, cu_y, cu_vx, cu_k, cu_s, cu_f;      /* 客の残り時間: 0 なし 1 近付く 2 付いて行く、色 */
     int dest_t, big_t, ndest, dest[4], city; int warn, warn_t, msg, msg_t, cls; float pulse;
 } H;
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
-void hud_reset(void) { memset(&H, 0, sizeof(H)); H.rate_t = H.tip_t = H.big_t = -1; H.dest_t = -1; for(int i = 0; i < 4; i++) { H.coin[i].t = -1; H.dest[i] = -1; } }
+void hud_reset(void) { memset(&H, 0, sizeof(H)); H.rate_t = H.tip_t = H.big_t = -1; H.dest_t = -1; H.tip_last = 99; for(int i = 0; i < 8; i++) H.coin[i].t = -1; for(int i = 0; i < 4; i++) H.dest[i] = -1; }
 
 static void roll(float *p, float target) {  /* 数字の帯は一方向へ回る。空白との間はそのまま動く */
     float d = target - *p, v = fabsf(d) * .3f;
@@ -204,6 +205,25 @@ static void roll(float *p, float target) {  /* 数字の帯は一方向へ回る
 }
 static void set_digits(float *p, int n, int v, int minimum) {   /* p[0] が最上位。頭の0は空白 (下から minimum 桁は必ず出す) */
     for(int i = n - 1; i >= 0; i--) { int show = n - 1 - i < minimum || v > 0; roll(&p[i], show ? (float)(v % 10 + 1) : 0.0f); v /= 10; }
+}
+
+static void cust_step(const hud_state_t *s) {   /* 0x98290: 腰の所から頭の右上へ回りながら飛び、後は付いて行く */
+    static const float A[5] = { 1, 1.12f, 1.24f, 1.12f, 1 }, B[5] = { 1, 1.16f, 1.28f, 1.16f, 1 };
+    float tx = s->cust_x + 28, ty = s->cust_y - 28, dx, dy, d; int f = s->cust_time, r = clampi(f, 0, 999 * 60), b = f <= 0 ? 4 : f < 180 ? 3 : f > s->cust_fast ? 0 : f > s->cust_slow ? 1 : 2;
+    if(!s->cust_on || !s->cust_near) { if(!s->cust_on) H.cu = 0; return; }
+    if(!(fabsf(s->cust_x) < 4000 && fabsf(s->cust_y) < 4000 && fabsf(s->cust_hx) < 4000 && fabsf(s->cust_hy) < 4000)) return;
+    if(!H.cu) { H.cu = 1; H.cu_x = s->cust_hx; H.cu_y = s->cust_hy; H.cu_s = 15; H.cu_k = 1; H.cu_b = H.cu_old = b; H.cu_f = 1; }
+    dx = tx - H.cu_x; dy = ty - H.cu_y; d = fsqrt(dx * dx + dy * dy);
+    if(H.cu == 1 && d < 5) { H.cu = 2; H.cu_vx = 1; }
+    if(H.cu == 1) { dx /= d; dy /= d; H.cu_x += .9f * dx + H.cu_s * dy; H.cu_y += .9f * dy - H.cu_s * dx; H.cu_s *= .94f; if(++H.cu_v > 300) { H.cu = 2; H.cu_vx = 1; } }
+    else { H.cu_vx += (tx - H.cu_x - H.cu_vx) * .18f; H.cu_x += H.cu_vx; H.cu_y += (ty - H.cu_y) * .25f; H.cu_v = 0; }
+    if(b != H.cu_b) { H.cu_old = H.cu_b; H.cu_b = b; H.cu_f = 0; } else if(H.cu_f < 1) { H.cu_f += .075f; if(H.cu_f > 1) H.cu_f = 1; }
+    if(f > s->cust_slow || f <= 0) H.cu_k = 1;
+    else if(f < 180) H.cu_k = B[r % 30 % 5];
+    else if(r % 60 >= 45) H.cu_k = A[r % 60 % 5];
+    else if(r % 60 >= 30) H.cu_k -= (H.cu_k - 1) * .02f;
+    else H.cu_k += .02f;
+    if(H.cu_k > 1.6f) H.cu_k = 1.6f;
 }
 
 void hud_step(const hud_state_t *s) {
@@ -215,10 +235,15 @@ void hud_step(const hud_state_t *s) {
     if(s->ranking > 0) set_digits(H.dig + 15, 2, clampi(s->ranking, 1, 99), 1);
     if(s->rating != HUD_RATE_NONE && s->rating >= -2 && s->rating <= 2) { H.rate = s->rating; H.rate_t = 0; } else if(H.rate_t >= 0 && ++H.rate_t >= 164) H.rate_t = -1;
     if(s->tip > 0) {
+        H.word = s->tip_kind == H.tip_last ? 0 : 100; H.tip_last = s->tip_kind;        /* 言葉は前と違う技の時だけ滑って入る (0x2BB164) */
         H.tip_t = 0; H.slide = 100; H.tip_kind = s->tip_kind; H.tip_combo = clampi(s->combo, 0, 99);
-        int k = H.ncoin++ & 3; H.coin[k].t = 0; H.coin[k].cents = clampi(s->tip, 0, 99999); H.coin[k].x = 306; H.coin[k].y = 480; H.coin[k].vy = -11.5f - (float)k * .6f;
-    } else if(H.tip_t >= 0) { H.slide *= .7f; if(++H.tip_t >= 84) H.tip_t = -1; }
-    for(int i = 0; i < 4; i++) if(H.coin[i].t >= 0) { H.coin[i].t++; H.coin[i].y += H.coin[i].vy; H.coin[i].vy += .4f; if(H.coin[i].y > 500) H.coin[i].t = -1; }
+        for(int i = 0, n = clampi(s->tip_count, 0, 4); i < n; i++) {                   /* 0x53540: 1人に1枚 */
+            int k = H.ncoin++ & 7; H.coin[k].t = 0; H.coin[k].cents = clampi(s->tip, 0, 99999); H.coin[k].level = s->tip_level; H.coin[k].n = i ? 0 : n;
+            H.coin[k].x = 320 - (float)((n - 1) * 5 + i * 10); H.coin[k].y = 240 + 8 * (float)i; H.coin[k].vy = 12 + (float)(H.ncoin * 5 & 7) * .2f;
+        }
+    } else if(H.tip_t >= 0) { H.slide *= .7f; H.word *= .7f; if(++H.tip_t >= 84) { H.tip_t = -1; H.tip_last = 99; } }
+    for(int i = 0; i < 8; i++) if(H.coin[i].t >= 0) { H.coin[i].t++; H.coin[i].vy -= .5f; H.coin[i].x += 5; H.coin[i].y -= H.coin[i].vy; if((H.coin[i].vy < 0 && H.coin[i].y > 100) || H.coin[i].t > 90) H.coin[i].t = -1; }
+    cust_step(s);
     int n = clampi(s->ndest, 0, 4), same = n == H.ndest && s->city == H.city; for(int i = 0; i < n; i++) same &= s->dest[i] == H.dest[i];
     if(!same) { H.ndest = n; H.city = s->city; for(int i = 0; i < 4; i++) H.dest[i] = i < n ? s->dest[i] : -1; H.dest_t = n ? 0 : -1; } else if(H.dest_t >= 0 && H.dest_t < 100000) H.dest_t++;
     if(s->chosen && H.big_t < 0) H.big_t = 0; else if(!s->chosen) H.big_t = -1; else if(H.big_t < 100000) H.big_t++;
@@ -292,23 +317,42 @@ static void draw_rating(void) {                 /* 0x53a90 */
 }
 
 static void draw_tip(void) {                    /* 0x53290。言葉の色 0x1cb78c */
-    static const char *const word[4] = { "Crazy Through!", "Crazy Jump!", "Crazy Drift!", "Crazy Finish!" }; char b[16];
-    for(int i = 0; i < 4; i++) if(H.coin[i].t >= 0) {           /* コイン (0x53540)。軌道は近似 */
-        float k = fcos((float)H.coin[i].t * .2f); int c = H.coin[i].cents;
-        spr_rot(S_COIN, 0, H.coin[i].x, H.coin[i].y, SPR[S_COIN].w * (.15f + .85f * fabsf(k)), SPR[S_COIN].h, 0, WHITE);
-        snprintf(b, sizeof(b), "$%d.%02d", c / 100, c % 100); text_i(F_5, 320, H.coin[i].y - 12, UI_LEFT, 1, 0, 0xfff0a000, 0xffffff00, b);
+    static const char *const word[4] = { "Crazy Through!", "Crazy Jump!", "Crazy Drift!", "Crazy Finish!" }; char b[32];
+    static const uint32_t metal[3] = { 0xffffb24c, 0xffe5e5e5, 0xffffff7f };        /* 銅 銀 金 */
+    for(int i = 0; i < 8; i++) if(H.coin[i].t >= 0) {           /* コイン (0x53540) */
+        float k = fcos((float)((int)(H.coin[i].vy * H.coin[i].vy) << 11 & 0xffff) * TURN), z = .75f + .025f * (float)H.coin[i].t; int c = H.coin[i].cents, l = H.coin[i].level;
+        if(z > 1.2f) z = 1.2f;
+        spr_rot(S_COIN, 0, 320 + (H.coin[i].x - 320) * 1.538f, 240 + (H.coin[i].y - 240) * 1.538f, SPR[S_COIN].w * z * (.15f + .85f * fabsf(k)), SPR[S_COIN].h * z, 0, metal[l <= 1 ? 0 : l == 2 ? 1 : 2]);
+        if(!H.coin[i].n) continue;
+        float y = (H.coin[i].y - 140) * .5f + 140;
+        int m = snprintf(b, sizeof(b), "$%d.%d", c / 100, c % 100);            /* 元のまま: 1ドルちょうどは $1.0 */
+        if(H.coin[i].n > 1) snprintf(b + m, sizeof(b) - (size_t)m, " x%d", H.coin[i].n);
+        text_i(F_5, 320, y, UI_LEFT, 1, 0, 0xffffff00, 0xffa0a000, b);
     }
     if(H.tip_t < 0) return;
-    float a = H.tip_t >= 80 ? (84 - H.tip_t) * .25f : 1; int x = (int)H.slide;
-    if(H.tip_kind >= 0 && H.tip_kind < 4) text_i(F_5, 525 + x, 120, UI_CENTER, 1, 0, fade(0xfff0a000, a), fade(0xffffff00, a), word[H.tip_kind]);
+    float a = H.tip_t >= 80 ? (84 - H.tip_t) * .25f : 1; int x = (int)H.slide, w = (int)H.word;
+    if(H.tip_kind >= 0 && H.tip_kind < 4) text_i(F_5, 525 + w, 120, UI_CENTER, 1, 0, fade(0xfff0a000, a), fade(0xffffff00, a), word[H.tip_kind]);
     if(H.tip_combo > 1) {
-        text_i(F_5, H.tip_combo < 10 ? 484 : 470, 150, UI_LEFT, 1, 0, fade(0xfff0a000, a), fade(0xffffff00, a), "COMBO");
-        snprintf(b, sizeof(b), "%d", H.tip_combo); text_i(F_14, 564 + x, 146, UI_RIGHT, 1, 0, fade(0xfff0a000, a), fade(0xffffff00, a), b);
+        text_i(F_5, H.tip_combo < 10 ? 484 : 470, 150, UI_LEFT, 1, 0, fade(0xfff0f000, a), fade(0xfff0f0f0, a), "COMBO");
+        snprintf(b, sizeof(b), "%d", H.tip_combo); text_i(F_14, 564 + x, 146, UI_RIGHT, 1, 0, fade(0xfff0f000, a), fade(0xfff0f0f0, a), b);
     }
 }
 
+static void cust_draw(int t) {                  /* 0x981C0 の後半: 数字の左 = x+15,40,65 (1桁は28) - 幅/2 */
+    static const uint16_t S[10] = { S_SMALL0, S_SMALL1, S_SMALL2, S_SMALL3, S_SMALL4, S_SMALL5, S_SMALL6, S_SMALL7, S_SMALL8, S_SMALL9 };
+    int d[3], n = 0; float x = H.cu_x, y = H.cu_y - 10 - 16 * H.cu_k; x = x < -5 ? -5 : x > 545 ? 545 : x; y = y < 40 ? 40 : y > 430 ? 430 : y;
+    if(t >= 100) d[n++] = t / 100;
+    if(t >= 10) d[n++] = t / 10 % 10;
+    d[n++] = t % 10;
+    for(int i = 0; i < n; i++) {
+        const ui_spr_t *g = &SPR[S[d[i]]]; float l = floorf(x + (float)(n == 1 ? 28 : 15 + 25 * i) - (float)g->w * .5f);
+        if(H.cu_f < 1) spr_to(S[d[i]], H.cu_old, l, floorf(y), g->w * H.cu_k, g->h * H.cu_k, WHITE);
+        spr_to(S[d[i]], H.cu_b, l, floorf(y), g->w * H.cu_k, g->h * H.cu_k, fade(WHITE, H.cu_f));
+    }
+}
 static void draw_cust(const hud_state_t *s) {   /* 0x52430 */
     float x = s->cust_x, y = s->cust_y; int f = s->cust_time, t = clampi(f, 0, 999 * 60) / 60, b = f <= 0 ? 4 : f < 180 ? 3 : f > s->cust_fast ? 0 : f > s->cust_slow ? 1 : 2, d[3], n = 0;
+    if(H.cu && s->cust_near) { cust_draw(t); return; }
     if(x == 0 && y == 0) { x = 420; y = 250; }
     if(!(x > -1000 && x < 2000 && y > -1000 && y < 2000)) return;
     x = floorf(x < 40 ? 40 : x > 520 ? 520 : x); y = floorf(y < 60 ? 60 : y > 440 ? 440 : y);

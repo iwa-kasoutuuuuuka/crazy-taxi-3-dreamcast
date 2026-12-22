@@ -25,7 +25,8 @@ static void one(CH *c) {     /* next sample */
     if(c->loop && c->p == c->lsa && !c->have) { c->lh = c->h; c->ls = c->s; c->have = 1; }
     if(c->type == 3 && c->lea > 4096 && !(c->p & 4095) && !(c->base & 2047 & 31)) { uint32_t f = (c->base + (c->p >> 1)) >> 11; if(!fresh[f]) { stale++; if(at - stale_at > 1) { snprintf(stale_t + strlen(stale_t), sizeof stale_t - strlen(stale_t), "%s%.1f", *stale_t ? ", " : "", at); } stale_at = at; } fresh[f] = 0; }
     c->prev = c->cur; c->cur = nib(c); c->p++;
-    if(c->p >= c->lea) { if(!c->loop) { c->on = 2; return; } c->p = c->lsa; if(c->type == 2) { c->h = c->lh; c->s = c->ls; } } }
+    static int fly = -1; if(fly < 0) fly = getenv("SIM_FLY") != NULL;
+    if((fly && c->type == 3 ? c->p & ~3u : c->p) >= c->lea) { if(!c->loop) { c->on = 2; return; } c->p = c->lsa; if(c->type == 2) { c->h = c->lh; c->s = c->ls; } } }
 void sim_run(double clk) {     /* everything up to this moment */
     pthread_mutex_lock(&mx); init(); static int16_t o[2 * FS]; uint32_t n = 0;
     while(at < clk) { double l = 0, r = 0, cl[NC] = {0}, cr[NC] = {0}; uint32_t on = 0; at += 1.0 / FS;
@@ -55,7 +56,7 @@ uint32_t snd_mem_available(void) { uint32_t m = 0; for(int i = 0; i < nmb; i++) 
 int snd_sfx_chn_alloc(void) { for(int i = 0; i < 64; i++) if(!used[i]) { used[i] = 1; return i; } return -1; } void snd_sfx_chn_free(int c) { used[c] = 0; }
 void snd_sh4_to_aica_start(void) {} void snd_sh4_to_aica_stop(void) {}
 void spu_memload_sq(uintptr_t d, void *s, size_t n) { pthread_mutex_lock(&mx); if(d < 0x30000 || d + n > sizeof ram || d & 31 || (uintptr_t)s & 31) bad++; else { memcpy(ram + d, s, n); fresh[d >> 11] = 1; } pthread_mutex_unlock(&mx); }
-uint16_t snd_get_pos(unsigned c) { return ch[c].p; }
+uint16_t snd_get_pos(unsigned c) { static int f = -1; if(f < 0) f = getenv("SIM_FLY") != NULL; return f && ch[c].lea > 3 && ch[c].p > ch[c].lea - 3 ? ch[c].lea - 3 : ch[c].p; }     /* SIM_FLY: as Flycast 2.7 */
 int snd_sh4_to_aica(void *p, uint32_t sz) { aica_cmd_t *k = p; aica_channel_t *a = (void *)k->cmd_data; uint32_t w = a->cmd & 15; pthread_mutex_lock(&mx); CH *c = &ch[k->cmd_id & 63]; (void)sz; cmds++; cmdframe++;
     if(w == 1 && a->cmd & AICA_CH_START_SYNC) { for(int i = 0; i < 32; i++) if(k->cmd_id >> i & 1) { if(!ch[i].armed) bad++; if(i > 1 && i < 2 * AUD_STREAMS) { ch[i].cat = i < 4 ? C_LONG : C_CHEER; fprintf(lg, "%.3f %s begins vol %d pan %d rate 0 ok\n", at, CN[ch[i].cat], ch[i].tl, ch[i].pan); } ch[i].on = 1; ch[i].armed = 0; } }
     else if(w == 1) { int cat = c->cat; memset(c, 0, sizeof *c); c->cat = cat; c->s = 127; c->base = a->base; c->type = a->type; c->loop = a->loop; c->lsa = a->loopstart & 0xffff; c->lea = (a->loopend & 0xffff) - lea_minus * !!a->loop; c->step = pitch(a->freq); c->tl = TLV[a->vol & 255]; c->pan = a->pan; gains(c); c->on = !(a->cmd & AICA_CH_START_DELAY); c->armed = !c->on; starts++; if(a->length > 65535 || a->vol > 255 || a->pan > 255 || c->step > 2) bad++; }

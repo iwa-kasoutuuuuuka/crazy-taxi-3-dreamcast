@@ -48,6 +48,7 @@ typedef struct {
     int arrow_mode, arrow_yaw; float arrow_scale, arrow_rgb[3];   /* arrow_yaw は世界座標の向き atan2(dx,dz) */
     int time, ride, countdown;    /* 残りフレーム */
     int fare, tip, total;         /* 表示中の運賃+チップ、未合算のチップ、合計 (セント) */
+    int tip_kind, tip_level;      /* tip_now の技 0 すり抜け 1 ジャンプ 2 ドリフト (0x553C0 の第1引数)、段階 (コインの色) */
     int combo, tip_now, tip_combo;/* このフレームに発生したチップ(1人分)とその時のコンボ */
     int rating;                   /* このフレームに出た評価。-1=なし、-2=時間切れで逃げられた */
     int money_state;              /* HUD運賃機械の状態 (2bb208) */

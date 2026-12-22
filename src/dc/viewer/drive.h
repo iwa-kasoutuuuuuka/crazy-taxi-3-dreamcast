@@ -59,6 +59,9 @@ void *drive_col2(void);                                     /* Col2 * for prpGro
 int  drive_ray(void *unused, const float from[3], const float d[3]);        /* 1 = a wall or ground between from and from + d */
 float drive_kmh(void);
 float drive_speed(void);
+int  drive_ray_at(void *unused, const float from[3], const float d[3], float at[3]);   /* the same with the place of the hit */
+void drive_camera_state(float eye[3], float eyeVel[3], float eyeGoal[3], float target[3], float targetVel[3], float targetGoal[3], float *roll);   /* roll: 65536 = full turn */
+void drive_camera_hold(int on);                             /* 1 = the chase camera stands still while another one is shown */
 int  drive_steer(void);                                     /* 65536 = full turn */
 int  drive_reverse(void);
 int  drive_gear(void);                                      /* 0 reverse, 1..5 */
