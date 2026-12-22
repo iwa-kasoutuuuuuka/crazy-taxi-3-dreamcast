@@ -8,7 +8,7 @@
 #include "readahead.h"
 static FILE *img; static uint8_t *all; static uint32_t nsec; static pthread_mutex_t drv = PTHREAD_MUTEX_INITIALIZER; static size_t limit; static atomic_int fails, errs, reads, quit;
 int __wrap_cdrom_read_sectors_ex(void *b, int s, int n, int mode);
-size_t pc_room(void); size_t pc_room(void) { static unsigned k; return ++k / 8 % 4 == 3 ? 0 : limit; }       /* full now and then */
+size_t pc_room(void); size_t pc_room(void) { static atomic_uint k; return ++k / 8 % 4 == 3 ? 0 : limit; }       /* full now and then */
 int cdrom_reinit(void) { return 0; } int cdrom_read_toc(CDROM_TOC *t, bool h) { (void)t; (void)h; return 0; } uint32 cdrom_locate_data_track(CDROM_TOC *t) { (void)t; return 45150; }
 void thd_sleep(int ms) { struct timespec t = { 0, ms * 20000L }; nanosleep(&t, NULL); }
 void *thd_create(bool d, void *(*f)(void *), void *a) { static pthread_t t; (void)d; pthread_create(&t, NULL, f, a); return &t; }
@@ -42,7 +42,7 @@ static void *reader(void *a) {
 int main(int c, char **v) {
     if(c < 2 || !(img = fopen(v[1], "rb"))) return 2;
     unsigned sd = c > 2 ? (unsigned)atoi(v[2]) : 1; srand(sd);
-    nsec = 16000; all = malloc((size_t)nsec * 2048); if(!all || fread(all, 2048, nsec, img) != nsec) return 2;
+    nsec = 32000; all = malloc((size_t)nsec * 2048); if(!all || fread(all, 2048, nsec, img) != nsec) return 2;
     limit = (size_t)(c > 3 ? atoi(v[3]) : 6000) * 1024;
     ra_init();
     for(int i = 0; i < 8; i++) {                        /* the same directory by hand */
@@ -56,6 +56,7 @@ int main(int c, char **v) {
         int f = rand() % 8; uint32_t o = rand() % 4 ? 0 : (uint32_t)rand() % (L[f] * 2048), n = rand() % 3 ? 0 : 1 + (uint32_t)rand() % 700000;
         ra_want(F[f], o, n, 1 << rand() % 5);
         if(rand() % 4 == 0) ra_drop(1 << rand() % 6);
+        if(rand() % 7 == 0) for(int i = rand() % 6; i; i--) ra_give();
         if(rand() % 6 == 0) ra_age();
         if(rand() % 5 == 0) ra_hurry(rand() % 2);
         if(rand() % 9 == 0) ra_hold(rand() % 3 == 0);

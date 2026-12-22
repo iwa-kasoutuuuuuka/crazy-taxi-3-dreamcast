@@ -8,6 +8,7 @@
 |---|---|---|---|
 | main | viewer.c | ゲーム、描画、`aud_update`、メニュー、読み込み | — |
 | disc | viewer.c `io_thread` | `sound_io` → `vo_io` (`read_pass`) → `read_land` → 街のチャンク 1 個 (`io_chunk`) | `io_sem` / 終わらない |
+| 先読み | viewer/readahead.c `work` | 次の画面のファイルを 128 KB ずつメイン RAM へ (`LOAD.md`)。ファイルは開かず、セクタだけを読む | `change` / 終わらない |
 | card | progress.c | メモリーカード。リプレイの保存も `prog_call` でここ | `go`/`jst` / 終わらない |
 | movie | movie.c `read_thread` | 動画ファイルの先読み | `sem`、`quit` を立てて join。閉じるのは join の後 |
 
@@ -27,8 +28,10 @@
 
     sound.c lock → gdrom.c disc_lock → KOS cache_mutex → _g1_ata_mutex
     sound.c lock → audio.c slock
+    gdrom.c disc_lock → KOS cache_mutex → readahead.c lock
 
 - `sound.c lock`: 曲とせりふを開く・足す・閉じる。disc スレッドは読んでいる間も持つので、main は場面の切り替え (`sound_quiet`、`sound_city`、`sound_scene(-1)`) でだけ取る。運転中は取らない。
+- `readahead.c lock`: 一番内側。ドライブが読んでいる間は放す。`malloc` が失敗した時の `ra_give` もこれだけを取る。
 - `audio.c slock`: `aud_stream_close` と `aud_update`。main は trylock なので待たない。
 - `viewer.c io_lock`: `fd` の seek と read の組。
 

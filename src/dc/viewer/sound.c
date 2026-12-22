@@ -48,6 +48,9 @@ void sound_init(void) {
     if(aud_init()) { printf("CT3DC: no sound\n"); return; }
     on = 1;
     say = vox("/cd/say.vox", &say_file);
+}
+void sound_banks(void) {
+    if(!on || drive) return;
     drive = bank("/cd/drive.snd"); hud = bank("/cd/hud.snd");
     printf("CT3DC: sound banks drive %d hud %d, sound RAM free %lu\n", !!drive, !!hud, (unsigned long)snd_mem_available());
 }
