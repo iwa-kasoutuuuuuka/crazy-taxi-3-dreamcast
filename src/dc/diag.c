@@ -578,8 +578,10 @@ static void hardware(void) {
         put(3, WHITE, "SEEN X%5d..%d Y%5d..%d L%d R%d", lo[0], hi[0], lo[1], hi[1], trig[0], trig[1]);
         names(list, sizeof(list), c.buttons); put(4, YELLOW, "NOW  %s", list);
         names(list, sizeof(list), seen); put(5, WHITE, "SEEN %s", list);
-        if(p & CONT_X && low != SFXHND_INVALID) snd_sfx_play(low, 220, 0);
-        if(p & CONT_Y && high != SFXHND_INVALID) snd_sfx_play(high, 220, 255);
+        int ch = 0;
+        if(p & CONT_X && low != SFXHND_INVALID) ch = snd_sfx_play(low, 220, 0);
+        if(p & CONT_Y && high != SFXHND_INVALID) ch = snd_sfx_play(high, 220, 255);
+        if(ch < 0) put(16, RED, "NO FREE SOUND CHANNEL"); else if(p & (CONT_X | CONT_Y)) put(16, WHITE, "SOUND %s SENT, CHANNEL %d", p & CONT_X ? "LEFT" : "RIGHT", ch);
         if(p & CONT_A && vib) purupuru_rumble_raw(vib, 0x11u | 7u << 12 | 40u << 16 | 1u << 24);
         held = c.buttons & CONT_B ? held + 1 : 0;
         pause16();
@@ -663,6 +665,12 @@ void diag_pad(cont_state_t *in) {
     static uint64_t t_place;
     uint64_t t = now_us();
     uint32_t dpad = in->buttons & (CONT_DPAD_UP | CONT_DPAD_DOWN | CONT_DPAD_LEFT | CONT_DPAD_RIGHT), press = 0;
+    if(has_opt('c') && t_ready) {                       /* test: a player presses the combinations */
+        static uint64_t t0;
+        if(!t0) t0 = t;
+        int s = (int)((t - t0) / 500000);
+        if(s == 10 || s == 24) { in->ltrig = in->rtrig = 255; in->buttons |= s == 10 ? CONT_DPAD_UP : CONT_DPAD_RIGHT; dpad = in->buttons; }
+    }
     count_frame(t);
     ov_upload();
     if(ov_on && t - t_sec > 1500000) {                  /* menus */

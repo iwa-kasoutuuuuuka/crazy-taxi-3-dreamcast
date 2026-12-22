@@ -716,7 +716,7 @@ static void load_traffic(int city) {
     }
     fd = keep;
     if(!ok) {                                           /* nothing half read may stay for the next round */
-        for(uint32_t i = 0; i < ttexn; i++) if(ttx[i]) pvr_mem_free(ttx[i]);
+        for(uint32_t i = 0; ttx && i < ttexn; i++) if(ttx[i]) pvr_mem_free(ttx[i]);
         ttexn = 0; free(tcar); tcar = NULL; free((void *)tdir); tdir = NULL; ntcar = 0;
     }
     if(cx_own()) return;
