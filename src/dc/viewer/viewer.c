@@ -393,7 +393,7 @@ static int load_city(const char *name) {
         for(int k = 0; k < 3; k++) { path[k][0] = s->start[0] + 10000.0f * k * fsin(a); path[k][1] = s->start[1]; path[k][2] = s->start[2] + 10000.0f * k * fcos(a); }
     }
     PVR_SET(0x11c, hd.pt_alpha_ref);
-    far_dist = hd.draw_distance;
+    far_dist = hd.draw_distance; cull_mode = 3;
     printf("CT3DC: %s loaded, %lu chunks, %lu textures, VRAM free %lu, path %d\n", name, (unsigned long)hd.chunk_count,
            (unsigned long)hd.texture_count, (unsigned long)pvr_mem_available(), npath);
     return npath > 1;
@@ -1772,7 +1772,7 @@ load_failed:
     if(showing && !end_load_file(END_ROLL, "/cd/roll.pak")) printf("CT3DC: no roll.pak\n");
     if(cx_now >= 0 && !rp && !end_load_file(END_STAGE, "/cd/stage.pak")) printf("CT3DC: no stage.pak, VRAM free %lu\n", (unsigned long)pvr_mem_available());
     clr_on = 0;
-    seg = 0; t = 0; paused = 0; acc = 0; stuck = 0;
+    seg = 0; t = 0; paused = 0; acc = rp ? 0 : 1; stuck = 0;                   /* one step before the first picture: it places the camera and fills the display */
     if(mode == 0) start_game(0, cam);
     if(mode) { replay_close(); showing = 0; }
     if(rp) have_game = 0; else if(mode == 0 && !attract && !nscript) record_start();
@@ -1797,7 +1797,7 @@ load_failed:
         if(attract && (press & (CONT_START | CONT_A))) goto new_round;
         if(showing && ((press & CONT_START) || (auto_menu && show.frame > 900))) end_show_step(&show, 1);
         if(showing && show.state != END_SHOW_ROLL) { ending_close(); goto new_round; }
-        if(press & CONT_START && !showing && !asking()) { if(mode) { mode = colbuf ? 0 : 1; paused = 0; } else paused = !paused; }
+        if(press & CONT_START && !showing && !asking()) { if(mode) { mode = colbuf ? 0 : 1; paused = 0; cull_mode = 3; far_dist = hd.draw_distance; }      /* Y and B of the view */ else paused = !paused; }
         if(paused && !mode && (press & CONT_B) && menus) { open_main = 1; goto new_round; }
         if(press & CONT_X && !rp && (mode || paused)) { mode = mode == 1 ? 2 : 1; yaw = atan2f(fwd[0], fwd[2]); }      /* view along the route, free view */
         if(press & (CONT_START | CONT_X) && !showing && !asking()) note_text(mode ? "" : paused && rp ? "PAUSE  START:RETURN B:MENU" : paused ? "PAUSE  START:RETURN B:TITLE X:VIEW" : "");

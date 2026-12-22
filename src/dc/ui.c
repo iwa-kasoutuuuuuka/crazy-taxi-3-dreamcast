@@ -518,7 +518,11 @@ void menu_draw(const menu_t *m) {
         case MENU_MODE: backdrop(S_H_MODE); rows(m, 8); help(HELP); break;
         case MENU_STAGES: backdrop(S_H_MODE);
             int rows_all = list_n(m) + 1, top = clampi(m->cursor - 6, 0, rows_all > 13 ? rows_all - 13 : 0);      /* 13 rows, the rest scrolls */
-            for(int i = top; i < rows_all && i < top + 13; i++) { float y = 124.0f + 22.0f * (float)(i - top); uint32_t c = i == m->cursor ? WHITE : BLACK; if(i == m->cursor) bar(320, y, 15, .72f - .22f * fsin((float)(m->frame % 60) * .10472f)); text_i(F_4, 320, y, UI_CENTER, .9f, 0, c, c, i < list_n(m) ? (m->kind ? m->replays : m->stages)[i] : "EXIT"); }
+            for(int i = top; i < rows_all && i < top + 13; i++) {
+                float y = 124.0f + 22.0f * (float)(i - top); uint32_t c = i == m->cursor ? WHITE : BLACK; const char *t = i < list_n(m) ? (m->kind ? m->replays : m->stages)[i] : "EXIT"; int n = ((int)width_i(F_4, t, .9f, 0) + 31) / 8;
+                if(i == m->cursor) bar(320, y, n > 15 ? n : 15, .72f - .22f * fsin((float)(m->frame % 60) * .10472f));      /* as long as the name */
+                text_i(F_4, 320, y, UI_CENTER, .9f, 0, c, c, t);
+            }
             if(rows_all > 13) { char b[16]; snprintf(b, sizeof(b), "%d/%d", m->cursor + 1 < rows_all ? m->cursor + 1 : rows_all - 1, rows_all - 1); text_i(F_4, 520, 100, UI_RIGHT, .7f, 0, BLACK, BLACK, b); }
             help(HELP); break;
         case MENU_RULES: backdrop(head[clampi(m->city, 0, 2)]); rows(m, rules(m)); help(HELP); break;
