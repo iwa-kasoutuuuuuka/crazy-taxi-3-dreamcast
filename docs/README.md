@@ -1,62 +1,403 @@
 # クレイジータクシー3 Dreamcast版
-Xbox版のデータを解析し、KallistiOSで作り直しているDreamcast版。最終更新 2026-12-22。目標は全場面60fps。計画と経緯は [PLAN.md](PLAN.md)。
 
-## 試し方
-| イメージ | 形式 | 大きさ |
+Xbox版『クレイジータクシー3 ハイローラー』のデータとプログラムを解析し、Dreamcastで動くように作り直しているプロジェクトです。元のXboxのプログラムをそのまま動かしているのではなく、動きや規則を読み取って、C言語と KallistiOS(Dreamcast用の開発環境)で書き直しています。
+
+- **最終更新**: 2026-12-22
+- **進み具合**: 全体で約92%(作業量からの目安)
+- **目標**: 全場面で60fps。Xbox版より速く動かす
+- **動かす機械**: GDEMU(SDカードからゲームを読む装置)を付けたDreamcast
+
+> **まだDreamcastの実機では一度も動かしていません。** ここに書いた動作確認は、すべてパソコン上のエミュレーター Flycast v2.7 か、パソコン用に作った検査版での結果です。
+
+## 目次
+1. [必要な物](#1-必要な物)
+2. [GDEMUで遊ぶ](#2-gdemuで遊ぶ)
+3. [パソコンで試す](#3-パソコンで試す)
+4. [操作方法](#4-操作方法)
+5. [遊べる内容](#5-遊べる内容)
+6. [確認できていること、まだのこと](#6-確認できていることまだのこと)
+7. [残っている課題](#7-残っている課題)
+8. [困ったとき](#8-困ったとき)
+9. [自分で作る](#9-自分で作る)
+10. [検査の方法](#10-検査の方法)
+11. [フォルダーの中身](#11-フォルダーの中身)
+12. [文書の一覧](#12-文書の一覧)
+13. [権利について](#13-権利について)
+
+---
+
+## 1. 必要な物
+
+| 物 | 説明 |
+|---|---|
+| Dreamcast本体とGDEMU | 対象の環境 |
+| SDカード | FAT32形式。128GBのカードが使えることは、利用者が実機で確認済み |
+| コントローラー | 差し込み口Aにつなぐ |
+| メモリーカード(ビジュアルメモリ) | 記録と設定の保存用。空きが8ブロック必要。無くても遊べる |
+| 振動パック | あれば振動する。無くても遊べる |
+
+ディスクイメージは、このリポジトリには**入っていません**。元のゲームのデータを含むためです。Xbox版のISOから自分で作ります([9章](#9-自分で作る))。
+
+### イメージの種類
+
+| 場所 | 用途 | 大きさ | 版 |
+|---|---|---|---|
+| `build/disc/gdemu/02/` | **GDEMU用** | 約247MB | 最新 |
+| `build/disc/gdi/ct3dc.gdi` と `track01`〜`03` | エミュレーター用 | 約215MB | 最新 |
+| `build/disc/ct3cd/ct3cd.cdi` | CD-R用の予備 | 約180MB | **古い版**。隠し車種、全25ステージ、エンディング、高速化などは入っていない |
+
+## 2. GDEMUで遊ぶ
+
+1. SDカードをパソコンに入れます。
+2. `build/disc/gdemu/02` を、**フォルダーごと**SDカードの一番上の階層へコピーします。
+   - `02` がすでに使われていれば、空いている次の番号に名前を変えます。
+   - `01` は通常GDEMUのメニュー用なので、変えません。
+   - フォルダーの中は `disc.gdi`、`track01.bin`、`track02.raw`、`track03.bin` の4つです。名前は変えないでください。
+3. パソコンで「安全に取り外し」をしてから、カードをGDEMUに戻します。
+4. Dreamcastの電源を入れ、GDEMUのメニューから選びます。
+
+正常なら、SEGAなどのロゴ、題名のロゴ、紹介の動画、題名画面の順に進みます。動画は START か A で飛ばせます。
+
+## 3. パソコンで試す
+
+エミュレーター Flycast で `build/disc/gdi/ct3dc.gdi` を開きます。
+
+エミュレーターは、実機の描画の重さやメモリーの待ち時間を再現しません。滑らかに動いても、**実機で同じ速さになる証拠にはなりません。**
+
+## 4. 操作方法
+
+### メニュー
+
+| 操作 | 働き |
+|---|---|
+| 十字キー、スティック | 選ぶ |
+| 左右(ステージとリプレイの一覧) | 6つずつ移動 |
+| A | 決定 |
+| B | 戻る |
+| X(運転手の選択画面) | 乗り物を変える。タクシー → 人力車 → 乳母車 → 馬車 |
+
+題名画面で約20秒待つと、デモが始まります。
+
+### 運転
+
+OPTIONS の CONTROLLER SETTING で、A型とB型を選べます。
+
+| 働き | A型(初期設定) | B型 |
 |---|---|---|
-| `build/disc/gdemu/02/`(フォルダーごと) | **GDEMU用** GD-ROM、2352バイト/セクター(最新版) | 約247MB |
-| `build/disc/gdi/ct3dc.gdi`(同じフォルダーの `track01`〜`03` も必要) | GD-ROM | 約157MB |
-| `build/disc/ct3cd/ct3cd.cdi` | CD-R | 約180MB |
+| ハンドル | スティック | スティック |
+| アクセル | R | A |
+| ブレーキ | L | B |
+| 前進ギア(D) | A | R |
+| 後退ギア(R) | B | L |
+| ホップ(跳ねる) | Y | Y |
+| 一時停止 | START | START |
 
-`gdemu` と `gdi` は最新版。`ct3cd.cdi` は1つ前の版で、隠し車種などは入っていない。Flycast v2.7(`emulator/flycast/flycast.exe`)では3つとも題名画面まで起動する。
-**対象はGDEMU(実機)。まだ実機では一度も動かしていない。** `build/disc/gdemu/02` をSDカードの直下へ置く。`02` が使用済みなら空いている次の番号に変える(`01` はふつうメニュー用)。SDカードはFAT32の128GBが使える(利用者がGDEMUの実機で確認済み)。起動しなければ `ct3cd.cdi` を同じように番号のフォルダーへ入れて試す。
+客を乗せる時と降ろす時は、輪や目的地の中で完全に止まります。
 
-## 進み具合(全体で約92%、重みは目安)
-課題と対策は [ISSUES.md](ISSUES.md)。
+### 一時停止中
 
-| 分野 | 状態 | 残り |
+| 操作 | 働き |
+|---|---|
+| START | 運転に戻る |
+| B | 題名へ戻る |
+| X | 景色の確認 |
+
+景色の確認は、開発用の機能です。
+
+| 操作 | 働き |
+|---|---|
+| X | 経路に沿う視点と、自由な視点を切り替える |
+| スティック、L、R、十字キー上下 | 自由な視点を動かす |
+| Y、B | 描き方と、見える距離を変える(運転に戻ると元に戻る) |
+| START | 運転に戻る |
+
+### リプレイ
+
+| 操作 | 働き |
+|---|---|
+| A | 後ろから追う |
+| B | 車に付けた6か所のカメラ(十字キーで選ぶ) |
+| X | 車の周りを回る |
+| Y | 道の先から見る(十字キー上下で高さを変える) |
+| R / L | 前から見る / 後ろ向きに見る |
+| スティック右 / 左 | 4倍で進める / 2倍で戻す |
+| START | 一時停止。停止中に B で一覧へ戻る |
+
+## 5. 遊べる内容
+
+### 街で客を運ぶ
+
+| 画面の名前 | 街の特徴 | 最初から選べる運転手 |
 |---|---|---|
-| 街の表示、運転、当たり判定、一般車、歩行者、小物 | 3都市で動く | 高速化、絵の総点検 |
-| 通常モード(客、料金、時間、結果) | 遊べる。乗車から着席まで絵で確認 | 手に持つ物、運転手の身振り、乗車時のカメラ |
-| 車と運転手 | 12台・12人と隠し車種3つ(人力車、乳母車、馬車)。運転手選択でX。今は最初から選べる(元は開放が必要) | 乳母車の客の向き |
-| クレイジーX | 全25ステージ。ピン倒しの 2-F は、試験運転では70本中54本まで | 転がる球、UFO、歓声の音、1-B の専用カメラ |
-| リプレイ | 直前の走り(約8分)と付属15本 | カードへの保存、近くの車の再現 |
-| メニュー、設定、記録、メモリーカード | 動く。曲の選択と振動も効く | 日本語の案内文 |
-| 音楽、効果音、声 | 元の音と波形で比較し、曲の出だしの乱れと大きすぎる音量を修正 | クレイジーXの専用音。**耳での確認はまだ** |
-| 動画 | 起動時、街の紹介、街の中の大画面 | - |
-| 終了後の場面 | エンディングとスタッフロール、開放の通知、GAME OVER | 元のポーズ画面、クレイジーXの地図 |
+| WEST COAST | 坂の多い海沿いの街 | AXEL、B.D.Joe、GENA、GUS |
+| GLITTER OASIS | 夜の歓楽街と砂漠 | ANGEL、BIXBITE、VENUS、ZAX |
+| SMALL APPLE | 高いビルの並ぶ夜の街 | SLASH、ICEMAN、CINNAMON、HOT-D |
 
-Flycastでの速さ: 測った場面(3都市、クレイジーX 1-F と 1-D など)はどれも約60fps。Flycastは描画の重さを再現しないので、**実機の速さの証拠にはならない**。計算による実機の予測([HWMODEL](HWMODEL.md))では、都市の約4分の1のフレームが60fpsに届かない(最大約20ミリ秒)。高速化の第2弾を進めている。
+遊び方は次から選びます。
 
-## 文書
-- 計画と形式: [PLAN](PLAN.md) [FORMATS](FORMATS.md) [GAMEDATA](GAMEDATA.md) [DCPACK](DCPACK.md) [COL2](COL2.md)
-- 運転: [PHYSICS](PHYSICS.md) [HIT](HIT.md) [CAMERA](CAMERA.md) [TRAFFIC](TRAFFIC.md)
-- 絵: [RENDER](RENDER.md) [SCENERY](SCENERY.md) [FX](FX.md) [HARDWARE](HARDWARE.md) [HWMODEL](HWMODEL.md) [HWSAFE](HWSAFE.md) [SPEED](SPEED.md) [PVR_NOTES](PVR_NOTES.md) [DCSPLAT](DCSPLAT.md)
-- 人と物: [CHARS](CHARS.md) [MOTION](MOTION.md) [PEDS](PEDS.md) [PASSENGER](PASSENGER.md)
-- 遊び: [GAME](GAME.md) [MODES](MODES.md) [CRAZYX](CRAZYX.md) [CRAZYX2](CRAZYX2.md) [ENDING](ENDING.md) [REPLAY](REPLAY.md) [UI](UI.md) [OPTIONS](OPTIONS.md) [CARS12](CARS12.md) [MISC](MISC.md)
-- 音と動画: [AUDIO](AUDIO.md) [AUDIOCHECK](AUDIOCHECK.md) [MOVIE](MOVIE.md)
+| 項目 | 内容 |
+|---|---|
+| PLAY BY NORMAL RULES | 通常の規則。客を早く届けると残り時間が増える |
+| WORK FOR 3 / 5 / 10 MINUTES | 決まった時間だけ営業する |
+| ANOTHER DAY | 客の配置が変わる。3-A と 3-B を達成すると出る |
 
-## 解析用のツール
-`python tools/xiso.py <ISO> extracted` で展開。`tools/gxmd.py`・`tools/col.py` は検証と統計、`tools/render.py`・`tools/street.py` は表示確認(numpy, pillow, moderngl)、`tools/pvr.py` はDC用テクスチャ変換の試作、`tools/residency.py` はRAM試算。
+- **客の輪の色**: 赤、橙、黄、黄緑、緑の順に行き先が遠くなります。青系は複数人の客です。
+- **料金**: 行き先までの距離で決まります。早く届けるほど賞金と追加の時間が多くなります。
+- **チップ**: ジャンプ、ドリフト、ほかの車のすれすれを抜ける技でもらえます。続けるとコンボで増え、強くぶつかると0に戻ります。
+- **時間切れ**: 運んでいる途中の客の料金は入りません。
 
-## Dreamcast版を作る手順
-1. `python tools/dc/convert_city.py all`(街3つと車)、`python tools/dc/make_path.py`(走行経路)、`python tools/dc/convert_col.py ac`(`lv` `sa` も)と `python tools/dc/convert_col2.py`(圧縮した衝突)、`python tools/dc/convert_chars.py all`(人物)、`python tools/dc/convert_scenery.py`(空・海)、`python tools/dc/convert_walls.py`(見えない壁と復帰地点)、`python tools/dc/convert_game.py`(客と目的地)、`python tools/dc/convert_fx.py`(効果)、`python tools/dc/convert_audio.py all`(音声)。`physics_ref.c` `hit_ref.c` `camera_ref.c` を変えたら `python tools/dc/gen_physics_col2.py`… `build/data` へ
-   続けて `python tools/dc/convert_traffic.py trf` と `pak`(一般車)、`python tools/dc/convert_props.py all`(歩行者と小物)、`python tools/dc/convert_chars.py subset build/data/chars/ped.mot --tags ped`、`python tools/dc/convert_cars.py`(12台)、`python tools/dc/convert_ui.py`・`convert_ui2.py`(画面の素材)、`python tools/dc/convert_movie.py`(動画)、`python tools/dc/convert_pass.py`・`convert_voice.py`(客の体、動き、声)、クレイジーXとリプレイは [CRAZYX](CRAZYX.md) と [REPLAY](REPLAY.md) の手順。その後で、Git Bashで `bash tools/dc/make_packs.sh PYTHON`(ディスク用の街データ、約2分)
-2. WSLで `tools/setup/all_gdi.sh` … プログラムとエミュレーター用ディスクを `build/disc` へ。`TAGS="ac x0 r9"` で必要な物だけ作れる
-   - `gdi` 題名から遊ぶ(動画と声を含む全部入り)、`menu` `menux` 自動でメニューを操作、`dash` 操作記録つき
-   - `ac` `lv` `sa` 自動走行。3文字目は `a`〜`l` = 車、`m` `n` `o` = 隠し車種、`q` = 12秒で終わる回(例 `acq`)
-   - `x0`〜`xo` クレイジーXの25ステージ、`e0`〜`e2` エンディング、`n0` 開放の通知、`r0`〜`r5` `ra`〜`ri` 付属リプレイ、`r9` 20秒走って自分の走りを再生
-   - データは全部トラック3(高密度域)に置く。KallistiOS は低密度域を読むので、`src/dc/viewer/gdrom.c` が目次の読み込みを高密度域へ替える。40,000セクターの制限はもう無い
-3. WSLで `tools/setup/host_viewer.sh`、続けて `python tools/dc/ta_render.py ac_00600` … PC上での検査
-4. Git Bashで `bash emulator/run.sh gdi gdi/ct3dc.gdi 45 6` … Flycastで45秒動かし、画面とログを `emulator/work_gdi` へ。自分で遊ぶときは `emulator/flycast/flycast.exe` に `build/disc/gdi/ct3dc.gdi` を渡す
+細かい計算式は [GAME.md](GAME.md) にあります。
 
-5. GDEMU用: `python tools/dc/make_gdemu.py`(`build/disc/gdi` から作る。EDC/ECCの検査つき)
-6. CD-R用: WSLで `bash src/dc/game_images.sh`、続けて `python tools/dc/make_cdi.py build/work_disc/ct3cd.iso build/disc/ct3cd/ct3cd.cdi`(約180MB、中身は `.gdi` と同じ)。
+### クレイジーX(全25ステージ)
 
-## 操作
-(OPTIONS の CONTROLLER SETTING で A / B 型を切替。下は A 型)
-- メニュー: 十字キー、A 決定、B 戻る。題名で20秒待つとデモ。動画は START か A で飛ばす
-- 運転手選択: 十字キーで運転手、X で乗り物(タクシー、人力車、乳母車、馬車)
-- 運転: スティック、R アクセル、L ブレーキ、A Dギア、B Rギア、Y ホップ
-- START 一時停止。停止中は B 題名へ、X 視点の確認(X 切替、Y 裏面消去、B 描画距離、スティックとトリガーで移動)
-- リプレイ: A 追従、B 車体の6か所(十字キー)、X 周回、Y 道の先(上下で高さ)、R 前から、L 後ろ向き、スティック右で4倍、左で戻し、START 一時停止、停止中のB で一覧へ
+今の版は、試しやすいように**最初から全ステージを選べます**。名前は画面の表示どおりです。
+
+| ステージ | 名前 | 制限時間 | 目標 |
+|---|---|---|---|
+| 1-A | CRAZY JUMP | 50秒 | 400m以上跳ぶ |
+| 1-B | CRAZY HOME-RUN | 50秒 | 球を450m以上飛ばす |
+| 1-C | CRAZY BALL | 60秒 | 球に10回当てる |
+| 1-D | CRAZY TORNADE | 60秒 | 客を1人届ける |
+| 1-E | CRAZY BALLOONS | 80秒 | 風船を15個割る |
+| 1-F | CRAZY FOOTBALL | 40秒 | 客を1人届ける |
+| 1-G | CRAZY U.F.O. | 60秒 | UFOを9機倒す |
+| 1-H | CRAZY RING | 90秒 | 時間内に輪を8回以上くぐる |
+| 1-I | CRAZY POLES | 80秒 | 客を8人届ける |
+| 1-J | CRAZY RAMPS | 60秒 | 客を1人届ける |
+| 1-K | CRAZY LOGS | 35秒 | 客を1人届ける |
+| 1-L | CRAZY PLATES | 40秒 | 客を1人届ける |
+| 2-A | CRAZY HOPPER | 45秒 | 客を1人届ける |
+| 2-B | CRAZY RISE | 35秒 | 客を1人届ける |
+| 2-C | CRAZY FLOOR | 50秒 | 客を1人届ける |
+| 2-D | CRAZY CANYON | 30秒 | 客を1人届ける |
+| 2-E | CRAZY AIR | 45秒 | 客を1人届ける |
+| 2-F | CRAZY BOWRING | 60秒 | ピンを70本すべて倒す |
+| 2-G | CRAZY TURN | 35秒 | 客を1人届ける |
+| 2-H | CRAZY INFINITY | 40秒 | 客を1人届ける |
+| 2-I | CRAZY RUSH | 55秒 | 客を3人届ける |
+| 2-J | CRAZY ZIGZAG | 35秒 | 客を1人届ける |
+| 3-A | CRAZY ATTACK | 4分 | 6か所を順に通り、最後の枠で止まる |
+| 3-B | CRAZY TOUR | 9分 | 40か所を決まった順に回る |
+| S-S | CRAZY SPECIAL | 6分 | 35か所を好きな順に回る |
+
+### 達成すると開く物
+
+元のゲームの条件です。隠し車両とステージは、今の版では最初から使えます。
+
+| 条件 | 開く物 |
+|---|---|
+| 1-A〜1-L をすべて達成 | 目的地の一覧(画面はまだ無い) |
+| 2-A〜2-J をすべて達成 | 人力車、乳母車、馬車 |
+| 3-A と 3-B を達成 | ANOTHER DAY |
+| S-S を達成 | どの街でも12人全員を選べる |
+
+実際に全部を達成して順に開く、通しの確認はまだです。
+
+### そのほか
+
+- **リプレイ**: 直前の自分の走りを約8分まで見られます。付属のリプレイも15本あります。自分の走りをカードへ保存する機能は、まだありません。
+- **OPTIONS**: 時間、難しさ、振動、操作の型、街ごとの曲、音量を変えられます。
+- **RECORDS**: 街ごとの記録(5位まで)とクレイジーXの記録を見られます。
+- **保存**: 記録か設定が変わると自動で保存します。使うカードは A1、A2、B1 の順に探し、最初に見つけたセーブを使います。別のカードに差し替えられた時は、勝手に上書きしません。保存中はカードを抜かないでください。
+- **動画と演出**: 起動時のロゴと紹介、街の紹介、街の中の大画面、エンディングとスタッフロール、開放の通知、GAME OVER。
+
+## 6. 確認できていること、まだのこと
+
+### 確認できていること
+
+| 内容 | 方法 |
+|---|---|
+| 起動から題名、メニュー、3都市、25ステージ、エンディング3種の表示 | Flycastで動かし、画面を目で確認 |
+| 3都市とクレイジーX 1-F、1-D などが約60fps | Flycastで測定 |
+| 車の動き、当たり判定、カメラ、客の規則 | 元のプログラムをパソコン上で動かし、数値を比較 |
+| クレイジーX 24ステージの進行 | 同じ方法で比較(2-F だけは未比較) |
+| 曲、声、効果音 | 元の音と波形を比較し、見つけた不具合6件のうち5件を修正 |
+| 59場面で異常終了、メモリーの誤り、描画用メモリーのあふれが無い | パソコン版の自動検査 |
+| 読み込みに失敗しても題名へ戻る | わざと失敗させて確認 |
+| GDEMU用イメージの誤り検出符号 | 全セクターを検査 |
+
+### まだ確認していないこと
+
+- GDEMUの実機で起動するか
+- 実機での速さと、読み込みの待ち時間
+- 音を実際に耳で聞いた時の印象
+- 本物の振動パックとメモリーカードでの動き
+- 人が普通に遊んだ時の難しさ
+
+### 実機の速さの予測
+
+Dreamcastの処理を模した計算では、街の**約4分の1のコマ**が60fpsに間に合いません。最も重いコマは約20ミリ秒で、60fpsに必要な16.67ミリ秒を超えます。主な原因は描画チップではなく、CPUの計算量です。これも測定ではなく、予測です。詳しくは [HWMODEL.md](HWMODEL.md) にあります。
+
+## 7. 残っている課題
+
+一覧と対策は [ISSUES.md](ISSUES.md) にあります。主な物は次のとおりです。
+
+| 分野 | 残っていること |
+|---|---|
+| 速さ | 街の重い場面を軽くする |
+| 街の絵 | 混んだ場面で、部品の一部が描かれないコマがある(最も多いコマで171個)。街全体の点検も続けている |
+| クレイジーX | ピン倒しの 2-F は、試験運転では70本中54本まで。1-B も自動の試験運転ではほとんど成功しない。専用の効果音と、1-B の専用カメラが無い |
+| 客と運転手 | 手に持つ物、運転手の身振り、乗車時のカメラ、乳母車での客の向き |
+| リプレイ | カードへの保存、近くの車の再現 |
+| 画面 | 日本語の案内文、元のポーズ画面、クレイジーXの地図、目的地の一覧 |
+| 隠し車両 | 街で隠し車両を使った記録が、タクシーの記録として残る |
+| 読み込み | 時間の短縮 |
+
+## 8. 困ったとき
+
+| 症状 | 確かめること |
+|---|---|
+| GDEMUのメニューに出ない | フォルダーの番号が途切れていないか、フォルダーの中に `disc.gdi` があるか |
+| 起動しない | カードがFAT32か、4つのファイルがそろっているか。だめなら予備の `ct3cd.cdi` を別の番号のフォルダーに入れて試す |
+| `DISC READ ERROR` と出る | 3秒後に題名へ戻る。何度も出るなら、カードへコピーし直す |
+| 記録が残らない | カードの空きが8ブロックあるか。OPTIONS の SAVE & LOAD で保存し直す |
+| 画面が止まった | 止まった画面と、直前にしていたことを写真かメモで残す |
+
+[TEST_GUIDE.md](TEST_GUIDE.md) に、実機テストの手引きがあります。ただし、手引きにある診断用の操作(L+R+十字キー)は**次の版からの機能**で、今のイメージにはまだ入っていません。
+
+## 9. 自分で作る
+
+### 用意する物
+
+- 自分で持っている Xbox版のISO
+- Windows と、WSL の Ubuntu 24.04
+- Git Bash
+- Python(`numpy`、`pillow`、`moderngl` を使う)
+- エミュレーターで確かめるなら Flycast v2.7(`emulator/flycast/` に置く)
+
+スクリプトの多くは、プロジェクトが `G:\Crazy Taxi 3` にある前提です。別の場所に置く場合は、`tools/setup/*.sh` の先頭にある `P=` などを直してください。
+
+### 手順
+
+**1. 開発環境を作る(最初だけ、WSLで)**
+
+`tools/setup/check.sh` は、必要な物を調べ、KallistiOS v2.2.2 を取得します。続けて `hostlibs.sh`、`build_toolchain.sh`、`build_kos.sh` を実行します。
+
+**2. ISOを展開する**
+
+```
+python tools/xiso.py <ISOのファイル名> extracted
+```
+
+**3. データをDreamcast用に変換する**
+
+| 内容 | コマンド(`python tools/dc/` に続けて) |
+|---|---|
+| 街と車 | `convert_city.py all` |
+| 走行経路 | `make_path.py` |
+| 当たり判定 | `convert_col.py ac`(`lv` と `sa` も)、続けて `convert_col2.py` |
+| 見えない壁と復帰地点 | `convert_walls.py` |
+| 人物 | `convert_chars.py all` |
+| 歩行者の動き | `convert_chars.py subset build/data/chars/ped.mot --tags ped` |
+| 空と海 | `convert_scenery.py` |
+| 客と目的地 | `convert_game.py` |
+| 効果 | `convert_fx.py` |
+| 音 | `convert_audio.py all` |
+| 一般車 | `convert_traffic.py trf` と `convert_traffic.py pak` |
+| 歩行者と小物 | `convert_props.py all` |
+| 運転手の車12台 | `convert_cars.py` |
+| 画面の素材 | `convert_ui.py`、`convert_ui2.py` |
+| 動画 | `convert_movie.py` |
+| 客の体、動き、声 | `convert_pass.py`、`convert_voice.py` |
+
+次の物は、それぞれの文書に手順があります。
+
+- クレイジーX: [CRAZYX.md](CRAZYX.md) と [CRAZYX2.md](CRAZYX2.md)
+- リプレイ: [REPLAY.md](REPLAY.md)
+- 隠し車両: [CARS12.md](CARS12.md)
+- エンディング: [ENDING.md](ENDING.md)
+- 軽くした一般車: [SPEED.md](SPEED.md)
+
+後半の変換の一部は、リポジトリに入れていない `build/` の下のスクリプトを使います。そのため、**GitHubにある物だけでは、まだ全部のデータを作れません。**
+
+**4. ディスク用にまとめる(Git Bashで、約2分)**
+
+```
+bash tools/dc/make_packs.sh <Pythonの場所>
+```
+
+**5. プログラムとイメージを作る(WSLで)**
+
+```
+TAGS=gdi bash tools/setup/all_gdi.sh
+```
+
+**6. GDEMU用に変換する**
+
+```
+python tools/dc/make_gdemu.py
+```
+
+CD-R用は、WSLで `bash src/dc/game_images.sh` を実行し、続けて次を実行します。
+
+```
+python tools/dc/make_cdi.py build/work_disc/ct3cd.iso build/disc/ct3cd/ct3cd.cdi
+```
+
+### 試験用のイメージ
+
+`TAGS="ac x0 r9"` のように指定すると、その場面から始まるイメージを作れます。
+
+| 指定 | 始まる場面 |
+|---|---|
+| `gdi` | 題名(遊ぶ時はこれ) |
+| `ac` `lv` `sa` | 3都市の自動走行 |
+| `aca`〜`acl`、`acm` `acn` `aco` | 12台の車、隠し車両3つ |
+| `acq` | 12秒で終わる回 |
+| `x0`〜`x9`、`xa`〜`xo` | クレイジーXの25ステージ |
+| `e0` `e1` `e2` | 各街のエンディング |
+| `n0` | 開放の通知とGAME OVER |
+| `r0`〜`r5`、`ra`〜`ri` | 付属のリプレイ |
+| `r9` | 20秒走り、その走りを再生 |
+| `menu` `menux` | メニューの自動操作 |
+| `dash` | 決まった操作での走行 |
+
+## 10. 検査の方法
+
+| 目的 | コマンド | 使う所 |
+|---|---|---|
+| 変更の前後を59場面で比べる | `bash tools/regress/run.sh` | Git Bash か WSL |
+| 今の状態を新しい基準にする | `bash tools/regress/accept.sh` | 同上 |
+| 3都市とメニューをパソコン版で動かす | `bash tools/setup/host_viewer.sh` | WSL |
+| Flycastで45秒動かし、画面を6枚撮る | `bash emulator/run.sh gdi gdi/ct3dc.gdi 45 6` | Git Bash |
+
+自動検査は、異常終了、メモリーの誤り、描画用メモリーのあふれ、車の位置の違い、絵の違いを調べます。実際の速さ、音、動画、振動は調べられません。詳しくは [REGRESS.md](REGRESS.md) にあります。
+
+## 11. フォルダーの中身
+
+| 場所 | 中身 | GitHub |
+|---|---|---|
+| `src/dc/` | Dreamcast版のプログラム | あり |
+| `src/reference/` | 元のゲームから読み取った動きと規則 | あり |
+| `src/host/` | パソコンで検査するための置き換え部品 | あり |
+| `tools/` | 解析、変換、構築、検査の道具 | あり |
+| `docs/` | 文書 | あり |
+| `emulator/` | Flycastを動かすスクリプト | スクリプトだけ |
+| `extracted/` | ISOから取り出した元のデータ | なし |
+| `build/` | 変換したデータとディスクイメージ | なし |
+
+### 仕組みの要点
+
+- 街は小さな区画に分け、走りながら必要な部分だけを読み込みます。Dreamcastのメモリー(16MB)に街全体は入らないためです。
+- データはすべて、ディスクの高密度領域(トラック3)に置いています。
+- 遠くの建物や車は、粗い形に替えて描画を軽くしています。
+
+## 12. 文書の一覧
+
+| 分野 | 文書 |
+|---|---|
+| 計画と課題 | [PLAN](PLAN.md)、[ISSUES](ISSUES.md) |
+| 実機テスト | [TEST_GUIDE](TEST_GUIDE.md)、[DIAG](DIAG.md) |
+| データの形式 | [FORMATS](FORMATS.md)、[GAMEDATA](GAMEDATA.md)、[DCPACK](DCPACK.md)、[COL2](COL2.md) |
+| 運転 | [PHYSICS](PHYSICS.md)、[HIT](HIT.md)、[CAMERA](CAMERA.md)、[TRAFFIC](TRAFFIC.md) |
+| 絵 | [RENDER](RENDER.md)、[SCENERY](SCENERY.md)、[FX](FX.md)、[PVR_NOTES](PVR_NOTES.md)、[DCSPLAT](DCSPLAT.md) |
+| 速さと実機対策 | [SPEED](SPEED.md)、[HWMODEL](HWMODEL.md)、[HARDWARE](HARDWARE.md)、[HWSAFE](HWSAFE.md) |
+| 人と物 | [CHARS](CHARS.md)、[MOTION](MOTION.md)、[PEDS](PEDS.md)、[PASSENGER](PASSENGER.md)、[CARS12](CARS12.md) |
+| 遊びの規則 | [GAME](GAME.md)、[MODES](MODES.md)、[CRAZYX](CRAZYX.md)、[CRAZYX2](CRAZYX2.md)、[ENDING](ENDING.md)、[REPLAY](REPLAY.md) |
+| 画面と設定 | [UI](UI.md)、[OPTIONS](OPTIONS.md)、[MISC](MISC.md) |
+| 音と動画 | [AUDIO](AUDIO.md)、[AUDIOCHECK](AUDIOCHECK.md)、[MOVIE](MOVIE.md) |
+| 検査 | [REGRESS](REGRESS.md) |
+
+## 13. 権利について
+
+『クレイジータクシー3』の著作権は権利者にあります。このリポジトリは非公開で、元のISO、取り出したデータ、変換したデータ、ディスクイメージは入れていません。イメージは、自分で持っているゲームから作り、他人に配らないでください。
