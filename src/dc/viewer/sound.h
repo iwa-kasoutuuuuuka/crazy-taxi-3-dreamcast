@@ -13,6 +13,9 @@
 #define sound_frame(d, h, n) ((void)(d), (void)(h), (void)(n))
 #define sound_low() 0
 #define sound_quiet() ((void)0)
+#define sound_music(n) ((void)(n))
+#define sound_go() ((void)0)
+#define sound_mute(n) ((void)(n))
 #define sound_volume(m, e, v) ((void)(m), (void)(e), (void)(v))
 #define sound_play(id) ((void)(id))
 static inline int sound_say(unsigned id) { (void)id; return 0; }
@@ -23,11 +26,16 @@ static inline int sound_say(unsigned id) { (void)id; return 0; }
 #define sound_holds() 0
 #else
 void sound_init(void);              /* loads the driving banks; without the files the game stays silent */
-void sound_scene(int car);          /* engine sounds of car 0..11; -1 = menus: music of the menus, no engine */
+void sound_scene(int car);          /* engine sounds of car 0..14; -1 = none */
 void sound_volume(int music, int effects, int voices);      /* settings of the player, 0..255 each */
 void sound_quiet(void);                 /* before a movie and before loading: while nobody calls sound_frame the last 1.4 s of the music would repeat */
+/* what plays when, in the original: docs of the calls of 0x831A0.  Title and results: nothing.  Main menu and the lists under it: 0.  Choice of the driver for a city: 1, 6, 11.
+   Driving: the song is made ready while loading and begins with the control over the car (0x57509), stops 150 steps after TIME UP (0x57734), is silent but runs on in the pause (0x84630) */
+void sound_music(int song);         /* game thread, may be called every frame: that song again and again, -1 = silence. At once silent, the disc thread does the rest */
+void sound_go(void);                /* begins what sound_city made ready */
+void sound_mute(int on);            /* the music runs on unheard. Every frame */
 /* driving music of city 0 ac, 1 lv, 2 sa.  songs = setting of that city (prog_opt()->bgm): 0 THE OFFSPRING, 1 SILVER BULLIT, 2 BAD RELIGION: its three
-   songs in turn, again and again; 3 = all nine in random order.  SOUND_DEMO: the song of the city's demonstration, SOUND_ENDING: of its ending (docs/MISC.md B) */
+   songs in turn, again and again; 3 = all nine in random order.  It waits for sound_go. SOUND_DEMO: the song of the city's demonstration, SOUND_ENDING: of its ending (docs/MISC.md B) */
 void sound_city(int city, int songs);
 void sound_io(void);                /* disc thread, between two city reads */
 /* game thread, once per frame: car (NULL = not driving), its hit flags of all steps since the last call, number of those steps */

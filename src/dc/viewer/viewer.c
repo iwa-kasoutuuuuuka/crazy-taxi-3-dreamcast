@@ -1293,6 +1293,8 @@ static void step_world(int placed) {
     hs.ranking = play.minutes || cx_now >= 0 ? 0 : prog_top100(play.city, play.another, go.total);
     if(cx_now < 0 && go.phase == GP_CARRY && go.ride % 60 == 1 && go.ride > 60 && go.ride <= game.slow && go.time >= 600) sound_play(0x30016);       /* 0x98290: the customer's seconds */
     drive_hold(!go.can_drive);
+    if(was == GP_COUNTDOWN && go.phase != GP_COUNTDOWN) sound_go();     /* 0x57509 */
+    if(go.phase == GP_RESULT && was != GP_RESULT) sound_music(-1);      /* 0x57734 */
     if(have_pass) for(int i = 0; i < go.nsound; i++) if(go.sound[i] == 0x1010065) drEmpty(&dg);        /* PICK UP A CUSTOMER: he looks around */
     for(int i = 0; i < go.nsound; i++) if(!sound_say(go.sound[i]) && (!have_pass || !vo_game(&vo, go.sound[i]))) sound_play(go.sound[i]);
     world_sounds();
@@ -1434,6 +1436,12 @@ static void start_game(int seg, float *cam) {
     hud_reset(); fare_left = msg_left = 0; memset(&hs, 0, sizeof(hs)); hs.gear = 1; hs.speed = -1; hs.tip_kind = -1; hs.rating = HUD_RATE_NONE; land_got = land_shown = -1;
     pvr_wait_ready(); ui_free(UI_SET_OVER); over_asked = 0;
     pads_drop();
+}
+
+/* the songs of a drive from the first one, ready for the end of the countdown (0x241C4, 0x57509). Also when the round begins again */
+static void drive_song(int c) {
+    sound_city(c, cx_own() ? SOUND_SHUFFLE : prog_opt()->bgm[c]);       /* 3-A 3-B S-S: the setting of their city; own courses: 0x6AFA0 reads past its table */
+    if(!have_game) sound_go();
 }
 
 static pvr_ptr_t note_tex;
@@ -1796,6 +1804,7 @@ static int run_menu(void) {
     if(open_main && m.screen == MENU_TITLE) m.screen = MENU_MODE;
     open_main = 0;
     load_open(1);
+    if(m.screen != MENU_TITLE || open_card) sound_music(0);
     int hello = m.screen == MENU_TITLE;                 /* the title speaks, but not when one comes back to it */
     if(card_test && rec_ok) { ui_frame(&m, NULL); wait_pvr(); if(run_card()) return 1; }
     if(open_card) { open_card = 0; ui_frame(&m, NULL); idle_pvr(); if(run_card()) { if(rp_card) { ui_frame(&m, NULL); idle_pvr(); } return 1; } }
@@ -1824,6 +1833,7 @@ static int run_menu(void) {
             if(hello && m.frame == 180) sound_say(END_SAY_TITLE2);
             if(m.sound == MENU_SND_MOVE) sound_play(0x3001C);
             if(m.sound == MENU_SND_OK) sound_play(0x30019);
+            sound_music(ev == MENU_EV_START || m.screen == MENU_TITLE ? -1 : m.screen == MENU_DRIVER && m.stage < 0 ? 1 + 5 * m.city : m.screen == MENU_LOADING && !(ev == MENU_EV_REPLAY && m.stage == rec_ok) ? -1 : 0);     /* 0x6A1C1, 0x6AF32, 0x6FF8D */
             if(m.screen != screen) { screen = m.screen; idle = 0; printf("MENU screen %d city %d driver %d minutes %d\n", m.screen, m.city, m.driver, m.mode ? m.minutes : 0); }
             if(ev == MENU_EV_START) {
                 cx_now = m.stage >= 0 ? cx_by_stage(m.stage) : -1;
@@ -2205,7 +2215,7 @@ load_failed:
     load_game(ci);
     if(menus && !have_game) goto load_failed;           /* without the rules the round would never end */
     load_tick(); load_traffic(ci); load_tick(); load_people(ci); load_close();
-    sound_city(ci, rp && rp_number > 2 ? SOUND_ENDING : attract || (rp && rp_number >= 0) ? SOUND_DEMO : cx_now >= 0 ? SOUND_SHUFFLE : prog_opt()->bgm[ci]);     /* after the last long read: the music needs aud_update */
+    if(rp && rp_number > 2) sound_city(ci, SOUND_ENDING); else if(attract || (rp && rp_number >= 0)) sound_city(ci, SOUND_DEMO); else drive_song(ci);     /* after the last long read: the music needs aud_update */
     if(showing && !end_load_file(END_ROLL, "/cd/roll.pak")) printf("CT3DC: no roll.pak\n");
     if(cx_now >= 0 && !rp && !end_load_file(END_STAGE, "/cd/stage.pak")) printf("CT3DC: no stage.pak, VRAM free %lu\n", (unsigned long)pvr_mem_available());
     clr_on = 0;
@@ -2215,6 +2225,7 @@ load_failed:
     if(mode) { replay_close(); showing = 0; }
     have_replay_game = rp && have_game && cx_now < 0; replay_state = 0;
     if(rp) have_game = 0; else if(mode == 0 && !attract && !nscript) record_start();
+    if(rp || mode || attract || !have_game) sound_go();   /* no countdown */
     int rp_step0 = steps;
     rumble_on(!rp && !attract && prog_opt()->vibration);
     uint64_t last = timer_us_gettime64(), rep = last;
@@ -2254,7 +2265,7 @@ load_failed:
                 if(!rp && cx_now >= 0) { open_stages = cx_stage(cx_now)->stage + 1; cx_now = -1; } else if(!rp) open_main = 1;
                 goto new_round;
             }
-            if(q == PAUSE_RETRY) { clr_on = 0; record_stop(); start_game(seg = 0, cam); acc = 0; record_start(); last = timer_us_gettime64(); }
+            if(q == PAUSE_RETRY) { clr_on = 0; record_stop(); start_game(seg = 0, cam); drive_song(ci); acc = 0; record_start(); last = timer_us_gettime64(); }
             if(q == PAUSE_AGAIN && rp) { RpyCar c; rpySeek(rp, rp->first, &c); rp_first = 1; rp_chosen = 0; acc = 0; rp_step0 = steps; }
             if(q == PAUSE_EXIT || q == PAUSE_MENU || q == PAUSE_RETRY || q == PAUSE_AGAIN) { paused = 0; note_text(""); let_go = in.buttons; }
             press &= CONT_X;                            /* the rest was for the menu */
@@ -2283,20 +2294,20 @@ load_failed:
             if(cx_now >= 0 && !rp && end_loaded(END_STAGE)) {
                 int q = stage_over(press, dt > 0 ? (int)(dt * 60.0f + 0.5f) : 0);
                 if(q == 2 && menus) { int a = clr_on ? clr_from : 0, b = clr_on ? clr_to : 0; open_stages = cx_stage(cx_now)->stage + 1; drop_city(); run_notices(a, b); cx_now = -1; goto new_round; }
-                if(q) { clr_on = 0; record_stop(); start_game(seg = 0, cam); record_start(); last = timer_us_gettime64(); }
+                if(q) { clr_on = 0; record_stop(); start_game(seg = 0, cam); drive_song(ci); record_start(); last = timer_us_gettime64(); }
             }
             else if(cx_now >= 0 && ((cx.state == CX_CLEAR && cx.frames > 180) || (cx.state == CX_FAIL && cx.retry))) {
                 int q = menus ? run_stage_result() : 0;
                 if(q) { stage_dropped = 0; open_stages = q == 1 ? cx_stage(cx_now)->stage + 1 : 0; cx_now = -1; goto new_round; }
                 if(stage_dropped) { stage_dropped = 0; note_frame("LOADING"); load_traffic(ci); load_people(ci); }
                 if(menus) { ui_load_file(UI_SET_HUD, "/cd/hud.pak"); pvr_set_bg_color(0.45f, 0.60f, 0.85f); }
-                record_stop(); start_game(seg = 0, cam); record_start(); last = timer_us_gettime64();
+                record_stop(); start_game(seg = 0, cam); drive_song(ci); record_start(); last = timer_us_gettime64();
             }
             if(card_test && rec_on && rec.tick >= (uint32_t)card_test) goto new_round;
             if(have_game && go.phase == GP_RESULT && msg_left <= 0) {
                 if(menus && !attract) { int tot = go.total, n = go.served, k = go.rank; drop_city(); run_result(tot, n, k); open_main = 1; if(k > 4 || play.minutes || !ending_open()) run_over(); }      /* 0x24B30: classes 0..4 of the two games without a time limit see the ending */
                 if(menus) goto new_round;
-                printf("GAME result total %d rank %d served %d\n", go.total, go.rank, go.served); start_game(seg = 0, cam);
+                printf("GAME result total %d rank %d served %d\n", go.total, go.rank, go.served); start_game(seg = 0, cam); drive_song(ci);
             }
             ProgPad pad;
             prog_pad(in.rtrig, in.ltrig, !!(in.buttons & CONT_A), !!(in.buttons & CONT_B), !!(in.buttons & CONT_Y), &pad);     /* layout A or B of the settings */
@@ -2441,6 +2452,7 @@ load_failed:
         }
         int pend = stream();
         bigscreen_frame(eye, fwd, paused ? 0 : steps - posed);
+        sound_mute(paused || asking());                 /* 0x5EB4A: pause and "Try again?" */
         do_sound(mode == 0 ? &car_now : NULL, car_hit, steps - posed); car_hit = 0;
         wait_pvr();
         if(have_game && mode == 0) hud_view();

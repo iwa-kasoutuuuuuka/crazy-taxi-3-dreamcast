@@ -34,7 +34,7 @@ typedef struct { int ch, gen, on, loop, rate, base, vol, pan, slot; uint32_t gro
 typedef struct { aud_bank *b; uint32_t id; } vslot;
 typedef struct {
     int ch[2]; uint32_t ram, size; uint8_t *fifo; aud_read_fn rd; void *user; strhdr h; int vol, pan, err;
-    volatile int open, playing;
+    volatile int open, playing, wait, cut;
     uint32_t next, wr;              /* I/O thread: next file frame, frames put into the FIFO */
     volatile uint32_t in, eof;      /* published copies of wr; eof = frame count at the end (0: none) */
     volatile uint32_t rdp;          /* game thread: frames taken from the FIFO */
@@ -277,7 +277,7 @@ int aud_stream_open(int s, aud_read_fn rd, void *user, int vol) {
     memcpy(&t->h, sec, sizeof(t->h));
     if(memcmp(t->h.magic, "CTBM", 4) || t->h.blk != BLK || t->h.ch < 1 || t->h.ch > 2 || !t->h.frames || (t->h.loop != 0xFFFFFFFF && t->h.loop >= t->h.frames)) return -1;
     t->rd = rd; t->user = user; t->vol = clampi(vol, 0, 255); t->pan = 128; t->err = 0; t->next = t->wr = t->in = t->eof = t->rdp = t->put = t->done = 0;
-    t->lastslot = t->held = t->playing = 0;
+    t->lastslot = t->held = t->playing = t->wait = t->cut = 0;
     __sync_synchronize();
     t->open = 1;
     return 0;
@@ -332,13 +332,15 @@ static void pump(stream *t) {
     if(t->playing) {
         /* Nobody called for longer than the ring lasts: the chip has decoded old data, its ADPCM state is wrong and would spoil the rest of
            the song (too loud, distorted). Only a new key-on from the first frame helps: end here, sound.c opens a song again */
-        if(!t->held && (now - t->seen) * t->h.rate / 1000 >= (uint32_t)t->left) { aud_underruns++; sstop(t); t->open = 0; return; }
+        if(!t->held && (now - t->seen) * t->h.rate / 1000 >= (uint32_t)t->left) { aud_underruns++; sstop(t); t->cut = 1; t->open = 0; return; }
         if(now < t->t0) return;           /* the driver has not reset the position yet */
         pos = snd_get_pos(t->ch[0]);
+        /* still the place of the song before (a busy sound processor): believed, a second of the new one would be left out */
+        if(now - t->t0 < 1000 && pos > (now - t->t0 + 60) * t->h.rate / 1000) return;
         if(pos >= SLOTS * FSMP) pos = SLOTS * FSMP - 1;
         t->done += (pos / FSMP + SLOTS - t->lastslot) % SLOTS; t->lastslot = pos / FSMP;
         if(t->eof && t->done >= t->eof) { sstop(t); t->open = 0; return; }
-        if(t->held && t->done >= t->put) { sstop(t); t->open = 0; return; }       /* held for 12 s: old data again, as above; later put - done would be negative and nothing would ever be put */
+        if(t->held && t->done >= t->put) { sstop(t); t->cut = 1; t->open = 0; return; }       /* held for 12 s: old data again, as above; later put - done would be negative and nothing would ever be put */
     }
     /* the frame being played is never overwritten */
     while(t->put - t->done < SLOTS && (t != &S[2] || more--)) {         /* a cheer begins in the middle of a drive: spread the copying over some pictures */
@@ -347,7 +349,7 @@ static void pump(stream *t) {
         else break;
     }
     if(!t->playing) {
-        if(t->put < START && !(t->eof && t->rdp == t->eof)) return;
+        if(t->wait || (t->put < START && !(t->eof && t->rdp == t->eof))) return;
         k.type = AICA_SM_ADPCM_LS; k.length = SLOTS * FSMP; k.loop = 1; k.loopend = AUD_LOOPEND(SLOTS * FSMP, 0); k.freq = t->h.rate; k.vol = t->vol * t->h.vol / 255;
         snd_sh4_to_aica_stop();
         for(c = 0; c < t->h.ch; c++) {
@@ -381,6 +383,8 @@ void aud_stream_close(int s) {
     mutex_lock(&slock); S[s].open = 0; if(S[s].playing) sstop(&S[s]); mutex_unlock(&slock);
 }
 int  aud_stream_active(int s) { return S[s].open; }
+void aud_stream_wait(int s, int on) { S[s].wait = on; }
+int  aud_stream_cut(int s) { return S[s].cut; }
 
 void aud_update(void) {
     uint64_t now = timer_ms_gettime64();
@@ -389,7 +393,7 @@ void aud_update(void) {
     probe(now);
     for(i = 0; i < VOICES; i++) if(V[i].on && !V[i].loop && now >= V[i].end) vstop(&V[i]);
     if(mutex_trylock(&slock)) return;                       /* being closed: next frame */
-    if(redo) { redo = 0; for(i = 0; i < AUD_STREAMS; i += AUD_SONG2) if(S[i].playing) { sstop(&S[i]); S[i].open = 0; } }                      /* the music began with the wrong loop end: sound.c opens a song again */
+    if(redo) { redo = 0; for(i = 0; i < AUD_STREAMS; i += AUD_SONG2) if(S[i].playing) { sstop(&S[i]); S[i].cut = 1; S[i].open = 0; } }                      /* the music began with the wrong loop end: sound.c opens a song again */
     for(i = 0; i < AUD_STREAMS; i++) if(S[i].open) pump(&S[i]);
     mutex_unlock(&slock);
 }

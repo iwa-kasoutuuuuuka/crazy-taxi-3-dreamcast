@@ -45,6 +45,8 @@ void aud_stream_volume(int s, int vol);
 void aud_stream_pan(int s, int pan);     /* one-channel streams; opening sets the middle */
 void aud_stream_close(int s);   /* I/O thread */
 int  aud_stream_active(int s);
+void aud_stream_wait(int s, int on);     /* after aud_stream_open: 1 = fill the ring but do not begin, 0 = begin */
+int  aud_stream_cut(int s);     /* 1 = the stream did not reach its end: nobody called aud_update for too long, or the loop end was corrected */
 extern int aud_loop_end[2];     /* loop end of n samples on this chip, streams and effects, measured in the first seconds: 0 = n, 1 = n-1, -1 = not known (n is used) */
 extern unsigned aud_underruns;  /* times a stream had to be held because no data arrived */
 #endif
