@@ -35,15 +35,15 @@ REC = struct.calcsize("<5fII4H2H")
 
 # ---------------------------------------------------------------- 車のモデル
 SLOTS = 3                               # 1車種に残す車体色の数(タクシーと共用のモデルは、先頭にタクシーの色が付いて +1)
-BANK8 = {5: 72, 6: 72, 7: 72, 8: 72, 19: 70, 20: 72, 21: 72, 22: 71, 23: 71}
+BANK8 = {5: 72, 6: 72, 7: 72, 8: 72, 19: 70, 20: 72, 21: 72, 22: 71, 23: 71, 32: 70, 33: 70, 34: 70}
 USES = [{*range(1, 5), *range(9, 20), 24, 25, 26}, {*range(5, 19), 20, 21, 24, 25, 26}, {*range(1, 5), *range(9, 19), 22, 23}]      # 都市ごとに出る種類(0x1C659C の表から)
-def cities(ts): return sum(1 << c for c in range(3) if USES[c] & ts)
+def cities(ts): return sum(1 << c for c in range(3) if USES[c] & ts) | (8 if max(ts) > 26 else 0)        # 8 = 27-34, what stands about in Crazy X 3-A and 3-B only
 def record(t): return u32(0x12BA98 + 0x94*t, 37)
 def modelid(t, i): return (7 if i >> 24 == 7 else BANK8[t]) << 24 | i & 0xFFFFFF
 def objects():
     """{(bank, 番号): 使う種類}。近い用、遠い用(車輪つき)、影、車輪、追加部品"""
     need = {}
-    for t in range(1, 27):
+    for t in range(1, 35):
         r = record(t); v = []
         if r[33]: v = list(u32(r[33] + 4, u32(r[33])[0]*(3 if t == 15 else 1)))       # 種類15は都市ごとに3個
         for i in [r[0], r[2], r[6], *r[12:18], *v]:
@@ -82,7 +82,7 @@ def pak():
         if op and op & 0xFFF == 3: c[:, :3] = (c[:, :3]*2).clip(0, 1)
         return c, n
     C.shade = shade2
-    shadows = {(7 if r[6] >> 24 == 7 else BANK8[t], r[6] & 0xFFFFFF) for t in range(1, 27) for r in [record(t)] if r[6]}
+    shadows = {(7 if r[6] >> 24 == 7 else BANK8[t], r[6] & 0xFFFFFF) for t in range(1, 35) for r in [record(t)] if r[6]}
     need = objects(); chunks = []; recs = []; index = {}; data = b""; size = collections.Counter(); vr = collections.Counter(); ram = collections.Counter(); st = collections.Counter()
     def add(bank, art, es, key, ts):
         """テクスチャを登録して番号を返す。色違いは連番"""

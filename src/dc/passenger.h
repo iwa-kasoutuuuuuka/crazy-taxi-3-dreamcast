@@ -15,6 +15,8 @@ enum { PAS_GROUPS = 4, PAS_MODELS = 8, PAS_PEOPLE = 8, PAS_TEX = 10, PAS_HOLD = 
 #define PAS_RAM_READ  57344u            /* one file on its way */
 #define PAS_RAM  (PAS_RAM_WAIT + PAS_RAM_RIDE + PAS_RAM_GEOM + PAS_RAM_READ)
 #define PAS_VRAM_MIN  135552u           /* a party of four different people of the largest set */
+#define PAS_SLOT 25504u                 /* 3-B, S-S: every model takes the place of the largest, so that the third always fits: the entertainer, the guest who leaves, the next one */
+#define PAS_VRAM_TOUR(city) ((city) == 1 ? 4 * PAS_SLOT : 3 * PAS_SLOT)         /* LV: and his balloon */
 #define PAS_VRAM_USUAL 196608u          /* textures 15,040..41,408 each */
 
 typedef struct {
@@ -35,6 +37,8 @@ typedef struct { PgGroup g; const ct_figure *fig[PG_PARTY]; int idx, slot; uint8
 typedef struct { const PasModel *model; int n; ct_part part[CT_NODES]; } PasDraw;   /* one person: n parts, ct_part_matrix(&part[i]) and the meshes of part[i].chunk */
 
 typedef struct { uint32_t motion, object; float at[4][3]; int t; uint8_t kind, on; } PasProp;       /* a thing a customer holds (0x975C0), placed in the car */
+typedef struct {                        /* 3-B and S-S: the entertainer in the front seat (0x9E8D0, 0x9F800) and what he does with the guests */
+    PgPerson man, out; const ct_figure *fig, *fig_out, *things; uint8_t on, show_man, show_guest, show_out, coming, done; int state, timer, n, total, served, puff; uint8_t order[40]; } PasTour;
 typedef struct {
     PasIo io; uint8_t *ram; uint32_t vram, vram_n; const void *map; size_t map_n; int city, driver;
     PgWorld w; PasGroup grp[PAS_GROUPS]; PasGroup *cur; int watch;
@@ -42,6 +46,7 @@ typedef struct {
     int job, again; uint32_t job_max; uint32_t frame; int8_t was_state, was_cur; int hold; uint8_t full;     /* hold: no new groups for so many frames; full: something did not fit; job: 0 none, 1..3 motion set, 4.. model */
     PasDraw draw[PAS_DRAWS]; int ndraw; ct_mtx node[PAS_DRAWS][CT_NODES];
     PasProp prop[PAS_HOLD]; const ct_figure *held;      /* held: the set of the group in the taxi, NULL = none */
+    PasTour tour;
     float head[3], hip[3]; int have_head;               /* the first customer in the taxi, in the world: where the remaining time floats (0x98290) */
     uint32_t miss_id;                                   /* last motion that was looked for and not there */
     uint32_t st_miss, st_evict, st_fail; int st_hidden; /* motions not in memory yet, models thrown out, files that failed; people left out of the last pasPose */
@@ -53,6 +58,9 @@ void pasLoaded(Pas *p, uint32_t bytes);         /* the file asked for has arrive
 /* Every 1/60 s after game_step: o is its result, in the GameIn of the next step (only board_done and alight_done are written; cfg.ext_anim = 1).
  * Afterwards p->w.ev[0..p->w.nev) holds the sounds and driver gestures of this step: give them to vo_events before the next pasStep. */
 void pasStep(Pas *p, const PgCar *car, const Game *g, const GameOut *o, GameIn *in);
+/* 3-B and S-S instead of pasStep. served = destinations reached, driving = the clock runs, dest = where to. Returns 1 when the car may go on (0x990D0).
+ * p->tour.puff: 0, or 1 = smoke at the back seat, 2 = at the front seat in this step (0x99070) */
+int  pasTour(Pas *p, const PgCar *car, int total, int served, int driving, int dest);
 /* A replay instead of pasStep: what was recorded about the customer (docs/REPLAY2.md). state: 0 nobody, 1 getting in, 2 riding, 3 running away, 4 getting out (GameOut has the same numbers in Game.cstate) */
 typedef struct { int16_t type, idx; float pos[3]; int8_t party, state, cur, rating, alive, dest[4]; int16_t wait_type, wait_idx; int8_t wait_n; float wait_pos[3]; } PasRide;      /* type: figure 45.., idx: tells customers apart; alive: bit i = person i has not left; wait: who stands nearest, wait_type 0 = nobody */
 void pasReplay(Pas *p, const PgCar *car, const PasRide *r, int jump);      /* jump = 1: another place or time: customers who ride sit in the car at once */

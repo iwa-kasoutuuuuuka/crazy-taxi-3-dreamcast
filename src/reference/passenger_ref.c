@@ -48,7 +48,8 @@ static void seatm(const PgWorld *w, int s, float o[4][3]) { memset(o, 0, 48); o[
 static const PgMotion *look(const PgMotion *t, int n, uint32_t id) { int a = 0, b = n - 1; while (a <= b) { int m = (a + b) >> 1; if (t[m].id == id) return t + m; if (t[m].id < id) a = m + 1; else b = m - 1; } return 0; }
 static const PgMotion *motion(int city, uint32_t id) {
     static const PgMotion *const T[3] = { PG_MOT_AC, PG_MOT_LV, PG_MOT_SA }; static const int K[3] = { N(PG_MOT_AC), N(PG_MOT_LV), N(PG_MOT_SA) };
-    const PgMotion *m = look(PG_MOT_COM, N(PG_MOT_COM), id); return m || city < 0 || city > 2 ? m : look(T[city], K[city], id);
+    static const PgMotion SHOW[] = { { 0x7A5C, 60, -1 }, { 0x8434, 46, -1 }, { 0x2E34C4, 60, -1 }, { 0x2E3F30, 180, -1 } };          /* 芸人 */
+    const PgMotion *m = look(PG_MOT_COM, N(PG_MOT_COM), id); if (!m && city >= 0 && city <= 2) m = look(T[city], K[city], id); return m ? m : look(SHOW, N(SHOW), id);
 }
 int pgFrames(int city, uint32_t id) { const PgMotion *m = motion(city, id); return m ? m->frames : 0; }
 static const float *hipEnd(int city, uint32_t id) { static const float Z[6] = { 0, 10.6f, 0 }; const PgMotion *m = motion(city, id); int i; if (!m || m->pose < 0) return Z;
@@ -531,6 +532,18 @@ void pgStep(PgWorld *w, PgGroup *g) {                                           
         }
     }
     if (g->state == PG_ANGRY && g->fl & P_FLEE && P(0)->sub >= 8 && !g->done) { g->done = 1; if (w->aboard == g) w->aboard = 0; pgEmit(w, PG_EV_ALONE, 0, 0, 0, 0, 0); }
+}
+/* ---- 3-B と S-S の芸人と客 */
+void pgPlay(PgPerson *p, uint32_t m, float t, float blend) { play(p, m, t, blend); }
+void pgSeated(PgWorld *w, PgPerson *p, int seat) { seatm(w, seat, p->m); if (seat == 3) { p->m[0][0] = p->m[2][2] = -1; } draw(w, 0, p, 1); }        /* 13 の馬車でも芸人は同じ向き (9F87D) */
+void pgGuest(PgWorld *w, PgGroup *g, int type, int dest) {
+    PgPerson *p = P(0); int k = pgKind[type]; p->type = (int16_t)type; p->fl = (p->fl & ~(uint32_t)(0xC00 | F_MASK | F_POINT)) | (k & 1 ? 0 : 0x400u) | (k & 2 ? 0x800u : 0);
+    p->seat = p->index = 0; p->motion = NONE; g->dest = dest < 0 || dest >= PG_NDROP[w->city] ? 0 : dest; g->timer = g->scare = 0; g->fl &= ~(uint32_t)(P_CHANGE | P_FOREIGN); g->state = 4; w->aboard = g; toShow(w, g);
+}
+void pgThrown(PgWorld *w, PgGroup *g, PgPerson *out) {
+    static const uint32_t BYE[4][2] = { { 0x10400D5, 0x10400D8 }, { 0x1040201, 0x1040204 }, { 0x1040051, 0x1040054 }, { 0x1040165, 0x1040168 } };                /* 1A9D78 */
+    *out = *P(0); play(out, 0x1842C, 105, 10); out->fl &= ~(uint32_t)F_SWAY; if (w->aboard == g) w->aboard = 0;
+    pgEmit(w, PG_EV_STOP, 0, 0, 3, 0, 0); pgEmit(w, PG_EV_PASS, 0, 0, BYE[pgKind[out->type] & 3][pgRand(w) & 1], 0, out->hip);
 }
 int pgWalking(const PgGroup *g) { int i; for (i = 0; i < g->first; i++) if (g->p[g->who[i]].fl & F_LEAVING && g->p[g->who[i]].sub < 2) return 1; return 0; }
 

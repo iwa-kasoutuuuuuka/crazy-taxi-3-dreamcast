@@ -26,6 +26,7 @@ typedef struct {
 int  fx_load_file(const char *fn);                      /* 0 = failed, nothing kept; the effects then draw untextured parts only */
 int  fx_load_mem(const void *image, size_t size);       /* 32-byte aligned image, may be freed afterwards */
 void fx_free(void);                                     /* after pvr_wait_ready() */
+void fx_cloud(const float at[3]);                       /* a guest of 3-B, S-S appears: smoke in the car, at = place seen from the car (0x99070) */
 void fx_reset(void);                                    /* new game, car put back on the road */
 void fx_quality(int q);                                 /* 0 low, 1 normal (default), 2 particle counts of the original */
 
@@ -39,6 +40,7 @@ void fx_begin(const matrix_t view, const float eye[3], const float right[3], con
  * the original takes the ground there when it is within 10 of pos (585e0) and keeps it, so look them up once.  Must stay valid until fx_draw. */
 void fx_ring(const float pos[3], float radius, uint32_t argb, const float *height);
 void fx_dest(const float (*poly)[3], int n, uint32_t frame);                    /* destination outline; poly must stay valid until fx_draw */
+void fx_fire(const float pos[3], float size);                                   /* 333a0: a burning fire, foot at pos, 5 * size wide, 7.2 * size high */
 void fx_shadow(const float pos[3], float fx, float fz, float half_w, float half_l);  /* flat shadow, (fx, fz) = unit forward direction */
 /* Inside the open TRANSLUCENT list.  Sends at most max_verts entries of 32 bytes, returns the number sent.  XMTRX is overwritten. */
 int  fx_draw(pvr_dr_state_t *dr, int max_verts);

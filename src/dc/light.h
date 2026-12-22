@@ -4,11 +4,14 @@
 #ifndef LIGHT_H
 #define LIGHT_H
 #include <stdint.h>
+#include <kos.h>
 extern float li_tint[3];                /* 0..1 per channel, 1 = ARCADE CITY */
 extern int li_on;                       /* 0: the tint is 1 everywhere */
 extern uint32_t li_fog;                 /* AND mask for the TSP word: takes the "no fog" bit away when the place has fog */
 void li_open(const char *place);        /* "ac", "lv", "sa", "x1f" ...; call it between two pictures: writes the fog table */
 void li_at(const float taxi[3]);        /* once per frame */
+void li_under(int city, float depth);   /* after li_at: the eye is depth below the water (0x13C03), <= 0 = it is not. City 3 = Crazy X */
+int li_under_draw(pvr_dr_state_t *dr);  /* the colour of the water over the whole picture, in the translucent list before the HUD; vertices sent */
 static inline uint32_t li_tsp(uint32_t tsp) { return (tsp >> 26 & 7) == 1 ? tsp : tsp & li_fog; }      /* what is added to the picture stays without fog */
 /* TA header words 4-7: colour of an intensity polygon. hue = ARGB; mul = another colour r g b a, or NULL */
 static inline void li_face(uint32_t *h, uint32_t hue, const float *mul) {

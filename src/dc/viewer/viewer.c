@@ -756,9 +756,11 @@ static int card_test;                                   /* start.txt "k1": drive
 static Game game;
 static GameOut go;
 static int night;
+static int lamps_off;                                   /* switched off by hand, 0x23850: only where they burn; the original's button is the right stick, here X */
 
 static void *trfbuf, *tcar;             /* xx.trf: lanes; trafcar.pak without its textures: all car models */
 static size_t trflen;
+static int taxi_wet; static float wet_y;                 /* the taxi is under the surface of water; its height */
 static ctpk_texture_t *ttex;
 static pvr_ptr_t *ttx;
 static uint32_t *ttcw;                  /* texture number -> TCW word */
@@ -966,11 +968,14 @@ static void add_thing(int chunk, float m[4][3]) {
     if(!in_view(m[3], prp.dir[chunk].radius + fsqrt(dot(prp.dir[chunk].origin, prp.dir[chunk].origin)))) return;
     thing[nthing].d = &prp.dir[chunk]; thing_c[nthing].on = 0; memcpy(thing[nthing++].m, m, sizeof(thing[0].m));
 }
+/* what burns in this picture: size 4..6, 333a0 */
+static float bonfire[4][4];
+static int nbonfire;
 static void collect_people(void) {
     static PedDraw pd[PED_MAX];
     static PropDraw qd[PROP_MAX];
     static ct_mtx node[PEOPLE][CT_NODES];               /* the parts point into it */
-    nthing = npeople = 0;
+    nthing = npeople = nbonfire = 0;
     if(!prp.mem) return;
     collect_cx();
     int n = drive_ped_view(pd, PED_MAX);
@@ -988,7 +993,10 @@ static void collect_people(void) {
         if(d->chunk != PRP_NOCHUNK) { pedShadow(d, ch[0], ch[2], sm); add_thing(d->chunk, sm); }
     }
     n = drive_prop_view(qd, PROP_MAX, eye);
-    for(int i = 0; i < n; i++) if(qd[i].chunk != PRP_NOCHUNK) add_thing(qd[i].chunk, qd[i].m);
+    for(int i = 0; i < n; i++) if(qd[i].chunk != PRP_NOCHUNK) {
+        add_thing(qd[i].chunk, qd[i].m);
+        if(qd[i].type == 25 && nbonfire < 4) { memcpy(bonfire[nbonfire], qd[i].m[3], 12); bonfire[nbonfire++][3] = 4.0f + ((int)fabsf(qd[i].m[3][0]) & 7) * .28f; }      /* 7ee48; the original rolls the size */
+    }
 }
 
 static void draw_chunk1(const uint8_t *base, const ctpk_dir_t *d, const float r[4][3], int l) {     /* version 1 chunk with row vectors x, y, z axis, position */
@@ -1026,7 +1034,7 @@ static void load_game(int city) {
     size_t n;
     free(gambuf);
     gambuf = nscript ? NULL : whole_file(fn[city], &n);     /* scripted runs compare machines: driving only */
-    have_game = gambuf != NULL; night = city != 0;
+    have_game = gambuf != NULL; night = city != 0; lamps_off = 0;
     if(cx_own()) { free(gambuf); gambuf = NULL; have_game = 1; night = 0x1803990u >> cx_stage(cx_now)->stage & 1; }     /* head lamps burn in 1-E 1-H 1-I 1-L 2-A 2-B 3-B S-S: 0x1C2350, 0x1C2354 + 48 * stage */
 }
 
@@ -1087,6 +1095,7 @@ static PassCam pcam;
 static int pcam_on;
 static void pcam_now(PcView *v) { memset(v, 0, sizeof(*v)); drive_camera_state(v->eye, v->eye_v, v->eye_goal, v->target, v->target_v, v->target_goal, &v->roll); v->roll_goal = v->roll; }
 static void pcam_off(void) { pcInit(&pcam, drive_ray_at, prpGroundCol2, drive_col2()); pcam_on = 0; drive_camera_hold(0); }
+static int cx_tour(void) { return cx_now >= 0 && (cx_stage(cx_now)->rule == CXR_TOUR || cx_stage(cx_now)->rule == CXR_FREE); }      /* 3-B, S-S: guests appear and vanish in the car */
 static int pass_open(void) {                            /* a new round in a city; 0 = without figures and voices */
     static const PasIo io = { NULL, pas_load, pas_texture };
     static const void *map;
@@ -1096,8 +1105,9 @@ static int pass_open(void) {                            /* a new round in a city
     pass_wait(); have_pass = 0;
     if(!map) map = whole_file("/cd/chars.map", &nm);
     if(!pas_ram) pas_ram = memalign(32, PAS_RAM);
+    if(!pas_vram && cx_tour()) pas_vram = pvr_mem_malloc(nv = PAS_VRAM_TOUR(cx_stage(cx_now)->city));        /* S-S: over.pak (84 KB) must still fit */
     if(!pas_vram && (pvr_mem_available() < PAS_VRAM_USUAL + 112 * 1024 || !(pas_vram = pvr_mem_malloc(nv = PAS_VRAM_USUAL)))) pas_vram = pvr_mem_malloc(nv = PAS_VRAM_MIN);
-    int e = !map || !pas_ram || !pas_vram ? -1 : pasInit(&pas, &io, pas_ram, (uintptr_t)pas_vram, nv, map, nm, cx_own() ? 2 : play.city, play.driver, seed++,        /* the customers of the stages are SMALL APPLE's */
+    int e = !map || !pas_ram || !pas_vram ? -1 : pasInit(&pas, &io, pas_ram, (uintptr_t)pas_vram, nv, map, nm, cx_own() ? 2 : cx_now >= 0 ? cx_stage(cx_now)->city : play.city, play.driver, seed++,        /* the customers of the stages are SMALL APPLE's */
                                                                     prpGroundCol2, drive_ray, drive_col2());
     if(e) { printf("CT3DC: no customers (%d)\n", e); return 0; }
     if(play.ride) for(int i = 0; i < 6; i++) { ct_mtx m; ct_passenger_seat(play.ride, i, m); memcpy(pas.w.seat[i], m[3], 12); }
@@ -1123,6 +1133,10 @@ static void pass_step(const drive_info_t *d, GameIn *in) {      /* after game_st
     c.driver_talks = vo_driver_busy(&vo); c.pass_talks = vo_pass_busy(&vo);
     if(pas_ask == 2) { pas_ask = 0; pasLoaded(&pas, pas_got); }
     pcam_on = pcStep(&pcam, &c, go.phase == GP_BOARDING || go.phase == GP_ALIGHT);
+    if(cx_tour()) {
+        c.ride = 30000; in->alight_done = (uint8_t)pasTour(&pas, &c, cx_stage(cx_now)->goal, cxg.value, cxg.drive, go.dest);
+        if(pas.tour.puff) fx_cloud(pas.w.seat[pas.tour.puff == 2 ? 3 : 0]);
+    } else
     pasStep(&pas, &c, &game, &go, in);
     if(pas.cur && !pcam_on && cx_now < 0) {                   /* 0x911B0, 0x91220: not in Crazy X */
         PcView v;
@@ -1186,7 +1200,7 @@ static void pass_frame(int steps) {                     /* once per picture */
     float p[3], r[3][3];
     if(!have_pass) return;
     drive_pose(p, r);
-    vo_frame(&vo, steps, p, (const float (*)[3])r, rp ? pass_seated : go.aboard > 0);
+    vo_frame(&vo, steps, p, (const float (*)[3])r, rp ? pass_seated : go.aboard > 0 || pas.tour.show_guest);
     if(vo_wants(&vo)) sem_signal(&io_sem);
     pasPose(&pas, eye, fwd);
 }
@@ -1219,8 +1233,9 @@ static void step_world(int placed) {
     float water_y = 0;
     if(placed) ground_attr = -1;
     for(int i = 0; i < 4; i++) if(d.attr[i] >= 0) ground_attr = d.attr[i];
-    int water = water_at(play.city, cx_now, d.pos, d.has_ground ? d.ground_y : 0, ground_attr, &water_y);
+    int water = water_at(cx_now >= 0 && !cx_own() ? cx_stage(cx_now)->city : play.city, cx_own() ? cx_stage(cx_now)->stage : -1, d.pos, d.has_ground ? d.ground_y : 0, ground_attr, &water_y);
     rumble_extra(water, water_y, drive_dust());
+    taxi_wet = water; wet_y = water_y;
     if(!rp) rumble_step(&d, drive_touch(), placed);
     car_now = d; car_hit |= d.hit;
     if(play.ride) {
@@ -1228,14 +1243,14 @@ static void step_world(int placed) {
         drive_ride(&ride_now);
         ride_now.customer = rp ? (rp_file ? 2 : replay_state == 4 ? 3 : replay_state == 3 ? 4 : replay_state) : go.phase == GP_BOARDING ? 1 : go.phase == GP_CARRY ? 2 : go.phase == GP_ALIGHT ? 3 : go.phase == GP_FLEE ? 4 : 0;
         ride_now.boarding = rp ? !rp_file && (replay_state == 1 || replay_state == 4) : go.phase == GP_BOARDING || go.phase == GP_ALIGHT;
-        ride_now.lamps = night ? 1 : -1;
+        ride_now.lamps = night ? !lamps_off : -1;
         ride_step(&ride, &ride_now);
     }
     if(placed && have_pass) pcam_off();
     if(placed) fx_reset();
     memset(&f, 0, sizeof(f)); f.car = vehicle();
     drive_pose(f.pos, f.rot); memcpy(f.vel, d.vel, sizeof(f.vel)); f.speed = d.speed; f.heading = d.heading; f.yaw = d.rot[1]; f.roll = d.rot[2];
-    f.dash = d.dash; f.dash_left = d.dash_left; f.hop = d.hop; f.hit = drive_hits() != hits; f.lamps = night; f.has_ground = d.has_ground; f.ground_y = d.ground_y; f.water = water; f.water_y = water_y;
+    f.dash = d.dash; f.dash_left = d.dash_left; f.hop = d.hop; f.hit = drive_hits() != hits; f.lamps = night && !lamps_off; f.has_ground = d.has_ground; f.ground_y = d.ground_y; f.water = water; f.water_y = water_y;
     for(int i = 0; i < 4; i++) { memcpy(f.w[i].pos, d.contact[i], sizeof(f.w[i].pos)); f.w[i].attr = d.attr[i]; f.w[i].slip = d.slip[i >> 1]; }
     hits = drive_hits();
     fx_step(&f);
@@ -1261,7 +1276,7 @@ static void step_world(int placed) {
         if(cx.slow) drive_slow();
         drive_floor(cx.on, (const float (*)[2])cx.push); drive_fall_clock(cx.clock);
         if(cx.state != cs) printf("STAGE state %d -> %d why %d time %d\n", cs, cx.state, cx.why, cx.elapsed);
-        if(have_pass) { cx_game(&cxg, &game); pass_step(&d, &in); done[0] = in.board_done; done[1] = in.alight_done; } }
+        if(have_pass) { if(cx_tour()) { game.cust = -1; game.slow = 0; game.clock_mode = cxg.clock_mode; } else cx_game(&cxg, &game); pass_step(&d, &in); done[0] = in.board_done; done[1] = in.alight_done; } }
     else { game_step(&game, &in, &go); if(have_pass) { pass_step(&d, &in); done[0] = in.board_done; done[1] = in.alight_done; } }
     if(play.minutes) { game.time_add = 0; go.time = game.time; }
     hud_events();
@@ -1331,6 +1346,15 @@ static void read_land(void) {                           /* disc thread */
 }
 
 /* waiting customers, destination; heights of a ring are looked up once per customer */
+static void mark_fires(void) {
+    static const float at[8][3] = { { 25, 105, -1925 }, { -1600, 105, -2825 }, { -500, 105, -4575 }, { -2250, 105, -5500 }, { -500, 105, -6425 }, { -500, 355, -9200 }, { 1100, 355, -6650 }, { -650, 355, -5675 } };
+    for(int i = 0; i < nbonfire; i++) fx_fire(bonfire[i], bonfire[i][3]);
+    if(cx_now >= 0 && !strcmp(cx_stage(cx_now)->file, "x1i")) for(int i = 0; i < 8; i++) if(cxg.slot[i] < 6) {       /* 1-I, 0x1cc608, 62820: over the destination of customer i until he is there */
+        float x = at[i][0] - eye[0], z = at[i][2] - eye[2], q = x * x + z * z;
+        if(q < 4e6f || (q < 6.4e7f && x * fwd[0] + z * fwd[2] > .85f * fsqrt(q * (fwd[0] * fwd[0] + fwd[2] * fwd[2])))) fx_fire(at[i], 20.0f);
+    }
+}
+
 static void mark_game(uint32_t t60) {
     static float h[G_MAXNEAR][12];
     static int who[G_MAXNEAR];
@@ -1373,12 +1397,13 @@ static void start_car(int seg, float *cam) {
 
 /* car at a route point and a new round of the rules */
 static void start_game(int seg, float *cam) {
+    lamps_off = 0;                                      /* 0x22FA0 */
     if(trfbuf) drive_traffic(trfbuf, trflen, ++tseed);
     start_car(seg, cam);
     GameCfg cfg;
     int lv[4];
     prog_game_cfg(&cfg, play.another, play.driver); prog_traffic(1, lv); drive_traffic_level(lv);
-    if((cx_now < 0 || (cx_own() && cx_stage(cx_now)->ncust > 0)) && have_game && pass_open()) cfg.ext_anim = 1;
+    if((cx_now < 0 || cx_tour() || (cx_own() && cx_stage(cx_now)->ncust > 0)) && have_game && pass_open()) cfg.ext_anim = 1;
     memset(&cx, 0, sizeof(cx));
     if(cx_now >= 0) {
         static const CxWorld world = { NULL, drive_ground_n, drive_sweep };
@@ -2220,6 +2245,7 @@ load_failed:
         else if(paused && !mode && !win_loaded(WIN_PAUSE) && (press & CONT_B) && menus) { open_main = 1; goto new_round; }
         let_go &= in.buttons; in.buttons &= ~let_go;
         if(press & CONT_X && !rp && (mode || paused)) { if(!mode && cx_now < 0) { seg = view_seg(); t = 0; } mode = mode == 1 ? 2 : 1; yaw = atan2f(fwd[0], fwd[2]); }      /* view along the route, free view */
+        if(press & CONT_X && night && have_game && mode == 0 && !paused && !rp && !attract && !showing && !asking()) lamps_off ^= 1;
         if(press & (CONT_START | CONT_X) && !showing && !asking()) note_text(mode ? "" : paused && win_loaded(WIN_PAUSE) ? (rp ? "" : "X: VIEW CHECK") : paused && rp ? "PAUSE  START:RETURN B:MENU" : paused ? "PAUSE  START:RETURN B:TITLE X:VIEW" : "");
         if(want_pause) {
             if(mode == 0 && !paused && !attract && !showing && !asking()) {
@@ -2395,18 +2421,18 @@ load_failed:
         if(cxl_on && cx_now >= 0) cxl_frame(steps - posed);
         cd_begin(eye, fwd, rgt, upv, far_dist);
         cd_collect(dir, hd.chunk_count, ready_chunk);
-        { float tp[3], tr[3][3]; if(mode == 0) { drive_pose(tp, tr); li_at(tp); } else li_at(eye); }
+        { float tp[3], tr[3][3]; if(mode == 0) { drive_pose(tp, tr); li_at(tp); } else li_at(eye); li_under(cx_own() ? 3 : ci, mode == 0 && taxi_wet ? wet_y - eye[1] : 0); }
         if(mode == 0 && play.ride) pose_ride(); else if(mode == 0 && have_man) pose_man(steps - posed);
         if(mode == 0) pass_frame(steps - posed);
         posed = steps;
         begin_scenery((uint32_t)(now * 3 / 50000));
         if(mode == 0) { collect_cars(); collect_people(); }
-        if(mode == 0) { fx_begin(view_m, eye, rgt, upv); mark_game((uint32_t)(now * 3 / 50000)); }
+        if(mode == 0) { fx_begin(view_m, eye, rgt, upv); mark_fires(); mark_game((uint32_t)(now * 3 / 50000)); }
         pvr_scene_begin();
         pvr_dr_init(&dr);
         pvr_list_begin(PVR_LIST_OP_POLY); sent += scenery_draw(CTPK_LIST_OP, &dr, CAP_OP - sent); if(mode == 0) { draw_car(CTPK_LIST_OP); draw_cars(CTPK_LIST_OP); draw_people(CTPK_LIST_OP); draw_pass(CTPK_LIST_OP); } cd_draw_city(CTPK_LIST_OP, CAP_OP); diag_draw(&dr); pvr_list_finish();
         pvr_list_begin(PVR_LIST_PT_POLY); sent += scenery_draw(CTPK_LIST_PT, &dr, CAP_PT - sent); if(mode == 0) { draw_car(CTPK_LIST_PT); draw_cars(CTPK_LIST_PT); draw_people(CTPK_LIST_PT); draw_pass(CTPK_LIST_PT); } cd_draw_city(CTPK_LIST_PT, CAP_PT); pvr_list_finish();
-        pvr_list_begin(PVR_LIST_TR_POLY); sent += scenery_draw(CTPK_LIST_TR, &dr, CAP_TR - sent); if(mode == 0) { draw_car(CTPK_LIST_TR); draw_cars(CTPK_LIST_TR); draw_people(CTPK_LIST_TR); draw_pass(CTPK_LIST_TR); } cd_draw_city(CTPK_LIST_TR, CAP_TR); if(mode == 0) sent += fx_draw(&dr, CAP_TR + 600 - sent); if(showing) sent += end_show_draw(&show, &dr, UI_TR) / 32; if(cx_now >= 0 && have_game && mode == 0 && end_loaded(END_STAGE)) sent += stage_over_draw() / 32; if(rp && !showing && mode == 0) { ui_begin(&dr, UI_TR); replay_text(!attract && steps - rp_step0 < 600); ui_end(); } if(have_game && mode == 0) { ui_begin(&dr, UI_TR); hud_draw(&hs); if(cx_now >= 0) stage_text(); sent += ui_end() / 32; } if(mode || (paused && !(rp && win_loaded(WIN_PAUSE))) || attract) note_draw(); if(paused && !mode) sent += pause_draw(&pz, &dr) / 32; pvr_list_finish();
+        pvr_list_begin(PVR_LIST_TR_POLY); sent += scenery_draw(CTPK_LIST_TR, &dr, CAP_TR - sent); if(mode == 0) { draw_car(CTPK_LIST_TR); draw_cars(CTPK_LIST_TR); draw_people(CTPK_LIST_TR); draw_pass(CTPK_LIST_TR); } cd_draw_city(CTPK_LIST_TR, CAP_TR); if(mode == 0) sent += fx_draw(&dr, CAP_TR + 600 - sent); sent += li_under_draw(&dr); if(showing) sent += end_show_draw(&show, &dr, UI_TR) / 32; if(cx_now >= 0 && have_game && mode == 0 && end_loaded(END_STAGE)) sent += stage_over_draw() / 32; if(rp && !showing && mode == 0) { ui_begin(&dr, UI_TR); replay_text(!attract && steps - rp_step0 < 600); ui_end(); } if(have_game && mode == 0) { ui_begin(&dr, UI_TR); hud_draw(&hs); if(cx_now >= 0) stage_text(); sent += ui_end() / 32; } if(mode || (paused && !(rp && win_loaded(WIN_PAUSE))) || attract) note_draw(); if(paused && !mode) sent += pause_draw(&pz, &dr) / 32; pvr_list_finish();
         pvr_dr_finish();
         bigscreen_upload();
         pvr_scene_finish();

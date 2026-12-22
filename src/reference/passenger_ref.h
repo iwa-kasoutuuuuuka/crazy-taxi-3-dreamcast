@@ -80,6 +80,11 @@ void pgBoard(PgWorld *w, PgGroup *g, int dest);             /* 乗り始める�
 void pgAlight(PgWorld *w, PgGroup *g, int rating, int dest, int next_dest);     /* 1人降りる。rating 0 遅い 1 普通 2 早い (GameOut.rating)。g->done が alight_done。next_dest は残った人の行き先(居なければ -1) */
 void pgFlee(PgWorld *w, PgGroup *g);                        /* 時間切れ。飛び降りて逃げ、g->done が alight_done */
 void pgTip(PgWorld *w, int tip, int combo);                 /* チップの身振り (0x96AD0)。tip 0..3 */
+/* 3-B と S-S (0x9E8D0): 助手席の芸人が、着くたびに客を消して次の客を出す */
+void pgGuest(PgWorld *w, PgGroup *g, int type, int dest);   /* 後席に現れて行き先を指す (0x990E0, 0x9DD0C)。g は pgPlace 済み。あとは pgStep */
+void pgPlay(PgPerson *p, uint32_t motion, float t, float blend);            /* 0x960F0 */
+void pgSeated(PgWorld *w, PgPerson *p, int seat);           /* 席にいる1人を pose に出して1フレーム進める */
+void pgThrown(PgWorld *w, PgGroup *g, PgPerson *out);       /* 客を out に写して放り出す: 0x1842C の105から (0x9DC30)。声も出す (0x8BA20) */
 int  pgWalking(const PgGroup *g);                           /* 降りた人がまだ歩いているか。0 なら組を捨ててよい */
 int  pgFrames(int city, uint32_t motion);                   /* モーションのフレーム数。0 = 知らない番号 */
 void pgDriverTalk(PgWorld *w, int empty);                   /* 運転手の独り言 0x8AD10 / 空車 0x8AD90 */

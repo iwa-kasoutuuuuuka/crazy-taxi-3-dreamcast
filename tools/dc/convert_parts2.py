@@ -43,6 +43,11 @@ def far_ids():
     s = open(os.path.join(ROOT, "src/reference/traffic_ref.c"), encoding="utf-8").read(); s = s[s.index("tfMesh[TF_TYPES] = {"):]
     return {int(x, 16) for x in re.findall(r"\{0x[0-9A-F]+,(0x[0-9A-F]+),0x[0-9A-F]+, ?\{", s[:s.index("};")])}
 
+def late_ids():
+    """parts of the types 27-34 only (Crazy X 3-A and 3-B): they go to the end of the pack, the viewer does not load them elsewhere"""
+    s = open(os.path.join(ROOT, "src/reference/traffic_ref.c"), encoding="utf-8").read(); s = s[s.index("tfMesh[TF_TYPES] = {"):]; s = s[:s.index("};")].split("\n")[1:]
+    ids = [{int(x, 16) for x in re.findall(r"0x[0-9A-Fa-f]{7,8}", l)} for l in s]; return set().union(*ids[27:]) - set().union(*ids[:27])
+
 def convert(src, dst):
     b = open(src, "rb").read(); h = struct.unpack_from("<4s2H4s13I", b); assert h[0] == b"CTPK" and h[1] == 1, "not a version 1 pack"
     nc, co, ntx, to, cho = h[5], h[6], h[7], h[8], h[11]; assert cho % 32 == 0
@@ -52,6 +57,7 @@ def convert(src, dst):
         if D[i][10] in far:
             for k, cells in ((1, 8), (2, 4)): c, tri = coarse(raw[i], D[i][3], D[i][7], cells); raw.append(c); D.append([*D[i][:10], D[i][10] + k * 0x100000, struct.unpack_from("<H", c, 4)[0], D[i][12], 0, 0, tri, D[i][16]])
     assert len({d[10] for d in D}) == len(D)
+    late = late_ids(); order = sorted(range(len(D)), key=lambda i: D[i][10] & ~0x300000 in late or D[i][10] in late); D = [D[i] for i in order]; raw = [raw[i] for i in order]; first = sum(not (d[10] & ~0x300000 in late or d[10] in late) for d in D)
     nc = len(D); to2 = co + 64 * nc; sector = lambda x: x + b"\0" * (-len(x) % 2048)          # header | directory | texture table | texture data | chunks
     out = sector(b[:co] + b"".join(DIR.pack(*d) for d in D) + b[to:to + 32 * ntx]); td = len(out); out = bytearray(sector(out + b[h[9]:h[9] + h[10]])); cho = len(out)
     struct.pack_into("<2I2I2II", out, 16, nc, co, ntx, to2, td, h[10], cho); struct.pack_into("<I", out, 60, 64 * nc)
@@ -64,7 +70,7 @@ def convert(src, dst):
                 n = tex[t][-1] & 255; assert all(tex[t][4:6] == x[4:6] and tex[t][10] == x[10] for x in tex[t:t + n]), "variants differ"
                 c[o + 22] = fl | (4 if n == 4 else 8)              # 4 colours: the taxi's and three others; 2 or 3: no taxi among them
         d[8], d[9], d[13], d[14] = off, len(c), fv, fc; DIR.pack_into(out, co + 64 * i, *d); out += c; off += len(c); big = max(big, len(c)); cl += fc; vt += fv
-    struct.pack_into("<H", out, 4, 2); struct.pack_into("<I", out, 12, off); struct.pack_into("<I", out, 44, big)
+    struct.pack_into("<H", out, 4, 2); struct.pack_into("<I", out, 12, off); struct.pack_into("<I", out, 44, big); struct.pack_into("<I", out, 116, first)       # reserved[0]: parts that every place needs
     os.makedirs(os.path.dirname(os.path.abspath(dst)), exist_ok=True); open(dst + ".tmp", "wb").write(out); os.replace(dst + ".tmp", dst)
     print(f"{os.path.basename(src)}: chunk data {old} -> {off - cho} bytes, {nc} parts, {cl} clusters, {vt} vertices")
 

@@ -22,7 +22,7 @@ static const kind_t KIND[K_COUNT] = {
     [K_HOP]   = { .95f, .95f, .05f, 0 },    /* 448d0; drag [P] */
     [K_LAND]  = { .95f, .94f, 0, 0 },       /* 45000 */
     [K_DASH]  = { .8f, .8f, 0, 1 },         /* 43670 */
-    [K_WHEEL] = { 0, 0, 0, 1 },             /* 48790: fixed to the wheel */
+    [K_WHEEL] = { 0, 0, 0, 1 },             /* 454b0: fixed to the wheel; 48790: flows back from it */
     [K_PIPE]  = { 0, 0, 0, 1 },             /* 44080: fixed to the exhaust */
     [K_DOT]   = { .94f, .94f, -.0544f, 1 }, /* 43830 */
     [K_GRASS] = { .98f, .94f, -.0599f, 0 }, /* 45700 */
@@ -51,7 +51,8 @@ static struct { float pos[3], rx, rz, h; int age, life, water; uint32_t rgb; flo
 static struct { float pos[3], r; uint32_t c; const float *h; } ring[MAX_RING];
 static struct { const float (*p)[3]; int n; uint32_t frame; } dest[MAX_DEST];
 static struct { float pos[3], fx, fz, w, l; } blob[MAX_BLOB];
-static int nring, ndest, nblob, npart, nspark, nskid, level = 1, started, clock60, dash_t, hop_t, puff_t[4], puff_n[4], prev_dash, prev_hop, prev_dive;
+static struct { float pos[3], size; } fire[12];
+static int nfire, nring, ndest, nblob, npart, nspark, nskid, level = 1, started, clock60, dash_t, hop_t, puff_t[4], puff_n[4], prev_dash, prev_hop, prev_dive;
 static fx_car_t car;
 static float ground, last_vel[3];
 static uint32_t seed = 1;
@@ -120,6 +121,7 @@ static part_t *emit(int kind, int tile, const float *p, const float *v, float si
     return q;
 }
 
+static void cloud_step(void);
 static void body(const float l[3], float o[3]) {
     for(int k = 0; k < 3; k++) o[k] = car.pos[k] + l[0] * car.rot[0][k] + l[1] * car.rot[1][k] + l[2] * car.rot[2][k];
 }
@@ -139,7 +141,8 @@ static void sparks(const float *p, const float *v, int count) {
 }
 
 /* flame at a wheel: out = towards the side of the wheel, 1 with a dash (45598), 1.3 in a drift and a jump (48a70); vehicles 12..14 are narrow: 2 back inwards with a dash (4555d) */
-static void wheel_spot(int i, float out, float *p) {
+static void wheel_spot(int i, int dash, float *p) {
+    float out = !dash ? 1.3f : car.car >= 12 ? -1.0f : 1.0f;
     if(i & 1) out = -out;
     for(int k = 0; k < 3; k++) p[k] = car.w[i].pos[k] + out * car.rot[0][k];
     p[1] += 1.5f;
@@ -151,7 +154,13 @@ static void step_parts(void) {
         part_t *p = &part[i];
         const kind_t *k = &KIND[p->kind];
         if(--p->life <= 0) continue;
-        if(p->kind == K_WHEEL) wheel_spot(p->wheel, p->vel[0], p->pos);         /* vel[0] holds the sideways offset */
+        if(p->kind == K_WHEEL) {                                                /* tile = 1: dash, stays at the wheel. vel = the way it has flowed back */
+            wheel_spot(p->wheel, p->tile, p->pos);
+            if(!p->tile) {                                                      /* 48790: each step (2 + speed / 2) against the movement, * .3 front or .5 rear * age / 13 */
+                float v = sqrtf(sq(car.vel)), f = v > .01f ? (2.0f / v + .5f) * (p->wheel < 2 ? .3f : .5f) * (float)(13 - p->life) * (1.0f / 13.0f) : 0;
+                for(int j = 0; j < 3; j++) { p->vel[j] -= car.vel[j] * f; p->pos[j] += p->vel[j]; }
+            }
+        }
         else if(p->kind == K_PIPE) { float l[3] = { p->vel[0], p->vel[1], p->vel[2] }; body(l, p->pos); }
         else {
             for(int j = 0; j < 3; j++) p->pos[j] += p->vel[j];
@@ -209,16 +218,16 @@ static void step_skids(int drift, int dir) {
 }
 
 static void wheel_flame(int i, int dash) {                                /* 454b0 dash, 48790 drift and jump */
-    float p[3], out[3] = { !dash ? 1.3f : car.car >= 12 ? -1.0f : 1.0f, 0, 0 };
-    wheel_spot(i, out[0], p);
+    float p[3];
+    wheel_spot(i, dash, p);
     int c = 48 + (int)(rnd() * 207.0f);
-    emit(K_WHEEL, FX_T_FLAME + (int)(rnd() * 2.99f), p, out, 4.5f, 13, (uint32_t)c << 16 | (uint32_t)c | 0xc000)->wheel = (uint8_t)i;
+    emit(K_WHEEL, dash, p, NULL, 4.5f, 13, (uint32_t)c << 16 | (uint32_t)c | 0xc000)->wheel = (uint8_t)i;
 }
 
 void fx_step(const fx_car_t *c) {
     const level_t *L = &LEVEL[level];
     car = *c;
-    clock60++;
+    clock60++; cloud_step();
     float v2 = sq(car.vel), sp = car.speed;
     int dir = car.heading & 0xffff, diff = (car.heading - car.yaw) & 0xffff, ad = diff > 0x8000 ? 0x10000 - diff : diff;
     int ro = car.roll & 0xffff, flat, down = 0, wet = 0, land;
@@ -364,7 +373,7 @@ enum { H_ALPHA = 1, H_ADD, H_FLAT, H_FLATADD, H_FLATRING, H_FLATONE, H_LAMP };
 
 void fx_begin(const matrix_t view, const float e[3], const float r[3], const float u[3]) {
     memcpy(vm, view, sizeof vm); memcpy(eye, e, 12); memcpy(rgt, r, 12); memcpy(upv, u, 12);
-    nring = ndest = nblob = 0;
+    nfire = nring = ndest = nblob = 0;
 }
 
 void fx_ring(const float p[3], float r, uint32_t c, const float *h) {
@@ -629,6 +638,39 @@ static void draw_dest(int i) {                                            /* 582
     }
 }
 
+void fx_fire(const float p[3], float size) {
+    if(nfire < (int)(sizeof fire / sizeof fire[0])) { memcpy(fire[nfire].pos, p, 12); fire[nfire++].size = size; }
+}
+
+static void draw_fire(int i) {                                            /* 333a0: upright, turned to the camera, a new picture every step (24; 3 of them and their mirror images here [P]) */
+    const float *o = fire[i].pos, w = 3.6f * .7f * fire[i].size, h = 7.2f * fire[i].size, l = fsqrt((o[0] - eye[0]) * (o[0] - eye[0]) + (o[2] - eye[2]) * (o[2] - eye[2])), q = frsqrt(rgt[0] * rgt[0] + rgt[2] * rgt[2] + 1e-6f);
+    int t = (clock60 >> 1) + 3 * i, m = t * 5 >> 2 & 1;
+    float p[4][3];
+    if(l < 24.0f) return;                                                 /* as billboard() */
+    uint32_t c = (l < 56.0f ? (uint32_t)((l - 24.0f) * 7.9f) : 255u) << 24 | 0xffffff;
+    for(int k = 0; k < 4; k++) {
+        float x = ((k == 1 || k == 2) == m ? -w : w) * q;
+        p[k][0] = o[0] + rgt[0] * x; p[k][1] = o[1] + (k < 2 ? 0 : h); p[k][2] = o[2] + rgt[2] * x;
+    }
+    quad(H_ADD, p, FX_T_FLAME + t % 3, c, c, 1.0f);
+}
+
+static struct { float at[3], a, w, h; int tile; } cloud[2];                 /* 99070, 98FB0, 98EC0 */
+void fx_cloud(const float at[3]) {
+    int i = cloud[0].a > 0;
+    memcpy(cloud[i].at, at, 12); cloud[i].at[1] += 5.0f; cloud[i].a = .99f; cloud[i].w = 1; cloud[i].h = 2; cloud[i].tile = smoke_tile();
+}
+static void cloud_step(void) {
+    for(int i = 0; i < 2; i++) if(cloud[i].a > 0) { cloud[i].a -= (1 - cloud[i].a) * .175f; cloud[i].w += (3 - cloud[i].w) * .018f; cloud[i].h += (4 - cloud[i].h) * .091f; }
+}
+static void draw_cloud(int i) {
+    float g[3], p[4][3];
+    body(cloud[i].at, g);
+    for(int k = 0; k < 4; k++) { float x = (k == 1 || k == 2 ? 5.0f : -5.0f) * cloud[i].w, y = (k < 2 ? 5.0f : -5.0f) * cloud[i].h; for(int j = 0; j < 3; j++) p[k][j] = g[j] + rgt[j] * x + upv[j] * y; }
+    uint32_t c = (uint32_t)(cloud[i].a * 255.0f) << 24 | 0xffffff;
+    quad(H_ALPHA, p, cloud[i].tile, c, c, 1.002f);
+}
+
 int fx_draw(pvr_dr_state_t *d, int max_verts) {
     dr = d; sent = 0; room = max_verts; now_hdr = 0; fx_pixels = fx_skipped = 0; limit = LEVEL[level].pixels;
     mat_load(&vm);
@@ -645,8 +687,10 @@ int fx_draw(pvr_dr_state_t *d, int max_verts) {
         }
         if(started && car.lamps) draw_lamps();
     }
+    if(vram[0]) for(int i = 0; i < nfire; i++) draw_fire(i);
     for(int i = 0; i < nring; i++) draw_ring(i);
     for(int i = 0; i < ndest; i++) draw_dest(i);
+    if(vram[0]) for(int i = 0; i < 2; i++) if(cloud[i].a > 0) draw_cloud(i);
     for(int i = 0; i < nspark; i++) {                                     /* 84760: 2.8 pixels, ends drawn 30 % longer, no blending */
         const spark_t *s = &spark[i];
         float a[3], b[3];
