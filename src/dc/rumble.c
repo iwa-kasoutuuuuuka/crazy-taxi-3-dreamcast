@@ -19,6 +19,8 @@ static struct { int from, len, left; } slot[SLOTS];         /* linear from -> 0 
 static struct { int attr, n; } puff[4];
 static float vel[3], tyre;
 static int on, have_vel, was_hit, was_dash, was_hop, sent, since, sum;
+static int wet, dusty, out = 12, dash4;                     /* below the surface; dust of a prop; steps since the car left the water; every 4th step of a dash in it */
+static float surface, ahead;                                /* height of the water; where the car will be in 6 steps, as seen one step ago */
 
 static void start(int s, int from, int len) { slot[s].from = from; slot[s].len = slot[s].left = len; }
 
@@ -89,10 +91,23 @@ static int tyres(const drive_info_t *d) {
     return hard ? 20000 : light ? 10000 : 0;
 }
 
+void rumble_extra(int water, float water_y, int dust) { wet = water; surface = water_y; dusty = dust; }
+/* 49560, 49950, 80CA6: one step of the light request */
+static int waters(const drive_info_t *d) {
+    int light = dusty;
+    float y = d->pos[1] + 6.0f * d->vel[1];
+    if(wet && y > surface && ahead <= surface && d->vel[1] > 1.5f) out = 0;       /* leaves the water: 12 steps */
+    ahead = wet ? y : 1e30f;
+    if(out < 12) { out++; light = 1; }
+    if(wet && d->dash == 2 && d->dash_left > 10) for(int i = 2, k = dash4++ & 3; i < 4; i++) light |= !k && d->contact[i][1] < surface;
+    wet = dusty = 0;
+    return light ? 10000 : 0;
+}
+
 void rumble_step(const drive_info_t *d, unsigned touch, int placed) {
     int level, t, rub;
     if(!on) return;
-    if(placed) { have_vel = 0; was_hit = 0; }
+    if(placed) { have_vel = 0; was_hit = 0; out = 12; ahead = 1e30f; }
     /* 1D440: change of speed within one step.  A hit sets the speed anew and does not count (22A10) */
     if(have_vel && !was_hit) {
         float x = d->vel[0] - vel[0], y = d->vel[1] - vel[1], z = d->vel[2] - vel[2], q = x*x + y*y + z*z;
@@ -101,6 +116,8 @@ void rumble_step(const drive_info_t *d, unsigned touch, int placed) {
     memcpy(vel, d->vel, sizeof(vel)); have_vel = 1; was_hit = (d->hit & 0xccfffffeu) != 0;
     if(d->hop == 4 && was_hop != 4) start(S_HOP, 20000, 10);                                /* 1ED26 */
     t = tyres(d);
+    int w = waters(d);
+    if(w > t) t = w;
     if(d->dash == 2 && was_dash != 2) { start(S_DASH, 20000, 30); t = 0; tyre = 0; }        /* 1EF26, 1EEAA */
     was_hop = d->hop; was_dash = d->dash;
     /* 43390, 28CD7, 29438, 75F2D: as long as something rubs, 40 steps from 10000 to 0 and again */
@@ -121,7 +138,7 @@ void rumble_step(const drive_info_t *d, unsigned touch, int placed) {
 void rumble_stop(void) {
     memset(slot, 0, sizeof(slot));
     for(int i = 0; i < 4; i++) { puff[i].attr = -1; puff[i].n = 0; }
-    tyre = 0; sum = 0; have_vel = was_hit = was_dash = was_hop = 0;
+    tyre = 0; sum = 0; have_vel = was_hit = was_dash = was_hop = wet = dusty = 0; out = 12; ahead = 1e30f;
     if(sent) {
 #ifndef _arch_dreamcast
         put(0);

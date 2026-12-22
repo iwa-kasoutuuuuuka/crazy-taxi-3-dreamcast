@@ -8,6 +8,7 @@
 #endif
 void rumble_on(int on);                                     /* prog_opt()->vibration; 0 also stops the motor */
 void rumble_step(const drive_info_t *d, unsigned touch, int placed);    /* after every physics step of the player's own drive; touch = drive_touch(), placed = the car was put somewhere else */
+void rumble_extra(int water, float water_y, int dust);        /* just before rumble_step: water_at() and its height, drive_dust() */
 void rumble_stop(void);                                     /* pause, results, menus, films, loading: motor off, everything forgotten */
 int  rumble_level(void);                                    /* 0..7, what the pack was told last */
 #define RUMBLE_SCRAPE 0x80000000u                           /* bit of drive_touch(): another car rubs along the side */

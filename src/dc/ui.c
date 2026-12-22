@@ -5,6 +5,7 @@
 #include <string.h>
 #include "ui.h"
 #include "ui_data.h"
+#include "ja.h"
 
 #define PAL_BASE 0x1000                     /* PVR の色表 (1024 x 32ビット) */
 #define PAL_CFG  0x0108
@@ -33,6 +34,7 @@ int ui_loaded(int set) { return set >= 0 && set < UI_SETS && set_[set].n > 0; }
 
 void ui_free(int set) {
     if(set < 0 || set >= UI_SETS) return;
+    if(set == UI_SET_MENU) ja_free(JA_MENU); else if(set == UI_SET_HUD) ja_free(JA_HUD);        /* 日本語の絵は menu.pak と hud.pak に付いて回る */
     for(int i = 0; i < set_[set].n; i++) if(set_[set].t[i].mem) pvr_mem_free(set_[set].t[i].mem);
     if(set_[set].npal) free(set_[set].pal[0].v);
     memset(&set_[set], 0, sizeof(set_[set]));
@@ -80,6 +82,7 @@ int ui_load_file(int set, const char *fn) {
     size_t n = fs_total(f); void *b = n > 64 && n < (4u << 20) ? memalign(32, (n + 31) & ~(size_t)31) : NULL;
     for(int k = 0; b && k < 3; k++) if(fs_seek(f, 0, SEEK_SET) == 0 && fs_read(f, b, n) == (ssize_t)n) { ok = ui_load_mem(set, b, n); break; }      /* a read error is often gone the next time */
     free(b); fs_close(f);
+    if(ok && set == UI_SET_MENU) ja_load(JA_MENU); else if(ok && set == UI_SET_HUD) ja_load(JA_HUD);
     return ok;
 }
 
@@ -162,6 +165,12 @@ static void spr_rot(int id, int bank, float cx, float cy, float w, float h, floa
 }
 static void spr_to(int id, int bank, float x, float y, float w, float h, uint32_t c) { spr_rot(id, bank, x + w * .5f, y + h * .5f, w, h, 0, c); }
 static void spr(int id, float x, float y, uint32_t c) { spr_to(id, 0, x, y, SPR[id].w, SPR[id].h, c); }
+
+void ui_put(uint32_t tcw, uint32_t tsp, float x, float y, float w, float h, float sx, float sy, float sw, float sh, uint32_t c) {
+    float iu = 1.0f / tw(tsp), iv = 1.0f / th(tsp), u0 = sx * iu, v0 = sy * iv, u1 = (sx + sw) * iu, v1 = (sy + sh) * iv;
+    vt_t v[4] = { { x, y, u0, v0, c }, { x + w, y, u1, v0, c }, { x, y + h, u0, v1, c }, { x + w, y + h, u1, v1, c } };
+    poly4(tcw, tsp, 0, v);
+}
 
 /* ---- 文字 */
 static int font_index(int f) { static const uint8_t no[F_COUNT] = { [F_1] = 1, [F_4] = 4, [F_5] = 5, [F_9] = 9, [F_10] = 10, [F_14] = 14, [F_15] = 15 }; for(int i = 0; i < F_COUNT; i++) if(no[i] == f) return i; return F_5; }
@@ -434,7 +443,7 @@ void hud_draw(const hud_state_t *s) {
     if(s->arrow_on) draw_arrow(s);
     draw_time(s); draw_boards(s); draw_dest(s);
     if(s->cust_on) draw_cust(s);
-    if(H.warn && H.warn_t % 32 < 27) switch(H.warn) {           /* 0x54020 ほか */
+    if(H.warn && H.warn_t % 32 < 27 && !ja_warn(H.warn - HUD_WARN_PICKUP + JA_W_PICKUP, ui_put)) switch(H.warn) {           /* 0x54020 ほか */
         case HUD_WARN_PICKUP: spr(S_W_PICKUP, 60 + X_W_PICKUP, 240 + Y_W_PICKUP, WHITE); break;
         case HUD_WARN_WRONGWAY: spr(S_W_WRONG, 187 + X_W_WRONG, 240 + Y_W_WRONG, WHITE); break;
         case HUD_WARN_EXIT: spr(S_W_EXIT, 202 + X_W_EXIT, 90 + Y_W_EXIT, WHITE); break;
@@ -467,11 +476,12 @@ int menu_step(menu_t *m, uint32_t p) {
     int n = m->screen == MENU_STAGES ? list_n(m) + 1 : m->screen == MENU_MODE ? 8 : m->screen == MENU_RULES ? rules(m) : 0, c0 = m->cursor, ok = (p & (UI_BTN_A | UI_BTN_START)) != 0, ev = MENU_EV_NONE;
     m->sound = MENU_SND_NONE; if(m->frame < 1000000) m->frame++;
     switch(m->screen) {
-        case MENU_TITLE: if(m->frame > 17 && ok) { m->sound = MENU_SND_OK; go_screen(m, MENU_MODE); } break;
+        case MENU_TITLE: m->advice = 0; if(m->frame > 17 && ok) { m->sound = MENU_SND_OK; go_screen(m, MENU_MODE); } break;
         case MENU_MODE: case MENU_RULES: case MENU_STAGES:
             if(p & UI_BTN_UP) m->cursor = (m->cursor + n - 1) % n;
             if(p & UI_BTN_DOWN) m->cursor = (m->cursor + 1) % n;
             if(m->cursor != c0) { m->sound = MENU_SND_MOVE; break; }
+            if(m->screen == MENU_STAGES && !m->kind && (p & UI_BTN_Y)) { m->advice = !m->advice; m->sound = MENU_SND_OK; break; }
             if(m->screen == MENU_STAGES && (p & (UI_BTN_LEFT | UI_BTN_RIGHT))) { m->cursor = clampi(m->cursor + (p & UI_BTN_LEFT ? -6 : 6), 0, list_n(m)); if(m->cursor != c0) { m->sound = MENU_SND_MOVE; break; } }
             if(m->screen == MENU_STAGES && ((p & UI_BTN_B) || (ok && c0 == list_n(m)))) { m->sound = MENU_SND_CANCEL; go_screen(m, MENU_MODE); m->cursor = 3 + m->kind; break; }
             if(p & UI_BTN_B) { m->sound = MENU_SND_CANCEL; c0 = m->city; go_screen(m, m->screen == MENU_MODE ? MENU_TITLE : MENU_MODE); if(m->screen == MENU_MODE) m->cursor = c0; break; }
@@ -510,7 +520,10 @@ int menu_step(menu_t *m, uint32_t p) {
     return ev;
 }
 
+static void help_tile(float x, float y) { spr_to(S_HELP_MID, 0, x, y, 30, 32, WHITE); }
+static void help_line(float x, float y, const char *s) { text_i(F_15, x, y, UI_LEFT, 1, 0, WHITE, WHITE, s); }
 static void help(const char *s) {               /* 0x60690 */
+    if(ja_help(s, help_tile, ui_put)) return;
     for(int i = 0; i < 17; i++) spr_to(S_HELP_MID, 0, 10.0f + 30.0f * (float)i, 406, 30, 32, WHITE);
     spr(S_HELP_END, 520, 405, WHITE); text_i(F_15, 110, 410, UI_LEFT, 1, 0, WHITE, WHITE, s);
 }
@@ -552,7 +565,18 @@ static void driver_screen(const menu_t *m) {
     }
     for(int i = 0; i < 6; i++) spr(cs[d] + i, floorf(m->car_x) + car[i][0], car[i][1], WHITE);
     { static const char *const v[4] = { "X:  TAXI", "X:  RICKSHAW", "X:  BABY CARRIAGE", "X:  HORSE CARRIAGE" }; text_i(F_4, 612, 444, UI_RIGHT, .9f, 0, BLACK, BLACK, v[m->ride & 3]); }
-    help(HELP);
+    if(!ja_help_kind(all12(m) ? 1 : 3, help_tile, ui_put)) help(HELP);
+}
+/* クレイジーX の一覧。元は図の上で選ぶ画面 (0x6F0A0 付近)。ここでは7行の窓にして、下に元の RULE と ADVICE を元の位置で出す */
+static int stage_id(const char *s) { return !s || !s[0] || s[1] != '-' ? -1 : s[0] == 'S' ? 24 : (s[0] == '1' ? 0 : s[0] == '2' ? 12 : 22) + s[2] - 'A'; }
+static void stage_list(const menu_t *m) {
+    int n = m->nstages + 1, top = clampi(m->cursor - 3, 0, n > 7 ? n - 7 : 0);
+    for(int i = top; i < n && i < top + 7; i++) {
+        uint32_t c = i == m->cursor ? WHITE : BLACK; float y = 128 + 22.0f * (float)(i - top);
+        if(i == m->cursor) bar(320, y, 32, .72f - .22f * fsin((float)(m->frame % 60) * .10472f));
+        text_i(F_4, 320, y, UI_CENTER, .9f, 0, c, c, i < m->nstages ? m->stages[i] : "EXIT");
+    }
+    if(m->cursor < m->nstages) ja_brief(stage_id(m->stages[m->cursor]), m->advice, m->pad_b, ui_put, help_line);
 }
 void menu_draw(const menu_t *m) {
     static const uint16_t head[3] = { S_H_WC, S_H_GO, S_H_SA };
@@ -561,6 +585,7 @@ void menu_draw(const menu_t *m) {
             title(m->frame); if(m->frame > 17 && m->frame % 60 < 40) text_i(F_15, 320, 372, UI_CENTER, 1.25f, 0, WHITE, WHITE, "PRESS START BUTTON"); break;
         case MENU_MODE: backdrop(S_H_MODE); rows(m, 8); help(HELP); break;
         case MENU_STAGES: backdrop(S_H_MODE);
+            if(!m->kind) { stage_list(m); help(HELP); break; }
             int rows_all = list_n(m) + 1, top = clampi(m->cursor - 6, 0, rows_all > 13 ? rows_all - 13 : 0);      /* 13 rows, the rest scrolls */
             for(int i = top; i < rows_all && i < top + 13; i++) {
                 float y = 124.0f + 22.0f * (float)(i - top); uint32_t c = i == m->cursor ? WHITE : BLACK; const char *t = i < list_n(m) ? (m->kind ? m->replays : m->stages)[i] : "EXIT"; int n = ((int)width_i(F_4, t, .9f, 0) + 31) / 8;

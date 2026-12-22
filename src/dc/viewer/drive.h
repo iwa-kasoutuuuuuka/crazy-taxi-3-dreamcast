@@ -24,6 +24,7 @@ int  drive_people(const void *table, size_t len, void *wal);
 int  drive_ped_view(void *out, int max);                    /* PedDraw[] / PropDraw[] of this moment */
 int  drive_prop_view(void *out, int max, const float eye[3]);
 const float *drive_sound_pos(void);                         /* of the last drive_sound() if that was a line of a pedestrian (0x01......) */
+int  drive_dust(void);                                      /* 1 = a prop of kind 16 fell to pieces in a cloud of dust since the last call (80A50) */
 unsigned drive_sound(void);                                 /* next sound of a prop or a pedestrian since the last step, 0 = no more */
 /* Crazy X, second group (docs/CRAZYX2.md). In place of the traffic, like drive_rush: falling cars of 1-D; parked cars of 3-A, 3-B, S-S, after drive_traffic */
 int  drive_fall(uint32_t seed);

@@ -70,6 +70,8 @@ int drive_people(const void *table, size_t len, void *wal) {
 int drive_ped_view(void *out, int max) { if (!havePeople) return 0; pedIn(); return pedsVisible(&peds, &pin, out, max); }
 int drive_prop_view(void *out, int max, const float e[3]) { PrpVec v = { e[0], e[1], e[2] }; return havePeople ? propsVisible(&props, &v, out, max) : 0; }
 const float *drive_sound_pos(void) { return &peds.soundPos.x; }
+static int dust;
+int drive_dust(void) { int d = dust; dust = 0; return d; }
 unsigned drive_sound(void) { return nSay > 0 ? say[--nSay] : 0; }
 const void *drive_cars(void) { return haveTraf ? &traf : NULL; }
 int drive_passed(float *v) { int r = passed; *v = passSpeed; passed = 0; passSpeed = 0; return r; }
@@ -170,6 +172,7 @@ static void others(int watch) {
       }
       if (havePeople) {
           propsStep(&props, (const PrpVec *)(const void *)&C.pos); pins(); LAP(P_PROP); nSay = 0;
+          for (k = 0; k < props.nEvent && k < PROP_EVENTS; k++) dust |= props.event[k].kind == PROP_EV_BREAK && props.event[k].type == 16;
           for (k = 0; k < props.nEvent && k < PROP_EVENTS; k++) if (props.event[k].kind == PROP_EV_HIT) say[nSay++] = props.event[k].sound;
           if (peds.sound) say[nSay++] = peds.sound;
       } if (!watch) { hitToCar(&o, &C); if (o.hit & 0xc0000000u) hits++; } }

@@ -287,6 +287,7 @@ int aud_stream_fill(int s) {
     uint32_t fb = t->h.ch * BLK, n, at;
     if(!t->open || t->eof) return 0;
     if(t->err) return -1;
+    if(t->wr - t->rdp >= FIFO) return 0;                    /* full */
     n = FIFO - (t->wr - t->rdp); at = t->wr % FIFO;
     if(n > AUD_READ_MAX / fb) n = AUD_READ_MAX / fb;
     if(n > t->h.frames - t->next) n = t->h.frames - t->next;
@@ -365,6 +366,12 @@ int aud_stream_ms(int s) {
     stream *t = &S[s];
     uint32_t n = (t->put - t->done) + (t->in - t->rdp);
     return t->open ? (int)((uint64_t)n * FSMP * 1000 / t->h.rate) : 0;
+}
+int aud_stream_left_ms(int s) {
+    stream *t = &S[s];
+    if(!t->open) return 0;
+    if(t->h.loop != 0xFFFFFFFF) return 0x7fffffff;
+    return (int)((uint64_t)((t->h.frames - t->next) + (t->in - t->rdp) + (t->put - t->done)) * FSMP * 1000 / t->h.rate);
 }
 void aud_stream_volume(int s, int vol) { vol = clampi(vol, 0, 255); if(vol == S[s].vol) return; S[s].vol = vol; if(S[s].playing) svol(&S[s]); }
 void aud_stream_pan(int s, int pan) { stream *t = &S[s]; pan = clampi(pan, 0, 255); if(pan == t->pan) return; t->pan = pan; if(t->playing && t->h.ch == 1) chset(t->ch[0], AICA_CH_UPDATE_SET_PAN, pan); }

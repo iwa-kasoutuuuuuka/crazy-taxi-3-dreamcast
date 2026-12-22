@@ -138,13 +138,20 @@ static void sparks(const float *p, const float *v, int count) {
     }
 }
 
+/* flame at a wheel: out = towards the side of the wheel, 1 with a dash (45598), 1.3 in a drift and a jump (48a70); vehicles 12..14 are narrow: 2 back inwards with a dash (4555d) */
+static void wheel_spot(int i, float out, float *p) {
+    if(i & 1) out = -out;
+    for(int k = 0; k < 3; k++) p[k] = car.w[i].pos[k] + out * car.rot[0][k];
+    p[1] += 1.5f;
+}
+
 static void step_parts(void) {
     int n = 0;
     for(int i = 0; i < npart; i++) {
         part_t *p = &part[i];
         const kind_t *k = &KIND[p->kind];
         if(--p->life <= 0) continue;
-        if(p->kind == K_WHEEL) { memcpy(p->pos, car.w[p->wheel].pos, 12); p->pos[1] += 1.5f; }
+        if(p->kind == K_WHEEL) wheel_spot(p->wheel, p->vel[0], p->pos);         /* vel[0] holds the sideways offset */
         else if(p->kind == K_PIPE) { float l[3] = { p->vel[0], p->vel[1], p->vel[2] }; body(l, p->pos); }
         else {
             for(int j = 0; j < 3; j++) p->pos[j] += p->vel[j];
@@ -201,10 +208,11 @@ static void step_skids(int drift, int dir) {
     }
 }
 
-static void wheel_flame(int i) {                                          /* 48790 */
-    float p[3] = { car.w[i].pos[0], car.w[i].pos[1] + 1.5f, car.w[i].pos[2] };
+static void wheel_flame(int i, int dash) {                                /* 454b0 dash, 48790 drift and jump */
+    float p[3], out[3] = { !dash ? 1.3f : car.car >= 12 ? -1.0f : 1.0f, 0, 0 };
+    wheel_spot(i, out[0], p);
     int c = 48 + (int)(rnd() * 207.0f);
-    emit(K_WHEEL, FX_T_FLAME + (int)(rnd() * 2.99f), p, NULL, 4.5f, 13, (uint32_t)c << 16 | (uint32_t)c | 0xc000)->wheel = (uint8_t)i;
+    emit(K_WHEEL, FX_T_FLAME + (int)(rnd() * 2.99f), p, out, 4.5f, 13, (uint32_t)c << 16 | (uint32_t)c | 0xc000)->wheel = (uint8_t)i;
 }
 
 void fx_step(const fx_car_t *c) {
@@ -242,7 +250,7 @@ void fx_step(const fx_car_t *c) {
                 emit(K_DOT, FX_T_FLASH, p, v, .6f, 24, 0xffd040);
             }
         }
-        if(prev_dash != 2) for(int i = 0; i < 4; i++) if(car.w[i].attr >= 0) wheel_flame(i);
+        if(prev_dash != 2) for(int i = 0; i < 4; i++) if(car.w[i].attr >= 0) wheel_flame(i, 1);
         if(dash_t >= 7 && dash_t <= 51 && dash_t % L->every == 0) for(int i = 2; i < 4; i++) {
             int a = car.w[i].attr;
             if(a < 0 || is_water(a)) continue;
@@ -258,7 +266,7 @@ void fx_step(const fx_car_t *c) {
     }
 
     /* drift: flames at the wheels, light smoke from the outer wheels (48c40, 44530) */
-    if(drift && clock60 % (2 * L->every) == 0) for(int i = 0; i < 4; i++) if(car.w[i].attr >= 0 && (L->front || i > 1)) wheel_flame(i);
+    if(drift && clock60 % (2 * L->every) == 0) for(int i = 0; i < 4; i++) if(car.w[i].attr >= 0 && (L->front || i > 1)) wheel_flame(i, 0);
     if(ad > 0x1000 && v2 > .01f && clock60 % 3 && (L->every == 1 || clock60 % 2 == 0)) for(int i = diff < 0x8000 ? 0 : 1; i < 4; i += 2) {
         if(car.w[i].attr < 0 || (!L->front && i < 2)) continue;
         float p[3] = { car.w[i].pos[0], car.w[i].pos[1] + 5.0f, car.w[i].pos[2] };
@@ -302,7 +310,7 @@ void fx_step(const fx_car_t *c) {
     /* small jump (49ae0) */
     if(car.hop == 4) {
         if(prev_hop != 4) hop_t = 0;
-        if(++hop_t == 1) for(int i = 0; i < 4; i++) wheel_flame(i);
+        if(++hop_t == 1) for(int i = 0; i < 4; i++) wheel_flame(i, 0);
         if(hop_t >= 3 && hop_t <= 27 && hop_t % 6 == 3) {
             float p[3] = { car.pos[0] + rnd() * 20.0f - 10.0f, ground + 3.0f, car.pos[2] + rnd() * 20.0f - 10.0f };
             emit(K_HOP, smoke_tile(), p, NULL, 5.0f, 40 - hop_t, 0xb0b0b8);

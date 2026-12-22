@@ -34,11 +34,13 @@ void aud_pitch(int h, int pitch);
 void aud_rate(int h, uint32_t q16);     /* same, 65536 = normal: for the engine, where 1/256 is too coarse */
 int  aud_playing(int h);
 
-/* s = 0: music, s = 1: movies, long loops of the Crazy X stages, s = 2: cheers there. Each takes 60 KB of sound RAM and 64 KB of main RAM */
-#define AUD_STREAMS 3
+/* s = 0: music, s = 1: movies, long loops of the Crazy X stages, s = 2: cheers there, s = 3: every other song. Each takes 60 KB of sound RAM and 64 KB of main RAM */
+#define AUD_STREAMS 4
+#define AUD_SONG2 3                                          /* the second stream for songs, so that two can overlap */
 int  aud_stream_open(int s, aud_read_fn rd, void *user, int vol); /* I/O thread; starts by itself when enough is buffered */
 int  aud_stream_fill(int s);    /* I/O thread: at most one read of <= AUD_READ_MAX. 1 = read, 0 = nothing to do, -1 = error */
 int  aud_stream_ms(int s);      /* buffered time in ms; let the city streamer go first only while this is high */
+int  aud_stream_left_ms(int s); /* time until the end of the file, 0x7fffffff for one that repeats, 0 = closed */
 void aud_stream_volume(int s, int vol);
 void aud_stream_pan(int s, int pan);     /* one-channel streams; opening sets the middle */
 void aud_stream_close(int s);   /* I/O thread */

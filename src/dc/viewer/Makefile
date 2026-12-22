@@ -1,5 +1,5 @@
 TARGET = viewer.elf
-OBJS = viewer.o ui.o crash.o diag.o citydraw.o drive.o chars.o ride.o scenery.o audio.o carsound.o sound.o stage_sound.o bigscreen.o rumble.o fx.o game_ref.o crazyx_cars.o crazyx_ref.o crazyx_obj.o replay_ref.o passenger.o voice.o driver_ref.o pass_cam.o passenger_ref.o passenger_voice.o prp_ground.o gdrom.o disc.o pads.o peds_ref.o props_ref.o movie.o options.o ending.o progress.o save.o save_ref.o
+OBJS = viewer.o water.o ui.o ja.o crash.o diag.o citydraw.o drive.o chars.o ride.o scenery.o audio.o carsound.o sound.o stage_sound.o bigscreen.o rumble.o fx.o game_ref.o crazyx_cars.o crazyx_ref.o crazyx_obj.o replay_ref.o passenger.o voice.o driver_ref.o pass_cam.o passenger_ref.o passenger_voice.o prp_ground.o gdrom.o disc.o pads.o peds_ref.o props_ref.o movie.o options.o ending.o progress.o save.o save_ref.o
 KOS_CFLAGS += -O3 -ffast-math -Wall -Wextra -std=gnu11 -DCT3_COL2
 # src/dc/diag.c looks over the shoulder of these
 DIAG_WRAP = $(foreach f,fs_iso9660_init vmu_fs_init maple_wait_scan malloc calloc memalign arch_panic arch_abort arch_exit_handler,-Wl,--wrap=$(f))
@@ -13,7 +13,9 @@ pads.o viewer.o: pads.h
 diag.o viewer.o gdrom.o: diag.h crash.h
 bigscreen.o viewer.o: bigscreen.h
 rumble.o viewer.o: rumble.h drive.h
+viewer.o water.o: water.h
 ui.o viewer.o: ui.h ui_data.h
+ui.o options.o ja.o: ja.h ja_data.h
 citydraw.o viewer.o: crash.h citydraw.h ctpack2.h ctpack.h drive.h chars.h
 chars.o: chars.h ctpack.h
 ride.o viewer.o drive.o: ride.h chars.h ctpack.h

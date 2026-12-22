@@ -74,7 +74,10 @@ Xbox版『クレイジータクシー3 ハイローラー』のデータとプ�
 | 左右(ステージとリプレイの一覧) | 6つずつ移動 |
 | A | 決定 |
 | B | 戻る |
+| Y(クレイジーXの一覧) | 説明を RULE(目標)と ADVICE(こつ)で切り替える |
 | X(運転手の選択画面) | 乗り物を変える。タクシー → 人力車 → 乳母車 → 馬車 |
+
+案内文は、本体の言語設定が日本語なら日本語、ほかは英語で出ます。項目の名前と一部の知らせは、元のゲームと同じく英語です。
 
 題名画面で約20秒待つと、デモが始まります。
 
@@ -87,8 +90,8 @@ OPTIONS の CONTROLLER SETTING で、A型とB型を選べます。
 | ハンドル | スティック | スティック |
 | アクセル | R | A |
 | ブレーキ | L | B |
-| 前進ギア(D) | A | R |
-| 後退ギア(R) | B | L |
+| 前進ギア(D) | B | R |
+| 後退ギア(R) | A | L |
 | ホップ(跳ねる) | Y | Y |
 | 一時停止 | START | START |
 
@@ -247,9 +250,9 @@ Dreamcastの処理を模した計算では、街の**約4分の1のコマ**が60
 | 速さ | 街の重い場面を軽くする |
 | 街の絵 | 混んだ場面で、部品の一部が描かれないコマがある(最も多いコマで171個)。GLITTER OASIS と SMALL APPLE の夜景が元より明るすぎ、修正中([LOOK.md](LOOK.md)) |
 | クレイジーX | ピン倒しの 2-F は、試験運転では70本中54本まで。1-B も自動の試験運転ではほとんど成功しない。1-B の専用カメラが無い |
-| 客と運転手 | 乳母車での客の向き、台本のある客だけの特別な身振り |
+| 客と運転手 | 台本のある客だけの特別な身振り |
 | リプレイ | カードへの保存、近くの車の再現 |
-| 画面 | 日本語の案内文、元のポーズ画面、クレイジーXの地図、目的地の一覧 |
+| 画面 | 元のポーズ画面、クレイジーXの地図、目的地の一覧 |
 | 隠し車両 | 街で隠し車両を使った記録が、タクシーの記録として残る |
 | 読み込み | 時間の短縮 |
 
@@ -418,9 +421,9 @@ python tools/dc/make_cdi.py build/work_disc/ct3cd.iso build/disc/ct3cd/ct3cd.cdi
 | 速さと実機対策 | [SPEED](SPEED.md)、[HWMODEL](HWMODEL.md)、[HARDWARE](HARDWARE.md)、[HWSAFE](HWSAFE.md) |
 | 人と物 | [CHARS](CHARS.md)、[MOTION](MOTION.md)、[PEDS](PEDS.md)、[PASSENGER](PASSENGER.md)、[DETAIL](DETAIL.md)、[CARS12](CARS12.md) |
 | 遊びの規則 | [GAME](GAME.md)、[MODES](MODES.md)、[CRAZYX](CRAZYX.md)、[CRAZYX2](CRAZYX2.md)、[ENDING](ENDING.md)、[REPLAY](REPLAY.md) |
-| 画面と設定 | [UI](UI.md)、[OPTIONS](OPTIONS.md)、[MISC](MISC.md) |
+| 画面と設定 | [UI](UI.md)、[OPTIONS](OPTIONS.md)、[MISC](MISC.md)、[SMALL](SMALL.md) |
 | 音と動画 | [AUDIO](AUDIO.md)、[AUDIOCHECK](AUDIOCHECK.md)、[MOVIE](MOVIE.md) |
-| 検査 | [REGRESS](REGRESS.md) |
+| 検査 | [REGRESS](REGRESS.md)、[SOAK](SOAK.md) |
 
 ## 13. 権利について
 

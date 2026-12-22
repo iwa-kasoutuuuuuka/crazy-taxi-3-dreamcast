@@ -306,5 +306,5 @@ int prog_bgm(int city, uint32_t rnd) { int b = D.opt.bgm[lim(city, 2)]; return b
 int prog_volume(int k) { return 255 * lim(k == PROG_VOL_MUSIC ? D.opt.vol_music : k == PROG_VOL_SE ? D.opt.vol_se : D.opt.vol_voice, 8) / 8; }
 void prog_pad(int rt, int lt, int a, int b, int y, ProgPad *p) {  /* 0x3FB72 (A)、0x3FBC4 (B) の図 */
     if(D.opt.pad_layout == 1) *p = (ProgPad){ a ? 255 : 0, b ? 255 : 0, rt > 64, lt > 64, y != 0 };
-    else *p = (ProgPad){ rt, lt, a != 0, b != 0, y != 0 };
+    else *p = (ProgPad){ rt, lt, b != 0, a != 0, y != 0 };        /* B = D gear, A = R gear, as in the original */
 }

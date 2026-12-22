@@ -5,6 +5,7 @@
 #include <string.h>
 #include "options.h"
 #include "options_data.h"
+#include "ja.h"
 
 #define PAL_BASE 0x1000
 #define PAL_CFG  0x0108
@@ -15,7 +16,7 @@
 #define NPAL 6
 
 /* ================= 素材 ================= */
-static struct { uint32_t tcw, tsp; pvr_ptr_t mem; } tex[NTEX];
+static struct { uint32_t tcw, tsp; pvr_ptr_t mem; } tex[NTEX + 1];          /* 最後の1つは ja_put が使う */
 static int loaded;
 int opt_loaded(void) { return loaded; }
 void opt_free(void) { for(int i = 0; i < NTEX; i++) if(tex[i].mem) pvr_mem_free(tex[i].mem); memset(tex, 0, sizeof tex); loaded = 0; }
@@ -60,7 +61,7 @@ static uint32_t premul(uint32_t c) { uint32_t a = c >> 24; return a == 255 ? c :
 /* t < 0: 色だけ。VQ は不透明リスト、4bpp (乗算済み) と半透明の色は半透明リスト */
 static void quad(int t, int bank, const vt_t v[4]) {
     static const uint8_t no[3] = { 0, 4, 2 };
-    int f = t >= 0 ? (int)(tex[t].tcw >> 27 & 7) : 0, list = t >= 0 ? (f == 5 ? UI_TR : UI_OP) : v[0].c >> 24 == 255 ? UI_OP : UI_TR;
+    int f = t >= 0 ? (int)(tex[t].tcw >> 27 & 7) : 0, list = t >= 0 ? (f == 5 || f == 2 ? UI_TR : UI_OP) : v[0].c >> 24 == 255 ? UI_OP : UI_TR;
     zq += 0.5f;
     if(list != cur) return;
     uint32_t w1 = 6u << 29 | (t >= 0 ? 1u << 25 : 0) | 1u << 23, w2 = 2u << 22 | (t >= 0 ? 1u << 13 | 3u << 15 | tex[t].tsp : 0) | 3u << 6 | (list == UI_TR ? 1u << 29 | 5u << 26 | 1u << 20 : 1u << 29), w3 = t < 0 ? 0 : tex[t].tcw | (f == 5 ? (uint32_t)bank << 21 : 0);
@@ -80,6 +81,7 @@ static void part(int t, int bank, float x, float y, float w, float h, float sx, 
     const vt_t v[4] = { { x, y, sx * iu, sy * iv, c }, { x + w, y, (sx + sw) * iu, sy * iv, c }, { x, y + h, sx * iu, (sy + sh) * iv, c }, { x + w, y + h, (sx + sw) * iu, (sy + sh) * iv, c } };
     quad(t, bank, v);
 }
+static void ja_put(uint32_t tcw, uint32_t tsp, float x, float y, float w, float h, float sx, float sy, float sw, float sh, uint32_t c) { tex[NTEX].tcw = tcw; tex[NTEX].tsp = tsp; part(NTEX, 0, x, y, w, h, sx, sy, sw, sh, c); }
 static void spr(int id, float x, float y, uint32_t c) { const o_spr_t *s = &OSPR[id]; part(s->tex, s->bank, x, y, s->w, s->h, s->x, s->y, s->w, s->h, c); }
 static void box(float x, float y, float w, float h, uint32_t c) { const vt_t v[4] = { { x, y, 0, 0, c }, { x + w, y, 0, 0, c }, { x, y + h, 0, 0, c }, { x + w, y + h, 0, 0, c } }; quad(-1, 0, v); }
 
@@ -100,7 +102,9 @@ static float text(int f, float x, float y, int align, uint32_t c, const char *s)
 
 /* ================= 画面の部品 ================= */
 static void backdrop(int word, int dx, int dy) { spr(O_BG0, 0, 0, WHITE); spr(O_BG1, 512, 0, WHITE); spr(O_BANNER, 80, 0, WHITE); spr(word, (float)(80 + dx), (float)dy, WHITE); }
+static void help_tile(float x, float y) { spr(O_HELP_MID, x, y, WHITE); }
 static void help(const char *s) {               /* 0x60690 */
+    if(ja_help(s, help_tile, ja_put)) return;
     for(int i = 0; i < 17; i++) spr(O_HELP_MID, 10.0f + 30.0f * (float)i, 406, WHITE);
     spr(O_HELP_END, 520, 405, WHITE); text(OF_15, 110, 410, UI_LEFT, WHITE, s);
 }
@@ -256,7 +260,7 @@ static void draw_sound(const options_t *o) {
     help(o->cursor < 6 ? HELP_CHANGE : HELP_OK);
 }
 static void draw_control(const options_t *o) {  /* 元は Xbox のコントローラーの絵。Dreamcast の絵は元データに無いので表にする */
-    static const char *const K[6] = { "R TRIGGER", "L TRIGGER", "A BUTTON", "B BUTTON", "Y BUTTON", "ANALOG STICK" }, *const F[2][6] = { { "accelerator", "brake", "D gear", "R gear", "CRAZY HOP", "steering wheel" }, { "D gear", "R gear", "accelerator", "brake", "CRAZY HOP", "steering wheel" } };
+    static const char *const K[6] = { "R TRIGGER", "L TRIGGER", "A BUTTON", "B BUTTON", "Y BUTTON", "ANALOG STICK" }, *const F[2][6] = { { "accelerator", "brake", "R gear", "D gear", "CRAZY HOP", "steering wheel" }, { "D gear", "R gear", "accelerator", "brake", "CRAZY HOP", "steering wheel" } };
     int t = prog_opt()->pad_layout == 1, on = o->cursor == 0;
     backdrop(O_W_CONTROL, X_W_CONTROL, Y_W_CONTROL);
     if(on) bar(110 - 44, 132, 11, o->frame); else bar(110 - 40, 188, 10, o->frame);                 /* 0x60d20 */
@@ -341,7 +345,7 @@ static void draw_save(const options_t *o) {
     if(o->ask) {
         text(OF_4, 320, 258, UI_CENTER, BLACK, o->ask == 1 ? "OVERWRITE THE SAVED GAME?" : "LOAD THE SAVED GAME?");
         if(o->ask == 2) text2(OF_4, 320, 282, UI_CENTER, .7f, .8f, 0, BLACK, prog_dirty() ? "Changes that are not saved will be lost." : "Records and options are replaced.");
-        for(int i = 0; i < 2; i++) { int on = o->yes == !i; float x = i ? 380 : 260; if(on) bar(x - 32, 305, 8, o->frame); text(OF_4, x, 308, UI_CENTER, on ? WHITE : BLACK, i ? "NO" : "YES"); }
+        for(int i = 0; i < 2; i++) { int on = o->yes == !i; float x = i ? 380 : 260; if(on) bar(x - 32, 305, 8, o->frame); if(!ja_text(i ? "NO" : "YES", x, 306, UI_CENTER, WHITE, ja_put)) text(OF_4, x, 308, UI_CENTER, on ? WHITE : BLACK, i ? "NO" : "YES"); }
     } else {
         if(any && q->known && q->st != SV_IO) { snprintf(b, sizeof b, "%s   Free blocks %d", s, q->free_blocks); s = b; }
         text2(OF_4, 320, 258, UI_CENTER, .8f, .9f, 0, BLACK, s);
@@ -349,7 +353,7 @@ static void draw_save(const options_t *o) {
         text2(OF_4, 320, 286, UI_CENTER, .8f, .9f, 0, BLACK, b);
     }
     s = prog_notice();
-    if(s) { for(int i = 0; i < 17; i++) spr(O_HELP_MID, 10.0f + 30.0f * (float)i, 346, WHITE); spr(O_HELP_END, 520, 345, WHITE); text(OF_15, 110, 350, UI_LEFT, WHITE, s); }
+    if(s) { for(int i = 0; i < 17; i++) spr(O_HELP_MID, 10.0f + 30.0f * (float)i, 346, WHITE); spr(O_HELP_END, 520, 345, WHITE); if(!ja_text(s, 110, 350, UI_LEFT, WHITE, ja_put)) text(OF_15, 110, 350, UI_LEFT, WHITE, s); }
     help(o->ask || o->cursor == 0 ? HELP_CHANGE : busy ? "Please wait." : HELP_OK);
 }
 
@@ -361,6 +365,6 @@ int opt_draw(const options_t *o, pvr_dr_state_t *dr, int list) {
 }
 void opt_notice_draw(void) {
     const char *s = prog_notice();
-    if(!s || !ui_loaded(UI_SET_MENU)) return;
+    if(!s || !ui_loaded(UI_SET_MENU) || ja_text(s, 320, 440, UI_CENTER, WHITE, ui_put)) return;
     ui_text(15, 321, 441, UI_CENTER, 1, 0, BLACK, BLACK, s); ui_text(15, 320, 440, UI_CENTER, 1, 0, WHITE, WHITE, s);
 }

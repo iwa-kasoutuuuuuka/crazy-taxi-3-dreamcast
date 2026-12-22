@@ -30,6 +30,7 @@
 #include "stage_sound.h"
 #include "bigscreen.h"
 #include "rumble.h"
+#include "water.h"
 #ifdef _arch_dreamcast
 #include <dc/g1ata.h>
 #endif
@@ -1034,6 +1035,7 @@ static int pass_open(void) {                            /* a new round in a city
                                                                     prpGroundCol2, drive_ray, drive_col2());
     if(e) { printf("CT3DC: no customers (%d)\n", e); return 0; }
     if(play.ride) for(int i = 0; i < 6; i++) { ct_mtx m; ct_passenger_seat(play.ride, i, m); memcpy(pas.w.seat[i], m[3], 12); }
+    pas.w.ride = play.ride;
     sound_voices(vo_driver_file[play.driver], &a, &b); vo_init(&vo, a, b);
     pas_ask = 0; have_pass = 1;
     pcam_off();
@@ -1100,6 +1102,12 @@ static void step_world(int placed) {
     drive_info_t d;
     fx_car_t f;
     drive_info(&d);
+    static int ground_attr = -1;                            /* deep water: vibration and the splash of a dive */
+    float water_y = 0;
+    if(placed) ground_attr = -1;
+    for(int i = 0; i < 4; i++) if(d.attr[i] >= 0) ground_attr = d.attr[i];
+    int water = water_at(play.city, cx_now, d.pos, d.has_ground ? d.ground_y : 0, ground_attr, &water_y);
+    rumble_extra(water, water_y, drive_dust());
     if(!rp) rumble_step(&d, drive_touch(), placed);
     car_now = d; car_hit |= d.hit;
     if(play.ride) {
@@ -1114,7 +1122,7 @@ static void step_world(int placed) {
     if(placed) fx_reset();
     memset(&f, 0, sizeof(f)); f.car = vehicle();
     drive_pose(f.pos, f.rot); memcpy(f.vel, d.vel, sizeof(f.vel)); f.speed = d.speed; f.heading = d.heading; f.yaw = d.rot[1]; f.roll = d.rot[2];
-    f.dash = d.dash; f.dash_left = d.dash_left; f.hop = d.hop; f.hit = drive_hits() != hits; f.lamps = night; f.has_ground = d.has_ground; f.ground_y = d.ground_y;
+    f.dash = d.dash; f.dash_left = d.dash_left; f.hop = d.hop; f.hit = drive_hits() != hits; f.lamps = night; f.has_ground = d.has_ground; f.ground_y = d.ground_y; f.water = water; f.water_y = water_y;
     for(int i = 0; i < 4; i++) { memcpy(f.w[i].pos, d.contact[i], sizeof(f.w[i].pos)); f.w[i].attr = d.attr[i]; f.w[i].slip = d.slip[i >> 1]; }
     hits = drive_hits();
     fx_step(&f);
@@ -1422,7 +1430,7 @@ static int menu_steps(uint64_t *last) {                 /* 1/60 s steps since th
 }
 
 static uint32_t ui_buttons(uint32_t b) {
-    return (b & CONT_X ? UI_BTN_X : 0) | (b & CONT_DPAD_UP ? UI_BTN_UP : 0) | (b & CONT_DPAD_DOWN ? UI_BTN_DOWN : 0) | (b & CONT_DPAD_LEFT ? UI_BTN_LEFT : 0) | (b & CONT_DPAD_RIGHT ? UI_BTN_RIGHT : 0) | (b & CONT_A ? UI_BTN_A : 0) | (b & CONT_B ? UI_BTN_B : 0) | (b & CONT_START ? UI_BTN_START : 0);
+    return (b & CONT_X ? UI_BTN_X : 0) | (b & CONT_Y ? UI_BTN_Y : 0) | (b & CONT_DPAD_UP ? UI_BTN_UP : 0) | (b & CONT_DPAD_DOWN ? UI_BTN_DOWN : 0) | (b & CONT_DPAD_LEFT ? UI_BTN_LEFT : 0) | (b & CONT_DPAD_RIGHT ? UI_BTN_RIGHT : 0) | (b & CONT_A ? UI_BTN_A : 0) | (b & CONT_B ? UI_BTN_B : 0) | (b & CONT_START ? UI_BTN_START : 0);
 }
 
 /* settings, records, memory card: from the title menu and back */
@@ -1517,6 +1525,7 @@ static void replay_car(int n) {                         /* the demonstrations ch
     have_man = load_car(n) && load_man(play.driver);
     if(!have_man) printf("REPLAY no car %d\n", n);
     fd = city;
+    sound_scene(n);                                     /* the engine of that car; the music goes on */
 }
 static void replay_text(int help) {
     ui_text(UI_F_SMALL, 600, 40, UI_RIGHT, 1.5f, 0, 0xffffff00, 0xffa0a000, "REPLAY");
@@ -1565,7 +1574,7 @@ static int run_menu(void) {
                 if(m.screen == MENU_DRIVER && m.frame % 40 == 19 && m.ride != auto_round % 4) p |= UI_BTN_X;
                 if(m.frame == 200) p |= m.screen == MENU_TITLE ? UI_BTN_START : UI_BTN_A;
             }
-            progress(1); m.unlock_day = prog_unlock_day(); m.all_drivers = prog_unlock_drivers();
+            progress(1); m.unlock_day = prog_unlock_day(); m.all_drivers = prog_unlock_drivers(); m.pad_b = prog_opt()->pad_layout == 1;
             int ev = menu_step(&m, p);
             if(auto_menu && m.screen == MENU_MODE && m.frame == 60 && shown_options < 2) ev = shown_options++ ? MENU_EV_RECORDS : MENU_EV_OPTIONS;
             if(m.screen != MENU_TITLE) hello = 0;

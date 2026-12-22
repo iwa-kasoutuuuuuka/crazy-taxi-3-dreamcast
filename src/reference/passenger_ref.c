@@ -42,7 +42,7 @@ static void inverse(CM m, float o[4][3]) {                              /* 自�
     memcpy(o, q, 48);
 }
 static void half(CM m, float o[4][3]) { int j; memcpy(o, m, 48); for (j = 0; j < 3; j++) { o[0][j] = -o[0][j]; o[2][j] = -o[2][j]; } }       /* Ry(180度) * m */
-static void seatm(const PgWorld *w, int s, float o[4][3]) { memset(o, 0, 48); o[0][0] = o[2][2] = -1; o[1][1] = 1; memcpy(o[3], w->seat[s < 0 || s > 5 ? 0 : s], 12); }       /* 97740 (車 0..12) */
+static void seatm(const PgWorld *w, int s, float o[4][3]) { memset(o, 0, 48); o[0][0] = o[2][2] = w->ride == 13 ? 1 : -1; o[1][1] = 1; memcpy(o[3], w->seat[s < 0 || s > 5 ? 0 : s], 12); }       /* 97740、977F4: 13 は回さない */
 
 /* ---- モーション */
 static const PgMotion *look(const PgMotion *t, int n, uint32_t id) { int a = 0, b = n - 1; while (a <= b) { int m = (a + b) >> 1; if (t[m].id == id) return t + m; if (t[m].id < id) a = m + 1; else b = m - 1; } return 0; }
@@ -138,9 +138,9 @@ static float walk(const PgWorld *w, const PgGroup *g, PgPerson *p, const float *
     stand(w, g, p, v); return dist;
 }
 static void runMotion(PgWorld *w, PgPerson *p) { int r = (int)pgRand(w) % 40; loop(p, PG_RUN[p->type], (float)r, 10); }       /* 9D3A0 */
-static int dir8(const PgWorld *w, const PgGroup *g) {                                                        /* 98A00, 981B0 */
+static int dir8(const PgWorld *w, const PgGroup *g) {                                                        /* 98A00, 981B0, 9A84F, 9C1F0 */
     float x = 0, z = 1; int a; if (g->dest >= 0) { const float *d = PG_DROP[PG_DROP0[w->city] + g->dest]; float e = d[0] - w->car.pos[0], f = d[2] - w->car.pos[2]; if (e * e + f * f > 1e-8f) x = e, z = f; else x = w->car.m[2][0], z = w->car.m[2][2]; }
-    a = (int)(atan2f(-x, z) * TURN) - w->car.yaw + 0x1000; return ((a + (a < 0 ? 0x1FFF : 0)) >> 13) & 7;
+    a = (int)(atan2f(-x, z) * TURN) - w->car.yaw + (w->ride == 13 ? 0x9000 : 0x1000); return ((a + (a < 0 ? 0x1FFF : 0)) >> 13) & 7;
 }
 
 /* ---- 待つ (状態 1) */
@@ -244,7 +244,7 @@ static void seats(PgWorld *w, PgGroup *g) {                                     
     m = n >= 3 ? 3 : n;
     for (i = 0; i < m; i++) {                                                                                /* 車の横方向の符号付き距離で小さい順 (元は二分木) */
         float d[3], v; for (j = 0; j < 3; j++) d[j] = P(i)->m[3][j] - w->car.m[3][j];
-        v = sqrtf(dot(d, d)) * (dot(d, w->car.m[0]) > 0 ? 1.f : -1.f);
+        v = sqrtf(dot(d, d)) * (dot(d, w->car.m[0]) > 0 ? 1.f : -1.f); if (w->ride == 13 || w->ride == 14) v = -v;        /* 9A2C9 */
         for (j = i; j > 0 && whole((x[j - 1] - v) * 100) > 0; j--) { x[j] = x[j - 1]; ord[j] = ord[j - 1]; }
         x[j] = v; ord[j] = i;
     }
@@ -279,7 +279,7 @@ static void boarding(PgWorld *w, PgGroup *g, PgPerson *p) {                     
         if (p->motion != PG_RUN[p->type] && !(p->blending && p->next == PG_RUN[p->type]) && p->next != PG_RUN[p->type]) { if (p->delay <= 0 || p->done) runMotion(w, p); return; }
         d = walk(w, g, p, p->home, p->delay > 0 ? .21f : .42f); if (d < 3) { play(p, p->go, 10, 10); p->sub++; p->speed = 1; } break;
     case 2: {                                                                                                /* 9BDA0 */
-        float t[4][3], v[4][3]; draw(w, g, p, 0); half(w->car.m, t);
+        float t[4][3], v[4][3]; draw(w, g, p, 0); if (w->ride == 13) memcpy(t, w->car.m, 48); else half(w->car.m, t);        /* 9BE1B */
         if (p->blending) {
             float r = p->step / (1 - p->blend), s[3]; k = (int)((float)ang(dot(p->m[2], t[2])) * r); cross(t[2], UP, s); if (p->m[2][2] * t[2][0] - p->m[2][0] * t[2][2] < 0) k = -k;
             turnY(p->m, k); r = r > 1 ? 1 : r < 0 ? 0 : r; for (i = 0; i < 3; i++) p->m[3][i] += (p->home[i] - p->m[3][i]) * r;

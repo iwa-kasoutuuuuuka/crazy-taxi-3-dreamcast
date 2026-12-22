@@ -22,6 +22,7 @@ enum { UI_LEFT, UI_CENTER, UI_RIGHT };
 enum { UI_F_SMALL = 9, UI_F_BIG = 14 };                         /* HUD の素材に入っている字 (F_9, F_14) */
 int  ui_text_width(int font, const char *s, float scale, float spacing);
 void ui_text(int font, float x, float y, int align, float scale, float spacing, uint32_t top, uint32_t bottom, const char *s);
+void ui_put(uint32_t tcw, uint32_t tsp, float x, float y, float w, float h, float sx, float sy, float sw, float sh, uint32_t c);     /* 別の素材の一部を置く (乗算済み、ja.h の ja_put_t) */
 extern int ui_missing;                                            /* 素材が未読込で描けなかった数 (検査用) */
 
 /* ---- HUD。半透明リストだけを使う */
@@ -70,6 +71,7 @@ int  hud_landmark(int slot, int dest, const void *data);          /* 32バイト
 #define UI_BTN_B     32u
 #define UI_BTN_START 64u
 #define UI_BTN_X     128u
+#define UI_BTN_Y     256u
 enum { MENU_TITLE, MENU_MODE, MENU_RULES, MENU_DRIVER, MENU_LOADING, MENU_STAGES };
 enum { MENU_EV_NONE, MENU_EV_START, MENU_EV_CRAZYX, MENU_EV_REPLAY, MENU_EV_OPTIONS, MENU_EV_RECORDS };   /* START 以外は行き先が未実装。画面はそのまま */
 enum { MENU_SND_NONE, MENU_SND_MOVE, MENU_SND_OK, MENU_SND_CANCEL };
@@ -77,6 +79,7 @@ typedef struct {
     int city, mode, minutes, another_day, driver, ride;                 /* 答え。city 0 AC 1 LV 2 SA、mode 0 通常ルール 1 時間制(minutes=3/5/10)、driver 0..11 (AC 0-3, SA 4-7, LV 8-11) */
     int screen, cursor, frame, all_drivers, unlock_day, sound;    /* sound = このステップで鳴らす音 */
     float car_x, car_v, name_x;
+    int advice, pad_b;                                            /* クレイジーX の説明: 0 RULE、1 ADVICE (Y で切り替え)。pad_b = 操作の型 B (呼ぶ側が入れる) */
     const char *const *stages; int nstages, stage;                /* クレイジーX: 呼ぶ側が menu_init の後に名前を入れる。stage = 選んだ番号、-1 = 街 */
     const char *const *replays; int nreplays, kind;               /* リプレイの一覧。MENU_STAGES の画面を kind = 1 で使い、選ぶと stage = 番号で MENU_EV_REPLAY */
 } menu_t;
