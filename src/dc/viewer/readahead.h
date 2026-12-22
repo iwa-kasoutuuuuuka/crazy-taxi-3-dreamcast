@@ -1,0 +1,32 @@
+/* readahead.h - files are read ahead into main RAM by a thread of its own; every reader (fs_read) then finds them there without knowing about it.
+ * It sits below the file system: -Wl,--wrap=cdrom_read_sectors_ex.  Anything that was not asked for goes to the drive as before.  docs/LOAD.md */
+#ifndef CT3_READAHEAD_H
+#define CT3_READAHEAD_H
+#include <stdint.h>
+/* CITY and DRIVER are given back piece by piece as they are read; KEEP, MENU and SCENE stay until ra_drop. SCENE does not wait for a quiet drive */
+enum { RA_KEEP = 1, RA_CITY = 2, RA_DRIVER = 4, RA_MENU = 8, RA_SCENE = 16, RA_OLD = 32 };
+#ifndef CT3_HOST
+int  ra_drive(void *buf, int sector, int n, int mode);        /* gdrom.c: one command, tried again after an error */
+void ra_init(void);                                           /* once, first thing after the start: reads the directory */
+int  ra_want(const char *name, uint32_t off, uint32_t len, int tag);      /* "ac.wal"; len 0 = to the end. 0 = no such file. Calling it again costs nothing */
+int  ra_ready(const char *name, uint32_t off, uint32_t len);  /* 1 = all of it is in RAM */
+int  ra_busy(void);                                           /* 1 = files are still to come and there is room for them */
+void ra_drop(int tags);
+int  ra_lost(void);                                             /* 1 = since the last call the list was given up after two errors in a row (lid open, bad disc) */
+void ra_age(void);                                              /* SCENE becomes OLD: ra_want what is still needed, then ra_drop(RA_OLD) */
+void ra_hurry(int on);                                        /* 1 = somebody waits for the files: the readers wait for the thread, so the drive goes through the list in one sweep */
+void ra_hold(int on);                                         /* 1 = leave the drive alone (movies) */
+void ra_print(const char *when);
+#else                                                           /* PC */
+#define ra_init() ((void)0)
+static inline int ra_want(const char *n, uint32_t o, uint32_t l, int t) { (void)n; (void)o; (void)l; (void)t; return 0; }
+#define ra_ready(n, o, l) 0
+#define ra_busy() 0
+#define ra_drop(t) ((void)(t))
+#define ra_age() ((void)0)
+#define ra_lost() 0
+#define ra_hurry(o) ((void)(o))
+#define ra_hold(o) ((void)(o))
+#define ra_print(w) ((void)(w))
+#endif
+#endif

@@ -3,12 +3,14 @@ OBJS = viewer.o fastmath.o water.o ui.o ja.o crash.o diag.o citydraw.o light.o d
 KOS_CFLAGS += -O3 -ffast-math -Wall -Wextra -std=gnu11 -DCT3_COL2
 # src/dc/diag.c looks over the shoulder of these
 DIAG_WRAP = $(foreach f,fs_iso9660_init vmu_fs_init maple_wait_scan malloc calloc memalign arch_panic arch_abort arch_exit_handler,-Wl,--wrap=$(f))
+OBJS += readahead.o
 all: $(TARGET)
 include $(KOS_BASE)/Makefile.rules
 $(TARGET): $(OBJS)
 	kos-cc $(DIAG_WRAP) -Wl,--wrap=cdrom_read_toc,--wrap=fs_open,--wrap=fs_read,--wrap=cdrom_read_sectors_ex,--wrap=maple_dev_status,--wrap=cdrom_get_status,--wrap=cdrom_reinit -o $@ $^ -lm
 viewer.o: zones.c zones.h
 crash.o: crash.h
+readahead.o gdrom.o viewer.o: readahead.h
 disc.o viewer.o: disc.h crash.h
 pads.o viewer.o: pads.h
 diag.o viewer.o gdrom.o: diag.h crash.h

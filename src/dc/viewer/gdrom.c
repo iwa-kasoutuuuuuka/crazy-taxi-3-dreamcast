@@ -5,6 +5,7 @@
 #include "crash.h"
 #include "diag.h"
 #include "disc.h"
+#include "readahead.h"
 int __real_cdrom_read_toc(CDROM_TOC *t, bool high);
 int __wrap_cdrom_read_toc(CDROM_TOC *t, bool high);
 int __wrap_cdrom_read_toc(CDROM_TOC *t, bool high) {
@@ -36,14 +37,13 @@ ssize_t __wrap_fs_read(file_t f, void *buf, size_t n) {
 /* KallistiOS gives up at the first failed command, and one failed read while a city is loaded ends the program.  Try again; the drive is initialised anew
  * from the third time on.  Never answer "disc changed" or "no disc": the block cache would then lock its own mutex a second time and hang */
 int __real_cdrom_read_sectors_ex(void *buf, int sector, int n, int mode);
-int __wrap_cdrom_read_sectors_ex(void *buf, int sector, int n, int mode);
 static int one_read(void *buf, int sector, int n, int mode) {      /* with its time for diag.c */
     uint64_t t = timer_us_gettime64();
     int r = __real_cdrom_read_sectors_ex(buf, sector, n, mode);
     diag_disc(sector, n, (uint32_t)(timer_us_gettime64() - t), r == ERR_OK ? 0 : r);
     return r;
 }
-int __wrap_cdrom_read_sectors_ex(void *buf, int sector, int n, int mode) {
+int ra_drive(void *buf, int sector, int n, int mode) {
     int r = one_read(buf, sector, n, mode);
     for(int i = 0; r != ERR_OK && i < 6 && !irq_inside_int(); i++) {
         crash_watchdog(60);                             /* the main thread may be waiting for this read: not a hang */

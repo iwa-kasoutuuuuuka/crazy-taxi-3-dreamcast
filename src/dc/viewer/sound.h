@@ -7,6 +7,7 @@
 #define SOUND_ENDING (-2)
 #ifdef CT3_HOST
 #define sound_init() ((void)0)
+#define sound_banks() ((void)0)
 #define sound_city(c, b) ((void)(c), (void)(b))
 #define sound_scene(c) ((void)(c))
 #define sound_io() ((void)0)
@@ -22,7 +23,8 @@ static inline int sound_say(unsigned id) { (void)id; return 0; }
 #define sound_ms() 0
 #define sound_holds() 0
 #else
-void sound_init(void);              /* loads the driving banks; without the files the game stays silent */
+void sound_init(void);
+void sound_banks(void);                          /* after sound_init, before the first sound: 1.6 MB of effects */              /* loads the driving banks; without the files the game stays silent */
 void sound_scene(int car);          /* engine sounds of car 0..11; -1 = menus: music of the menus, no engine */
 void sound_volume(int music, int effects, int voices);      /* settings of the player, 0..255 each */
 void sound_quiet(void);                 /* before a movie and before loading: while nobody calls sound_frame the last 1.4 s of the music would repeat */
