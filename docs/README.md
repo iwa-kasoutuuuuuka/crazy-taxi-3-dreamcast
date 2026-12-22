@@ -291,7 +291,7 @@ OPTIONS の CONTROLLER SETTING で、A型とB型を選べます。
 | 内容 | 方法 |
 |---|---|
 | 起動から題名、メニュー、3都市、25ステージ、エンディング3種の表示 | Flycastで動かし、画面を目で確認 |
-| 3都市とクレイジーX 1-F、1-D などが約60fps | Flycastで測定 |
+| 3都市、クレイジーX 1-C、1-D、1-F、3-B、付属のリプレイなどが約60fps(リプレイは59.5〜60.4) | Flycastで測定。実機の速さの証拠にはならない |
 | 車の動き、当たり判定、カメラ、客の規則 | 元のプログラムをパソコン上で動かし、数値を比較 |
 | クレイジーX 24ステージの進行 | 同じ方法で比較(2-F だけは未比較) |
 | 曲、声、効果音 | 元の音と波形を比較し、見つけた不具合6件を修正(歓声、UFO、丸太、竜巻などの専用音も追加) |
@@ -321,8 +321,7 @@ Dreamcastの処理を模した計算では、街でのCPUの計算時間は平�
 | 記録 | 5回目までの版で保存した 1-A、1-B、1-H の記録は、距離や点ではなく時間になっている。新しい記録は正しく、その上に入る |
 | 速さ | クレイジーXの 2-I、1-H、2-H は、計算では60fpsに収まるが余裕が小さい。実機で未確認([GPU.md](GPU.md)) |
 | 街の絵 | 遠くの建物が急に現れることがある。原作も同じで、模擬計算では原作の方が多い([LOOK2.md](LOOK2.md)) |
-| クレイジーX | ピン倒しの 2-F は、試験運転では70本中54本まで。1-B も自動の試験運転ではほとんど成功しない。1-B の専用カメラが無い |
-| リプレイ | 付属のデモは場面の切り替わりで遅くなる(平均51〜54fps) |
+| クレイジーX | ピン倒しの 2-F は、試験運転では70本中54本まで。1-B も自動の試験運転ではほとんど成功しない。1-B の打球を追うカメラは、運転席の視点から始まる場合だけ未対応 |
 | 画面 | セーブの画面などに英語だけの文がある |
 | 読み込み | 短縮した版が実機で動いた。実際の時間は未測定([LOAD.md](LOAD.md)) |
 | 音 | 路面電車、列車、ヘリコプターは絵ごと無い。トンネルの響きも無い([AUDIO.md](AUDIO.md)) |
@@ -454,7 +453,11 @@ python tools/dc/make_cdi.py build/work_disc/ct3cd.iso build/disc/ct3cd/ct3cd.cdi
 
 | 目的 | コマンド | 使う所 |
 |---|---|---|
-| 変更の前後を68場面で比べる | `bash tools/regress/run.sh` | Git Bash か WSL |
+| 変更の前後を70場面で比べる(約30秒) | `bash tools/regress/run.sh` | Git Bash か WSL |
+| 空のカードから全部を開くまでを通す(約30秒) | `bash tools/regress/unlock.sh` | 同上 |
+| 保存中にカードを抜く、替える、壊す(約15秒) | `bash tools/regress/save_test.sh` | 同上 |
+| 自動操作の通し試験、約13時間分(実時間で約6分) | `bash tools/soak/build_host.sh`、続けて `bash tools/soak/run.sh live all`。台本は `tools/soak/scen.py` で作る([SOAK.md](SOAK.md)) | WSL |
+| 読み取りやメモリーの失敗を276通り起こす | `bash tools/soak/fault.sh live 40` | WSL |
 | 今の状態を新しい基準にする | `bash tools/regress/accept.sh` | 同上 |
 | 3都市とメニューをパソコン版で動かす | `bash tools/setup/host_viewer.sh` | WSL |
 | Flycastで45秒動かし、画面を6枚撮る | `bash emulator/run.sh gdi gdi/ct3dc.gdi 45 6` | Git Bash |
