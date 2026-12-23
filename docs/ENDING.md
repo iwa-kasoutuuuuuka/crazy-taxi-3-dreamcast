@@ -110,7 +110,7 @@ python build/work_end/make_patch.py --apply    今のソースへ書き込む
 | 新しいファイル | 中身 |
 |---|---|
 | `src/dc/window.c` `.h`、`window_data.h`(生成物) | 一時停止の窓、地図、読込中の文字、デモの REPLAY の文字 |
-| `tools/dc/convert_window.py` | `pause.pak`(10KB)と `map.pak`(36KB)→ `build/work_end2/out/`。元の位置の記録 `build/work_end2/ref/ref2.json`(`ref2.py`)を使う |
+| `tools/dc/convert_window.py` | `pause.pak`(10KB)と `map.pak`(36KB)→ `build/work_end2/out/`。元の位置の記録 `build/work_end2/ref/ref2.json`(`tools/dc/window_ref.py`)を使う |
 | `tools/dc/window_test.c` `.sh` `.py` | 描画を元の記録と比較、操作、壊した pak |
 | `tools/dc/unlock_test.c` `.sh` | 開放と乗り物の記録を、偽の VMU への保存と読み直しで試す |
 | `src/host/movie_stub.c` | PC 版ビューアー用(読込中の動画の代わり) |

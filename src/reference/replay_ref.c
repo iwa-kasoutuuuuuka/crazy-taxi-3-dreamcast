@@ -12,6 +12,10 @@ _Static_assert(sizeof(RpyBlock) == 28 && sizeof(RpyHead) == RPY_HEAD && sizeof(R
 static const uint8_t width[NV] = {27,27,27, 13,13,13, 7,7,7,7, 11,11, 9, 4,4, 9, 4, 0,0,0,0,0,0,0};
 /* 欄: 位置x16 / 角度÷8 / サスペンションx16 / 車軸rpm÷16 / rpm÷128 / 滑りx15 / 舵÷128 / accel÷16 */
 
+#ifndef RPY_ENC
+#define RPY_ENC RPY_LINAUX             /* 書く時の aux の予測。付属の .rpy は 0(-DRPY_ENC=0、convert_replay.py)で作ってある。読む側は区画の印で両方読める */
+#endif
+
 static uint32_t bitsOf(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }
 static int finite32(float f) { return (bitsOf(f) & 0x7f800000u) != 0x7f800000u; }
 static int32_t toInt(float v, float lim) { v = v > lim ? lim : v < -lim ? -lim : v; return (int32_t)(v < 0 ? v - .5f : v + .5f); }
@@ -86,9 +90,9 @@ static void encode(Bits *b, const int32_t *v, RpyRec *r, int key, uint32_t hit) 
         for (i = NR; i < NV; i++) put(b, (uint32_t)v[i], rawBits[i-NR]);
     } else {
         for (i = 0; i < NR; i++) { int32_t d = (int32_t)((uint32_t)v[i] - (uint32_t)predict(i, r->p1, r->p2)); ricePut(b, isAngle(i) ? wrap13(d) : d, &r->mean[i]); }
-        for (i = NR; i < NV; i++) any |= v[i] != guess(i, r->p1, r->p2, r->step, 1);
+        for (i = NR; i < NV; i++) any |= v[i] != guess(i, r->p1, r->p2, r->step, RPY_ENC);
         put(b, (uint32_t)any, 1);
-        if (any) for (i = NR; i < NV; i++) { int d = v[i] != guess(i, r->p1, r->p2, r->step, 1); put(b, (uint32_t)d, 1); if (d) put(b, (uint32_t)v[i], rawBits[i-NR]); }
+        if (any) for (i = NR; i < NV; i++) { int d = v[i] != guess(i, r->p1, r->p2, r->step, RPY_ENC); put(b, (uint32_t)d, 1); if (d) put(b, (uint32_t)v[i], rawBits[i-NR]); }
     }
     put(b, hit != 0, 1); if (hit) put(b, hit & 15u, 4);
 }
@@ -100,7 +104,7 @@ static int newBlock(RpyRec *r, uint32_t tick, int flags) {
         r->head = r->head + 1 == r->cap ? 0 : r->head + 1; r->count--;
     }
     r->count++; b = openBlock(r); memset(b, 0, RPY_BLOCK);
-    b->tick = tick; b->tail = (uint8_t)r->step; b->flags = (uint8_t)(flags | RPY_LINAUX); b->car = (int8_t)r->last.car; b->cam = r->cam; b->track = r->track; memcpy(b->camPos, r->camPos, 12);
+    b->tick = tick; b->tail = (uint8_t)r->step; b->flags = (uint8_t)(flags | RPY_ENC); b->car = (int8_t)r->last.car; b->cam = r->cam; b->track = r->track; memcpy(b->camPos, r->camPos, 12);
     r->bit = sizeof(RpyBlock) * 8; r->open = 1; r->n = 0;
     for (i = 0; i < NV; i++) r->mean[i] = 16 * 8;
     return 1;

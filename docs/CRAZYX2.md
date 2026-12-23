@@ -11,7 +11,7 @@
 |---|---|
 | コード | `build/work_cx2/crazyx_ref.c/.h`(25 ステージの進行)、`crazyx_obj.c/.h`(物)、`crazyx_cars.c/.h`(置かれた車と 1-D の車)、表 `crazyx_tab.h` `crazyx_cars_tab.h`(生成物) |
 | データ | `build/work_cx2/out/x??.{pak,sky,cl2,wal,prp}`。3-A 3-B S-S は街の `ac` `lv` `sa` を使う |
-| 変換 | `convert_cx2.py [x1a…] [--only col,wal,tab,model,sky]`、`convert_obj.py [x1b…]`(.prp)、`gen_cars.py`(車の表) |
+| 変換 | `tools/dc/` の `convert_cx2.py [x1a…] [--only col,wal,tab,model,sky]`、`convert_cxobj.py [x1b…]`(.prp)、`convert_cxcars.py`(車の表) |
 | 組み込み | `src` には組み込み済み。`integrate.py` は変更の一覧(組み込み済みなら何も書かずに止まる)、`batch1/` は写しと README.txt |
 | 検査 | `cx2_regress.py`(先の 11 ステージ)、`cx2_rules.py`(進行)、`cx2_check.py`(物)、`cx2_cars_check.py`(車)、`cx2_col_check.py`(地面)、`cx2_host.sh` + `cx2_play.c`(PC の通し試験)、`cx2_same.sh`(先の 11 ステージの画面) |
 | 絵 | `analysis/preview/cx2_*.png` |

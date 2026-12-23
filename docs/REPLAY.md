@@ -71,7 +71,7 @@ DC の物理は PC と長くは一致しないので、入力ではなく**車�
 
 ```
 convert_replay.py trace                               # 約 130 秒。build/work_replay/trace/*.npz
-gcc -std=c99 -O2 -shared -o build/work_replay/replay.dll src/reference/replay_ref.c -lm
+gcc -std=c99 -O2 -shared -DRPY_ENC=0 -o build/work_replay/replay.dll src/reference/replay_ref.c src/reference/replay_act.c -lm
 convert_replay.py pack build/work_replay/replay.dll   # 約 7 秒。build/work_replay/*.rpy
 ```
 

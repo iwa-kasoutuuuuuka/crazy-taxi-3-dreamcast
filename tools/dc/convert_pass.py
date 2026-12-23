@@ -42,7 +42,7 @@ if __name__ == "__main__":
             S = recs(EXIT[12 * (t - 60):12 * (t - 60) + 12], True) | {int(x, 16) for q in G[4 * (t - 60) + 1:4 * (t - 60) + 4] for x in re.findall(r"0x[0-9A-Fa-f]+", q[0])}; S -= PW | PG | {0, 0xFFFFFFFF}; loc = C.rec(c); L = [(i, "com" if i in com else c) for i in S]; assert all(i in com or i in loc for i in S), t
             if L: b = w("g%d" % t, L); sz.append((b, t, c)); tot += b
     sz.sort(); print("gNN:", len(sz), "files, min/median/max", sz[0], sz[len(sz) // 2], sz[-1], "sum", sum(x[0] for x in sz)); print("total", tot)
-    with F.ProcessPoolExecutor(6) as x: P = list(x.map(pack, [(f, OUT) for f in sorted(glob.glob(os.path.join(R, "build", "data", "chars", "c[0-9]*.pak")))]))
+    with F.ProcessPoolExecutor(int(os.environ.get("JOBS", 6))) as x: P = list(x.map(pack, [(f, OUT) for f in sorted(glob.glob(os.path.join(R, "build", "data", "chars", "c[0-9]*.pak")))]))
     os.rmdir(os.path.join(OUT, "_tmp", "vq")); os.rmdir(os.path.join(OUT, "_tmp"))
     for i, l in ((1, "RAM"), (2, "VRAM"), (3, "file")): v = sorted(p[i] for p in P); print("cNN %s min/median/max %d %d %d" % (l, v[0], v[len(v) // 2], v[-1]))
     print("cNN", len(P), "files", sum(p[3] for p in P), "bytes, textures up to", max(p[4] for p in P), "parts up to", max(p[5] for p in P))

@@ -202,7 +202,7 @@ def main():
     ctab("float", f"ARROW[{len(AR)}][4][3]", ["{%s}" % ",".join("{%.4ff,%.4ff,%.4ff}" % tuple(a) for a in (*q, n)) for q, n in AR], 1)
     for c, n in zip(("ac", "lv", "sa"), NM): ctab("ui_dest_t", f"DEST_{c}[{len(n)}]", ['{"%s",%d}' % (a, z) for a, z in n], 4)
     ID = zlib.crc32("".join(H).encode()) & 0x7fffffff
-    open(os.path.join(R, "src", "dc", "ui_data.h"), "w", newline="\n").write(f"/* tools/dc/convert_ui.py が作る。手で直さない。元の配置は docs/UI.md */\n#define UI_DATA_ID 0x{ID:08x}u\ntypedef struct {{ uint8_t set, tex; uint16_t x, y, w, h; uint8_t bank; }} ui_spr_t;\ntypedef struct {{ uint16_t x, y; uint8_t w, adv; }} ui_glyph_t;\ntypedef struct {{ uint16_t spr; uint8_t h, space; ui_glyph_t g[94]; }} ui_font_t;\ntypedef struct {{ const char *name; uint8_t zone; }} ui_dest_t;\n" + "\n".join(H) + "\n")
+    open(os.path.join(R, "src", "dc", "ui_data.h"), "w", encoding="utf-8", newline="\n").write(f"/* tools/dc/convert_ui.py が作る。手で直さない。元の配置は docs/UI.md */\n#define UI_DATA_ID 0x{ID:08x}u\ntypedef struct {{ uint8_t set, tex; uint16_t x, y, w, h; uint8_t bank; }} ui_spr_t;\ntypedef struct {{ uint16_t x, y; uint8_t w, adv; }} ui_glyph_t;\ntypedef struct {{ uint16_t spr; uint8_t h, space; ui_glyph_t g[94]; }} ui_font_t;\ntypedef struct {{ const char *name; uint8_t zone; }} ui_dest_t;\n" + "\n".join(H) + "\n")
     for q in P:
         q.write(ID)
         if A.png:

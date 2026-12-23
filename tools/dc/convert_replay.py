@@ -2,7 +2,7 @@
 付属の記録は「場面の初めの車の写し + 入力」だけで、移植版の物理では元の走りからずれる。そこで元の 0x23850(車)と 0x272A0(壁)を
 tools/phys_emu.py で PC 上で1フレームずつ動かし、結果の位置と向きを記録する。DC では物理を計算しない。
 usage: convert_replay.py trace [名前...]    build/work_replay/trace/名前.npz を作る(約2分、24プロセス)
-       convert_replay.py pack DLL           build/work_replay/*.rpy を作る。DLL は replay_ref.c(gcc -O2 -shared)
+       convert_replay.py pack DLL           build/work_replay/*.rpy を作る。DLL は gcc -std=c99 -O2 -shared -DRPY_ENC=0 -o DLL src/reference/replay_ref.c src/reference/replay_act.c -lm
 名前: ADV_AC ADV_LV ADV_SA(デモ)、END_AC_0 .. END_SA_3(エンディング)
 """
 import sys, os, struct, math, time, ctypes as C, multiprocessing as mp
@@ -69,7 +69,7 @@ def trace(names):
         rows, end = table(n)
         for i, r in enumerate(rows):
             jobs.append((n, r[0], (rows[i+1][0] if i + 1 < len(rows) else end) - r[0], r[1], r[2]))
-    with mp.Pool(min(24, mp.cpu_count())) as p:
+    with mp.Pool(int(os.environ.get("JOBS", min(24, mp.cpu_count())))) as p:
         for n, s, car, a, cam in p.imap_unordered(scene, sorted(jobs, key=lambda j: -j[2])): got[n][s] = (car, a, cam)
     for n in names:
         ks = sorted(got[n]); np.savez_compressed(f"{OUT}/trace/{n}.npz", start=np.array(ks), car=np.array([got[n][k][0] for k in ks]), n=np.array([len(got[n][k][1]) for k in ks]), data=np.concatenate([got[n][k][1] for k in ks]),
@@ -81,7 +81,7 @@ class Car(C.Structure):         # RpyCar
         ("gear",C.c_int32),("dash",C.c_int32),("dashLeft",C.c_int32),("hop",C.c_int32),("grounded",C.c_int32),("attr",C.c_int32*4),("hit",C.c_uint32),("aux",C.c_int32*4),("vel",C.c_float*3),("speed",C.c_float),("heading",C.c_int32),("yawRate",C.c_int32),("spin",C.c_float*2)]
 class Rec(C.Structure):         # RpyRec
     _fields_ = [("mem",C.c_void_p),("cap",C.c_uint32),("head",C.c_uint32),("count",C.c_uint32),("mode",C.c_int32),("full",C.c_int32),("tick",C.c_uint32),("bit",C.c_uint32),("open",C.c_int32),("n",C.c_int32),("have",C.c_int32),("wait",C.c_int32),
-        ("last",Car),("hits",C.c_uint32),("p1",C.c_int32*24),("p2",C.c_int32*24),("mean",C.c_int32*24),("next",C.c_int32*24),("city",C.c_int32),("gameMode",C.c_int32),("score",C.c_int32),("user",C.c_uint32*4),("cam",C.c_uint8),("camPos",C.c_float*3),("track",C.c_uint16),("bad",C.c_uint32)]
+        ("last",Car),("hits",C.c_uint32),("p1",C.c_int32*24),("p2",C.c_int32*24),("mean",C.c_int32*24),("next",C.c_int32*24),("city",C.c_int32),("gameMode",C.c_int32),("score",C.c_int32),("user",C.c_uint32*4),("cam",C.c_uint8),("camPos",C.c_float*3),("track",C.c_uint16),("bad",C.c_uint32),("step",C.c_int32),("acts",C.c_void_p)]
 def ground(city, x, y, z):      # 元の地面の検索 0x2A2D0。y 以下で最も高い面
     import emu_ext, phys_emu as E
     if getattr(ground, "city", None) != city: E.boot(city); ground.city = city
@@ -101,7 +101,7 @@ TSTEP = 4
 def pack(dll):
     import zlib; L = lib(dll); tot = 0
     for n in NAMES:
-        z = np.load(f"{OUT}/trace/{n}.npz"); rows, end = table(n); mem = (C.c_uint32*(1 << 18))(); r = Rec(); o = Car(); L.rpyRecInit(C.byref(r), mem, C.sizeof(mem), 1); r.city = CITY[n[4:6]]; r.gameMode = n[:3] == "END"
+        z = np.load(f"{OUT}/trace/{n}.npz"); rows, end = table(n); mem = (C.c_uint32*(1 << 18))(); r = Rec(); o = Car(); assert C.sizeof(Rec) == 672, "RpyRec changed"; L.rpyRecInit(C.byref(r), mem, C.sizeof(mem), 1); r.city = CITY[n[4:6]]; r.gameMode = n[:3] == "END"
         cams = open(f"{RP}/recCamPos{n[:1] + n[1:3].lower()}{n[4:]}.bin", "rb").read() if n[:3] == "END" else b""; r.tick = rows[0][0]; at = 0; tr = []; pt = []; fix = []
         for i, (row, car, m) in enumerate(zip(rows, z["car"], z["n"])):
             d = z["data"][at:at+m].copy(); at += m

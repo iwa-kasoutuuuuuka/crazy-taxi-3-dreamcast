@@ -1,0 +1,74 @@
+#!/bin/bash
+# Git Bash: every converted file of the disc from src/, tools/ and extracted/.   usage: [PY=python] [JOBS=4] bash tools/setup/all_data.sh OUTDIR
+# OUTDIR gets the same layout as build/ (data/, work_cx/, work_movie/out/ ..., the places build_disc.sh reads), so "all_data.sh build" makes a new project ready for build_disc.sh.
+# Nothing else is written: the converters run in a copy of src, tools and extracted in OUTDIR/work_data (about 1.5 GB, logs in work_data/log, may be deleted afterwards).
+# EXTRACTED=dir: files of the ISO (default extracted/).   ONLY="name name ...": run only these steps (all = every step) again, in the copy that is there.   Needs gcc and ffmpeg in PATH.
+R="$(cd "$(dirname "$0")/../.." && pwd)"; [ -n "$1" ] || { sed -n 2,5p "$0"; exit 1; }; mkdir -p "$1" && O="$(cd "$1" && pwd)" || exit 1; W="$O/work_data"; T="$W/tree"; PY="${PY:-python}"; export JOBS="${JOBS:-4}"
+X="${EXTRACTED:-$R/extracted}"; [ -f "$X/default.xbe" ] || { echo "no $X/default.xbe (tools/xiso.py)"; exit 1; }; for q in gcc ffmpeg "$PY"; do command -v "$q" > /dev/null || { echo "missing: $q"; exit 1; }; done
+for d in data work_cx work_movie work_end work_end2 work_dest disc/dash.bin; do [ -z "$ONLY" ] && [ -e "$O/$d" ] && { echo "$O/$d exists already: nothing done. Take another folder or move it away."; exit 1; }; done
+if [ -z "$ONLY" ]; then [ -e "$W" ] && { echo "$W exists already: move it away"; exit 1; }; mkdir -p "$T" "$W/log" && cp -r "$R/src" "$R/tools" "$T/" && cp -r "$X" "$T/extracted" || exit 1; fi
+PY="$(command -v "$PY")"; case "$PY" in [A-Za-z]:*|/*) ;; *) PY="$PWD/$PY";; esac; PATH="$(dirname "$(command -v gcc)"):$PATH"      # the DLLs of Git Bash in front of those of gcc make its linker fail
+cd "$T" && mkdir -p build/{data/{audio,chars,pass,replay,v2,vq},disc,work_audio2,work_cx,work_replay,look} || exit 1; export PY PYTHONUTF8=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+"$PY" - "$W/log" <<'P' || { echo "FAILED, see $W/log"; exit 1; }
+import os, shutil, subprocess, sys, threading, time
+LOG = sys.argv[1]; J = max(1, int(os.environ["JOBS"])); ONLY = os.environ.get("ONLY", "").split(); BASH = os.environ.get("BASH_EXE") or shutil.which("bash")
+S = []                                              # name, steps that must be finished, weight in processes, commands ("X.py" at the start of a line = python tools/X.py)
+def step(name, after, weight, *cmd): S.append((name, after.split(), min(weight, J), cmd))
+C = ("ac", "lv", "sa"); CX = ["x1" + c for c in "abcdefghijkl"] + ["x2" + c for c in "abcdefghij"]; NEW = "x1a x1b x1c x1d x1e x1g x1h x1k x2a x2c x2f".split(); D = "build/data"; K = "build/look"
+# ---- cities and stages. Slow ones first
+for c in C: step("city_" + c, "path", 4, f"look/convert_fix.py {c} {K} --jobs {J}", f"bash tools/look/pack_fix.sh \"$PY\" {K} {c}", f"mv {K}/{c}.pak {K}/{c}_full.pak", *(["light2/halve_detail.py build/look/ac_full.pak build/data/v2/ac.pak"] if c == "ac" else [f"cp {K}/{c}_full.pak {D}/v2/{c}.pak"]))
+step("lv_dark", "path", 4, f"mkdir -p {K}/dark", f"CT3_SKIP_ZONE=lv:14 \"$PY\" tools/look/convert_fix.py lv {K}/dark --jobs {J}", f"bash tools/look/pack_fix.sh \"$PY\" {K}/dark lv")
+step("lv_lit", "lv_dark city_lv", 1, f"look/mall_light.py {D}/v2/lv.pak {K}/lv_full.pak {K}/dark/lv.pak {D}/lv.lit")
+step("zones", "city_ac city_lv city_sa", 1, f"dc/convert_zones.py {D}")
+step("cx_ground", "", 1, "dc/convert_crazyx.py all --only col,wal"); step("cx2_ground", "", 1, "dc/convert_cx2.py all --only col,wal"); step("cx_things", "", 1, "dc/convert_cxobj.py")
+for c in CX: step(c, "cx2_ground" if c in NEW else "cx_ground", 1, f"look/convert_fix.py {c} {K}/cx --jobs 1 {'--no-layers' if c == 'x2h' else ''}")      # 2-H: with the layers the clouds take too long to draw
+step("cx_light", " ".join(CX) + " cx_things", 4, f"mkdir -p {K}/t", f"cp {K}/cx/x??.pak {K}/cx/x??.sky build/work_cx/", f"cp build/work_cx/x1h.prp {K}/t/", f"dc/thin_leaves.py {K}/cx/x2i.pak {K}/t/x2i.pak",      # docs/GPU.md 6
+     f"gpu/to_vq.py {K}/cx/x1h.pak build/work_cx/x1h.pak 38", f"gpu/to_vq.py {K}/t/x1h.prp build/work_cx/x1h.prp all --add", f"gpu/glass_sum.py {K}/cx/x2h.pak {K}/t/x2h.pak", f"gpu/solid_faces.py {K}/t/x2h.pak build/work_cx/x2h.pak",
+     f"gpu/solid_faces.py {K}/cx/x2b.pak build/work_cx/x2b.pak", f"gpu/leaf_zones.py {K}/t/x2i.pak build/work_cx/x2i.pak")
+step("cx_table", "", 1, "dc/convert_crazyx.py all --only tab", "dc/convert_cx2.py all --only tab", "dc/convert_cxcars.py")      # headers in src only
+# ---- small files of the cities
+for c in C: step("col_" + c, "", 1, f"dc/convert_col.py {c}", f"dc/convert_col2.py {c}"); step("sky_" + c, "", 1, f"dc/convert_scenery.py {c} --jobs 1"); step("prp_" + c, "", 1, f"dc/convert_props.py {c}")
+step("path", "", 1, "dc/make_path.py"); step("walls", "", 1, "dc/convert_walls.py"); step("game", "", 1, "dc/convert_game.py"); step("fx", "", 1, "dc/convert_fx.py"); step("lines", "", 1, "dc/convert_traffic.py trf")
+# ---- people, cars
+step("chars", "", 4, f"dc/convert_chars.py all --jobs {J}", f"dc/convert_chars.py subset {D}/chars/ped.mot --tags ped")
+step("cars", "", 4, "dc/convert_cars.py"); step("cars12", "", 2, "dc/convert_cars12.py", f"cp build/work_cars12/out/v2/car1?.pak {D}/v2/", f"cp build/work_cars12/out/ride.mot {D}/chars/"); step("traffic", "", 1, "dc/convert_traffic.py pak")
+step("small", "chars cars cars12 traffic prp_ac prp_lv prp_sa", 4, f"dc/small_vq.py trafcar.pak ac.prp lv.prp sa.prp chars/peds.pak $(cd {D}; ls v2/car??.pak chars/d??.pak)", "dc/convert_parts2.py")
+step("passengers", "game", 1, "dc/convert_passenger.py"); step("pass", "chars passengers", 4, "dc/convert_pass.py"); step("tour", "chars", 1, "dc/convert_tour.py")
+step("hold", "pass", 1, "dc/convert_hold.py"); step("gesture", "pass audio", 1, "dc/convert_gesture.py --vox")
+# ---- screens
+for f in ("ui", "ui2", "dest"): step(f, "", 1, f"dc/convert_{f}.py")
+step("ja", "", 1, f"dc/convert_ja.py {D}/ja", f"mv {D}/ja/ja_data.h src/dc/"); step("window", "", 1, "dc/window_ref.py", "dc/convert_window.py"); step("ending", "audio", 1, "dc/convert_ending.py")
+# ---- sound, films
+step("audio", "", 4, f"dc/convert_audio.py all --procs {J}"); step("audio_check", "audio", 4, "audio_check/check_conv.py voice")
+step("audio_fix", "audio_check ending gesture", 1, "dc/convert_audio_fix.py", f"cp build/work_audio2/out/* {D}/audio/", "dc/convert_sound2.py build/work_snd2", f"mv build/work_snd2/say.vox build/work_end/out/", f"cp build/work_snd2/*.snd {D}/audio/")
+step("movie", "", 4, f"dc/convert_movie.py all --rate 600 --procs {J}")
+# ---- replays, scripted drive (the port's own input for tests: steering, gas, brake, buttons for each 1/60 s)
+step("replay", "", 4, "dc/convert_replay.py trace", "gcc -std=c99 -O2 -shared -DRPY_ENC=0 -o build/work_replay/replay.dll src/reference/replay_ref.c src/reference/replay_act.c -lm", "dc/convert_replay.py pack build/work_replay/replay.dll", f"for f in build/work_replay/*.rpy; do n=${{f##*/}}; cp $f {D}/replay/${{n,,}}; done")
+step("dash", "", 1, "\"$PY\" -c \"import sys; exec(sys.argv[1])\" 'R = [(60,\"80000000\"),(3,\"80000001\"),(337,\"80ff0001\"),(5,\"80ff0000\"),(3,\"dcff0001\"),(62,\"dcff0002\"),(130,\"80ff0000\"),(8,\"80ff0004\"),(292,\"80ff0000\")]; open(\"build/disc/dash.bin\", \"wb\").write(b\"\".join(bytes.fromhex(h) * n for n, h in R))'")
+names = {s[0] for s in S}; assert all(a in names for s in S for a in s[1]) and set(ONLY) - {"all"} <= names, "unknown step"
+if ONLY != ["all"] and ONLY: S = [s for s in S if s[0] in ONLY]
+left = list(S); todo = {s[0] for s in S}; done = set(); failed = []; free = J; L = threading.Condition(); t0 = time.time()
+def run(name, w, cmd):
+    global free
+    t = time.time(); r = 0
+    with open(os.path.join(LOG, name + ".log"), "w", encoding="utf-8") as f:
+        for c in cmd:
+            if c.split(" ")[0].endswith(".py"): c = '"$PY" tools/' + c
+            f.write("$ " + c + "\n"); f.flush(); r = subprocess.run([BASH, "-c", c], stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL).returncode
+            if r: break
+    with L:
+        free += w; failed.append(name) if r else done.add(name); print("%6.0f s  %-12s %s %.0f s" % (time.time() - t0, name, "FAILED" if r else "ok", time.time() - t), flush=True); L.notify()
+while left or free < J:
+    with L:
+        s = next((s for s in left if s[2] <= free and all(a in done or a not in todo for a in s[1])), None)
+        if s: left.remove(s); free -= s[2]; threading.Thread(target=run, args=(s[0], s[2], s[3])).start(); continue
+        if free == J: break
+        L.wait()
+sys.exit(1 if failed or left else 0)
+P
+B="$T/build"; mkdir -p "$O"/{data,disc,work_cx,work_movie/out,work_end/out,work_end2/out,work_dest/out}; cp -r "$B/data/." "$O/data/"; rm -f "$O"/data/chars/log*.txt; cp "$B/disc/dash.bin" "$O/disc/"; cp "$B"/work_cx/x??.* "$O/work_cx/"
+for d in work_movie work_end work_end2 work_dest; do cp "$B/$d/out/"*.* "$O/$d/out/"; done
+# the disc's list of files must be complete, and the headers made together with the packs must be the ones in src
+shopt -s nullglob; n=0; bad=0; while read -r x; do eval "F=($x)"; for f in "${F[@]}"; do case $f in */viewer.elf) continue;; esac; n=$((n + 1)); [ -f "$f" ] || { echo "missing for the disc: $f"; bad=1; }; done; done <<< "$(grep '^rm -f root' "$R/tools/setup/build_disc.sh" | grep -o '"\$P"/build/[^ ]*' | sed "s|\"\$P\"/build|\"\$O\"|")"
+echo "$n names of the disc's list looked for"; diff -rq "$R/src" "$T/src" && echo "headers: same as in src" || echo "A header differs from src: the program must be built with the ones in $T/src (copy them), or its packs will be refused."
+exit $bad

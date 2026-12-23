@@ -13,6 +13,6 @@ def one(n):
     if r.returncode: return n, r.stderr[-600:]
     os.replace(os.path.join(d, "v2", "car.pak"), os.path.join(R, "build", "data", "v2", f"car{n:02}.pak")); return n, "ok"
 if __name__ == "__main__":
-    with ThreadPoolExecutor(4) as x: res = list(x.map(one, range(12)))
+    with ThreadPoolExecutor(max(1, int(os.environ.get("JOBS", 8)) // 2)) as x: res = list(x.map(one, range(12)))
     for r in res: print(*r)
     sys.exit(any(m != "ok" for _, m in res))

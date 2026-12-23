@@ -3,7 +3,7 @@
   3. 足し算の色演算(3, 4): 加算の面を重ねる。  4. 切り抜きの形が2枚目の絵にある面: 2枚目を描き、1枚目は平均色を掛ける。  5. 演算6(絵の透明度で混ぜる)は PVR の decal にする。
 usage: convert_fix.py ac|lv|sa|x1f.. OUTDIR [--no-light] [--no-layers] [--jobs 6]      街: OUTDIR/v1/CITY.pak と OUTDIR/CITY.sky   Crazy X: OUTDIR/x??.pak .sky"""
 import os, sys, types, collections
-os.environ.setdefault("OPENBLAS_NUM_THREADS", "1"); os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("CT3_FIXED_LIGHT", "1"); os.environ.setdefault("OPENBLAS_NUM_THREADS", "1"); os.environ.setdefault("OMP_NUM_THREADS", "1")
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(os.path.dirname(HERE)); sys.path[:0] = [HERE, os.path.join(ROOT, "tools", "dc"), os.path.join(ROOT, "tools")]
 import numpy as np
 import convert_city as cc, gxmd, gxtx, light
@@ -101,7 +101,6 @@ def init_cx(bk, A, dims):
     import convert_crazyx as cx; CXI(bk, A, dims); cc.DIM = Dims(dims)
     if A.which == "near": cc.O = layers(cc.V, cc.O, A)
 try:
-    sys.path.append(os.path.join(ROOT, "build", "work_cx2"))
     if any(x[:2] in ("x1", "x2") and x in ("x1a", "x1b", "x1c", "x1d", "x1e", "x1g", "x1h", "x1k", "x2a", "x2c", "x2f") for x in sys.argv + [os.environ.get("CT3_CX2", "")]): import convert_cx2 as _cx; os.environ["CT3_CX2"] = "x1a"      # the later ten stages; the workers see the variable
     else: import convert_crazyx as _cx
     CXI = _cx.init

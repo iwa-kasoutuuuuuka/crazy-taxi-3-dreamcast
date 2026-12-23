@@ -1,4 +1,4 @@
-/* tools/dc/convert_ui.py ‚ªì‚éBŽè‚Å’¼‚³‚È‚¢BŒ³‚Ì”z’u‚Í docs/UI.md */
+/* tools/dc/convert_ui.py ãŒä½œã‚‹ã€‚æ‰‹ã§ç›´ã•ãªã„ã€‚å…ƒã®é…ç½®ã¯ docs/UI.md */
 #define UI_DATA_ID 0x70bf5f5au
 typedef struct { uint8_t set, tex; uint16_t x, y, w, h; uint8_t bank; } ui_spr_t;
 typedef struct { uint16_t x, y; uint8_t w, adv; } ui_glyph_t;

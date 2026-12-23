@@ -2,6 +2,7 @@
 A .sky file is an ordinary city pack (docs/DCPACK.md) plus a placement table: header.reserved[0] = file offset, [1] = count of 64-byte records (scenery.h scn_item_t).
 What is drawn, where and how it moves was read from default.xbe: docs/SCENERY.md.   usage: convert_scenery.py ac|lv|sa|all [--tex-target 240000] [--jobs 4]"""
 import os, sys, struct, argparse, types, collections
+os.environ.setdefault("CT3_FIXED_LIGHT", "1")
 import convert_city as cc
 import numpy as np
 import gxmd
