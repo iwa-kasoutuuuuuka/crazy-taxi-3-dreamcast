@@ -14,7 +14,7 @@
 
 ```
 wsl:     bash src/dc/selftest/build.sh              # 自己診断
-wsl:     bash src/dc/game_images.sh                 # ゲーム(先に tools/setup の build_viewer.sh と build_disc.sh)
+Git Bash: bash tools/setup/build_cd.sh 出力.cdi       # ゲームのCD-R用(先に all_gdi.sh の TAGS=gdi。docs/BOOT.md)
 Windows: python tools/dc/make_cdi.py build/work_disc/selftest.iso build/disc/selftest/selftest.cdi
 ```
 

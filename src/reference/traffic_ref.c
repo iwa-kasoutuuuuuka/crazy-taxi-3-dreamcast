@@ -121,6 +121,7 @@ static uint32_t occupied(const Traffic *t, int line, int i, int alt, int count) 
         }
         if (k > n) return r;
         l2 = l->link[a & 3]; if (!l2) { alt++; a++; l2 = l->link[alt & 1]; }
+        if (!l2) return r;       /* 線0は空。続きが無ければ終わり(3都市のデータでは起きない) */
         i = 0; l = &t->line[l2]; o = t->occ + l->occ;
     }
     for (k = 0; k <= n; k++) {

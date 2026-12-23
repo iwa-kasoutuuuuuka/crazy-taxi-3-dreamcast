@@ -188,4 +188,4 @@ wsl: python3 "tools/hw/summary.py" ~/dc/hw/o mid60 ac lv sa x0
 - 版を比べる時は `seek=0 rate=1e9` にすると、読み込みの差が入りにくい。
 
 ### 注意
-`tools/dc/gen_physics_col2.py` を今動かすと、`physics_col2.c` に手で足した `floorMove`(動く床)が消える。458add5 の時点からの食い違い。
+`tools/dc/gen_physics_col2.py` は、今の `physics_col2.c`、`hit_gen.c`、`camera_gen.c` と1バイトも違わない物を作る(動く床と川の差し込みも道具の一覧に入れた)。何も付けないと比べるだけで、違いを表示して終わる。書き込むのは `--write` を付けた時だけ。`src/reference/` を直した後に使う。3つのファイルを直接直さない。

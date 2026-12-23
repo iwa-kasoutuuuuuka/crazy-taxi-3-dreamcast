@@ -108,7 +108,7 @@ Xbox版『クレイジータクシー3 ハイローラー』のデータとプ�
 | `build/disc/SDカードへ_8回目/02/` | **GDEMU用** | 約1.2GB(間を埋める空のデータを含む) | 最新。7回目の内容に、重い場面の高速化を加えた版。実機では未確認 |
 | `build/disc/SDカードへ/` | 1回目 | 約280MB | **実機では起動しない**([BOOT](BOOT.md)) |
 | `build/disc/gdi/ct3dc.gdi` と `track01`〜`03` | エミュレーター用 | 約222MB | 最新 |
-| `build/disc/ct3cd/ct3cd.cdi` | CD-R用の予備 | 約180MB | **古い版**。隠し車種、全25ステージ、エンディング、高速化などは入っていない |
+| `build/disc/ct3cd/ct3cd.cdi` | CD-R用の予備 | 約284MB | 8回目と同じ内容。Flycastで起動を確認。実機とCD-Rでは未確認 |
 
 ## 2. GDEMUで遊ぶ
 
@@ -425,10 +425,10 @@ python tools/dc/make_boot.py gdi build/disc/gdemu/hand_out build/disc/sd/02
 
 できた `build/disc/sd/02` を、フォルダーごとSDカードへ入れます。2行目は省けません。実機は、市販のディスクと同じ並びにしないと起動しませんでした([BOOT.md](BOOT.md))。手順4と5は、`PY=<Pythonの場所> bash tools/setup/hand_out.sh build/disc/sd 02`(Git Bash)でまとめて実行できます。
 
-CD-R用は、WSLで `bash src/dc/game_images.sh` を実行し、続けて次を実行します。
+CD-R用は、手順4の後に、Git Bashで次を実行します。中身は全部入り、80分のCD-Rのうち約30分を使います([BOOT.md](BOOT.md))。出力のファイルがすでにあると、何もせずに止まります。
 
 ```
-python tools/dc/make_cdi.py build/work_disc/ct3cd.iso build/disc/ct3cd/ct3cd.cdi
+PY=<Pythonの場所> bash tools/setup/build_cd.sh build/disc/ct3cd_new/ct3cd.cdi
 ```
 
 作り直したデータは、447個のファイルすべてが今のディスクの物と一致することを確かめました(2026-12-23)。gcc や ffmpeg の版が違うと、動画などは一致しないことがあります。
@@ -455,6 +455,7 @@ python tools/dc/make_cdi.py build/work_disc/ct3cd.iso build/disc/ct3cd/ct3cd.cdi
 | 音 | `dc/convert_audio.py` → `audio_check/check_conv.py voice` → `dc/convert_audio_fix.py` → `convert_sound2.py` | `say.vox` |
 | `note?` `roll` `stage` `say.vox` | `dc/convert_ending.py`(`say.vox` は続けて `convert_sound2.py`) | 音 |
 | `pause.pak` `map.pak` | `dc/window_ref.py` → `convert_window.py` | |
+| `.ral` `rail??.snd` | `dc/convert_rail.py`(街の乗り物) | 音 |
 | 画面の素材 | `dc/convert_ui.py`、`convert_ui2.py`、`convert_dest.py`、`convert_ja.py` | |
 | `.ctm` | `dc/convert_movie.py all --rate 600` | |
 | `.rpy` | `dc/convert_replay.py trace` → `gcc` → `convert_replay.py pack` | |
@@ -487,7 +488,7 @@ python tools/dc/make_cdi.py build/work_disc/ct3cd.iso build/disc/ct3cd/ct3cd.cdi
 | 変更の前後を70場面で比べる(約30秒) | `bash tools/regress/run.sh` | Git Bash か WSL |
 | 空のカードから全部を開くまでを通す(約30秒) | `bash tools/regress/unlock.sh` | 同上 |
 | 保存中にカードを抜く、替える、壊す(約15秒) | `bash tools/regress/save_test.sh` | 同上 |
-| 自動操作の通し試験、約13時間分(実時間で約6分) | `bash tools/soak/build_host.sh`、続けて `bash tools/soak/run.sh live all`。台本は `tools/soak/scen.py` で作る([SOAK.md](SOAK.md)) | WSL |
+| 自動操作の通し試験、約13時間分(実時間で約6分) | 先に `python tools/soak/scen.py build/work_soak/s` で台本を作る。`bash tools/soak/build_host.sh`、続けて `bash tools/soak/run.sh live all`。データは上の `tools/regress/run.sh` が用意する([SOAK.md](SOAK.md)) | WSL |
 | 読み取りやメモリーの失敗を276通り起こす | `bash tools/soak/fault.sh live 40` | WSL |
 | 今の状態を新しい基準にする | `bash tools/regress/accept.sh` | 同上 |
 | 3都市とメニューをパソコン版で動かす | `bash tools/setup/host_viewer.sh` | WSL |

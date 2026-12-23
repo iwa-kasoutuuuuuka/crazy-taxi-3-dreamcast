@@ -62,8 +62,8 @@ void pvr_scene_finish(void) {
     if(frame % every == every - 1) { char b[512]; snprintf(b, 512, "%s/%s_%05d.ta", out, city, frame + 1); FILE *f = fopen(b, "wb"); fwrite(ta, 1, tn, f); fclose(f); }
     if(++frame >= nframes) {
         char b[512]; snprintf(b, 512, "%s/%s.vram", out, city); FILE *f = fopen(b, "wb"); fwrite(vram, 1, sizeof(vram), f); fclose(f);
-        printf("HOST %s: frames %d, max TA %zu of %zu bytes, overflow frames %d, bad vertices %d, VRAM free %zu\n", city, frame, ta_max, vbytes, over, bad, vlimit - vtop);
-        exit(bad || over);
+        printf("HOST %s: frames %d, most sent to the TA %zu bytes (the buffer has %zu; it stores less than is sent), %d frames sent more, bad vertices %d, VRAM free %zu\n", city, frame, ta_max, vbytes, over, bad, vlimit - vtop);
+        exit(bad != 0);          /* the exact room in the vertex buffer: tools/regress */
     }
 }
 void thd_sleep(int ms) { clk += ms / 1000.0; usleep(60); }

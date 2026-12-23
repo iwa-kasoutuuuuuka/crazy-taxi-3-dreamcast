@@ -128,18 +128,31 @@ s = S('attract_start')
 for k in range(9): s('log loaded', f'wait {[0, 1, 5][k % 3]}'); s.p('START'); s('log MENU screen 0')
 s.save()
 
+# ---- the same stages from the back, 20 seconds each, all in one run without going back to the start of the program
+def every_stage(s, i, sec):
+    s('set demo=0'); s.stage(i, (i * 7) % 12); s('log GAME phase', f'monkey drive {sec}', 'title', 'wait 1')
+    s('set demo=1'); s.stage(i, (i * 5) % 12); s('log GAME phase', f'monkey all {sec}', 'title', 'wait 1')
+s = S('long2')
+for q in range(4, -1, -1):
+    s('wait 1', f'set seed={70 + q}', 'set timeout=900')
+    for i in range(q * 5, q * 5 + 5): every_stage(s, i, 20)
+s.save()
+
 # ---- mixed play with random hands
-for seed in range(8):
-    random.seed(seed); s = S(f'mix{seed}'); s(f'set seed={seed + 1}', 'set timeout=2500')
+def mix(s, seed, twelve):                                # twelve: all 12 drivers are open (they stay open until the program ends)
+    random.seed(seed); s(f'set seed={seed + 1}', 'set timeout=2500')
     if seed % 2: s('set unlock=1')
     for k in range(12):
         q = random.random(); s(f'set demo={random.randrange(2)}')
-        if q < .45: s.city(random.randrange(3), random.randrange(4), random.randrange(4), seed % 2 > 0); s(f'monkey {random.choice(["drive", "drive", "all"])} {random.randrange(20, 200)}', 'title')
+        if q < .45: s.city(random.randrange(3), random.randrange(4), random.randrange(4), twelve); s(f'monkey {random.choice(["drive", "drive", "all"])} {random.randrange(20, 200)}', 'title')
         elif q < .7: s.stage(random.randrange(25), random.randrange(12)); s(f'monkey {random.choice(["drive", "all", "wild"])} {random.randrange(20, 150)}', 'title')
         elif q < .85: s.replay(random.randrange(6)); s(f'monkey {random.choice(["all", "wild", "menu"])} {random.randrange(10, 60)}', 'title')
         else: s(f'monkey menu {random.randrange(20, 90)}', 'title')
         s('wait 1')
-    s.save()
+for seed in range(8): s = S(f'mix{seed}'); mix(s, seed, seed % 2 > 0); s.save()
+s = S('long1'); twelve = False                           # five of them in one run
+for seed in (0, 1, 2, 4, 5): twelve |= seed % 2 > 0; s('wait 1'); mix(s, seed, twelve)
+s.save()
 for seed in range(6):
     s = S(f'wild{seed}'); s(f'set seed={seed + 100}', 'set timeout=900')
     if seed % 2: s('set unlock=1')
