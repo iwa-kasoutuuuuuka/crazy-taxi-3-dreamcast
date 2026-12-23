@@ -95,6 +95,12 @@ int main(void) {
     what = "end of the game without the card"; cards(2); boot(); C[0].plug = 0; earn(3000); run(10); prog_stop(); CHECK(!has(&C[0], 3000), "?");
     what = "card taken out during the write"; for(int i = 0; i < 40; i++) { cards(2); boot(); C[0].pull = 1; earn(3000); run(200); idle(); CHECK(newest(&C[0], &d) >= 0, "no good save left"); C[0].plug = 1; run(200); settle(); CHECK(has(&C[0], 3000) && !prog_dirty(), "not saved after it came back: state %d", prog_state()); }
     what = "an empty card in place of the own one"; cards(2); boot(); fresh(1); swap(); earn(3000); run(300); idle(); CHECK(prog_state() == PROG_OTHER && !C[0].on[0], "state %d", prog_state()); prog_scan(0); run(50); idle(); prog_save(0, 0); idle(); CHECK(prog_state() == PROG_OK && has(&C[0], 3000), "saving by hand: state %d", prog_state());
+    /* the switch for the stages: byte 11 of the settings, 0 in every save from before it */
+    { what = "the stages: original rules and back"; cards(2); CHECK(C[0].d[0][640 + 16 + 11] == 0, "byte 11 is not free"); boot(); CHECK(!prog_opt()->locks && prog_open_stages() == 0x1ffffff && prog_free_rides() && prog_dest_map(), "an old save must mean all open");
+      ProgResult r; for(int s = 0; s < 12; s++) prog_crazy(s, save_lower_better(s) ? 60 : 9999999, 0, 0, &r);
+      prog_opt()->locks = 1; prog_touch(); settle(); SaveData x = *prog_data(); CHECK(prog_open_stages() == 0x3fffff && prog_dest_map() && !prog_free_rides(), "original rules with 1-A to 1-L cleared: %x", (unsigned)prog_open_stages());
+      boot(); CHECK(prog_opt()->locks == 1 && !memcmp(prog_data()->arcade, x.arcade, sizeof x.arcade) && !memcmp(prog_data()->crazy, x.crazy, sizeof x.crazy), "not the same after a new start");
+      prog_opt()->locks = 0; prog_touch(); settle(); boot(); CHECK(prog_open_stages() == 0x1ffffff && prog_level() == 1 && !memcmp(prog_data()->arcade, x.arcade, sizeof x.arcade) && !memcmp(prog_data()->crazy, x.crazy, sizeof x.crazy), "records after switching back"); }
     moments(); prog_stop();
     printf("%s, %d of %d\n", bad ? "NOT OK" : "OK", bad, tests); return bad != 0;
 }

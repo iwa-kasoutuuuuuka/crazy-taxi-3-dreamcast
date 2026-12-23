@@ -133,7 +133,7 @@ static void gauge(float x, float y, int v, const char *lo, const char *hi, float
 }
 
 /* ================= 進める ================= */
-static const uint8_t ROWS[5] = { 8, 7, 2, 5, 4 };
+static const uint8_t ROWS[5] = { 9, 7, 2, 5, 4 };
 static int card_mask(void) { int m = 0; for(int i = 0; i < PROG_SLOTS; i++) m |= prog_card(i) << i; return m; }
 static void go(options_t *o, int screen, int cursor) {
     o->screen = screen; o->cursor = cursor; o->frame = 0; o->undo = *prog_opt(); o->ask = 0;
@@ -199,7 +199,7 @@ int opt_step(options_t *o, uint32_t p) {
     switch(o->screen) {
         case OPT_OPTIONS:                                         /* 0x6d700 */
             if(p & UI_BTN_B) {                                    /* 0x143c0 */
-                s->time_setting = o->undo.time_setting; s->time_difficulty = o->undo.time_difficulty; s->traffic_difficulty = o->undo.traffic_difficulty; s->vibration = o->undo.vibration;
+                s->time_setting = o->undo.time_setting; s->time_difficulty = o->undo.time_difficulty; s->traffic_difficulty = o->undo.traffic_difficulty; s->vibration = o->undo.vibration; s->locks = o->undo.locks;
                 return leave(o, MENU_SND_CANCEL);
             }
             switch(o->cursor) {
@@ -207,7 +207,8 @@ int opt_step(options_t *o, uint32_t p) {
                 case 1: ch = dial(&s->time_difficulty, 8, p); break;
                 case 2: ch = dial(&s->traffic_difficulty, 8, p); break;
                 case 3: ch = dial(&s->vibration, 1, p); break;                              /* 0x6E11B、0x6E1B3 */
-                case 7: if(ok) { o->changed |= memcmp(s, &o->undo, sizeof *s) != 0; return leave(o, MENU_SND_CANCEL); } break;
+                case 7: ch = dial(&s->locks, 1, p); break;                                  /* 独自 */
+                case 8: if(ok) { o->changed |= memcmp(s, &o->undo, sizeof *s) != 0; return leave(o, MENU_SND_CANCEL); } break;
                 default: if(ok) { o->changed |= memcmp(s, &o->undo, sizeof *s) != 0; o->sound = MENU_SND_OK; n = o->cursor == 4 ? OPT_CONTROL : o->cursor == 5 ? OPT_SOUND : OPT_SAVE; if(n == OPT_SAVE && o->changed) { prog_touch(); o->changed = 0; } go(o, n, 0); o->sound = MENU_SND_OK; }
             }
             break;
@@ -232,21 +233,22 @@ int opt_step(options_t *o, uint32_t p) {
         default: return do_save(o, p, ok);
     }
     if(ch) { o->sound = MENU_SND_MOVE; return OPT_EV_APPLY; }
-    if((p & (UI_BTN_LEFT | UI_BTN_RIGHT)) && !o->sound && o->cursor == c0 && (o->screen == OPT_OPTIONS ? c0 < 4 : o->screen == OPT_SOUND ? c0 < 6 : o->screen == OPT_CONTROL && !c0)) o->sound = MENU_SND_END;      /* 0x6D77A、0x70291、0x6AB5C */
+    if((p & (UI_BTN_LEFT | UI_BTN_RIGHT)) && !o->sound && o->cursor == c0 && (o->screen == OPT_OPTIONS ? c0 < 4 || c0 == 7 : o->screen == OPT_SOUND ? c0 < 6 : o->screen == OPT_CONTROL && !c0)) o->sound = MENU_SND_END;      /* 0x6D77A、0x70291、0x6AB5C */
     return OPT_EV_NONE;
 }
 
 /* ================= 描く ================= */
 static void draw_options(const options_t *o) {
-    static const char *const L[8] = { "TIME SETTING", "TIME DIFFICULTY", "TRAFFIC DIFFICULTY", "VIBRATION", "CONTROLLER SETTING", "SOUND", "SAVE & LOAD", "EXIT" };     /* SAVE & LOAD は移植で足した行 */
-    static const uint8_t W[8] = { 24, 28, 33, 19, 37, 13, 24, 10 }; const SaveOpt *s = prog_opt(); int c = o->cursor; char b[8];
+    static const char *const L[9] = { "TIME SETTING", "TIME DIFFICULTY", "TRAFFIC DIFFICULTY", "VIBRATION", "CONTROLLER SETTING", "SOUND", "SAVE & LOAD", "STAGES & CABS", "EXIT" };     /* SAVE & LOAD と STAGES & CABS は移植で足した行 */
+    static const uint8_t W[9] = { 24, 28, 33, 19, 37, 13, 24, 27, 10 }; const SaveOpt *s = prog_opt(); int c = o->cursor; char b[8];
     backdrop(O_W_OPTIONS, X_W_OPTIONS, Y_W_OPTIONS);
-    for(int i = 0; i < 8; i++) row_right(o, i, 340, 135 + 28.0f * (float)i, W[i], L[i]);
+    for(int i = 0; i < 9; i++) row_right(o, i, 340, 135 + 28.0f * (float)i, W[i], L[i]);
     snprintf(b, sizeof b, "%d", 70 - 5 * s->time_setting); text(OF_4, 390, 135, UI_LEFT, BLACK, b); arrows(o, c == 0, 360, 430, 135, s->time_setting > 0, s->time_setting < 8);
     gauge(360, 163, s->time_difficulty, "EASY ", " HARD", .5f); arrows(o, c == 1, 344, 548, 163, s->time_difficulty > 0, s->time_difficulty < 8);
     gauge(360, 191, s->traffic_difficulty, "EASY ", " HARD", .5f); arrows(o, c == 2, 344, 548, 191, s->traffic_difficulty > 0, s->traffic_difficulty < 8);
     text(OF_4, 380, 219, UI_LEFT, BLACK, s->vibration ? "ON" : "OFF"); arrows(o, c == 3, 360, 430, 219, !s->vibration, s->vibration);
-    help(c < 4 ? HELP_CHANGE : HELP_OK);
+    { float x = text(OF_4, 380, 331, UI_LEFT, BLACK, s->locks ? "ORIGINAL" : "ALL OPEN"); arrows(o, c == 7, 360, x + 9, 331, s->locks, !s->locks); }
+    help(c < 4 || c == 7 ? HELP_CHANGE : HELP_OK);
 }
 static void draw_sound(const options_t *o) {
     static const char *const L[7] = { "MUSIC OF WC", "MUSIC OF GO", "MUSIC OF SA", "MUSIC VOLUME", "SE VOLUME", "VOICE VOLUME", "EXIT" }, *const M[4] = { "THE OFFSPRING", "SILVER BULLIT", "BAD RELIGION", "SHUFFLE" };

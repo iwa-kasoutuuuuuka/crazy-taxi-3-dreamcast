@@ -143,7 +143,7 @@ int prog_load(int s) { if(!have_thread || want_save || want_load || s < 0 || s >
 
 int prog_start(void) {
     if(have_thread) return 1;
-    memset(info, 0, sizeof info); save_default(&D);
+    memset(info, 0, sizeof info); save_default(&D); D.opt.locks = !CT3_UNLOCK_ALL;
     state = PROG_LOADING; slot = -1; expect = gen = saved_gen = job_gen = 0;
     want_scan = want_load = want_save = want_over = manual = autosave = hold = retry = wait = show = note_t = 0; jst = 0; J.tried = 0;
     sem_init(&go, 0); sem_init(&quit_done, 0);
@@ -304,10 +304,10 @@ int prog_unlock_day(void) { return prog_level() >= 3; }
 int prog_unlock_drivers(void) { return prog_level() >= 4; }
 int prog_stage_open(int s) { return s >= 0 && s < SAVE_STAGES && save_open(&D, s); }
 int prog_stage_cleared(int s) { return s >= 0 && s < SAVE_STAGES && save_cleared(&D, s); }
-uint32_t prog_open_stages(void) { uint32_t m = 0; for(int s = 0; s < SAVE_STAGES; s++) m |= (uint32_t)(CT3_UNLOCK_ALL || prog_stage_open(s)) << s; return m; }
+uint32_t prog_open_stages(void) { uint32_t m = 0; for(int s = 0; s < SAVE_STAGES; s++) m |= (uint32_t)(!D.opt.locks || prog_stage_open(s)) << s; return m; }
 uint32_t prog_cleared_stages(void) { uint32_t m = 0; for(int s = 0; s < SAVE_STAGES; s++) m |= (uint32_t)prog_stage_cleared(s) << s; return m; }
-int prog_free_rides(void) { return CT3_UNLOCK_ALL || prog_unlock_vehicles(); }
-int prog_dest_map(void) { return CT3_UNLOCK_ALL || prog_unlock_dest_list(); }
+int prog_free_rides(void) { return !D.opt.locks || prog_unlock_vehicles(); }
+int prog_dest_map(void) { return !D.opt.locks || prog_unlock_dest_list(); }
 void prog_unlock_all(void) {
     for(int s = 0; s < SAVE_STAGES; s++) if(!save_cleared(&D, s)) D.crazy[s][0] = (SaveRec){ save_lower_better(s) ? 0xFFFFFF : 0, 0, SAVE_CHEAT, 0 };
     prog_touch();

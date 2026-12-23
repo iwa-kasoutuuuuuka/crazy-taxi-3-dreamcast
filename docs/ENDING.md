@@ -157,7 +157,7 @@ python build/work_end2/make_patch.py --apply 1 2 4    0 と、選んだ物だけ
 - `map.pak` が無い時は今までの一覧が出る
 
 ## 開放の切替
-`src/dc/progress.h` の `CT3_UNLOCK_ALL`。**1(既定)= 今まで通り全部選べる。0 = 元の条件**。1 のままなら `3_unlock` を入れても見た目は変わらない。
+OPTIONS の STAGES & CABS([OPTIONS.md](OPTIONS.md) 2)。**ALL OPEN(既定)= 始めから全部選べる。ORIGINAL = 元の条件**。`src/dc/progress.h` の `CT3_UNLOCK_ALL` は、セーブが無い時にどちらで始めるかだけを決める(0 = ORIGINAL、検査用)。
 
 | 段階 | 条件 | 開く物 |
 |---|---|---|

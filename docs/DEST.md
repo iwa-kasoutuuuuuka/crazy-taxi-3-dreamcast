@@ -16,7 +16,7 @@
 | 選択 | **目的地は選べない。距離も出ない** | 同じ |
 | 言語 | 目的地の名前は日本語でも英語。下の案内だけ日本語 | 同じ |
 
-- 条件: `prog_dest_map()` = `CT3_UNLOCK_ALL || prog_unlock_dest_list()`。今の既定 (1) では始めから出る。
+- 条件: `prog_dest_map()` = 設定が ALL OPEN か、`prog_unlock_dest_list()`。既定 (ALL OPEN) では始めから出る。
 - 素材: `tools/dc/convert_dest.py` -> `dest.pak` (VRAM 92,160 バイト、メニューの間だけ) と `src/dc/dest_data.h`。画面は `src/dc/dest.c`、番号は `MENU_DEST` = 6。
 - 違い: 移動の音は、ほかのメニューと同じ 0x3001C (元はこの画面だけ 0x30002 も鳴らす)。英語の案内は元の "Use the D to select" を、ほかの画面と同じ "D-pad" にした。
 

@@ -4,6 +4,7 @@ dest | dest.txt |
 card | card.txt |
 ja | ja.txt |
 waits | waits.txt |
+locks | locks.txt |
 cards | cards.txt |
 round | round.txt | start=mq
 stage | stage.txt | start=mx

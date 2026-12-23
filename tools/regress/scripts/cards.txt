@@ -66,6 +66,8 @@ press UP
 wait 0.3
 press UP
 wait 0.3
+press UP
+wait 0.3
 press A
 wait 1
 shot options_card

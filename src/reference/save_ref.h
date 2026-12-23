@@ -17,6 +17,7 @@ typedef struct {
     uint8_t bgm[SAVE_CITIES];                                                     /* 0..3 */
     uint8_t vol_music, vol_se, vol_voice;                                         /* 0..8 */
     uint8_t pad_layout, vibration;                                                /* 0..255 は移植側の配置番号、0/1 */
+    uint8_t locks;                                                                /* 移植だけ: 0 始めから全部選べる、1 元の開放の条件。前は予備だったバイトなので、古いセーブは 0 と読める */
 } SaveOpt;
 typedef struct {
     uint32_t serial;                                                              /* 書くたびに +1。2 ファイルの新しい方を選ぶ */

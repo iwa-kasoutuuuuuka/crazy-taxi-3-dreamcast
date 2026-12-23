@@ -51,6 +51,6 @@ Git Bash でも WSL でもよい。順番は「取り込む → `run.sh` → 変
 
 ## 増えた検査(2026-12-23)
 - `runs.txt` に `waits`(待ちと連続移動)と `cards`(遊びながらカードを抜く、替える)。
-- `tools/regress/unlock.sh`: `CT3_UNLOCK_ALL=0` で、空のカードから25ステージを順にクリア。毎回プログラムを起動し直してカードを読む。約30秒。
+- `tools/regress/unlock.sh`: `CT3_UNLOCK_ALL=0` で、空のカードから25ステージを順にクリア。毎回プログラムを起動し直してカードを読む。途中の2か所で OPTIONS の STAGES & CABS を ALL OPEN にし、起動し直して ORIGINAL に戻す(記録と段階が変わらないこと)。約30秒。
 - `tools/regress/save_test.sh`: 保存のどの瞬間にカードが抜かれ、替わり、読めなくなっても、別のカードに書かず、良いセーブが残るか。約15秒。
 - `host.c` の指定: `clear=値`(ステージをその記録でクリア)、`earn=セント`(街の営業をその額で終える)、`cardN=...`、`cardfile=`、`see=1`。台本の言葉: `goto N`(地図を十字キーで進む)、`state 名前`。結果を作るのは `host/steps.h` の `__wrap_cx_step2` と `__wrap_game_step` で、`src` には無い。
