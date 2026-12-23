@@ -1,0 +1,12 @@
+log MENU screen 0
+wait 1
+press START
+log MENU screen 1
+press A
+log MENU screen 2
+press A
+log MENU screen 3
+press A
+log MENU start
+title
+wait 1

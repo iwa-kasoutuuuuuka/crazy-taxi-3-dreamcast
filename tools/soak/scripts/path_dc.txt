@@ -1,0 +1,87 @@
+log MENU screen 0
+wait 1
+press START
+log MENU screen 1
+press DOWN
+press DOWN
+press DOWN
+press A
+log MENU screen 5
+goto 20
+state twenty
+wait 1
+goto 3
+goto 24
+goto 99
+goto 0
+press A
+log MENU start
+log GAME phase
+wait 1
+set poke=2
+log STAGE ask
+wait 1
+shot ask
+press A
+wait 5
+set poke=2
+log STAGE ask
+wait 1
+press DOWN
+wait 1
+press A
+log MENU screen 5
+wait 1
+title
+press START
+log MENU screen 1
+press DOWN
+press DOWN
+press DOWN
+press DOWN
+press A
+log MENU screen 7
+wait .6
+press DOWN
+press A
+log MENU screen 5
+goto 0
+goto 99
+goto 2
+press A
+log loaded
+wait 6
+shot replay
+press START
+wait 1
+press UP
+press A
+press UP
+press A
+log MENU screen 5
+title
+press START
+log MENU screen 1
+press A
+log MENU screen 2
+press A
+log MENU screen 3
+press A
+log GAME phase
+wait 1
+set earn=600000
+log RESULT
+wait 3
+press A
+log ENDING city
+wait 6
+shot ending
+press START
+log ENDING left
+log GAME OVER
+hold A+B+X+Y+START
+wait .3
+hold -
+log MENU screen 0
+say done
+wait 5

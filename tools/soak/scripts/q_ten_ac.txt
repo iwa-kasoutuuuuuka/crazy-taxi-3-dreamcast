@@ -1,0 +1,67 @@
+log MENU screen 0
+wait 1
+press START
+log MENU screen 1
+wait .6
+press DOWN
+wait .2
+press DOWN
+wait .2
+press DOWN
+wait .2
+press DOWN
+wait .2
+press A
+log MENU screen 7
+wait .6
+press A
+log MENU screen 8
+wait .8
+press DOWN
+wait .2
+press DOWN
+wait .2
+press DOWN
+wait .2
+press RIGHT
+wait .2
+press RIGHT
+wait .2
+shot set
+press DOWN
+wait .2
+press A
+log DRIVIN start
+log GAME phase 0 -> 1
+set bot=2
+set timeout=1500
+log DRIVIN end
+set bot=-1
+wait .5
+shot end
+press A
+wait 1.5
+shot card
+press A
+wait .5
+shot ask
+press A
+log CARD save A1
+wait 1
+shot saved
+press A
+wait 1.5
+shot list
+press DOWN
+press A
+wait .5
+press A
+log REPLAY level
+wait 6
+shot rep
+log REPLAY class
+wait 1
+shot class
+log MENU screen
+wait 1
+title

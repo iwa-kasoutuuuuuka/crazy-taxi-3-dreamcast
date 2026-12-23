@@ -1,0 +1,240 @@
+# CRAZY DRIVIN' (docs/REPLAY2.md 9): settings, recording, the last five seconds, the window at its end and what each of its rows does; one drive in every city
+log MENU screen 0
+wait 1
+press START
+log MENU screen 1
+wait 0.6
+press DOWN
+wait 0.2
+press DOWN
+wait 0.2
+press DOWN
+wait 0.2
+press DOWN
+wait 0.2
+press A
+log MENU screen 7
+wait 0.1
+shot dv_menu0
+wait 0.6
+shot dv_menu
+press A
+log MENU screen 8
+wait 0.3
+shot dv_set0
+wait 0.6
+shot dv_set
+press RIGHT
+wait 0.2
+press DOWN
+wait 0.2
+press RIGHT
+wait 0.2
+press RIGHT
+wait 0.2
+press DOWN
+wait 0.2
+press DOWN
+wait 0.2
+press RIGHT
+wait 0.2
+shot ac_set
+press DOWN
+wait 0.2
+shot ac_rec
+press A
+log DRIVIN start 2
+log DRIVIN bar
+wait 2
+shot ac_begin
+log GAME phase 0 -> 1
+trig 0 255
+wait 0.3
+shot ac_go
+wait 5
+shot ac_drive
+set left=6
+wait 1.1
+shot ac_tape0
+wait 0.25
+shot ac_tape1
+wait 0.4
+shot ac_tape2
+wait 4.7
+shot ac_up
+trig 0 0
+log DRIVIN end
+wait 0.2
+shot ac_end
+# Replay the last run
+press DOWN
+wait 0.2
+press A
+log REPLAY level
+wait 2
+shot ac_replay0
+wait 4
+shot ac_replay
+log REPLAY class
+wait 1
+shot ac_class
+log MENU screen 8
+wait 0.8
+# GLITTER OASIS, RETRY in the pause menu, then Save
+press RIGHT
+wait 0.2
+press RIGHT
+wait 0.2
+press RIGHT
+wait 0.2
+press RIGHT
+wait 0.2
+press RIGHT
+wait 0.2
+press RIGHT
+wait 0.2
+shot lv_set
+press UP
+wait 0.2
+press UP
+wait 0.2
+press A
+log DRIVIN start 3
+log GAME phase 0 -> 1
+wait 0.5
+press START
+wait 0.3
+shot lv_pause
+press DOWN
+press A
+wait 0.2
+press DOWN
+press A
+log GAME phase 0 -> 1
+trig 0 255
+wait 6
+shot lv_drive
+set left=4
+wait 0.1
+shot lv_tape0
+wait 0.3
+shot lv_tape1
+trig 0 0
+log DRIVIN end
+wait 0.3
+shot lv_end
+press A
+wait 1.5
+shot lv_card
+press A
+wait 0.5
+press A
+wait 3
+shot lv_saved
+press A
+wait 1.5
+shot lv_list
+press DOWN
+press A
+wait 0.5
+press A
+log REPLAY level
+wait 6
+shot lv_replay
+log REPLAY class
+wait 1
+shot lv_class
+log MENU screen 5
+wait 0.8
+press B
+log MENU screen 7
+wait 0.8
+press UP
+wait 0.2
+press A
+log MENU screen 8
+wait 0.8
+# SMALL APPLE on the carriage, the longest time; Return to Menu
+press RIGHT
+wait 0.2
+press RIGHT
+wait 0.2
+press RIGHT
+wait 0.2
+press RIGHT
+wait 0.2
+press RIGHT
+wait 0.2
+press RIGHT
+wait 0.2
+press RIGHT
+wait 0.2
+shot sa_end
+press DOWN
+wait 0.2
+press RIGHT
+wait 0.2
+press DOWN
+wait 0.2
+press RIGHT
+wait 0.2
+press RIGHT
+wait 0.2
+press RIGHT
+wait 0.2
+shot sa_set
+press DOWN
+wait 0.2
+press DOWN
+wait 0.2
+press A
+log DRIVIN start 5
+log DRIVIN bar
+wait 2
+shot sa_begin
+log GAME phase 0 -> 1
+trig 0 255
+wait 0.3
+shot sa_go
+wait 5
+shot sa_drive
+set left=6
+wait 1.1
+shot sa_tape0
+wait 0.25
+shot sa_tape1
+wait 0.4
+shot sa_tape2
+wait 4.7
+shot sa_up
+trig 0 0
+log DRIVIN end
+wait 0.2
+shot sa_end
+press UP
+wait 0.2
+press A
+wait 0.3
+shot sa_ask
+press DOWN
+wait 0.2
+press A
+log MENU screen 8
+wait 0.8
+shot sa_back
+press B
+log MENU screen 7
+wait 0.8
+press DOWN
+wait 0.2
+press DOWN
+wait 0.2
+press A
+wait 1.5
+shot dv_delete
+press B
+log MENU screen 7
+wait 0.8
+press B
+log MENU screen 1
+wait 0.5

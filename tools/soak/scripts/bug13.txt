@@ -1,0 +1,16 @@
+log MENU screen 0
+wait 1
+press START
+log MENU screen 1
+press DOWN
+press DOWN
+press DOWN
+press A
+log MENU screen 5
+press DOWN
+press DOWN
+press DOWN
+press DOWN
+press DOWN
+press DOWN
+wait 90

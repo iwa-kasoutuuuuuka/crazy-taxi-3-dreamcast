@@ -1,0 +1,7 @@
+log MENU screen 0
+set pads=2
+set idlepad=1
+wait 1
+press START
+set timeout=10
+log MENU screen 1

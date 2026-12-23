@@ -1,0 +1,56 @@
+log MENU screen 0
+wait 1
+press START
+log MENU screen 1
+press A
+log MENU screen 2
+press B
+log MENU screen 1
+press DOWN
+press DOWN
+press DOWN
+press A
+log MENU screen 5
+press A
+log MENU screen 3
+press A
+log GAME phase
+wait 12
+title
+wait 1
+press START
+log MENU screen 1
+press DOWN
+press A
+log MENU screen 2
+press B
+log MENU screen 1
+press DOWN
+press DOWN
+press A
+log MENU screen 5
+press A
+log MENU screen 3
+press A
+log GAME phase
+wait 12
+title
+wait 1
+press START
+log MENU screen 1
+press DOWN
+press DOWN
+press A
+log MENU screen 2
+press B
+log MENU screen 1
+press DOWN
+press A
+log MENU screen 5
+press A
+log MENU screen 3
+press A
+log GAME phase
+wait 12
+title
+wait 1

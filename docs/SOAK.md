@@ -167,3 +167,7 @@ python tools/soak/ground.py DATA 街 X Z        その場所にあるはずの�
 - データは `~/dc/soak/data` に写しがある。`~/dc/disc/root` が変わったら写し直す。`build_dc.sh` は `~/dc/soak/dc/root` があると使い回すので、データが変わったら消す。
 - 終了コード: 0 完了、1 ASan / UBSan、3 検査の指摘、4 `main` が終了、5 台本の時間切れ、6 停止。5 は台本側の誤りのことも多い。
 - 台本の言葉と設定の一覧は `tools/regress/host/script.h` と `bot.h`。`hook.py` は `viewer.c` の写しだけを書き換える。元の行が変わると、行を示して止まる。
+
+## 手で書いた台本
+
+`tools/soak/scripts/` は `scen.py` が作らない台本。`scen.py` の出力と同じ所へ写して使う。`q_ten_*` は CRAZY DRIVIN' 10分の記録をカードへ保存して最後まで再生、`q_fail` は失敗したステージのリプレイ、`q_tape` は記録の題名と等級、`path_dc` はメニューの道順。`p5_load0`〜`2` は先に `p5_save` を同じ `cardfile=` で走らせる。メニューの段数が変わったら、`scen.py` の出力を作り直し、この台本も合わせる。
