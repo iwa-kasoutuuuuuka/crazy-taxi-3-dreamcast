@@ -21,6 +21,7 @@
 #endif
 
 typedef struct { float x, y, z; } Vec3;
+static int river;       /* 1 = LV: 属性25は流れる水で、地面として扱う(car_3EC = 2 を毎フレーム書く 0x238A2)。drive_rail.h */
 typedef struct { float m[3][3]; Vec3 t; } Mtx;
 
 /* 車輪 0x84バイト。並び: 0=前+X 1=前-X 2=後+X 3=後-X */
@@ -626,7 +627,7 @@ API int recover(Car *c, Tune *t, const World *wd) {
             b = cast(wd, B, sub(A, B), 0, &tb);
             if (b == 22) { c->rPitch = (int16_t)(c->rPitch + (int)(roofs > 0 ? (1.f - tb)*64.f + 64.f : (1.f - tb)*32.f + 32.f)); c->vel.y += (1.75f - tb)*.11f; }
             else {      /* 前後の車輪の間に地面が出ている = 腹つかえ */
-                int fa = a != -1 && a != 25, fb = b != -1 && b != 25; float s;
+                int fa = a != -1 && (a != 25 || river), fb = b != -1 && (b != 25 || river); float s;
                 if (fa || fb) {
                     if (fa && (!fb || !(ta < tb))) {
                         float r = fb ? tb : ta;     /* 0x2220D は tb、0x22269 は ta */
@@ -664,7 +665,8 @@ static int32_t hitStuck;
 static void hitApply(Car *c, int32_t *stuck);
 static void afterFall(Car *c);
 static uint8_t floorOn[4]; static float floorPush[4][2];     /* drive_floor() */
-static void floorMove(Car *c) { for (int i = 0; i < 4; i++) { if (floorOn[i] == 2 && c->w[i].attr == 25) { c->pos.x += floorPush[i][0]; c->pos.z += floorPush[i][1]; } floorOn[i] = 0; } }
+static void riverMove(Car *c);  /* drive_rail.h */
+static void floorMove(Car *c) { riverMove(c); for (int i = 0; i < 4; i++) { if (floorOn[i] == 2 && c->w[i].attr == 25) { c->pos.x += floorPush[i][0]; c->pos.z += floorPush[i][1]; } floorOn[i] = 0; } }
 API int carFrame(Car *c, Tune *t, const World *w, const Pad *p) {
     int respawn = recover(c, t, w);
     if (respawn) afterFall(c);

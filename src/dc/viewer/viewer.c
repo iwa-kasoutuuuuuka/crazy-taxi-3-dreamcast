@@ -54,6 +54,7 @@
 #include "ending.h"
 #include "window.h"
 #include "dest.h"
+#include "figure.h"
 #include "crazyx_ref.h"
 #include "props_ref.h"
 #include <malloc.h>
@@ -211,20 +212,35 @@ static void load_open(int keep) {                       /* keep = 1: only read t
     if(!load_buf && (load_buf = whole_file("/cd/load.ctm", &n))) len = n;
     if(!keep && load_buf && !load_mv) load_mv = movie_open_mem(load_buf, len);
 }
+static int hints;                                       /* the two lines of advice (0x5E150): 0 = still to be loaded. In the order of the read ahead, never a read of its own */
+static void hint_put(uint32_t tcw, uint32_t tsp, float x, float y, float w, float h, float sx, float sy, float sw, float sh, uint32_t c) {
+    float u = 1.0f / (float)(8 << (tsp >> 3 & 7)), v = 1.0f / (float)(8 << (tsp & 7));
+    uint32_t *d = (uint32_t *)pvr_dr_target(dr);
+    d[0] = 0x828C000A; d[1] = 6u << 29 | 1u << 25 | 1u << 23; d[2] = 1u << 29 | 5u << 26 | 2u << 22 | 1u << 20 | 3u << 15 | 1u << 13 | 3u << 6 | tsp; d[3] = tcw; d[4] = d[5] = d[6] = d[7] = 0;
+    pvr_dr_commit(d);
+    for(int i = 0; i < 4; i++) {
+        pvr_vertex_t *o = pvr_dr_target(dr);
+        o->flags = i == 3 ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX; o->x = i & 2 ? x + w : x; o->y = i & 1 ? y : y + h; o->z = 1;
+        o->u = (i & 2 ? sx + sw : sx) * u; o->v = (i & 1 ? sy : sy + sh) * v; o->argb = c; o->oargb = 0;
+        pvr_dr_commit(o);
+    }
+}
 static void load_tick(void) {
     static uint64_t was;
     uint64_t now = timer_us_gettime64();
     crash_watchdog(60);                                 /* it goes on: a slow card must not look like a stop */
     if(!load_mv || now - was < 50000) return;
     was = now; wait_pvr();
+    if(!hints && (ra_ready("ja_load.pak", 0, 0) || !ra_want("ja_load.pak", 0, 0, RA_CITY))) hints = ja_load(JA_LOAD) ? 1 : -1;
     if(movie_frame(load_mv)) return;
     pvr_scene_begin(); pvr_dr_init(&dr);
     pvr_list_begin(PVR_LIST_OP_POLY); movie_draw(load_mv, 261, 179, 128, 128, 1, 0xffffffff); pvr_list_finish();
-    pvr_list_begin(PVR_LIST_TR_POLY); if(now / 16667 % 50 < 30) loading_draw(&dr); pvr_list_finish();
+    pvr_list_begin(PVR_LIST_TR_POLY); if(now / 16667 % 50 < 30) loading_draw(&dr);
+    ja_hints(hint_put); pvr_list_finish();
     pvr_dr_finish(); pvr_scene_finish();
 }
 static void load_close(void) {
-    if(load_mv) { idle_pvr(); movie_close(load_mv); load_mv = NULL; }
+    if(load_mv) { idle_pvr(); movie_close(load_mv); load_mv = NULL; ja_free(JA_LOAD); hints = 0; }
     free(load_buf); load_buf = NULL;
 }
 
@@ -339,7 +355,8 @@ static int load_man(int n) {                            /* driver 0..11, the num
     if(!map) { map = chars_map(); nm = chars_n; }
     if(!mot) if(!(mot = whole_file("/cd/man.mot", &nt))) mot = whole_file("/cd/lite.mot", &nt);
     sprintf(name, "d%02d", ct_person(n)); sprintf(fn, "/cd/%s.pak", name);
-    uint8_t *pak = man_pak = whole_file(fn, &np);
+    uint8_t *pak = man_pak = fig_take(ct_person(n), &np);       /* the menu has it already */
+    if(!pak) pak = man_pak = whole_file(fn, &np);
     const ct_figure *f = map ? ct_figure_find(map, nm, name) : NULL;
     const ctpk_header_t *h = (const ctpk_header_t *)pak;
     if(!f || !mot || !pak || !ct_motions_open(&mots, mot, nt) || ct_char_open(&man, f, pak, np) <= 0) { printf("CT3DC: no driver\n"); return 0; }
@@ -903,7 +920,7 @@ static int load_pack(pack_t *p, const char *fn) {
     int ok = 0;
     drop_pack(p);
     if((fd = fs_open(fn, O_RDONLY)) != FILEHND_INVALID) {
-        if(read_at(0, &h, sizeof(h)) && h.magic == CTPK_MAGIC && h.version == CTPK_VERSION) {
+        if(read_at(0, &h, sizeof(h)) && h.magic == CTPK_MAGIC && (h.version == CTPK_VERSION || h.version == CTPK2_VERSION)) {
             uint32_t top = (h.texture_data_offset + 31) & ~31u, rest = h.file_size - h.chunk_data_offset;
             p->size = top + rest; p->moved = h.chunk_data_offset - top;
             if((p->mem = memalign(32, (p->size + 31) & ~31u)) && read_at(0, p->mem, h.texture_data_offset) && read_at(h.chunk_data_offset, p->mem + top, rest)) {
@@ -970,6 +987,7 @@ static int in_view(const float *p, float r) {
     float d[3] = { p[0] - eye[0], p[1] - eye[1], p[2] - eye[2] }, f = dot(d, fwd), s = dot(d, rgt), u = dot(d, upv);
     return f > -r && fabsf(s) < (f > 0 ? f * 0.78f * WIDE : 0) + r * 1.3f && fabsf(u) < (f > 0 ? f * 0.6f * WIDE : 0) + r * 1.3f;
 }
+#include "rail_glue.h"
 static CxObjs cxobj;                                    /* the moving things of a stage */
 static CxCam batcam;                                    /* 1-B: the ball is watched from beside the home base */
 static struct { float c[4]; int on; } thing_c[sizeof(thing) / sizeof(thing[0])];
@@ -1264,7 +1282,7 @@ static void step_world(int placed) {
     rumble_extra(water, water_y, drive_dust());
     taxi_wet = water; wet_y = water_y;
     if(!rp) rumble_step(&d, drive_touch(), placed);
-    car_now = d; car_hit |= d.hit; sound_step(&d, water);
+    car_now = d; car_hit |= d.hit; sound_step(&d, water); rail_step();
     { float at[3], p[3], r[3][3]; unsigned q = drive_clash(at); if(q) { drive_pose(p, r); sound_at(q, at, p, r); } }
     if(play.ride) {
         if(placed) ride_init(&ride, play.ride);
@@ -1453,6 +1471,7 @@ static void start_car(int seg, float *cam) {
 static void start_game(int seg, float *cam) {
     lamps_off = 0;                                      /* 0x22FA0 */
     if(trfbuf) drive_traffic(trfbuf, trflen, ++tseed);
+    if(trfbuf) rail_start(cx_now < 0 ? play.city : cx_stage(cx_now)->city, tseed);
     start_car(seg, cam);
     GameCfg cfg;
     int lv[4];
@@ -1570,7 +1589,7 @@ static void drop_city(void) {                           /* everything that belon
     crash_watchdog(60); crash_stage("leave city");
     idle_pvr(); pvr_set_bg_color(0, 0, 0);
     while(land_ask >= 0) thd_pass();
-    pass_close(); unload_city(); scenery_free(); drive_traffic(NULL, 0, 0); drive_people(NULL, 0, NULL); drop_pack(&prp); drop_pack(&pedpak); nthing = npeople = 0;
+    pass_close(); unload_city(); scenery_free(); drive_traffic(NULL, 0, 0); drive_people(NULL, 0, NULL); drop_pack(&prp); drop_pack(&pedpak); rail_drop(); nthing = npeople = 0;
     free(wallbuf); wallbuf = NULL; free(gambuf); gambuf = NULL; have_game = 0;
     for(uint32_t i = 0; i < ttexn; i++) if(ttx[i]) pvr_mem_free(ttx[i]);
     ttexn = 0; free(trfbuf); trfbuf = NULL;
@@ -1652,7 +1671,7 @@ static void ahead_poll(void) {                          /* once a frame: of the 
     free(d); fs_close(f);
 }
 static void ahead_round(int place, int car, int start) {     /* car = vehicle * 16 + driver, -1 = not known yet; start 0 = a replay, it begins somewhere else */
-    static const char *const part[] = { "%s.sky", "%s.cam", "%s.zon", "%s.wal", "%s.cl2", "%s.gam", "%s.trf", "%s.prp", "scr_%s.ctm", "%s.lit" };
+    static const char *const part[] = { "%s.sky", "%s.cam", "%s.zon", "%s.wal", "%s.cl2", "%s.gam", "%s.trf", "%s.prp", "%s.ral", "rail%s.snd", "scr_%s.ctm", "%s.lit" };
     static int again;                                   /* the last four of the common files stay in memory anyway */
     static const char *const common[] = { "trafcar.pak", "peds.pak", "chars.map", "man.mot", "ped.mot", "pw.mot" };
     char fn[40];
@@ -1661,6 +1680,7 @@ static void ahead_round(int place, int car, int start) {     /* car = vehicle * 
         const CxStage *s = place < 3 ? NULL : cx_stage(place - 3);
         if(!again && !s) ra_want("pass.vox", 0, 919 * 1024, RA_CITY);     /* table and the lines sound_voices keeps. In the order of the files on the disc, tools/load/order.sh */
         for(int i = s && s->city < 0 ? 2 : 0; i < (again ? 2 : 6); i++) if(!ra_want(common[i], 0, 0, RA_CITY) && i == 3) ra_want("lite.mot", 0, 0, RA_CITY);
+        ra_want("ja_load.pak", 0, 0, RA_CITY);
         for(unsigned i = 0; i < sizeof(part) / sizeof(part[0]); i++) { snprintf(fn, sizeof(fn), part[i], ahead_file()); ra_want(fn, 0, 0, RA_CITY); }
         int c = s ? s->city : place;
         if(c >= 0 && start && prog_opt()->bgm[c] < SOUND_SHUFFLE) { snprintf(fn, sizeof(fn), "bgm%02d.str", prog_opt()->bgm[c] * 5 + 2); ra_want(fn, 0, 260 * 1024, RA_CITY); }      /* the first seconds of the song: drive_song */
@@ -1674,7 +1694,7 @@ static void ahead_round(int place, int car, int start) {     /* car = vehicle * 
     if(car >= 0 && car != ahead_car) {
         ra_drop(RA_DRIVER); ahead_car = car;
         snprintf(fn, sizeof(fn), "car%02d.pak", car >> 4); ra_want(fn, 0, 0, RA_DRIVER);
-        snprintf(fn, sizeof(fn), "d%02d.pak", car & 15); ra_want(fn, 0, 0, RA_DRIVER);
+        snprintf(fn, sizeof(fn), "d%02d.pak", ct_person(car & 15)); if(!fig_has(ct_person(car & 15))) ra_want(fn, 0, 0, RA_DRIVER);
         if(carsound_bank(car >> 4)) ra_want(carsound_bank(car >> 4), 0, 0, RA_DRIVER);
         ra_want(vo_driver_file[(car & 15) % 12], 0, 4096, RA_DRIVER);
     }
@@ -1900,7 +1920,7 @@ static void replay_car(int n) {                         /* the demonstrations ch
     while(io_chunk >= 0) thd_sleep(1);                  /* both read through fd */
     file_t city = fd;
     idle_pvr(); replay_who(n);
-    { char fn[16]; snprintf(fn, sizeof(fn), "car%02d.pak", n); ahead_wait(fn); snprintf(fn, sizeof(fn), "d%02d.pak", play.driver & 15); ahead_wait(fn); }
+    { char fn[16]; snprintf(fn, sizeof(fn), "car%02d.pak", n); ahead_wait(fn); snprintf(fn, sizeof(fn), "d%02d.pak", ct_person(play.driver & 15)); ahead_wait(fn); }
     load_ride(n);
     have_man = load_car(n) && load_man(play.driver);
     if(!have_man) printf("REPLAY no car %d\n", n);
@@ -1934,7 +1954,7 @@ static void ahead_scenes(void) {
         else r += 300.0f;                                                       /* the camera is somewhere around the car */
         if(b->car >= 0 && b->car < 15 && b->car != car) {                      /* as replay_car */
             car = b->car; snprintf(fn, sizeof(fn), "car%02d.pak", b->car); ra_want(fn, 0, 0, RA_SCENE);
-            replay_who(b->car); snprintf(fn, sizeof(fn), "d%02d.pak", play.driver & 15); ra_want(fn, 0, 0, RA_SCENE);
+            replay_who(b->car); snprintf(fn, sizeof(fn), "d%02d.pak", ct_person(play.driver & 15)); ra_want(fn, 0, 0, RA_SCENE);
             if(carsound_bank(b->car)) ra_want(carsound_bank(b->car), 0, 0, RA_SCENE);
             play.ride = ride; play.driver = driver;
         }
@@ -2006,6 +2026,23 @@ static void menu_land(menu_t *m) {                      /* the picture of the pl
     if(play.city == m->city && land_got == d) { idle_pvr(); if(hud_landmark(0, DEST_PHOTO(m->city, d), land_buf)) m->photo = DEST_PHOTO(m->city, d); }
     else { play.city = m->city; land_shown = -1; land_ask = d; sem_signal(&io_sem); }
 }
+static int cheer;                                       /* ride.snd is loaded */
+static void cheer_off(void) { if(cheer) { cheer = 0; sound_cheer(0); } }
+/* the driver himself after the choice, and the call of the vehicle once there is a choice of them (0x6F05E). Both lines are read while the announcer says the name: three lines fit in the sound memory */
+static void menu_figure_voice(const menu_t *m) {
+    static const uint8_t at[12] = { 36, 11, 14, 10, 20, 70, 20, 40, 11, 20, 1, 20 };       /* 0x1CDF18: time of the gesture, which itself begins after 5 steps */
+    static const uint32_t call[4] = { 0x1010039, 0x30000, 0x30006, 0x30007 };       /* 0x1CDEA8 */
+    int d = m->driver % 12, r = m->ride & 3;
+    if(m->screen != MENU_DRIVER) { cheer_off(); return; }
+    if(r && !cheer && (ra_ready("ride.snd", 0, 0) || !ra_want("ride.snd", 0, 0, RA_DRIVER))) { cheer = 1; sound_cheer(1); }
+    if(!m->wait) return;
+    if(m->waited == 8) sound_ready(0x1000000 | d);
+    if(m->waited == 24 && m->rides && !r) sound_ready(call[0]);
+    if(m->gesture != at[d] + 5) return;
+    printf("MENU line %d vehicle %d\n", d, m->rides ? r : -1);
+    sound_begin(0x1000000 | d);
+    if(m->rides) { if(r) sound_play(call[r]); else sound_also(call[0]); }
+}
 /* the announcer in the menus; was = the screen before this step */
 static void menu_voice(const menu_t *m, int was, int ev) {
     static const uint8_t name[12] = { 0x5f, 0x60, 0x62, 0x61, 0x83, 0x84, 0x85, 0x86, 0x1d, 0x1e, 0x1f, 0x20 };        /* 0x1CDEE8 */
@@ -2016,10 +2053,16 @@ static void menu_voice(const menu_t *m, int was, int ev) {
     if(m->screen == MENU_DRIVER && was == MENU_RULES) wait = 45;
     if(m->screen != MENU_DRIVER) wait = 0; else if(wait && !--wait) sound_say(0x101005e);       /* 0x6AF6C: with the next screen, on top of the end of the line before; here after it, there is one voice */
     if(m->screen == MENU_DRIVER && m->wait && !m->waited) { wait = 0; sound_say(0x1010000 | name[m->driver % 12]); }      /* 0x6EA27 */
+    menu_figure_voice(m);
     if(ev == MENU_EV_START && m->stage >= 0) sound_say_now(0x1010000 | stage[m->stage % 25]);      /* 0x6C91E */
     if(ev == MENU_EV_REPLAY) sound_say_now(0x101007c);      /* 0x6FF98 */
 }
 
+static void menu_figure(const menu_t *m) {
+    static int have;                                    /* chars.map, 11 KB, stays */
+    if(!have && m->screen >= MENU_RULES) have = ra_ready("chars.map", 0, 0) || !ra_want("chars.map", 0, 0, RA_CITY);
+    if(have) fig_menu(m, chars_map(), chars_n);
+}
 static int run_menu(void) {
     static const uint8_t number[12] = { 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3 };        /* place in the menu -> original driver number */
     static menu_t m;
@@ -2068,8 +2111,9 @@ static int run_menu(void) {
                 if(m.frame == 200) p |= m.screen == MENU_TITLE ? UI_BTN_START : UI_BTN_A;
             }
             progress(1); m.unlock_day = prog_unlock_day(); m.all_drivers = prog_unlock_drivers(); m.pad_b = prog_opt()->pad_layout == 1;
-            m.open = prog_open_stages(); m.cleared = prog_cleared_stages(); m.rides = prog_free_rides(); m.dest = prog_dest_map() && dest_loaded(); m.held = ui_buttons(pad_old);
+            m.open = prog_open_stages(); m.cleared = prog_cleared_stages(); m.rides = prog_free_rides(); m.dest = prog_dest_map() && dest_loaded(); m.held = ui_buttons(pad_old); m.talking = sound_talking();
             int ev = menu_step(&m, p);
+            fig_step(&m, sound_turn());
             if(auto_menu && m.screen == MENU_MODE && m.frame == 60 && shown_options < 2) ev = shown_options++ ? MENU_EV_RECORDS : MENU_EV_OPTIONS;
             if(m.screen != MENU_TITLE) hello = 0;
             if(hello && m.frame == 30) sound_say(END_SAY_TITLE);
@@ -2103,7 +2147,7 @@ static int run_menu(void) {
             if(!ui_loaded(UI_SET_SELECT) && (m.screen == MENU_DRIVER || ra_ready("select.pak", 0, 0))) { ahead_wait("select.pak"); ra_want("select.pak", 0, 0, RA_MENU); ui_load_file(UI_SET_SELECT, "/cd/select.pak"); last = timer_us_gettime64(); }
             seen = m.screen;
         }
-        ahead_menu(&m, number);
+        ahead_menu(&m, number); menu_figure(&m);
         ui_frame(&m, NULL);
     }
 }
@@ -2182,7 +2226,7 @@ static int run_stage_result(void) {
     ui_load_file(UI_SET_MENU, "/cd/menu.pak");
     if(!cx_own()) {                                     /* 700 KB of pictures do not fit beside a whole city */
         while(io_chunk >= 0) thd_sleep(1);
-        drive_traffic(NULL, 0, 0); drive_people(NULL, 0, NULL); drop_pack(&prp); drop_pack(&pedpak); nthing = npeople = 0;
+        drive_traffic(NULL, 0, 0); drive_people(NULL, 0, NULL); drop_pack(&prp); drop_pack(&pedpak); rail_drop(); nthing = npeople = 0;
         for(uint32_t i = 0; i < ttexn; i++) if(ttx[i]) pvr_mem_free(ttx[i]);
         ttexn = 0; free(trfbuf); trfbuf = NULL; stage_dropped = 1;
     }
@@ -2452,7 +2496,7 @@ bench:
         replay_open(ci);                                /* the original shows these; without the file our own driver takes over */
     }
     for(int i = 0; i < UI_SETS; i++) if(i != UI_SET_TITLE) ui_free(i);
-    win_free(WIN_MAP); dest_free();
+    win_free(WIN_MAP); dest_free(); cheer_off(); fig_end(rp || attract ? -1 : ct_person(play.driver));
     if(!menus) note_frame("LOADING");
     load_open(0); load_tick();
     if(menus && !attract) sound_quiet();                /* nobody feeds the sound chip while loading */
@@ -2464,9 +2508,10 @@ bench:
     have_car = load_car(vehicle());
     load_tick(); have_man = have_car && load_man(play.driver); load_tick();
     int cars = cx_now < 0 || !cx_own() || cx_falls() || cx_stage(cx_now)->stage == 5;       /* as load_traffic: 3-A 3-B S-S, 1-D, 1-F */
-    if(!cars) sound_traffic(0);                         /* crazyx.snd and traf.snd do not fit together: first one goes, then the other comes */
+    sound_rail(-1); if(!cars) sound_traffic(0);                         /* crazyx.snd and traf.snd do not fit together: first one goes, then the other comes */
     stage_sound_load(cx_now >= 0 ? cx_stage(cx_now)->stage : -1);
     if(cars) sound_traffic(1);
+    sound_rail(cx_now < 0 ? ci : cx_own() ? -1 : cx_stage(cx_now)->city);
     sound_scene(vehicle());
     idle_pvr(); ui_free(UI_SET_TITLE);
     if(attract && rp && win_loaded(WIN_PAUSE) && film_room(1)) ;      /* no display in the demonstration */
@@ -2490,7 +2535,7 @@ load_failed:
     crash_stage("game data");
     load_game(ci);
     if(menus && !have_game) goto load_failed;           /* without the rules the round would never end */
-    load_tick(); load_traffic(ci); load_tick(); load_people(ci);
+    load_tick(); load_traffic(ci); load_tick(); load_people(ci); load_rail(ci);
     if(rp && rp_file) { film_n = 0; film_t = -1; ahead_scenes(); while(ra_busy()) { load_tick(); do_sound(NULL, 0, 0); thd_sleep(10); } }      /* the first cuts come within seconds */
     load_close();
     if(rp && rp_number > 2) sound_city(ci, SOUND_ENDING); else if(attract || (rp && rp_number >= 0)) sound_city(ci, SOUND_DEMO); else drive_song(ci);     /* after the last long read: the music needs aud_update */
@@ -2586,7 +2631,7 @@ load_failed:
             else if(cx_now >= 0 && ((cx.state == CX_CLEAR && cx.frames > 180) || (cx.state == CX_FAIL && cx.retry))) {
                 int q = menus ? run_stage_result() : 0;
                 if(q) { stage_dropped = 0; open_stages = q == 1 ? cx_stage(cx_now)->stage + 1 : 0; cx_now = -1; goto new_round; }
-                if(stage_dropped) { stage_dropped = 0; note_frame("LOADING"); load_traffic(ci); load_people(ci); }
+                if(stage_dropped) { stage_dropped = 0; note_frame("LOADING"); load_traffic(ci); load_people(ci); load_rail(ci); }
                 if(menus) { ui_load_file(UI_SET_HUD, "/cd/hud.pak"); pvr_set_bg_color(0.45f, 0.60f, 0.85f); }
                 record_stop(); start_game(seg = 0, cam); drive_song(ci); record_start(); last = timer_us_gettime64();
             }
@@ -2744,7 +2789,7 @@ load_failed:
         bigscreen_frame(eye, fwd, paused ? 0 : steps - posed);
         sound_mute(paused || asking());                 /* 0x5EB4A: pause and "Try again?" */
         do_sound(mode == 0 ? &car_now : NULL, car_hit, steps - posed); car_hit = 0;
-        { float p[3], r[3][3]; drive_pose(p, r); sound_fountain(mode == 0 && !paused && !attract && !(rp && rp_number >= 0) ? cx_now < 0 ? play.city : cx_stage(cx_now)->city : -1, car_layer, p, r); }     /* silent in the demonstration, the ending and the pause: 2BA388, 2BA37C */
+        { float p[3], r[3][3]; drive_pose(p, r); sound_fountain(mode == 0 && !paused && !attract && !(rp && rp_number >= 0) ? cx_now < 0 ? play.city : cx_stage(cx_now)->city : -1, car_layer, p, r); sound_rails(mode == 0 && !paused && !attract && !(rp && rp_number >= 0)); }     /* silent in the demonstration, the ending and the pause: 2BA388, 2BA37C */
         wait_pvr();
         if(have_game && mode == 0) hud_view(steps - posed);
         uint64_t c0 = timer_us_gettime64();
@@ -2758,13 +2803,13 @@ load_failed:
         if(mode == 0) pass_frame(steps - posed);
         posed = steps;
         begin_scenery((uint32_t)(now * 3 / 50000));
-        if(mode == 0) { collect_cars(); collect_people(); }
+        if(mode == 0) { collect_cars(); collect_people(); collect_rail(); }
         if(mode == 0) { fx_begin(view_m, eye, rgt, upv); mark_fires(); mark_game((uint32_t)(now * 3 / 50000)); }
         pvr_scene_begin();
         pvr_dr_init(&dr);
-        pvr_list_begin(PVR_LIST_OP_POLY); sent += scenery_draw(CTPK_LIST_OP, &dr, CAP_OP - sent); if(mode == 0) { draw_car(CTPK_LIST_OP); draw_cars(CTPK_LIST_OP); draw_people(CTPK_LIST_OP); draw_pass(CTPK_LIST_OP); } cd_draw_city(CTPK_LIST_OP, CAP_OP); diag_draw(&dr); pvr_list_finish();
-        pvr_list_begin(PVR_LIST_PT_POLY); sent += scenery_draw(CTPK_LIST_PT, &dr, CAP_PT - sent); if(mode == 0) { draw_car(CTPK_LIST_PT); draw_cars(CTPK_LIST_PT); draw_people(CTPK_LIST_PT); draw_pass(CTPK_LIST_PT); } cd_draw_city(CTPK_LIST_PT, CAP_PT); pvr_list_finish();
-        pvr_list_begin(PVR_LIST_TR_POLY); sent += scenery_draw(CTPK_LIST_TR, &dr, CAP_TR - sent); if(mode == 0) { draw_car(CTPK_LIST_TR); draw_cars(CTPK_LIST_TR); draw_people(CTPK_LIST_TR); draw_pass(CTPK_LIST_TR); } cd_draw_city(CTPK_LIST_TR, CAP_TR); if(mode == 0) sent += fx_draw(&dr, CAP_TR + 600 - sent); sent += li_under_draw(&dr); if(showing) sent += end_show_draw(&show, &dr, UI_TR) / 32; if(cx_now >= 0 && have_game && mode == 0 && end_loaded(END_STAGE)) sent += stage_over_draw() / 32; if(rp && !showing && mode == 0) { ui_begin(&dr, UI_TR); replay_text(!attract && steps - rp_step0 < 600); ui_end(); } if(have_game && mode == 0) { ui_begin(&dr, UI_TR); hud_draw(&hs); if(cx_now >= 0) stage_text(); sent += ui_end() / 32; } if(mode || (paused && !(rp && win_loaded(WIN_PAUSE))) || attract) note_draw(); if(paused && !mode) sent += pause_draw(&pz, &dr) / 32; pvr_list_finish();
+        pvr_list_begin(PVR_LIST_OP_POLY); sent += scenery_draw(CTPK_LIST_OP, &dr, CAP_OP - sent); if(mode == 0) { draw_car(CTPK_LIST_OP); draw_cars(CTPK_LIST_OP); draw_rail(CTPK_LIST_OP); draw_people(CTPK_LIST_OP); draw_pass(CTPK_LIST_OP); } cd_draw_city(CTPK_LIST_OP, CAP_OP); diag_draw(&dr); pvr_list_finish();
+        pvr_list_begin(PVR_LIST_PT_POLY); sent += scenery_draw(CTPK_LIST_PT, &dr, CAP_PT - sent); if(mode == 0) { draw_car(CTPK_LIST_PT); draw_cars(CTPK_LIST_PT); draw_rail(CTPK_LIST_PT); draw_people(CTPK_LIST_PT); draw_pass(CTPK_LIST_PT); } cd_draw_city(CTPK_LIST_PT, CAP_PT); pvr_list_finish();
+        pvr_list_begin(PVR_LIST_TR_POLY); sent += scenery_draw(CTPK_LIST_TR, &dr, CAP_TR - sent); if(mode == 0) { draw_car(CTPK_LIST_TR); draw_cars(CTPK_LIST_TR); draw_rail(CTPK_LIST_TR); draw_people(CTPK_LIST_TR); draw_pass(CTPK_LIST_TR); } cd_draw_city(CTPK_LIST_TR, CAP_TR); if(mode == 0) sent += fx_draw(&dr, CAP_TR + 600 - sent); sent += li_under_draw(&dr); if(showing) sent += end_show_draw(&show, &dr, UI_TR) / 32; if(cx_now >= 0 && have_game && mode == 0 && end_loaded(END_STAGE)) sent += stage_over_draw() / 32; if(rp && !showing && mode == 0) { ui_begin(&dr, UI_TR); replay_text(!attract && steps - rp_step0 < 600); ui_end(); } if(have_game && mode == 0) { ui_begin(&dr, UI_TR); hud_draw(&hs); if(cx_now >= 0) stage_text(); sent += ui_end() / 32; } if(mode || (paused && !(rp && win_loaded(WIN_PAUSE))) || attract) note_draw(); if(paused && !mode) sent += pause_draw(&pz, &dr) / 32; pvr_list_finish();
         pvr_dr_finish();
         bigscreen_upload();
         pvr_scene_finish();

@@ -31,10 +31,15 @@ static inline int sound_say(unsigned id) { (void)id; return 0; }
 #define sound_begin(id) ((void)(id))
 #define sound_hush() ((void)0)
 #define sound_talking() 0
+#define sound_also(id) ((void)(id))
+#define sound_cheer(n) ((void)(n))
+#define sound_turn() (-1)
 #define sound_spin(n) ((void)(n))
 #define sound_result(n) ((void)(n))
 #define sound_fountain(c, l, p, r) ((void)(c), (void)(l), (void)(p), (void)(r))
 #define sound_bank(fn) ((void)(fn))
+#define sound_rail(c) ((void)(c))
+#define sound_loop(k, id, at, ear, r, q) ((void)(id), (void)(at), (void)(ear), (void)(r))
 #define sound_voices(f, p, d) ((void)(f), *(p) = *(d) = NULL)
 #define sound_ms() 0
 #define sound_holds() 0
@@ -68,9 +73,14 @@ void sound_ready(unsigned id);      /* the class on the result screen: brings th
 void sound_begin(unsigned id);      /* says it; without sound_ready a little later */
 void sound_hush(void);              /* 0x82360(4): stops the announcer */
 int  sound_talking(void);           /* 1 = he speaks or is about to */
+void sound_also(unsigned id);       /* a line sound_ready has brought in, at once and together with another one */
+void sound_cheer(int on);           /* loads or frees ride.snd, 51 KB, for sound_play: the calls of the vehicles in the menu. Like sound_result beside traf.snd, in the room of the engine */
+int  sound_turn(void);              /* place in the loop of the song, 0..65535, -1 = silence */
 void sound_spin(int on);            /* 0x50001, the wheels of TOTAL EARNED: a loop */
 void sound_result(int on);          /* loads or frees result.snd, 29 KB, for sound_play. Fits beside traf.snd and any engine */
 void sound_fountain(int city, int layer, const float ear[3], float rot[3][3]);     /* every frame: the water of 0 ac, 1 lv, 2 sa near the car; -1 = silence. layer: 0x223590, only sa */
+void sound_rail(int city);          /* loads rail<city>.snd, up to 64 KB: trams and trains, -1 = drops it. sound_result() drops it too */
+void sound_loop(int k, unsigned id, const float pos[3], const float ear[3], float rot[3][3], int pitch);      /* every frame: loop k = 0..3 of drive.snd or rail<city>.snd at a place, id 0 = silence; pitch 256 = normal */
 void sound_bank(const char *fn);    /* one more effect bank for sound_play (menus only: needs the room of the engine sounds); NULL = drop it */
 struct aud_bank;
 void sound_voices(const char *driver, struct aud_bank **pass, struct aud_bank **drv);     /* opens pass.vox once and the driver's archive; NULL = not on the disc. The disc thread must not be loading a line */

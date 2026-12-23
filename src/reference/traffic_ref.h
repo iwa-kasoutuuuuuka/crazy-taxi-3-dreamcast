@@ -67,6 +67,8 @@ void tfStep(Traffic *t, const float pos[3], const float vel[3], int yaw);
 /* 車は t->car[t->order[0 .. t->count-1]] */
 void tfPoint(const Traffic *t, int line, int i, TfVec *out);
 float tfHalfLength(int type);
+void tfMark(Traffic *t, int line, int i);       /* 占有表へ記入(線路の車両が道をふさぐ時。rail_ref.c)。i < 0 は終わりから数える */
+uint32_t tfOccupied(const Traffic *t, int line, int i, int count);
 
 /* 描画。m は chars.h と同じ行ベクトル形式(x軸, y軸, z軸, 位置)。pak のモデルは dir.id == id を探し、
  * 頂点 = origin + pos*scale を m で変換する。テクスチャ番号は、ctpk_texture_t.reserved1 の下位8ビットが0でなければ slot を足す */

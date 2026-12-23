@@ -373,6 +373,13 @@ int aud_stream_ms(int s) {
     uint32_t n = (t->put - t->done) + (t->in - t->rdp);
     return t->open ? (int)((uint64_t)n * FSMP * 1000 / t->h.rate) : 0;
 }
+int aud_stream_turn(int s) {
+    stream *t = &S[s];
+    if(!t->open || !t->playing || t->held || t->h.loop == 0xFFFFFFFF) return -1;
+    int64_t len = (int64_t)(t->h.frames - t->h.loop) * FSMP, at = (int64_t)t->put * FSMP - t->left + (int64_t)((timer_ms_gettime64() - t->seen) * t->h.rate / 1000) - (int64_t)t->h.loop * FSMP;
+    at %= len; if(at < 0) at += len;
+    return (int)(at * 65536 / len);
+}
 int aud_stream_left_ms(int s) {
     stream *t = &S[s];
     if(!t->open) return 0;

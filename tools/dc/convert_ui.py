@@ -180,12 +180,13 @@ def main():
     for d in range(12): res.vq(f"CARD{d}", premul(r_(CARD(d))).round().astype(np.uint8), 4444)
     LET = [struct.unpack("<2i2B2xI", bytes(mem[a:a+16])) for a in [0x1cd170 + 16*i for i in range(14)] + [0x1cd100 + 16*i for i in range(6)]]; big46 = r_(46); ri = []; print("  letters", [a[:4] for a in LET])
     def word(l, r_i): c = np.zeros((160, 288, 4), np.uint8); c[32:160, 0:128] = r_(l); c[0:128, 128:256] = r_(r_i); c[0:128, 256:288] = r_(16); return c
-    for i, (l, r) in enumerate(((34, 37), (27, 29), (20, 23), (4, 9))): im, x, y = crop(word(l, r)); ri.append((f"CLS{i}", [im], "tyre")); off[f"CLS{i}"] = (94 + x, 238 + y)
+    for i, (l, r) in enumerate(((34, 37), (27, 28), (20, 23), (3, 9), (12, 15))): i = i if i < 4 else "B"; im, x, y = crop(word(l, r)); ri.append((f"CLS{i}", [im], "tyre")); off[f"CLS{i}"] = (94 + x, 238 + y)
     im, x, y = crop(r_(41)); ri.append(("CLS10", [im], "tyre")); off["CLS10"] = (67 + x, 276 + y)
+    for k in range(2): im, x, y = crop(r_(45)[:, 128*k:128*k+128]); ri.append((f"OUT{k}", [im], "tyre")); off[f"OUT{k}"] = (307 + 128 * k + x, 274 + y)      # 半分ずつ: 512 の絵の空いた所に入る
     for k, (x, y, w, h, _) in enumerate(LET): ri.append((f"L{k}" if k < 14 else "CLS%d" % (k - 10), [big46[y:y+h, x:x+w]], "letter"))      # 0..9, st nd rd th, S A B C D E
     for k in range(13): ri.append((f"M{k}", [r_(47)[32*k:32*k+32]], "letter"))
     for k in range(4, 10): off[f"CLS{k}"] = (140, 322)
-    ri.append(("LINE", [r_(48)], "letter")); ri.append(fontblock(1, 511, "0123456789")); res.atlas(512, 512, [q for q in ri if q[0] in ("CLS0", "CLS1", "CLS2")], 4); res.atlas(512, 512, [q for q in ri if q[0] in ("CLS3", "CLS10")], 4); res.atlas(512, 256, [q for q in ri if q[2] != "tyre"], 4)
+    ri.append(("LINE", [r_(48)], "letter")); ri.append(fontblock(1, 511, "0123456789")); res.atlas(512, 512, [q for q in ri if q[0] in ("CLS0", "CLS1", "CLS2")], 4); res.atlas(512, 512, [q for q in ri if q[0] in ("CLS3", "CLS10", "CLSB", "OUT0", "OUT1")], 4); res.atlas(512, 256, [q for q in ri if q[2] != "tyre"], 4)
     # ---- 目的地の写真
     for c, n in zip(("ac", "lv", "sa"), (35, 40, 35)):
         d = open(os.path.join(MED, f"landmark_{c}.bin"), "rb").read(); b = b"".join(vq(dxt1(d[10240*i:10240*i+8192], 128, 128)[::LAND_FLIP], 565) for i in range(n)); open(os.path.join(OUT, f"land_{c}.bin"), "wb").write(b); print(f"land_{c}.bin", len(b))

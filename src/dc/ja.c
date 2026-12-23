@@ -47,9 +47,9 @@ static int load(int set, const uint8_t *b, size_t size) {
     return 1;
 }
 int ja_load(int set) {
-    static const char *const fn[JA_SETS] = { "/cd/ja_menu.pak", "/cd/ja_hud.pak", "/cd/ja_card.pak" };
+    static const char *const fn[JA_SETS] = { "/cd/ja_menu.pak", "/cd/ja_hud.pak", "/cd/ja_card.pak", "/cd/ja_load.pak" };
     if(set < 0 || set >= JA_SETS || S[set].n) return 1;
-    if(set != JA_MENU && !ja_on()) return 1;
+    if(set != JA_MENU && set != JA_LOAD && !ja_on()) return 1;
     file_t f = fs_open(fn[set], O_RDONLY); int ok = 0;
     if(f == FILEHND_INVALID) { printf("CT3DC: no %s\n", fn[set]); return 0; }
     size_t n = fs_total(f); void *b = n > 64 && n < (1u << 20) ? memalign(32, (n + 31) & ~(size_t)31) : NULL;
@@ -83,6 +83,7 @@ int ja_help(const char *en, ja_tile_t tile, ja_put_t put) {
 static const struct { const char *en; uint16_t pic; } T[] = {
     { "Saving to memory card", J_SAVING }, { "No memory card. Play", J_NOSAVE }, { "Not enough free blocks", J_FULL }, { "The memory card", J_SAVEFAIL }, { "Unable to use the memory card", J_SAVEFAIL },
     { "Unable to save", J_SAVEFAIL }, { "Unable to load", J_LOADFAIL },
+    { "Checking...", J_LOADING }, { "The save is damaged", J_DAMAGED }, { "Unable to read", J_LOADFAIL }, { "Free blocks", J_FREE },      /* SAVE & LOAD */
     { "Return to Menu?", J_TOMENUQ }, { "Return to Menu", J_TOMENU }, { "Replay the last run", J_WATCHRUN }, { "Save the last run", J_SAVERUN }, { "Delete this replay?", J_DELETEQ }, { "Do you wish to delete this replay?", J_DELETEQ },
     { "Delete the highlighted replay and then save", J_DELSAVE }, { "Delete the highlighted replay", J_DELETE }, { "Watch the highlighted replay", J_WATCH }, { "Not enough room for the replay", J_RPFULL }, { "YES", J_YES }, { "NO", J_NO },
 };
@@ -104,6 +105,11 @@ int ja_warn(int w, ja_put_t put) {              /* 位置は 0x53F90 (179,240)�
     return 1;
 }
 
+int ja_hints(ja_put_t put) {
+    if(!S[JA_LOAD].n) return 0;
+    at(ja_on() ? J_HINTJ0 : J_HINTE0, 0xffffffffu, put); at(ja_on() ? J_HINTJ1 : J_HINTE1, 0xffffffffu, put);
+    return 1;
+}
 const char *ja_card(const char *en) {
     if(ja_on() && S[JA_CARD].n) for(int i = 0; i < N(JCARD); i++) if(!strcmp(en, JCARD[i].en)) return JCARD[i].ja;
     return en;

@@ -5,7 +5,7 @@
 #define JA_H
 #include <stdint.h>
 
-enum { JA_MENU, JA_HUD, JA_CARD, JA_SETS };                       /* JA_CARD = リプレイの保存の画面 (その画面の間だけ、docs/DEST.md) */
+enum { JA_MENU, JA_HUD, JA_CARD, JA_LOAD, JA_SETS };                       /* JA_CARD = リプレイの保存の画面 (その画面の間だけ、docs/DEST.md) */
 int  ja_on(void);                                                 /* 1 = 本体の言語が日本語 */
 void ja_force(int lang);                                          /* 試験用: 1 日本語、0 英語、-1 本体の設定 */
 int  ja_load(int set);                                            /* 読み込み済みなら何もしない。JA_HUD と JA_CARD は日本語の時だけ読む。描画中のフレームが終わってから、リストの外で */
@@ -18,6 +18,7 @@ typedef void (*ja_tile_t)(float x, float y);                      /* 案内の�
 int  ja_help(const char *en, ja_tile_t tile, ja_put_t put);       /* 下の案内 (0x60690) */
 int  ja_help_kind(int kind, ja_tile_t tile, ja_put_t put);        /* 0 上下/A 1 上下左右/A 2 上下/左右で設定 3 左右/A 8 上下左右 16 上下/B で戻る */
 int  ja_text(const char *en, float x, float y, int align, uint32_t color, ja_put_t put);         /* align は UI_LEFT/CENTER/RIGHT。y は英文と同じ基準 */
+int  ja_hints(ja_put_t put);                                      /* 読み込み中の助言 2 行 (0x5E150)。英語の時も JA_LOAD の絵。0 = まだ無い */
 enum { JA_W_PICKUP, JA_W_WRONG, JA_W_EXIT, JA_W_BRAKE };
 int  ja_warn(int w, ja_put_t put);                                /* 走行中の警告 (0x53F90..0x541C0) */
 

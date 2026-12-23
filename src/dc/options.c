@@ -347,10 +347,17 @@ static void draw_save(const options_t *o) {
         if(o->ask == 2) text2(OF_4, 320, 282, UI_CENTER, .7f, .8f, 0, BLACK, prog_dirty() ? "Changes that are not saved will be lost." : "Records and options are replaced.");
         for(int i = 0; i < 2; i++) { int on = o->yes == !i; float x = i ? 380 : 260; if(on) bar(x - 32, 305, 8, o->frame); if(!ja_text(i ? "NO" : "YES", x, 306, UI_CENTER, WHITE, ja_put)) text(OF_4, x, 308, UI_CENTER, on ? WHITE : BLACK, i ? "NO" : "YES"); }
     } else {
-        if(any && q->known && q->st != SV_IO) { snprintf(b, sizeof b, "%s   Free blocks %d", s, q->free_blocks); s = b; }
-        text2(OF_4, 320, 258, UI_CENTER, .8f, .9f, 0, BLACK, s);
+        int three = ja_on() && any && q->known && q->st != SV_IO; float y = 286;
+        if(three) {                                 /* 日本語: 状態、空きブロック数 (pfont 47)、自動保存の3行。元に日本語が無い状態は英語のまま */
+            if(!ja_text(s, 320, 256, UI_CENTER, WHITE, ja_put)) text2(OF_4, 320, 258, UI_CENTER, .8f, .9f, 0, BLACK, s);
+            snprintf(b, sizeof b, "%d", q->free_blocks);
+            if(ja_text("Free blocks", 340, 280, UI_RIGHT, WHITE, ja_put)) text2(OF_4, 352, 282, UI_LEFT, .8f, .9f, 0, BLACK, b);
+            y = 306;
+        } else if(ja_text(s, 320, 256, UI_CENTER, WHITE, ja_put)) ;
+        else if(any && q->known && q->st != SV_IO) { snprintf(b, sizeof b, "%s   Free blocks %d", s, q->free_blocks); text2(OF_4, 320, 258, UI_CENTER, .8f, .9f, 0, BLACK, b); }
+        else text2(OF_4, 320, 258, UI_CENTER, .8f, .9f, 0, BLACK, s);
         if(prog_state() == PROG_OK && prog_card(prog_slot())) snprintf(b, sizeof b, "AUTOSAVE: %s", prog_slot_name(prog_slot())); else strcpy(b, "AUTOSAVE: OFF");
-        text2(OF_4, 320, 286, UI_CENTER, .8f, .9f, 0, BLACK, b);
+        text2(OF_4, 320, y, UI_CENTER, .8f, .9f, 0, BLACK, b);
     }
     s = prog_notice();
     if(s) { for(int i = 0; i < 17; i++) spr(O_HELP_MID, 10.0f + 30.0f * (float)i, 346, WHITE); spr(O_HELP_END, 520, 345, WHITE); if(!ja_text(s, 110, 350, UI_LEFT, WHITE, ja_put)) text(OF_15, 110, 350, UI_LEFT, WHITE, s); }

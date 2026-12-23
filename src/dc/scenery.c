@@ -174,6 +174,10 @@ void scenery_begin(const matrix_t v, const float e[3], uint32_t f, float fd) {
     }
 }
 
+void scenery_turn(const float at[3], int angle) {
+    for(int i = 0; i < nitem; i++) if(fabsf(item[i].pos[0] - at[0]) < 1.0f && fabsf(item[i].pos[1] - at[1]) < 1.0f && fabsf(item[i].pos[2] - at[2]) < 1.0f) item[i].angle = angle;
+}
+
 static int visible(const float *c, float r, int back) {
     for(int i = 0; i < 5; i++) if(plane[i][0] * c[0] + plane[i][1] * c[1] + plane[i][2] * c[2] + plane[i][3] < -r) return 0;
     return back || plane[4][0] * c[0] + plane[4][1] * c[1] + plane[4][2] * c[2] + plane[4][3] - r <= far_dist;

@@ -120,6 +120,8 @@ static uint32_t occupied(const Traffic *t, int line, int i, int alt, int count) 
     }
     return r;
 }
+void tfMark(Traffic *t, int line, int i) { if (line < t->lines) mark(t, line, i < 0 ? t->line[line].n + i : i); }
+uint32_t tfOccupied(const Traffic *t, int line, int i, int count) { return line < t->lines ? occupied(t, line, i, 0, count) : 0; }
 
 /* ---- 地面 */
 static int ground(Traffic *t, TfCar *c, TfVec p, float tol, float *y, TfVec *n) {

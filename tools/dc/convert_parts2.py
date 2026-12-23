@@ -48,16 +48,16 @@ def late_ids():
     s = open(os.path.join(ROOT, "src/reference/traffic_ref.c"), encoding="utf-8").read(); s = s[s.index("tfMesh[TF_TYPES] = {"):]; s = s[:s.index("};")].split("\n")[1:]
     ids = [{int(x, 16) for x in re.findall(r"0x[0-9A-Fa-f]{7,8}", l)} for l in s]; return set().union(*ids[27:]) - set().union(*ids[:27])
 
-def convert(src, dst):
+def convert(src, dst, far=None, late=None):
     b = open(src, "rb").read(); h = struct.unpack_from("<4s2H4s13I", b); assert h[0] == b"CTPK" and h[1] == 1, "not a version 1 pack"
     nc, co, ntx, to, cho = h[5], h[6], h[7], h[8], h[11]; assert cho % 32 == 0
     D = [list(DIR.unpack_from(b, co + 64 * i)) for i in range(nc)]; tex = [TEX.unpack_from(b, to + 32 * i) for i in range(ntx)]
-    raw = [b[d[8]:d[8] + d[9]] for d in D]; far = far_ids(); assert len(far) > 10 and far <= {d[10] for d in D}
+    raw = [b[d[8]:d[8] + d[9]] for d in D]; far = far_ids() if far is None else far; assert far <= {d[10] for d in D}
     for i in range(nc):
         if D[i][10] in far:
             for k, cells in ((1, 8), (2, 4)): c, tri = coarse(raw[i], D[i][3], D[i][7], cells); raw.append(c); D.append([*D[i][:10], D[i][10] + k * 0x100000, struct.unpack_from("<H", c, 4)[0], D[i][12], 0, 0, tri, D[i][16]])
     assert len({d[10] for d in D}) == len(D)
-    late = late_ids(); order = sorted(range(len(D)), key=lambda i: D[i][10] & ~0x300000 in late or D[i][10] in late); D = [D[i] for i in order]; raw = [raw[i] for i in order]; first = sum(not (d[10] & ~0x300000 in late or d[10] in late) for d in D)
+    late = late_ids() if late is None else late; order = sorted(range(len(D)), key=lambda i: D[i][10] & ~0x300000 in late or D[i][10] in late); D = [D[i] for i in order]; raw = [raw[i] for i in order]; first = sum(not (d[10] & ~0x300000 in late or d[10] in late) for d in D)
     nc = len(D); to2 = co + 64 * nc; sector = lambda x: x + b"\0" * (-len(x) % 2048)          # header | directory | texture table | texture data | chunks
     out = sector(b[:co] + b"".join(DIR.pack(*d) for d in D) + b[to:to + 32 * ntx]); td = len(out); out = bytearray(sector(out + b[h[9]:h[9] + h[10]])); cho = len(out)
     struct.pack_into("<2I2I2II", out, 16, nc, co, ntx, to2, td, h[10], cho); struct.pack_into("<I", out, 60, 64 * nc)

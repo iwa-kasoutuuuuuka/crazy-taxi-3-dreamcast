@@ -1,0 +1,114 @@
+/* rail_glue.h - part of viewer.c: trams, trains, helicopters and the plane of LV: data, picture, sound (docs/RAIL.md) */
+#include "rail_ref.h"
+#include "fly_ref.h"
+static pack_t railpak;                                  /* xx.ral: models, coarse copies, then the table of the lines */
+static uint32_t *railtcw;
+static Fly fly; static int fly_on;
+static struct { const ctpk_dir_t *d; float m[4][3]; } railpart[RAIL_LIVE * RAIL_CARS * 3 + FLY_PARTS];
+static int nrailpart;
+static struct { uint32_t sound; float at[3]; } railsay[4];
+static int nrailsay;
+
+static void rail_drop(void) { drive_rail(NULL, 0); drop_pack(&railpak); free(railtcw); railtcw = NULL; fly_on = nrailpart = nrailsay = 0; }
+static void load_rail(int city) {                       /* after load_traffic: the lines need the table of the traffic */
+    static const char *fn[3] = { "/cd/ac.ral", "/cd/lv.ral", "/cd/sa.ral" };
+    rail_drop();
+    if(nscript || cx_own() || !trfbuf || !load_pack(&railpak, fn[city])) return;
+    uint32_t n = railpak.h->texture_count;
+    if(!(railtcw = calloc(n + 1, sizeof(*railtcw)))) { rail_drop(); return; }
+    for(uint32_t i = 0; i < n; i++) railtcw[i] = cd_tcw(&railpak.tex[i], railpak.addr[i]);
+    for(uint32_t i = 0; i < railpak.h->chunk_count; i++) cd_light_chunk(railpak.mem + railpak.dir[i].offset);
+    printf("CT3DC: rails %lu bytes, VRAM free %lu\n", (unsigned long)railpak.size, (unsigned long)pvr_mem_available());
+}
+static void rail_start(int city, uint32_t seed) {       /* after every drive_traffic */
+    fly_on = nrailsay = 0;
+    if(!railpak.mem) return;
+    const RailHead *h = (const RailHead *)(railpak.mem + railpak.h->reserved[1] - railpak.moved);
+    drive_rail(h, h->size); flyInit(&fly, city, seed); fly_on = 1;
+}
+static void rail_step(void) {                           /* 1/60 s, after drive_step */
+    float p[3], a[3];
+    const Rail *r = drive_rails();
+    drive_rail_layer(car_layer);
+    if(fly_on) { drive_blow(p, a); flyStep(&fly, p, a, car_layer); }
+    if(r) for(int i = 0; i < r->says && nrailsay < 4; i++) { railsay[nrailsay].sound = r->say[i].sound; memcpy(railsay[nrailsay++].at, &r->say[i].pos, 12); }
+}
+
+static void rail_part(uint32_t id, const float m[4][3], float far) {
+    const ctpk_dir_t *d = NULL, *few = NULL;
+    if(nrailpart >= (int)(sizeof(railpart) / sizeof(railpart[0]))) return;
+    for(uint32_t i = 0; i < railpak.h->chunk_count && !d; i++) if(railpak.dir[i].id == id) d = &railpak.dir[i];
+    if(!d) return;
+    float r = d->radius + fsqrt(dot(d->origin, d->origin)), v[3] = { m[3][0] - eye[0], m[3][1] - eye[1], m[3][2] - eye[2] }, f = dot(v, fwd);
+    if(f - r > far || !in_view(m[3], r)) return;
+    if(f < r && d->half[1] > 1.0f && eye_inside(d, m)) return;
+    if(d->radius * FOCAL < 12.0f * f) {                 /* small on the screen: coarser copy */
+        id += d->radius * FOCAL < 6.0f * f ? 0x200000 : 0x100000;
+        for(uint32_t i = 0; i < railpak.h->chunk_count && !few; i++) if(railpak.dir[i].id == id) few = &railpak.dir[i];
+    }
+    railpart[nrailpart].d = few ? few : d; memcpy(railpart[nrailpart++].m, m, sizeof(railpart[0].m));
+}
+static void rail_mat(float m[4][3], const TfVec *f, const TfVec *u, float x, float y, float z) {
+    m[0][0] = u->y * f->z - u->z * f->y; m[0][1] = u->z * f->x - u->x * f->z; m[0][2] = u->x * f->y - u->y * f->x;
+    memcpy(m[1], u, 12); memcpy(m[2], f, 12); m[3][0] = x; m[3][1] = y; m[3][2] = z;
+}
+static const float *rail_at(const TfVec *v) { static float p[3]; p[0] = v->x; p[1] = v->y; p[2] = v->z; return p; }
+/* once a frame */
+static void collect_rail(void) {
+    static const uint32_t MODEL[7][3] = {               /* 0x12BA98 + 0x94 * type: body, shadow, lamps */
+        { 0x46000015, 0x46000016 }, { 0x48000048, 0x48000049, 0x48000042 }, { 0x48000044, 0x48000049 }, { 0x48000047, 0x48000049, 0x48000043 },
+        { 0x47000027, 0x47000029, 0x4700002A }, { 0x4700002C, 0x47000029 }, { 0x47000025, 0x47000029, 0x4700002B } };
+    const Rail *r = drive_rails();
+    float m[4][3];
+    nrailpart = 0;
+    if(!railpak.mem) return;
+    if(r) for(int q = 0; q < RAIL_LIVE; q++) if(r->live[q].line >= 0) for(int k = 0; k < r->live[q].n; k++) {
+        const TfCar *c = &r->live[q].car[k];
+        if(!in_view(rail_at(&c->pos), 90.0f) || c->type < 35 || c->type > 41) continue;
+        const uint32_t *id = MODEL[c->type - 35];
+        TfVec g = c->o.fwd; float s = g.x * c->normal.x + g.y * c->normal.y + g.z * c->normal.z;
+        g.x -= s * c->normal.x; g.y -= s * c->normal.y; g.z -= s * c->normal.z;
+        rail_mat(m, &g, &c->normal, c->pos.x, c->groundY + 0.2f, c->pos.z); rail_part(id[1], m, 1500.0f);
+        rail_mat(m, &c->o.fwd, &c->o.up, c->pos.x, c->pos.y, c->pos.z); rail_part(id[0], m, far_dist); if(id[2]) rail_part(id[2], m, far_dist);
+    }
+    if(r) for(int i = 0; i < r->tables; i++) scenery_turn(rail_at(&r->table[i].at), (r->table[i].angle + (r->table[i].flip ? 0x8000 : 0)) & 0xffff);
+    if(fly_on) {
+        FlyPart o[FLY_PARTS];
+        int n = flyParts(&fly, o);
+        for(int i = 0; i < n; i++) rail_part(o[i].id, (const float (*)[3])o[i].m, far_dist);
+    }
+}
+static void draw_rail(int l) {
+    int most = l == CTPK_LIST_OP ? CAP_OP - 2000 : l == CTPK_LIST_PT ? CAP_PT - 1000 : CAP_TR - 1000;
+    if(!nrailpart) return;
+    cd_textures(railtcw, 0);
+    for(int i = 0; i < nrailpart && sent < most; i++) {
+        const ctpk_dir_t *d = railpart[i].d;
+        const ctpk2_chunk_t *c = (const ctpk2_chunk_t *)(railpak.mem + d->offset);
+        const float (*r)[3] = (const float (*)[3])railpart[i].m, *g = d->origin;
+        float p[3];
+        if(!(l == CTPK_LIST_OP ? c->op_count : l == CTPK_LIST_PT ? c->pt_count : c->tr_count)) continue;
+        for(int k = 0; k < 3; k++) p[k] = r[3][k] + g[0] * r[0][k] + g[1] * r[1][k] + g[2] * r[2][k];
+        cd_draw_chunk(c, l, r, p, d->scale, most + 900);
+    }
+    cd_textures(NULL, 0);
+}
+/* once a frame. heard = 0: silence (pause, demonstration, ending: 0x2BA37C, 0x2BA388) */
+static void sound_rails(int heard) {
+    const Rail *r = drive_rails();
+    float p[3], m[3][3], at[3], v[3];
+    const RailTrain *t = NULL; const TfCar *c = NULL;
+    static int moving;
+    int id = 0;
+    drive_pose(p, m);
+    if(heard && r) id = railSound(r, p, &t, &c);
+    if(id && !moving && t) sound_at(id == 0x90006 ? 0xA0026 : 0xA0024, rail_at(&t->car[0].pos), p, m);     /* it starts to move */
+    moving = id != 0;
+    sound_loop(0, (unsigned)id, c ? rail_at(&c->pos) : p, p, m, 256);
+    int q = heard && r && r->turned >= 0 && r->turned < r->tables ? r->turned : -1;
+    sound_loop(1, q >= 0 ? 0x90007 : 0, q >= 0 ? rail_at(&r->table[q].at) : p, p, m, 256);
+    sound_loop(2, heard && fly_on && flySound(&fly, 0, p, at, v) ? 0x90003 : 0, at, p, m, 256);
+    sound_loop(3, heard && fly_on && flySound(&fly, 1, p, at, v) ? 0x90003 : 0, at, p, m, 819);        /* 3.2 times as fast, 0x35A90 */
+    if(heard) for(int i = 0; i < nrailsay; i++) sound_at(railsay[i].sound, railsay[i].at, p, m);
+    nrailsay = 0;
+}

@@ -42,6 +42,7 @@ step("ja", "", 1, f"dc/convert_ja.py {D}/ja", f"mv {D}/ja/ja_data.h src/dc/"); s
 step("audio", "", 4, f"dc/convert_audio.py all --procs {J}"); step("audio_check", "audio", 4, "audio_check/check_conv.py voice")
 step("audio_fix", "audio_check ending gesture", 1, "dc/convert_audio_fix.py", f"cp build/work_audio2/out/* {D}/audio/", "dc/convert_sound2.py build/work_snd2", f"mv build/work_snd2/say.vox build/work_end/out/", f"cp build/work_snd2/*.snd {D}/audio/")
 step("movie", "", 4, f"dc/convert_movie.py all --rate 600 --procs {J}")
+step("rail", "audio", 1, f"dc/convert_rail.py {D}/rail", f"dc/convert_rail.py sounds {D}/audio")      # trams, trains, helicopters, plane
 # ---- replays, scripted drive (the port's own input for tests: steering, gas, brake, buttons for each 1/60 s)
 step("replay", "", 4, "dc/convert_replay.py trace", "gcc -std=c99 -O2 -shared -DRPY_ENC=0 -o build/work_replay/replay.dll src/reference/replay_ref.c src/reference/replay_act.c -lm", "dc/convert_replay.py pack build/work_replay/replay.dll", f"for f in build/work_replay/*.rpy; do n=${{f##*/}}; cp $f {D}/replay/${{n,,}}; done")
 step("dash", "", 1, "\"$PY\" -c \"import sys; exec(sys.argv[1])\" 'R = [(60,\"80000000\"),(3,\"80000001\"),(337,\"80ff0001\"),(5,\"80ff0000\"),(3,\"dcff0001\"),(62,\"dcff0002\"),(130,\"80ff0000\"),(8,\"80ff0004\"),(292,\"80ff0000\")]; open(\"build/disc/dash.bin\", \"wb\").write(b\"\".join(bytes.fromhex(h) * n for n, h in R))'")
