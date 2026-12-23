@@ -12,8 +12,6 @@ press DOWN
 press A
 log MENU screen 5
 press A
-log MENU screen 3
-press A
 log GAME phase
 wait 12
 title
@@ -30,8 +28,6 @@ press DOWN
 press A
 log MENU screen 5
 press A
-log MENU screen 3
-press A
 log GAME phase
 wait 12
 title
@@ -47,8 +43,6 @@ log MENU screen 1
 press DOWN
 press A
 log MENU screen 5
-press A
-log MENU screen 3
 press A
 log GAME phase
 wait 12

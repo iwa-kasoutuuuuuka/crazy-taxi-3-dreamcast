@@ -1,0 +1,26 @@
+# run with missing=map.pak: the stages come as a list, the driver is chosen afterwards as before the map had CABBIE and CAB
+log MENU screen 0
+wait 1
+press START
+log MENU screen 1
+wait 0.6
+press DOWN
+press DOWN
+press DOWN
+press A
+log MENU screen 5
+wait 1
+shot nomap
+press DOWN
+wait 0.3
+press UP
+wait 0.3
+press A
+log MENU screen 3
+wait 1
+press A
+log GAME phase
+wait 3
+shot nomap_drive
+title
+wait 1
