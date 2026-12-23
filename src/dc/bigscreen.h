@@ -7,6 +7,10 @@
 /* After the textures of the city are in VRAM and before the first chunk is fixed (cd_fix_chunk).  *tcw: word of the pack's texture table, changed
    to the film's format on success.  vram, bytes: the memory of that texture.  0 = nothing changed, the screens show the still picture of the pack */
 int  bigscreen_open(const char *path, int city, uint32_t *tcw, void *vram, uint32_t bytes);
+/* bigscreen_open reads only the first BIGSCREEN_FIRST bytes: the first picture stands still until the rest is there. more(1), the disc thread while driving: reads 64 KB of it;
+   returns 0 when there was nothing to do. more(0): is there anything to do?  Not while bigscreen_close runs */
+#define BIGSCREEN_FIRST (64 * 1024)
+int  bigscreen_more(int go);
 void bigscreen_close(void);                                 /* before the texture is given back */
 /* once per frame: steps = 1/60 s since the last call (0 = pause); decodes one picture at most */
 void bigscreen_frame(const float eye[3], const float fwd[3], int steps);

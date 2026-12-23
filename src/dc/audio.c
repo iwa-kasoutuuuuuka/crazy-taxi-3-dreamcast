@@ -27,7 +27,7 @@
 
 typedef struct { uint32_t id, off, bytes, n, ls, rate; int16_t cb; uint8_t loop, vol; uint32_t voices; } ent;   /* 32 bytes, as in the file */
 typedef struct { char magic[4]; uint32_t count, data, size, big, leak, pad[2]; } bankhdr;
-struct aud_bank { uint32_t ram, count, data; aud_read_fn rd; void *user; ent *e; uint8_t *keep; uint32_t k0, k1; };     /* keep: bytes k0..k1 of the data, in main RAM */
+struct aud_bank { uint32_t ram, count, data; aud_read_fn rd; void *user; ent *e; uint8_t *keep, *part; uint32_t k0, k1, got; int bad; };     /* keep: bytes k0..k1 of the data, in main RAM; part: the same, got bytes of it so far */
 typedef struct { char magic[4]; uint32_t rate, ch, frames, loop, blk, vol, leak, pad; } strhdr;
 
 typedef struct { int ch, gen, on, own, loop, rate, base, vol, pan, slot; uint32_t group, n, serial, freq; float left; uint64_t t, end; const aud_bank *b; } voice;
@@ -152,12 +152,21 @@ static int kept(const aud_bank *b, const ent *e) { return b->keep && e->off >= b
 int aud_vox_kept(const aud_bank *b, uint32_t id) { const ent *e = b && b->keep ? find(b, id) : NULL; return e && kept(b, e); }
 int aud_vox_keep(aud_bank *b, uint32_t first, uint32_t last) {
     uint32_t i, lo = 0xFFFFFFFF, hi = 0;
-    if(!b || b->ram || b->keep) return 0;
+    if(!b || b->ram || b->keep || b->part) return 0;
     for(i = 0; i < b->count; i++) if(b->e[i].id >= first && b->e[i].id <= last) { uint32_t end = b->e[i].off + ((b->e[i].bytes + 31) & ~31); if(b->e[i].off < lo) lo = b->e[i].off; if(end > hi) hi = end; }
-    if(hi <= lo || !(b->keep = memalign(32, hi - lo))) return 0;
-    if(b->rd(b->user, b->data + lo, b->keep, hi - lo)) { free(b->keep); b->keep = NULL; return 0; }      /* one long read: no seeks */
-    b->k0 = lo; b->k1 = hi;
+    if(hi <= lo || !(b->part = memalign(32, hi - lo))) return 0;
+    b->k0 = lo; b->k1 = hi; b->got = 0;
     return (int)(hi - lo);
+}
+int aud_vox_more(aud_bank *b, int go) {
+    if(!b || !b->part || b->bad > 3) return 0;
+    if(!go) return 1;
+    uint32_t n = b->k1 - b->k0 - b->got, k = 65536 - ((b->data + b->k0 + b->got) & 2047);       /* from the second piece on whole sectors */
+    if(n > k) n = k;
+    if(b->rd(b->user, b->data + b->k0 + b->got, b->part + b->got, n)) { b->bad++; return 1; }
+    b->bad = 0; b->got += n;
+    if(b->got == b->k1 - b->k0) { uint8_t *p = b->part; b->part = NULL; __sync_synchronize(); b->keep = p; }     /* only now somebody may take lines from it */
+    return 1;
 }
 static int slot_of(const aud_bank *b, uint32_t id) {
     int i;
@@ -280,7 +289,7 @@ void aud_bank_free(aud_bank *b) {
     for(i = 0; i < ECHOES; i++) if(E[i].state && E[i].b == b) { if(E[i].state == 2) chcmd(E[i].ch, AICA_CH_CMD_STOP, NULL); E[i].state = 0; }
     for(i = 0; i < VSLOTS; i++) if(VS[i].b == b) VS[i].b = NULL;
     if(b->ram) snd_mem_free(b->ram);
-    free(b->keep); free(b->e); free(b);
+    free(b->keep); free(b->part); free(b->e); free(b);
 }
 
 int aud_effects = 255, aud_voices = 255;

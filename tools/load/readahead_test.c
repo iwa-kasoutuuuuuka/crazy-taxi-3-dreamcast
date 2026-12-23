@@ -1,4 +1,5 @@
 /* readahead.c on a PC: three readers against the read-ahead thread, everything compared with the image.  readahead_test IMAGE [SEED [LIMIT_KB]]; test.sh builds and runs it
+ * If the image has start.lz, packed blocks are taken from it; in the second half of seed 3 now and then one of them is destroyed. DECODE=1: only unlz.h with damaged data
  */
 #include "kos.h"
 #include <stdlib.h>
@@ -6,7 +7,8 @@
 #include <stdatomic.h>
 #include <malloc.h>
 #include "readahead.h"
-static FILE *img; static uint8_t *all; static uint32_t nsec; static pthread_mutex_t drv = PTHREAD_MUTEX_INITIALIZER; static size_t limit; static atomic_int fails, errs, reads, quit;
+#include "unlz.h"
+static uint32_t lz0, lz1, packed; static atomic_int spoil, spoiled; static FILE *img; static uint8_t *all; static uint32_t nsec; static pthread_mutex_t drv = PTHREAD_MUTEX_INITIALIZER; static size_t limit; static atomic_int fails, errs, reads, quit;
 int __wrap_cdrom_read_sectors_ex(void *b, int s, int n, int mode);
 size_t pc_room(void); size_t pc_room(void) { static atomic_uint k; return ++k / 8 % 4 == 3 ? 0 : limit; }       /* full now and then */
 int cdrom_reinit(void) { return 0; } int cdrom_read_toc(CDROM_TOC *t, bool h) { (void)t; (void)h; return 0; } uint32 cdrom_locate_data_track(CDROM_TOC *t) { (void)t; return 45150; }
@@ -19,11 +21,26 @@ int ra_drive(void *b, int s, int n, int mode) {
     if(s < 45150 || (uint32_t)(s - 45150 + n) > nsec) { printf("outside: %d %d\n", s, n); exit(1); }
     thd_sleep(1 + n / 16); reads++;
     if(rand() % 200 == 0) { r = ERR_SYS; errs++; memset(b, 0xEE, 100); } else memcpy(b, all + (size_t)(s - 45150) * 2048, (size_t)n * 2048);
+    if((uint32_t)s >= lz0 + 16 && (uint32_t)s < lz1) { packed++; if(spoil && rand() % 20 == 0) { memset(b, 0xEE, (size_t)n * 2048); spoiled++; } }
     pthread_mutex_unlock(&drv);
     return r;
 }
 static const char *const F[] = { "ac.wal", "ac.pak", "ac.cl2", "ac.prp", "ac.trf", "ac.cam", "ac.sky", "ac.gam" };
 static uint32_t S[8], L[8];
+/* unlz.h must never read or write outside, whatever it gets (address sanitizer), and undamaged blocks must come out */
+static int decode(void) {
+    const uint32_t *h = (const void *)(all + (lz0 - 45150) * 2048);
+    const uint8_t *e = (const uint8_t *)(h + 4) + h[1] * 28; uint8_t *o = malloc(131072); int good = 0, bad = 0;
+    for(uint32_t i = 0; i < h[2]; i++, e += 8) {
+        uint32_t at, n = e[3]; memcpy(&at, e + 4, 4); uint32_t k = at & 255; at >>= 8;
+        if(k == n || lz0 + at + k > 45150 + nsec) continue;
+        uint8_t *z = malloc(k * 2048); memcpy(z, all + (size_t)(lz0 - 45150 + at) * 2048, k * 2048);
+        if(unlz(o, 131072, z, k * 2048) != n * 2048) { printf("block %u\n", i); return 1; }
+        for(int r = 0; r < 40; r++) { for(int q = 1 + rand() % 8; q; q--) z[rand() % 3 ? (uint32_t)rand() % (k * 2048) : (uint32_t)rand() % 8] ^= (uint8_t)(1 << rand() % 8); uint8_t *t = malloc(n * 2048); if(unlz(t, n * 2048, z, k * 2048)) good++; else bad++; free(t); }
+        free(z);
+    }
+    printf("damaged blocks: %d noticed, %d not (only the bytes differ)\n", bad, good); free(o); return 0;
+}
 static void check(uint32_t s, uint32_t n) {
     uint8_t *b = memalign(32, n * 2048);
     int r; while((r = __wrap_cdrom_read_sectors_ex(b, (int)s, (int)n, 1)) != 0) ;
@@ -42,8 +59,12 @@ static void *reader(void *a) {
 int main(int c, char **v) {
     if(c < 2 || !(img = fopen(v[1], "rb"))) return 2;
     unsigned sd = c > 2 ? (unsigned)atoi(v[2]) : 1; srand(sd);
-    nsec = 32000; all = malloc((size_t)nsec * 2048); if(!all || fread(all, 2048, nsec, img) != nsec) return 2;
+    fseek(img, 0, SEEK_END); nsec = (uint32_t)(ftell(img) / 2048); rewind(img); all = malloc((size_t)nsec * 2048); if(!all || fread(all, 2048, nsec, img) != nsec) return 2;
     limit = (size_t)(c > 3 ? atoi(v[3]) : 6000) * 1024;
+    { const uint8_t *p = all + 16 * 2048, *d; uint32_t root, size; memcpy(&root, p + 158, 4); memcpy(&size, p + 166, 4); d = all + (root - 45000) * 2048;
+      for(uint32_t k = 0; k < size; k += d[k]) { if(!d[k]) { k = (k / 2048 + 1) * 2048; if(k >= size || !d[k]) break; } if(!strncasecmp((const char *)d + k + 33, "start.lz", 8)) { memcpy(&lz0, d + k + 2, 4); memcpy(&lz1, d + k + 10, 4); lz0 += 150; lz1 = lz0 + lz1 / 2048; } } }
+    printf("start.lz: %u to %u\n", lz0, lz1);
+    if(getenv("DECODE")) return lz0 ? decode() : 2;
     ra_init();
     for(int i = 0; i < 8; i++) {                        /* the same directory by hand */
         const uint8_t *p = all + 16 * 2048, *d; uint32_t root = p[158] | p[159] << 8 | p[160] << 16, size = p[166] | p[167] << 8 | p[168] << 16; d = all + (root - 45000) * 2048;
@@ -53,9 +74,10 @@ int main(int c, char **v) {
     }
     pthread_t t[3]; for(int i = 0; i < 3; i++) pthread_create(&t[i], NULL, reader, (void *)(size_t)(sd * 10 + i));
     for(int k = 0; k < 1500; k++) {
+        if(k == 750 && sd == 3) spoil = 1;
         int f = rand() % 8; uint32_t o = rand() % 4 ? 0 : (uint32_t)rand() % (L[f] * 2048), n = rand() % 3 ? 0 : 1 + (uint32_t)rand() % 700000;
-        ra_want(F[f], o, n, 1 << rand() % 5);
-        if(rand() % 4 == 0) ra_drop(1 << rand() % 6);
+        ra_want(F[f], o, n, rand() % 9 ? 1 << rand() % 5 : RA_COMMON);
+        if(rand() % 4 == 0) ra_drop(1 << rand() % 7);
         if(rand() % 7 == 0) for(int i = rand() % 6; i; i--) ra_give();
         if(rand() % 6 == 0) ra_age();
         if(rand() % 5 == 0) ra_hurry(rand() % 2);
@@ -64,9 +86,9 @@ int main(int c, char **v) {
     }
     ra_hold(0); ra_hurry(1); ra_want("ac.wal", 0, 0, 2); quit = 1; for(int i = 0; i < 3; i++) pthread_join(t[i], NULL);
     if(limit < 1700 * 1024) { printf("fails %d (never room for the thread)\n", fails); return fails != 0; }
-    ra_drop(63); ra_want("ac.wal", 0, 0, 2); for(int i = 0; !ra_ready("ac.wal", 0, 0); i++) { thd_sleep(1000); if(ra_lost() || !ra_busy()) ra_want("ac.wal", 0, 0, 2); /* one failed command: its block is dropped, whoever needs it asks again */ if(i > 5000) { printf("never ready\n"); return 1; } }
+    ra_drop(127); ra_want("ac.wal", 0, 0, 2); for(int i = 0; !ra_ready("ac.wal", 0, 0); i++) { thd_sleep(1000); if(ra_lost() || !ra_busy()) ra_want("ac.wal", 0, 0, 2); /* one failed command: its block is dropped, whoever needs it asks again */ if(i > 5000) { printf("never ready\n"); return 1; } }
     int r0 = reads; check(S[0], L[0]); if(reads != r0) { printf("read again\n"); fails++; }
     if(ra_ready("ac.wal", 0, 0)) { printf("not given back\n"); fails++; }
-    printf("fails %d, drive errors %d, commands %d\n", fails, errs, reads);
+    printf("fails %d, drive errors %d, commands %d, packed %u, spoiled %d\n", fails, errs, reads, packed, spoiled);
     return fails != 0;
 }

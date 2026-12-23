@@ -38,9 +38,13 @@ ssize_t __wrap_fs_read(file_t f, void *buf, size_t n) {
  * from the third time on.  Never answer "disc changed" or "no disc": the block cache would then lock its own mutex a second time and hang */
 int __real_cdrom_read_sectors_ex(void *buf, int sector, int n, int mode);
 static int one_read(void *buf, int sector, int n, int mode) {      /* with its time for diag.c */
+    static mutex_t one = MUTEX_INITIALIZER;             /* KallistiOS lets the threads wait inside: that is not the drive's time */
+    int l = !irq_inside_int();
+    if(l) mutex_lock(&one);
     uint64_t t = timer_us_gettime64();
     int r = __real_cdrom_read_sectors_ex(buf, sector, n, mode);
     diag_disc(sector, n, (uint32_t)(timer_us_gettime64() - t), r == ERR_OK ? 0 : r);
+    if(l) mutex_unlock(&one);
     return r;
 }
 int ra_drive(void *buf, int sector, int n, int mode) {

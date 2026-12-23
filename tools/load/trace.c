@@ -1,7 +1,7 @@
 /* trace.c - measuring only, never in the game: build.sh puts trace_read and trace_open between gdrom.c and KallistiOS.
  * Prints every command that reaches the drive; tools/load/model.py turns the list into seconds.
  *   @R start_us sector count end_us thread    @S time_us stage    @O time_us file    @H time_us heap_used heap_top vram_free
- * DRIVE 1 = every command also takes as long as the assumed GD-ROM drive, 2 = GDEMU: the emulator itself knows no seeks and has one fixed time per command.
+ * DRIVE 1 = every command also takes as long as the assumed GD-ROM drive, 2 = GDEMU, 3 = GDEMU at half the speed; LAG=n: every n-th command 1.5 s longer: the emulator itself knows no seeks and has one fixed time per command.
  * The numbers are the same as in model.py. */
 #include <kos.h>
 #include <malloc.h>
@@ -24,7 +24,14 @@ static unsigned cost(int s, int n) {
     else if(gap >= 0 && gap <= 128) t = 0.002f + gap * 2048.0f / rate;          /* read over the gap */
     else { float d = gap < 0 ? -gap : gap; t = 0.2f + 0.2f * __builtin_sqrtf(d / 504150.0f); }
 #else
+#if DRIVE == 3                                          /* half the speed */
+    float rate = 0.75e6f; t = gap == 0 ? 0.002f : 0.02f;
+#else
     float rate = 1.5e6f; t = gap == 0 ? 0.001f : 0.01f;
+#endif
+#ifdef LAG                                              /* every LAG-th command needs 1.5 s more */
+    static int k; if(++k % LAG == 0) { t += 1.5f; printf("LAG at %d\n", s); }
+#endif
 #endif
     return (unsigned)((t + (float)n * 2048.0f / rate) * 1e6f);
 }

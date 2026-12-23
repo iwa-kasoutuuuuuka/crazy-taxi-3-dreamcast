@@ -88,6 +88,7 @@ static ctpk_dir_t *dir;
 static ctpk_texture_t *tex;
 static pvr_ptr_t *txaddr;
 static slot_t *slot;
+#define AHEAD_HEAD (128 * 1024)                         /* begin of a pak: header, table of the chunks; also the blocks of readahead.c */
 static int cx_now = -1;                                 /* Crazy X stage being played 0..24, -1 = a city */
 static int cx_own(void) { return cx_now >= 0 && cx_stage(cx_now)->city < 0; }          /* a stage with its own course; 3-A 3-B S-S use a city */
 static const char *cx_title(char *to, size_t n, const CxStage *s) {      /* "1-F XM13 CRAZY FOOTBALL" -> "1-F CRAZY FOOTBALL", "3-A WC CRAZY ATTACK" -> "3-A CRAZY ATTACK" */
@@ -149,6 +150,8 @@ static void do_sound(const drive_info_t *d, unsigned hit, int steps) {
 
 static void read_land(void);
 static void read_pass(void);
+static volatile int late_go;                            /* what the player does not miss in the first seconds of a drive is read during the countdown, a piece at a time */
+static int late_work(void) { return bigscreen_more(0) || sound_voices_more(0); }
 static void *io_thread(void *p) {
     (void)p;
     for(;;) {
@@ -160,6 +163,7 @@ static void *io_thread(void *p) {
         read_land();
         sound_io();
         int c = io_chunk;
+        if(late_go) { if(c < 0 && !bigscreen_more(1)) sound_voices_more(1); late_go = 0; }
         if(c < 0) continue;
         int ok = read_at(join_from, join_buf, join_to - join_from);
         for(int k = 0; k < join_n; k++) {
@@ -194,7 +198,7 @@ static void wait_pvr(void);
 static void idle_pvr(void);
 static void *whole_file(const char *fn, size_t *size);
 static void unload_city(void) {
-    while(io_chunk >= 0) thd_pass();
+    while(io_chunk >= 0 || late_go) thd_pass();
     zones_free(); pvs_free();
     bigscreen_close();
     if(slot) for(uint32_t i = 0; i < hd.chunk_count; i++) free(slot[i].data);
@@ -243,11 +247,17 @@ static void load_tick(void) {
     ja_hints(hint_put); pvr_list_finish();
     pvr_dr_finish(); pvr_scene_finish();
 }
+/* loading a round: this file is on its way, keep the picture and the sound going until it is in RAM. The reading goes on for the next ones meanwhile */
+static void coming(const char *fn, uint32_t off, uint32_t len) {
+    if(!strncmp(fn, "/cd/", 4)) fn += 4;
+    while(load_mv && ra_coming(fn, off, len) && !disc_lost()) { do_sound(NULL, 0, 0); load_tick(); thd_sleep(5); }
+}
 static void load_close(void) {
     if(load_mv) { idle_pvr(); movie_close(load_mv); load_mv = NULL; ja_free(JA_LOAD); hints = 0; }
     free(load_buf); load_buf = NULL;
 }
 
+static const char *tex_file;                            /* the pack fd belongs to */
 static uint32_t tex_mask;               /* only textures with this city bit (trafcar.pak), 0 = all */
 static int load_textures(const ctpk_header_t *h, const ctpk_texture_t *tx, pvr_ptr_t *ad) {
     size_t bufsz = 0;
@@ -264,7 +274,9 @@ static int load_textures(const ctpk_header_t *h, const ctpk_texture_t *tx, pvr_p
             w0 = a & ~2047u;
             if(b - w0 > bufsz) w0 = a;
             w1 = w0 + bufsz;
+            if((b + h->texture_data_offset) <= ((w1 + h->texture_data_offset) & ~(AHEAD_HEAD - 1u))) w1 = ((w1 + h->texture_data_offset) & ~(AHEAD_HEAD - 1u)) - h->texture_data_offset;      /* whole blocks of readahead.c */
             if(w1 > h->texture_data_size) w1 = h->texture_data_size;
+            if(tex_file) coming(tex_file, h->texture_data_offset + w0, w1 - w0);
             if(!read_at(h->texture_data_offset + w0, buf, w1 - w0)) { printf("CT3DC: texture read failed\n"); free(buf); return 0; }
             load_tick();
         }
@@ -285,7 +297,7 @@ static int load_car(int car) {                          /* 0..14, original numbe
     sprintf(fn, "/cd/car%02d.pak", car);
     ctpk_header_t h;
     int ok = 0;
-    car_body = 0;
+    car_body = 0; tex_file = fn + 4; coming(fn, 0, 0);
     if((fd = fs_open(fn, O_RDONLY)) == FILEHND_INVALID) return 0;
     if(read_at(0, &h, sizeof(h)) && h.magic == CTPK_MAGIC && h.version == CTPK2_VERSION) {
         ncar = h.chunk_count; car_texn = h.texture_count;
@@ -297,7 +309,7 @@ static int load_car(int car) {                          /* 0..14, original numbe
         uint32_t most = 0;
         for(int i = 0; ok && i < ncar; i++) if(cdir[i].triangle_count > most) { most = cdir[i].triangle_count; car_body = cdir[i].id; }
     }
-    fs_close(fd); fd = FILEHND_INVALID;
+    fs_close(fd); fd = FILEHND_INVALID; tex_file = NULL;
     if(!ok) { for(int i = 0; cchunk && i < ncar; i++) free(cchunk[i]); ncar = 0; }      /* draw_part must not find half a car (replay_car goes on without one) */
     return ok;
 }
@@ -349,18 +361,21 @@ static void load_ride(int car) {
 static uint8_t *man_pak;
 static uint32_t man_texn;
 static int man_no;
+static const void *man_mot;
 static int load_man(int n) {                            /* driver 0..11, the number of his taxi */
-    static const void *map, *mot;
+    static const void *map;
+#define mot man_mot
     static size_t nm, nt;
     size_t np = 0;
     char fn[24], name[16];
     for(uint32_t i = 0; i < man_texn; i++) if(mtx_addr[i]) pvr_mem_free(mtx_addr[i]);
     free(mtx_addr); free(man_pak); mtx_addr = NULL; man_texn = 0; man_parts = 0; man_no = n;
-    if(!map) { map = chars_map(); nm = chars_n; }
+    if(!map) { coming("chars.map", 0, 0); map = chars_map(); nm = chars_n; }
+    if(!mot) { coming("man.mot", 0, 0); coming("lite.mot", 0, 0); }
     if(!mot) if(!(mot = whole_file("/cd/man.mot", &nt))) mot = whole_file("/cd/lite.mot", &nt);
     sprintf(name, "d%02d", ct_person(n)); sprintf(fn, "/cd/%s.pak", name);
     uint8_t *pak = man_pak = fig_take(ct_person(n), &np);       /* the menu has it already */
-    if(!pak) pak = man_pak = whole_file(fn, &np);
+    if(!pak) { coming(fn, 0, 0); pak = man_pak = whole_file(fn, &np); }
     const ct_figure *f = map ? ct_figure_find(map, nm, name) : NULL;
     const ctpk_header_t *h = (const ctpk_header_t *)pak;
     if(!f || !mot || !pak || !ct_motions_open(&mots, mot, nt) || ct_char_open(&man, f, pak, np) <= 0) { printf("CT3DC: no driver\n"); return 0; }
@@ -372,6 +387,7 @@ static int load_man(int n) {                            /* driver 0..11, the num
         pvr_txr_load(pak + h->texture_data_offset + mtex[i].offset, mtx_addr[i], n);
     }
     return 1;
+#undef mot
 }
 
 /* the same for vehicles 12..14; its clock is in ride_step */
@@ -437,12 +453,12 @@ static int load_collision(const char *name) {
     char fn[32];
     size_t nw = 0;
     free(wallbuf);
-    sprintf(fn, "/cd/%s.wal", name);
+    sprintf(fn, "/cd/%s.wal", name); coming(fn, 0, 0);
     wallbuf = whole_file(fn, &nw);
     if(!wallbuf || !drive_walls(wallbuf, nw)) { printf("CT3DC: no walls\n"); return 0; }      /* drive.c would go on with the freed walls of the last city */
     uint32_t head[DRIVE_HEAD / 4];
     int ok = 0;
-    sprintf(fn, "/cd/%s." DRIVE_EXT, name);
+    sprintf(fn, "/cd/%s." DRIVE_EXT, name); coming(fn, 0, 0);
     file_t f = fs_open(fn, O_RDONLY);
     if(f == FILEHND_INVALID) return 0;
     size_t len = fs_total(f);
@@ -465,10 +481,10 @@ static int load_city(const char *name) {
     char fn[32];
     unload_city();
     scenery_free();
-    sprintf(fn, "/cd/%s.sky", name);
+    sprintf(fn, "/cd/%s.sky", name); coming(fn, 0, 0);
     if(!scenery_load_file(fn)) printf("CT3DC: no %s\n", fn);
     load_tick();
-    sprintf(fn, "/cd/%s.pak", name);
+    sprintf(fn, "/cd/%s.pak", name); coming(fn, 0, AHEAD_HEAD);
     if((fd = fs_open(fn, O_RDONLY)) == FILEHND_INVALID) { printf("CT3DC: cannot open %s\n", fn); return 0; }
     if(!read_at(0, &hd, sizeof(hd)) || hd.magic != CTPK_MAGIC || hd.version != CTPK2_VERSION) { printf("CT3DC: bad header\n"); return 0; }
     dir = memalign(32, hd.chunk_count * sizeof(*dir) + 32);
@@ -478,10 +494,12 @@ static int load_city(const char *name) {
     if(!dir || !tex || !slot || !txaddr) return 0;
     if(!read_at(hd.chunk_dir_offset, dir, hd.chunk_count * sizeof(*dir)) || !read_at(hd.texture_dir_offset, tex, hd.texture_count * sizeof(*tex))) return 0;
     { float *z = cd_zones(), t[CD_ZONES * 4] __attribute__((aligned(32))); if(hd.reserved[0] && read_at(hd.reserved[0], t, sizeof(t))) memcpy(z, t, sizeof(t)); }
-    if(!load_textures(&hd, tex, txaddr)) return 0;
+    tex_file = fn + 4;
+    if(!load_textures(&hd, tex, txaddr)) { tex_file = NULL; return 0; }
+    tex_file = NULL;
     int town = !strcmp(name, "lv") ? 1 : !strcmp(name, "sa") ? 2 : 0;
     for(uint32_t i = 0; town && i < hd.texture_count; i++) if(tex[i].source_index == bigscreen_source(town) && tex[i].width == 128 && tex[i].height == 128) {
-        sprintf(fn, "/cd/scr_%s.ctm", name);
+        sprintf(fn, "/cd/scr_%s.ctm", name); coming(fn, 0, BIGSCREEN_FIRST);
         printf("CT3DC: big screens %d\n", bigscreen_open(fn, town, &tex[i].tcw, txaddr[i], tex[i].size));
         break;
     }
@@ -491,14 +509,14 @@ static int load_city(const char *name) {
     for(uint32_t i = 0; i < hd.chunk_count; i++) by_pos[i] = i;
     qsort(by_pos, hd.chunk_count, 2, cmp_pos);
     for(uint32_t i = 0; i < hd.chunk_count; i++) pos_of[by_pos[i]] = i;
-    sprintf(fn, "/cd/%s.cam", name);
+    sprintf(fn, "/cd/%s.cam", name); coming(fn, 0, 0);
     file_t c = fs_open(fn, O_RDONLY);
     if(c != FILEHND_INVALID) {
         npath = fs_total(c) / 12; path = memalign(32, npath * 12 + 32);      /* on 32 bytes: read in one go, not sector by sector */
         if(fs_read(c, path, npath * 12) != npath * 12) npath = 0;
         fs_close(c);
     }
-    sprintf(fn, "/cd/%s.zon", name);
+    sprintf(fn, "/cd/%s.zon", name); coming(fn, 0, 0);
     if((c = fs_open(fn, O_RDONLY)) != FILEHND_INVALID) {        /* not there: everything is drawn */
         size_t n = fs_total(c);
         void *z = malloc(n + 32);
@@ -506,7 +524,7 @@ static int load_city(const char *name) {
         fs_close(c);
         printf("CT3DC: zones %s\n", zones_set(z, n, hd.chunk_count) ? "ok" : "not usable");
     }
-    sprintf(fn, "/cd/%s.pvs", name);
+    sprintf(fn, "/cd/%s.pvs", name); coming(fn, 0, 0);
     if((c = fs_open(fn, O_RDONLY)) != FILEHND_INVALID) {        /* not there, or no memory for it: everything is drawn */
         size_t n = fs_total(c);
         void *z = memalign(32, n + 32);
@@ -523,6 +541,7 @@ static int load_city(const char *name) {
     }
     PVR_SET(0x11c, hd.pt_alpha_ref);
     li_open(cx_own() ? cx_stage(cx_now)->file : name);
+    coming(strcmp(name, "lv") ? "" : "lv.lit", 0, 0);
     { size_t n = 0; void *z = strcmp(name, "lv") ? NULL : whole_file("/cd/lv.lit", &n); li_mall_open(z, n); }
     far_dist = hd.draw_distance; cull_mode = 3;
     printf("CT3DC: %s loaded, %lu chunks, %lu textures, VRAM free %lu, path %d\n", name, (unsigned long)hd.chunk_count,
@@ -829,16 +848,17 @@ static void load_traffic(int city) {
     if(nscript || (cx_own() && strcmp(cx_stage(cx_now)->file, "x1f") && !cx_falls())) return;
     file_t keep = fd;
     int ok = 0;
+    tex_file = "trafcar.pak"; coming(tex_file, 0, 0);
     if((fd = fs_open("/cd/trafcar.pak", O_RDONLY)) != FILEHND_INVALID) {
         if(read_at(0, &h, sizeof(h)) && h.magic == CTPK_MAGIC && h.version == CTPK2_VERSION && h.chunk_count < 224) {
             uint32_t end = 0, use = cx_now >= 0 && !cx_own() && city < 2 ? h.chunk_count : h.reserved[0] ? h.reserved[0] : h.chunk_count;      /* the last parts only stand about in 3-A and 3-B */
             if(tcar && ntcar != (int)use) { free(tcar); tcar = NULL; free((void *)tdir); tdir = NULL; ntcar = 0; }
             free(ttex); free(ttx); free(ttcw);
             ttex = memalign(32, h.texture_count * sizeof(*ttex)); ttx = calloc(h.texture_count, sizeof(*ttx)); ttcw = calloc(h.texture_count, sizeof(*ttcw));
-            ok = read_at(h.texture_dir_offset, ttex, h.texture_count * sizeof(*ttex));
+            ok = ttex && ttx && ttcw && read_at(h.texture_dir_offset, ttex, h.texture_count * sizeof(*ttex));
             if(!tcar) {
                 ctpk_dir_t *d = memalign(32, use * sizeof(*d));
-                ok = ok && read_at(h.chunk_dir_offset, d, use * sizeof(*d));
+                ok = ok && d && read_at(h.chunk_dir_offset, d, use * sizeof(*d));
                 for(uint32_t i = 0; ok && i < use; i++) if(d[i].offset + d[i].size > end) end = d[i].offset + d[i].size;
                 ok = ok && (tcar = memalign(32, end - h.chunk_data_offset)) && read_at(h.chunk_data_offset, tcar, end - h.chunk_data_offset);
                 for(uint32_t i = 0; ok && i < use; i++) d[i].offset -= h.chunk_data_offset;
@@ -855,12 +875,13 @@ static void load_traffic(int city) {
         }
         fs_close(fd);
     }
-    fd = keep;
+    fd = keep; tex_file = NULL;
     if(!ok) {                                           /* nothing half read may stay for the next round */
         for(uint32_t i = 0; ttx && i < ttexn; i++) if(ttx[i]) pvr_mem_free(ttx[i]);
         ttexn = 0; free(tcar); tcar = NULL; free((void *)tdir); tdir = NULL; ntcar = 0;
     }
     if(cx_own()) return;
+    coming(fn[city], 0, 0);
     if(ok) trfbuf = whole_file(fn[city], &trflen);
     if(!trfbuf || !drive_traffic(trfbuf, trflen, tseed)) printf("CT3DC: no traffic\n");
     printf("CT3DC: traffic models %d, VRAM free %lu\n", ntcar, (unsigned long)pvr_mem_available());
@@ -924,7 +945,7 @@ static int load_pack(pack_t *p, const char *fn) {
     ctpk_header_t h;
     file_t keep = fd;
     int ok = 0;
-    drop_pack(p);
+    drop_pack(p); coming(fn, 0, 0);
     if((fd = fs_open(fn, O_RDONLY)) != FILEHND_INVALID) {
         if(read_at(0, &h, sizeof(h)) && h.magic == CTPK_MAGIC && (h.version == CTPK_VERSION || h.version == CTPK2_VERSION)) {
             uint32_t top = (h.texture_data_offset + 31) & ~31u, rest = h.file_size - h.chunk_data_offset;
@@ -1082,10 +1103,10 @@ static void draw_people(int l) {
 static void load_game(int city) {
     static const char *fn[3] = { "/cd/ac.gam", "/cd/lv.gam", "/cd/sa.gam" };
     size_t n;
-    free(gambuf);
-    gambuf = nscript ? NULL : whole_file(fn[city], &n);     /* scripted runs compare machines: driving only */
+    free(gambuf); if(!cx_own()) coming(fn[city], 0, 0);
+    gambuf = nscript || cx_own() ? NULL : whole_file(fn[city], &n);     /* scripted runs compare machines: driving only */
     have_game = gambuf != NULL; night = city != 0; lamps_off = 0;
-    if(cx_own()) { free(gambuf); gambuf = NULL; have_game = 1; night = 0x1803990u >> cx_stage(cx_now)->stage & 1; }     /* head lamps burn in 1-E 1-H 1-I 1-L 2-A 2-B 3-B S-S: 0x1C2350, 0x1C2354 + 48 * stage */
+    if(cx_own()) { have_game = 1; night = 0x1803990u >> cx_stage(cx_now)->stage & 1; }     /* head lamps burn in 1-E 1-H 1-I 1-L 2-A 2-B 3-B S-S: 0x1C2350, 0x1C2354 + 48 * stage */
 }
 
 /* what is being played */
@@ -1720,11 +1741,24 @@ static int ahead_from;                                  /* starting point of CRA
 static int ahead_song = -1, ahead_was;                  /* city whose song of the driver's choice is wanted; what the player pointed at */
 static void ahead_always(void) {                        /* 3.2 MB that stay in main RAM: menus and results never read the disc again */
     ra_drop(RA_SCENE | RA_OLD); ahead_song = -1; ahead_was = -2;             /* what the scenes of a replay left */
-    static const char *const fn[] = { "title.pak", "menu.pak", "ja_menu.pak", "map.pak", "load.ctm", "dest.pak", "bgm00.str", "select.pak", "hud.pak", "ja_hud.pak", "over.pak", "result.pak", "result.snd" };
-    for(unsigned i = 0; i < sizeof(fn) / sizeof(fn[0]); i++) ra_want(fn[i], 0, 0, i < 6 ? RA_KEEP : RA_MENU);
+    static const char *const fn[] = { "title.pak", "menu.pak", "ja_menu.pak", "map.pak", "tape.pak", "load.ctm", "dest.pak", "bgm00.str", "select.pak", "hud.pak", "ja_hud.pak", "over.pak", "result.pak", "result.snd" };
+    for(unsigned i = 0; i < sizeof(fn) / sizeof(fn[0]); i++) ra_want(fn[i], 0, 0, i < 7 ? RA_KEEP : RA_MENU);
 }
-#define AHEAD_HEAD (128 * 1024)                         /* begin of a pak: header, table of the chunks */
 static const char *ahead_file(void) { static const char *const city[3] = { "ac", "lv", "sa" }; return ahead_place < 3 ? city[ahead_place] : cx_stage(ahead_place - 3)->file; }
+static void ahead_part(const char *f) { char fn[40]; snprintf(fn, sizeof(fn), f, ahead_file()); ra_want(fn, 0, 0, RA_CITY); }
+static void ahead_rest(void) {                          /* what comes behind the pak */
+    const CxStage *s = ahead_place < 3 ? NULL : cx_stage(ahead_place - 3);
+    int town = !s || s->city >= 0;
+    char fn[40];
+    snprintf(fn, sizeof(fn), "scr_%s.ctm", ahead_file()); if(town) ra_want(fn, 0, BIGSCREEN_FIRST, RA_CITY);
+    ahead_part("%s.lit"); ahead_part("%s.gam");
+    if(town || s->stage == 3 || s->stage == 5) ra_want("trafcar.pak", 0, 0, RA_COMMON);
+    ahead_part("%s.trf"); ahead_part("%s.prp");
+    if(town) { if(!pedmots.count) ra_want("ped.mot", 0, 0, RA_COMMON); ra_want("peds.pak", 0, 0, RA_COMMON); ra_want("pw.mot", 0, 0, RA_COMMON); }
+    ahead_part("%s.ral");
+    if(town) ra_want("pass.vox", 0, 84 * 1024, RA_COMMON);        /* its table */
+    if(s) ra_want("stage.pak", 0, 0, RA_CITY);
+}
 static void ahead_poll(void) {                          /* once a frame: of the city file only the textures and the chunks around the start */
     char pak[32], fn[40];
     ctpk_header_t h;
@@ -1745,7 +1779,8 @@ static void ahead_poll(void) {                          /* once a frame: of the 
     ctpk_dir_t *d = NULL;
     if(fs_read(f, &h, sizeof(h)) == sizeof(h) && h.magic == CTPK_MAGIC && h.chunk_dir_offset + h.chunk_count * sizeof(*d) <= AHEAD_HEAD && (d = memalign(32, h.chunk_count * sizeof(*d) + 32))
        && fs_seek(f, h.chunk_dir_offset, SEEK_SET) == (off_t)h.chunk_dir_offset && fs_read(f, d, h.chunk_count * sizeof(*d)) == (ssize_t)(h.chunk_count * sizeof(*d))) {
-        ra_want(pak, 0, h.texture_data_offset + h.texture_data_size, RA_CITY);
+        const CxStage *s = ahead_place < 3 ? NULL : cx_stage(ahead_place - 3);
+        ra_want(pak, 0, s && s->city < 0 ? 0 : h.texture_data_offset + h.texture_data_size, RA_CITY);      /* the own courses are small: all of it */
         for(uint32_t i = 0; ahead_start && i < h.chunk_count; i++) {
             float dx = fabsf(at[0] - d[i].origin[0]) - d[i].half[0], dz = fabsf(at[2] - d[i].origin[2]) - d[i].half[2];
             if(dx < 0) dx = 0;
@@ -1754,27 +1789,25 @@ static void ahead_poll(void) {                          /* once a frame: of the 
         }
     }
     free(d); fs_close(f);
+    ahead_rest();
 }
 static void ahead_round(int place, int car, int start) {     /* car = vehicle * 16 + driver, -1 = not known yet; start 0 = a replay, it begins somewhere else */
-    static const char *const part[] = { "%s.sky", "%s.cam", "%s.zon", "%s.wal", "%s.cl2", "%s.gam", "%s.trf", "%s.prp", "%s.ral", "rail%s.snd", "scr_%s.ctm", "%s.lit", "%s.pvs" };
-    static int again;                                   /* the last four of the common files stay in memory anyway */
-    static const char *const common[] = { "trafcar.pak", "peds.pak", "chars.map", "man.mot", "ped.mot", "pw.mot" };
     char fn[40];
-    if(place != ahead_place) {
-        ra_drop(RA_CITY); ahead_place = place; ahead_start = start; ahead_step = 1;
+    if(place != ahead_place) {                          /* in the order in which main() uses them; tools/load/pack.c has the same one */
         const CxStage *s = place < 3 ? NULL : cx_stage(place - 3);
-        if(!again && !s) ra_want("pass.vox", 0, 919 * 1024, RA_CITY);     /* table and the lines sound_voices keeps. In the order of the files on the disc, tools/load/order.sh */
-        for(int i = s && s->city < 0 ? 2 : 0; i < (again ? 2 : 6); i++) if(!ra_want(common[i], 0, 0, RA_CITY) && i == 3) ra_want("lite.mot", 0, 0, RA_CITY);
-        ra_want("ja_load.pak", 0, 0, RA_CITY);
-        for(unsigned i = 0; i < sizeof(part) / sizeof(part[0]); i++) { snprintf(fn, sizeof(fn), part[i], ahead_file()); ra_want(fn, 0, 0, RA_CITY); }
-        int c = s ? s->city : place;
-        if(c >= 0 && start && prog_opt()->bgm[c] < SOUND_SHUFFLE) { snprintf(fn, sizeof(fn), "bgm%02d.str", prog_opt()->bgm[c] * 5 + 2); ra_want(fn, 0, 260 * 1024, RA_CITY); }      /* the first seconds of the song: drive_song */
-        snprintf(fn, sizeof(fn), "%s.pak", ahead_file()); ra_want(fn, 0, AHEAD_HEAD, RA_CITY);
-        if(s) {                                         /* pictures and sounds of the stages, stage_sound_load */
-            ra_want("stage.pak", 0, 0, RA_CITY); if((1u << s->stage) & 0x204DE) ra_want(s->stage == 3 ? "crazy1d.snd" : "crazyx.snd", 0, 0, RA_CITY);     /* BANK_STAGES */
+        int town = !s || s->city >= 0;
+        ra_drop(RA_CITY | (town ? 0 : RA_COMMON)); ahead_place = place; ahead_start = start; ahead_step = 1;
+        ra_want("ja_load.pak", 0, 0, RA_COMMON);
+        if(!chars_n) ra_want("chars.map", 0, 0, RA_COMMON);
+        if(!man_mot && !ra_want("man.mot", 0, 0, RA_COMMON)) ra_want("lite.mot", 0, 0, RA_COMMON);
+        if(town) { if(!sound_traffic_there()) ra_want("traf.snd", 0, 0, RA_COMMON); snprintf(fn, sizeof(fn), "rail%s.snd", ahead_file()); ra_want(fn, 0, 0, RA_CITY); }
+        else {                                          /* pictures and sounds of the stages, stage_sound_load */
+            if((1u << s->stage) & 0x204DE) ra_want(s->stage == 3 ? "crazy1d.snd" : "crazyx.snd", 0, 0, RA_CITY);     /* BANK_STAGES */
             if(s->stage < 8 && 0xB6 >> s->stage & 1) { for(int i = 0; i < 5; i++) { snprintf(fn, sizeof(fn), "x0304000%d.str", i); ra_want(fn, 0, 0, RA_CITY); } ra_want("x03020000.str", 0, 0, RA_CITY); }
         }
-        again = 1;
+        ahead_part("%s.sky"); ahead_part("%s.cam");
+        snprintf(fn, sizeof(fn), "%s.pak", ahead_file()); ra_want(fn, 0, AHEAD_HEAD, RA_CITY);
+        ahead_part("%s.zon"); ahead_part("%s.pvs"); ahead_part("%s.wal"); ahead_part("%s.cl2");
     }
     if(car >= 0 && car != ahead_car) {
         ra_drop(RA_DRIVER); ahead_car = car;
@@ -1793,8 +1826,8 @@ static void ahead_menu(const menu_t *m, const uint8_t *number) {     /* what the
     int place = play.city, car = ahead_ride();
     if(m->screen == MENU_MODE && m->cursor < 3) { place = m->cursor; car = -1; }
     else if(m->screen == MENU_RULES) { place = m->city; car = -1; }
-    else if(m->screen == MENU_STAGES && !m->kind && m->cursor < m->nstages) { place = 3 + m->cursor; car = -1; }
-    else if(m->screen == MENU_DRIVER || m->screen == MENU_DRIVIN) { place = m->stage >= 0 ? 3 + m->stage : m->city; car = (m->ride ? 11 + m->ride : number[m->driver % 12]) * 16 + number[m->driver % 12]; }
+    else if(m->screen == MENU_STAGES && !m->kind && m->cursor < m->nstages) { place = 3 + cx_by_stage(m->cursor); car = -1; }
+    else if(m->screen == MENU_DRIVER || m->screen == MENU_DRIVIN) { place = m->stage >= 0 ? 3 + cx_by_stage(m->stage) : m->city; car = (m->ride ? 11 + m->ride : number[m->driver % 12]) * 16 + number[m->driver % 12]; }
     int from = m->screen == MENU_DRIVIN ? m->drivin : 0, now = (place * 8 + from) * 1024 + car;
     if(now != ahead_was) { ahead_was = now; still = 0; }
     if(m->screen == MENU_DRIVER && m->wait && still < 19) still = 19;       /* chosen: read it during the wait */
@@ -1821,8 +1854,8 @@ static void ahead_load(int start) {                     /* the round begins: the
     for(;;) {
         ahead_round(ahead_this(), ahead_ride(), start);
         if(rp && !start) { start = 1; ahead_start = ahead_step = 1; ahead_poll(); }      /* the place is known now: ahead_poll */
-        if(!ra_busy()) break;
-        do_sound(NULL, 0, 0); load_tick(); thd_sleep(10);
+        if(!ra_busy() || !ahead_step) break;            /* all of it is asked for: main() goes on and takes the files as they come, coming() */
+        do_sound(NULL, 0, 0); load_tick(); thd_sleep(5);
     }
     crash_watchdog(60);
 }
@@ -2696,7 +2729,7 @@ int main(void) {
     int menus0 = 1;                                     /* before the benchmark */
     { char d[3] = ""; if(small_file("/cd/start.txt", d, 2) == 2 && d[0] == 'e' && d[1] >= '0' && d[1] < '3') { play.city = d[1] - '0'; ending_open(); }     /* e0..e2: the ending of that city, then the menu */
       if(d[0] == 'n' && d[1] == '0') { run_notices(0, 4); run_over(); open_main = 1; } }                                    /* n0: the four notices and GAME OVER */
-    if(menus) { ra_want("drive.snd", 0, 0, RA_CITY); ra_want("hud.snd", 0, 0, RA_CITY); ahead_always(); }
+    if(menus) { ra_want("drive.snd", 0, 0, RA_COMMON); ra_want("hud.snd", 0, 0, RA_COMMON); ahead_always(); if(!open_main && !showing) ahead_round(ahead_this(), ahead_ride(), 1); }      /* most players take the first city */
     if(menus && !showing && !open_main && !diag_bench_on()) show_movie("/cd/logo.ctm", 0, 0);
     ra_hurry(1); sound_banks(); ra_hurry(0);
 new_round:
@@ -3059,7 +3092,9 @@ load_failed:
             if(thin > 1.0f && far_dist > 3000.0f - 400.0f * (thin - 1.0f)) far_dist = 3000.0f - 400.0f * (thin - 1.0f);
         }
         int pend = stream();
-        if(!pend && ahead_left && !sound_low()) { ahead_left = 0; ra_drop(RA_CITY); }       /* read ahead, but not needed; the head of the first song is */
+        if(!pend || !have_game || go.phase != GP_COUNTDOWN || go.countdown < 150) sound_song();      /* the first song: behind the streets in view, but in time for the end of the countdown */
+        if(!pend && !late_go && !sound_low() && late_work()) { late_go = 1; sem_signal(&io_sem); }
+        if(!pend && ahead_left && !sound_low()) { ahead_left = 0; ra_drop(RA_CITY | RA_COMMON); }       /* read ahead, but not needed; the head of the first song is */
         bigscreen_frame(eye, fwd, paused ? 0 : steps - posed);
         sound_mute(paused || asking());                 /* 0x5EB4A: pause and "Try again?" */
         do_sound(mode == 0 ? &car_now : NULL, car_hit, steps - posed); car_hit = 0;

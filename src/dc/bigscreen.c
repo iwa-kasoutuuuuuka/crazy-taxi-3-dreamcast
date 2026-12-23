@@ -18,7 +18,9 @@ typedef struct { char magic[4]; uint16_t ver, ndict, w, h, tw, th; uint32_t fram
 typedef struct { uint32_t size, flags, nraw, ndict; } pkt;
 
 bigscreen_stat bigscreen_st;
-static uint8_t *film;                                       /* pictures only, checked when opened */
+static uint8_t *film;                                       /* pictures only, checked when they are complete */
+static volatile uint32_t have; static uint32_t whole, film_at;      /* bytes in RAM, of so many; where they begin in the file */
+static char film_fn[24]; static file_t film_fd = FILEHND_INVALID;
 static uint32_t frames, next, at;                           /* next: picture to be decoded, at: where it is */
 static uint32_t img[(TABLE + CELLS) / 4] __attribute__((aligned(32)));
 static uint32_t dict[512];
@@ -106,22 +108,41 @@ int bigscreen_open(const char *path, int city, uint32_t *tcw, void *vram, uint32
              h.vo >= 2048 && n >= sizeof(pkt) && n <= 1024 * 1024 && fs_total(f) >= (size_t)h.vo + n;
     }
     free(sec);
-    if(ok && (ok = (film = memalign(32, (n + 31) & ~31u)) != NULL)) ok = fs_seek(f, h.vo, SEEK_SET) == (off_t)h.vo && fs_read(f, film, n) == (ssize_t)n && check(film, n, h.frames);
+    uint32_t some = (h.vo + n < BIGSCREEN_FIRST ? h.vo + n : BIGSCREEN_FIRST) - h.vo;
+    if(ok && (ok = h.vo < BIGSCREEN_FIRST && (film = memalign(32, (n + 31) & ~31u)) != NULL)) ok = fs_seek(f, h.vo, SEEK_SET) == (off_t)h.vo && fs_read(f, film, some) == (ssize_t)some && check(film, some, 1);
     fs_close(f);
     if(!ok) { printf("CT3DC: cannot use %s\n", path); free(film); film = NULL; return 0; }
     memset(&bigscreen_st, 0, sizeof(bigscreen_st)); bigscreen_st.ram = n;
     frames = h.frames; next = at = 0; where = city; tex = vram; due = 0; rate = (float)h.fn / ((float)h.fd * 60.0f);
     decode(); load();
     *tcw = TCW_FILM;
+    have = some; whole = n; film_at = h.vo; snprintf(film_fn, sizeof(film_fn), "%s", path);
+#ifndef _arch_dreamcast
+    while(bigscreen_more(1)) ;                              /* PC: at once, every run the same */
+#endif
     return 1;
 }
 
-void bigscreen_close(void) { free(film); film = NULL; dirty = 0; }
+int bigscreen_more(int go) {
+    static int bad;
+    if(!film || have >= whole || bad > 3) { if(!film) bad = 0; return 0; }
+    if(!go) return 1;
+    uint32_t n = whole - have;
+    if(n > 65536) n = 65536;
+    if(film_fd == FILEHND_INVALID) film_fd = fs_open(film_fn, O_RDONLY);
+    if(film_fd == FILEHND_INVALID || fs_seek(film_fd, film_at + have, SEEK_SET) != (off_t)(film_at + have) || fs_read(film_fd, film + have, n) != (ssize_t)n) { bad++; return 1; }
+    bad = 0;
+    if(have + n == whole && !check(film, whole, frames)) { printf("CT3DC: cannot use %s\n", film_fn); bad = 9; return 1; }     /* it stands still */
+    have += n;
+    if(have >= whole) { fs_close(film_fd); film_fd = FILEHND_INVALID; }
+    return 1;
+}
+void bigscreen_close(void) { if(film_fd != FILEHND_INVALID) { fs_close(film_fd); film_fd = FILEHND_INVALID; } free(film); film = NULL; have = whole = 0; dirty = 0; }
 
 void bigscreen_frame(const float eye[3], const float fwd[3], int steps) {
     uint64_t t;
     uint32_t d;
-    if(!film || steps <= 0 || !seen(eye, fwd)) return;      /* the film stands still while nobody looks */
+    if(!film || have < whole || steps <= 0 || !seen(eye, fwd)) return;      /* the film stands still while nobody looks */
     due += rate * (float)steps;
     if(due < 1.0f) return;
     due -= 1.0f;

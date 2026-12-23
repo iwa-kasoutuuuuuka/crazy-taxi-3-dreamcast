@@ -463,6 +463,7 @@ PY=<Pythonの場所> bash tools/setup/build_cd.sh build/disc/ct3cd_new/ct3cd.cdi
 | 画面の素材 | `dc/convert_ui.py`、`convert_ui2.py`、`convert_dest.py`、`convert_ja.py` | |
 | `.ctm` | `dc/convert_movie.py all --rate 600` | |
 | `.rpy` | `dc/convert_replay.py trace` → `gcc` → `convert_replay.py pack` | |
+| `start.lz` | `load/pack.c`(`build_disc.sh` の中で毎回作る。先に読む物の圧縮した写し、[LOAD.md](LOAD.md)) | ほかの全部 |
 | `fx.pak`、`pad.bin` | `dc/convert_fx.py`、`all_data.sh` の中(試験用の操作の記録。ゲームのデータではない) | |
 
 ### 試験用のイメージ

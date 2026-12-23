@@ -149,10 +149,25 @@ typedef struct { uint32_t bytes, busy, max, reads; } disc_t;
 static disc_t disc_sec, disc_run;                       /* this second; since driving began */
 static void disc_add(disc_t *d, uint32_t n, uint32_t us) { d->bytes += n; d->busy += us; d->reads++; if(us > d->max) d->max = us; }
 static int disc_speed(const disc_t *d) { return d->busy ? (int)(d->bytes * (1000000.0f / 1024.0f) / d->busy) : 0; }    /* KB/s while reading */
+/* what the drive needs for a command = a + sectors * b; a for a command that goes on where the one before ended, and for one somewhere else. Least squares over all since power on */
+static struct { int n; int64_t x, y, xx, xy; } fit[2];
+static int disc_next = -1;
+static disc_t disc_load; static int loading;            /* only the commands of the loading */
+static void disc_fit(int *kbs, int *next, int *jump) {  /* KB/s, 1/10 ms */
+    float xx = 0, xy = 0;
+    for(int i = 0; i < 2; i++) if(fit[i].n) { xx += (float)fit[i].xx - (float)fit[i].x * fit[i].x / fit[i].n; xy += (float)fit[i].xy - (float)fit[i].x * fit[i].y / fit[i].n; }
+    float b = xx > 0 ? xy / xx : 0;                     /* us for a sector */
+    *kbs = b > 1 ? (int)(2e6f / b) : 0;
+    int *o[2] = { jump, next };
+    for(int i = 0; i < 2; i++) *o[i] = fit[i].n ? (int)(((float)fit[i].y - b * (float)fit[i].x) / fit[i].n / 100.0f) : 0;
+}
 void diag_disc(int sector, int cnt, uint32_t us, int err) {
     if(err) { disc_errors++; printf("DISC ERROR %d at sector %d, %d sectors, %lu ms\n", err, sector, cnt, (unsigned long)us / 1000); }
     int old = irq_disable();
     disc_add(&disc_sec, err ? 0 : cnt * 2048, us); disc_add(&disc_run, err ? 0 : cnt * 2048, us);
+    if(loading) disc_add(&disc_load, err ? 0 : cnt * 2048, us);
+    if(!err && us < 1000000) { int k = sector == disc_next; fit[k].n++; fit[k].x += cnt; fit[k].y += us; fit[k].xx += cnt * cnt; fit[k].xy += (int64_t)cnt * us; }      /* longer ones are accidents: they are in MAX */
+    disc_next = err ? -1 : sector + cnt;
     irq_restore(old);
 }
 
@@ -162,7 +177,7 @@ static int free_ram(void) {
 }
 
 /* ---------------------------------------------------------------- numbers */
-typedef struct { int secs, frames, slow, lowfps, maxframe, gpumax, verts, vbuf, load_ms, ram, vram; float us, wait, gpu; disc_t disc; } stat_t;       /* lowfps in 1/10 */
+typedef struct { int secs, frames, slow, lowfps, maxframe, gpumax, verts, vbuf, load_ms, ram, vram; float us, wait, gpu; disc_t disc, load; } stat_t;       /* lowfps in 1/10 */
 typedef struct { diag_sec_t s; float fps, cpu, wait, gpu, gpumax; int maxframe, disc_ms, t; } rec_t;
 #define WORST 24
 static stat_t sums[DIAG_PLACES];
@@ -292,14 +307,17 @@ void diag_second(const diag_sec_t *s) {
 }
 
 void diag_load(int on, int place) {
-    if(on) { t_load = now_us(); return; }
+    if(on) { t_load = now_us(); memset(&disc_load, 0, sizeof(disc_load)); loading = 1; return; }
+    loading = 0;
     if(place >= 0 && place < DIAG_PLACES) {
         int fr = free_ram(), v = pvr_mem_available();
         stat_t *a = &sums[place];
-        a->load_ms = (int)((now_us() - t_load) / 1000);
+        a->load_ms = (int)((now_us() - t_load) / 1000); a->load = disc_load;
         if(!a->ram || fr < a->ram) a->ram = fr;
         if(!a->vram || v < a->vram) a->vram = v;
         printf("DIAG %s loaded in %d ms, free RAM %d VRAM %d sound %lu\n", place_name[place], a->load_ms, fr, v, (unsigned long)snd_mem_available());
+        int k, n, j; disc_fit(&k, &n, &j);
+        printf("DIAG drive %d KB/s, next %d jump %d x 0.1 ms, %d commands; loading %lu KB %d KB/s max %lu ms\n", k, n, j, fit[0].n + fit[1].n, (unsigned long)disc_load.bytes >> 10, disc_speed(&disc_load), (unsigned long)disc_load.max / 1000);
     }
     memset(&disc_run, 0, sizeof(disc_run));
     skip = 1; t_frame = 0;
@@ -343,13 +361,16 @@ static void page_result(void) {
     }
     int ram = 0, vram = 0;
     for(int i = 0; i < DIAG_PLACES; i++) if(sums[i].ram) { if(!ram || sums[i].ram < ram) ram = sums[i].ram; if(!vram || sums[i].vram < vram) vram = sums[i].vram; }
-    put(10, WHITE, "LEAST FREE: RAM %dK VRAM %dK SOUND %luK", ram >> 10, vram >> 10, (unsigned long)snd_mem_available() >> 10);
+    put(10, WHITE, "FREE RAM %dK VRAM %dK SND %luK %s %s", ram >> 10, vram >> 10, (unsigned long)snd_mem_available() >> 10, cable(), region());
     put(11, WHITE, "DISC TEST: %dKB/S SEEK %d.%dMS MAX %d.%dMS", seq_speed, seek_ms / 10, seek_ms % 10, seek_max / 10, seek_max % 10);
-    put(12, cur.pvrerr || cur.late || cur.dropped ? RED : WHITE, "PVR ERRORS %d LATE %d DROP %d MUSIC GAPS %d", cur.pvrerr, cur.late, cur.dropped, cur.held);
-    put(13, disc_errors || cur.failed ? RED : WHITE, "DISC ERRORS %d BAD CHUNKS %d", disc_errors, cur.failed);
+    put(12, cur.pvrerr || cur.late || cur.dropped || disc_errors || cur.failed ? RED : WHITE, "ERRORS PVR%d LATE%d DROP%d DISC%d BAD%d GAPS%d", cur.pvrerr, cur.late, cur.dropped, disc_errors, cur.failed, cur.held);
+    char s[4][16]; int k, n, j;
+    for(int i = 0; i < DIAG_PLACES; i++) { const stat_t *a = &sums[i]; if(a->load.reads) snprintf(s[i], sizeof(s[i]), "%luK/%lu", (unsigned long)a->load.bytes >> 10, (unsigned long)a->load.max / 1000); else strcpy(s[i], "-"); }
+    put(13, WHITE, "LOAD KB/MAX MS %s %s %s %s", s[0], s[1], s[2], s[3]);
+    disc_fit(&k, &n, &j);
+    put(16, YELLOW, "DRIVE %dKB/S NEXT %d.%dMS JUMP %d.%dMS N%d", k, n / 10, abs(n % 10), j / 10, abs(j % 10), fit[0].n + fit[1].n);
     put(14, bad_files ? RED : WHITE, "MISSING FILES %d %s", bad_files, bad_file);
     put(15, no_mem ? RED : WHITE, "OUT OF MEMORY %d (%lu FOR %08lx)", no_mem, (unsigned long)mem_size, (unsigned long)mem_from);
-    put(16, WHITE, "CABLE %s REGION %s", cable(), region());
 }
 static void page_worst(int from) {
     for(int i = 0; i < 8; i++) {

@@ -21,7 +21,8 @@ aud_bank *aud_bank_load(aud_read_fn rd, void *user);   /* .snd: everything goes 
 int  aud_has(const aud_bank *b, uint32_t id);           /* 1 = the bank has that sound */
 aud_bank *aud_vox_open(aud_read_fn rd, void *user);    /* .vox: only the table; sounds are loaded one by one */
 int  aud_vox_load(aud_bank *b, uint32_t id);           /* I/O thread. Loads one line into a sound RAM slot; 0 = ready for aud_play */
-int  aud_vox_keep(aud_bank *b, uint32_t first, uint32_t last);     /* while loading: keeps the lines first..last of a .vox in main RAM, with one read of any length. Returns the bytes used, 0 = none */
+int  aud_vox_keep(aud_bank *b, uint32_t first, uint32_t last);     /* room in main RAM for the lines first..last of a .vox. Returns the bytes used, 0 = none */
+int  aud_vox_more(aud_bank *b, int go);     /* disc thread: 1 = reads up to 64 KB of them; 0 = is there more to read? They count as kept when all are there */
 int  aud_vox_kept(const aud_bank *b, uint32_t id);     /* 1 = such a line: aud_vox_load needs no disc, any thread may call it */
 void aud_bank_free(aud_bank *b);
 

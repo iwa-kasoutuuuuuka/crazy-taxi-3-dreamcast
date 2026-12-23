@@ -4,12 +4,13 @@
 #define CT3_READAHEAD_H
 #include <stdint.h>
 /* CITY and DRIVER are given back piece by piece as they are read; KEEP, MENU and SCENE stay until ra_drop. SCENE does not wait for a quiet drive */
-enum { RA_KEEP = 1, RA_CITY = 2, RA_DRIVER = 4, RA_MENU = 8, RA_SCENE = 16, RA_OLD = 32 };
+enum { RA_KEEP = 1, RA_CITY = 2, RA_DRIVER = 4, RA_MENU = 8, RA_SCENE = 16, RA_OLD = 32, RA_COMMON = 64 };      /* COMMON: as CITY, but the same for all cities */
 #ifndef CT3_HOST
 int  ra_drive(void *buf, int sector, int n, int mode);        /* gdrom.c: one command, tried again after an error */
 void ra_init(void);                                           /* once, first thing after the start: reads the directory */
 int  ra_want(const char *name, uint32_t off, uint32_t len, int tag);      /* "ac.wal"; len 0 = to the end. 0 = no such file. Calling it again costs nothing */
 int  ra_ready(const char *name, uint32_t off, uint32_t len);  /* 1 = all of it is in RAM */
+int  ra_coming(const char *name, uint32_t off, uint32_t len); /* 1 = some of it was asked for and is not in RAM yet */
 int  ra_busy(void);                                           /* 1 = files are still to come and there is room for them */
 void ra_drop(int tags);
 int  ra_give(void);                                             /* diag.c, when malloc fails: 1 = a block was given back, try again */
@@ -23,6 +24,7 @@ void ra_print(const char *when);
 static inline int ra_want(const char *n, uint32_t o, uint32_t l, int t) { (void)n; (void)o; (void)l; (void)t; return 0; }
 #define ra_ready(n, o, l) 0
 #define ra_busy() 0
+#define ra_coming(n, o, l) 0
 #define ra_drop(t) ((void)(t))
 #define ra_age() ((void)0)
 #define ra_lost() 0

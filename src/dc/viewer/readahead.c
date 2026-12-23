@@ -7,6 +7,7 @@
 #include <string.h>
 #include <unistd.h>
 #include "readahead.h"
+#include "unlz.h"
 
 #define SEC    2048
 #define BLOCK  64                                       /* sectors: one command, 128 KB. Longer ones would keep music and voices waiting */
@@ -15,10 +16,16 @@
 #define ROOM   (1536 * 1024)                            /* main RAM that is never used for reading ahead */
 #define QUIET  100                                      /* ms without anybody else at the drive before the thread begins on its own account */
 
-#define ONCE   (RA_CITY | RA_DRIVER | RA_OLD)
+#define ONCE   (RA_CITY | RA_COMMON | RA_DRIVER | RA_OLD)
 enum { FREE, QUEUED, LOADING, READY };
-typedef struct { uint32_t sec, seq; uint64_t left; uint8_t *mem; uint8_t n, state, tag; } block_t;     /* left: sectors nobody has read yet; tag 0 while LOADING = dropped */
+typedef struct { uint32_t sec, seq; uint64_t left; uint8_t *mem; uint8_t n, state, tag, k, zip; int16_t ent; uint32_t from; } block_t;     /* k sectors at from: where it lies on the disc, zip = packed; ent: in start.lz. left: sectors nobody has read yet; tag 0 while LOADING = dropped */
 typedef struct { char name[24]; uint32_t sec, size; } entry_t;
+/* start.lz (tools/load/pack.c): blocks of the files that are read ahead, packed, those of one place one after the other; a block may be there several times. Without it everything comes from the files */
+typedef struct { uint16_t file; uint8_t unit, n; uint32_t at; } ent_t;       /* file: number in cat; at: sector << 8 | sectors */
+static ent_t *ents;
+static int nent;
+static uint32_t lz_sec, head;                           /* where the drive stands */
+static uint8_t *flat; static uint32_t flat_sec; static int flat_busy;      /* the last block of the menus that was read in parts, unpacked */
 
 static block_t B[BLOCKS];
 static entry_t *cat;
@@ -50,9 +57,33 @@ static block_t *at(uint32_t sec) { for(int i = 0; i < BLOCKS; i++) if(B[i].state
 static uint32_t gap(uint32_t sec, uint32_t n) { for(int i = 0; i < BLOCKS; i++) if(B[i].state && B[i].sec > sec && B[i].sec - sec < n) n = B[i].sec - sec; return n; }
 static uint64_t bits(uint32_t from, uint32_t n) { return (n >= 64 ? ~0ull : (1ull << n) - 1) << from; }
 
+/* the nearest copy in front of the drive */
+static void locate(block_t *b) {
+    b->from = b->sec; b->k = b->n; b->zip = 0;
+    if(b->ent < 0 || !nent) return;
+    const ent_t *q = &ents[b->ent];
+    uint32_t best = 0xffffffff;
+    for(int i = 0; i < nent; i++) if(ents[i].file == q->file && ents[i].unit == q->unit) {
+        uint32_t s = lz_sec + (ents[i].at >> 8);
+        if(s - head < best) { best = s - head; b->from = s; b->k = (uint8_t)ents[i].at; }
+    }
+    b->zip = b->k < b->n;
+}
+static int find_ent(int file, uint32_t unit) { for(int i = 0; i < nent; i++) if(ents[i].file == file && ents[i].unit == unit) return i; return -1; }
+/* with the lock, gives it back meanwhile. A damaged block: from now on everything comes from the files */
+static int unpack(block_t *b, void *to) {
+    const uint8_t *z = b->mem; uint32_t n = b->n * SEC, k = b->k * SEC;
+    b->state = LOADING; mutex_unlock(&lock);
+    int ok = unlz(to, n, z, k) == n;
+    mutex_lock(&lock);
+    b->state = READY; cond_broadcast(&change);
+    if(!ok) { printf("CT3DC: read ahead: a packed block is damaged\n"); nent = 0; clear(b); }
+    return ok;
+}
+
 /* one command for somebody else than the thread; with the lock, gives it back meanwhile */
 static int other(void *buf, uint32_t sec, uint32_t n, int mode) {
-    want++; mutex_unlock(&lock);
+    want++; head = sec + n; mutex_unlock(&lock);
     int r = ra_drive(buf, (int)sec, (int)n, mode);
     mutex_lock(&lock);
     if(!--want) cond_broadcast(&change);
@@ -72,16 +103,35 @@ int __wrap_cdrom_read_sectors_ex(void *buf, int sector, int count, int mode) {
         if(b && b->state == READY) {
             uint32_t k = sec - b->sec;
             m = b->n - k; if(m > n) m = n;
-            memcpy(o, b->mem + k * SEC, m * SEC); n_ram += m;
-            if(b->tag & ONCE) { b->left &= ~bits(k, m); if(!b->left) clear(b); }
+            const uint8_t *from = b->mem;
+            if(b->zip && m == b->n && !((uintptr_t)o & 3)) { if(!unpack(b, o)) continue; from = NULL; }        /* all of it: straight to its place */
+            else if(b->zip) {
+                uint8_t *raw = b->tag & ONCE ? __real_memalign(32, b->n * SEC) : NULL;
+                if(raw) { if(unpack(b, raw)) { free(b->mem); b->mem = raw; b->zip = 0; b->k = b->n; } else free(raw); continue; }
+                if(flat_sec != b->sec) {
+                    if(flat_busy) { cond_wait(&change, &lock); continue; }
+                    uint32_t s = b->sec;
+                    flat_busy = 1; flat_sec = 0;
+                    int ok = unpack(b, flat);
+                    flat_busy = 0; if(ok) flat_sec = s;
+                    cond_broadcast(&change); if(!ok) continue;
+                }
+                from = flat;
+            }
+            if(from) memcpy(o, from + k * SEC, m * SEC);
+            n_ram += m;
+            if(!b->tag) clear(b);                       /* dropped while it was unpacked */
+            else if(b->tag & ONCE) { b->left &= ~bits(k, m); if(!b->left) clear(b); }
         }
         else if(b && (b->state == LOADING || (hurry && !stuck && !hold))) { cond_wait(&change, &lock); continue; }
         else {
             /* not begun: take it out of the list and read it straight to where it belongs, unless only a part is wanted now or it is to be kept */
-            if(b && (!(b->tag & ONCE) || b->sec != sec || b->n > n) && (b->mem = __real_memalign(32, b->n * SEC))) {
+            if(b) locate(b);
+            if(b && (b->zip || !(b->tag & ONCE) || b->sec != sec || b->n > n) && (b->mem = __real_memalign(32, b->k * SEC))) {
                 b->state = LOADING;
-                r = other(b->mem, b->sec, b->n, CDROM_READ_DMA);
+                r = other(b->mem, b->from, b->k, CDROM_READ_DMA);
                 if(r != ERR_OK || !b->tag) clear(b); else b->state = READY;
+                if(b->state == FREE) r = ERR_OK;        /* the rest of this loop tries the file itself */
                 cond_broadcast(&change);
                 continue;
             }
@@ -104,14 +154,15 @@ static void *work(void *p) {
         for(int i = 0; i < BLOCKS; i++) if(B[i].state == QUEUED && (!b || (B[i].tag == RA_DRIVER) > (b->tag == RA_DRIVER) || ((B[i].tag == RA_DRIVER) == (b->tag == RA_DRIVER) && B[i].seq < b->seq))) b = &B[i];
         if(!b || want) { cond_wait(&change, &lock); continue; }
         int wait = hold || (!hurry && b->tag != RA_SCENE && timer_ms_gettime64() - last_other < QUIET);
-        if(!wait && (room() < (b->tag & (RA_DRIVER | RA_SCENE) ? ROOM * 2 / 3 : ROOM) + BLOCK * SEC || !(b->mem = __real_memalign(32, b->n * SEC)))) {       /* go on when something has been given back */
+        if(!wait) locate(b);
+        if(!wait && (room() < (b->tag & (RA_DRIVER | RA_SCENE) ? ROOM * 2 / 3 : ROOM) + (size_t)b->k * SEC || !(b->mem = __real_memalign(32, b->k * SEC)))) {       /* go on when something has been given back */
             if(!stuck) { stuck = 1; cond_broadcast(&change); }
             wait = 1;
         }
         if(wait) { mutex_unlock(&lock); thd_sleep(20); mutex_lock(&lock); continue; }
-        stuck = 0; b->state = LOADING;
+        stuck = 0; b->state = LOADING; head = b->from + b->k;
         mutex_unlock(&lock);
-        int r = ra_drive(b->mem, (int)b->sec, b->n, CDROM_READ_DMA);
+        int r = ra_drive(b->mem, (int)b->from, b->k, CDROM_READ_DMA);
         mutex_lock(&lock);
         bad = r == ERR_OK ? 0 : bad + 1;
         if(r != ERR_OK || !b->tag) clear(b); else b->state = READY;     /* after an error whoever needs it tries for himself */
@@ -123,6 +174,30 @@ static void *work(void *p) {
 }
 
 static uint32_t le32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
+static void open_lz(void) {
+    uint32_t *h, nf, ne, k;
+    int c = 0;
+    while(c < ncat && strcmp(cat[c].name, "start.lz")) c++;
+    if(c == ncat || !(h = memalign(32, 16 * SEC))) return;
+    /* the table is 9 sectors long */
+    if(ra_drive(h, (int)cat[c].sec, 16, CDROM_READ_DMA) != ERR_OK || h[0] != 0x315a5443 || (k = h[3]) > 16 || (nf = h[1]) > 1024 || (ne = h[2]) > 4096 || 16 + nf * 28 + ne * 8 > k * SEC || !(ents = malloc((ne + 1) * sizeof(*ents)))) { free(h); return; }
+    const uint8_t *f = (const uint8_t *)(h + 4), *e = f + nf * 28;
+    for(uint32_t i = 0; i < ne; i++, e += 8) {
+        ent_t *q = &ents[nent];
+        memcpy(q, e, 8);
+        if(q->file >= nf) continue;
+        const uint8_t *g = f + q->file * 28;
+        int j = 0;
+        while(j < ncat && (strncmp(cat[j].name, (const char *)g, 24) || cat[j].size != le32(g + 24))) j++;
+        uint32_t s = q->at >> 8, n = q->at & 255;
+        if(j == ncat || !n || n > q->n || q->n > BLOCK || s < k || (s + n) * SEC > cat[c].size || (q->unit * BLOCK + q->n - 1u) * SEC >= cat[j].size) continue;
+        q->file = (uint16_t)j; nent++;
+    }
+    free(h);
+    lz_sec = cat[c].sec;
+    if(!(flat = memalign(32, BLOCK * SEC))) nent = 0;
+    printf("CT3DC: read ahead: %d packed blocks\n", nent);
+}
 void ra_init(void) {
     CDROM_TOC toc;
     uint32_t base;
@@ -152,37 +227,42 @@ void ra_init(void) {
         ncat = k;
         if(!pass && !(cat = malloc((size_t)(k + 1) * sizeof(*cat)))) { ncat = 0; free(h); return; }
     }
-    B[0] = (block_t){ base + 16, seq++, 0, h, HEAD, READY, RA_KEEP };       /* the file system mounts the disc out of this one, too */
+    B[0] = (block_t){ .sec = base + 16, .seq = seq++, .mem = h, .n = HEAD, .k = HEAD, .state = READY, .tag = RA_KEEP, .ent = -1 };       /* the file system mounts the disc out of this one, too */
     for(int i = 0; i < ncat; i++) if(cat[i].sec < base + 16 + B[0].n && cat[i].sec > base + 16) B[0].n = (uint8_t)(cat[i].sec - (base + 16));
+    open_lz();
     alive = 1;
     if(!thd_create(true, work, NULL)) alive = 0;
     printf("CT3DC: read ahead: %d files\n", ncat);
 }
 
 /* the sectors of a part of a file */
-static int span(const char *name, uint32_t off, uint32_t len, uint32_t *first, uint32_t *end, uint32_t *start) {
+static int span(const char *name, uint32_t off, uint32_t len, uint32_t *first, uint32_t *end, uint32_t *start) {      /* 1 + number in cat */
     for(int i = 0; i < ncat; i++) if(!strcmp(cat[i].name, name)) {
         uint32_t size = cat[i].size;
         if(off >= size) return 0;
         if(!len || len > size - off) len = size - off;
         *start = cat[i].sec; *first = cat[i].sec + off / SEC; *end = cat[i].sec + (off + len + SEC - 1) / SEC;
-        return 1;
+        return i + 1;
     }
     return 0;
 }
 int ra_want(const char *name, uint32_t off, uint32_t len, int tag) {
     uint32_t s, e, start;
-    if(!alive || !span(name, off, len, &s, &e, &start)) return 0;
+    int c, x;
+    if(!alive || !(c = span(name, off, len, &s, &e, &start))) return 0;
     mutex_lock(&lock);
     while(s < e) {
         block_t *b = at(s);
         if(b) { if(b->tag != RA_KEEP) b->tag = (uint8_t)tag; s = b->sec + b->n; continue; }
         uint32_t n = BLOCK - (s - start) % BLOCK;
         if(n > e - s) n = e - s;
-        n = gap(s, n);
+        n = gap(s, n); x = -1;
+        if(tag != RA_SCENE && !((s - start) % BLOCK) && (x = find_ent(c - 1, (s - start) / BLOCK)) >= 0) {      /* scenes: unpacking would cost time while driving */
+            if(ents[x].n < n || gap(s, ents[x].n) < ents[x].n) x = -1; else n = ents[x].n;
+        }
         for(b = B; b < B + BLOCKS && b->state; b++) ;
         if(b == B + BLOCKS) break;                      /* too much: the rest is read the usual way */
-        *b = (block_t){ s, seq++, bits(0, n), NULL, (uint8_t)n, QUEUED, (uint8_t)tag };
+        *b = (block_t){ .sec = s, .seq = seq++, .left = bits(0, n), .n = (uint8_t)n, .k = (uint8_t)n, .state = QUEUED, .tag = (uint8_t)tag, .ent = (int16_t)x };
         s += n;
     }
     cond_broadcast(&change);
@@ -196,6 +276,15 @@ int ra_ready(const char *name, uint32_t off, uint32_t len) {
     while(s < e) { const block_t *b = at(s); if(!b || b->state != READY) break; s = b->sec + b->n; }
     mutex_unlock(&lock);
     return s >= e;
+}
+int ra_coming(const char *name, uint32_t off, uint32_t len) {
+    uint32_t s, e, start;
+    int r = 0;
+    if(!alive || !span(name, off, len, &s, &e, &start)) return 0;
+    mutex_lock(&lock);
+    while(s < e && !r) { const block_t *b = at(s); if(b) { r = !stuck && (b->state == QUEUED || b->state == LOADING); s = b->sec + b->n; } else s += gap(s, e - s); }
+    mutex_unlock(&lock);
+    return r;
 }
 int ra_busy(void) {
     int n = 0;
@@ -231,7 +320,7 @@ void ra_hold(int on) { set(&hold, on); }
 void ra_print(const char *when) {
     int q = 0, r = 0;
     mutex_lock(&lock);
-    for(int i = 0; i < BLOCKS; i++) { if(B[i].state == QUEUED) q += B[i].n; if(B[i].state == READY) r += B[i].n; }
+    for(int i = 0; i < BLOCKS; i++) { if(B[i].state == QUEUED) q += B[i].n; if(B[i].state == READY) r += B[i].k; }
     unsigned long a = n_ram * 2, b = n_drive * 2;
     mutex_unlock(&lock);
     printf("AHEAD %s: in RAM %d KB, to come %d KB; given from RAM %lu KB, read the usual way %lu KB, room %lu KB\n", when, r * 2, q * 2, a, b, (unsigned long)room() / 1024);

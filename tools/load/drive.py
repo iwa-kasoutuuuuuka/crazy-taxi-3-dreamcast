@@ -3,7 +3,12 @@ import sys, re
 print('%-10s %4s | %28s | %17s | %21s | %s' % ('', 's', 'missing in front: min 5% 50%', 'nearer 1000/2000', 'music ms: min 5% 50%', 'chunks waiting: mean max; breaks'))
 for fn in sys.argv[1:]:
     t = open(fn, encoding='latin1').read().replace('\r', ''); t = t[t.index('@S', t.index(' play') - 14):]
-    n = [tuple(map(int, m)) for m in re.findall(r'^@N (\d+) (-?\d+) (-?\d+) (-?\d+)$', t, re.M)][2:]
+    n = []; skip = 1            # the first record of every round also covers the loading before it, when nothing was there
+    for l in t.split('\n'):
+        if re.match(r'@S \d+ (?!play)', l): skip = 1
+        m = re.match(r'@N (\d+) (-?\d+) (-?\d+) (-?\d+)$', l)
+        if m and not skip: n.append(tuple(map(int, m.groups())))
+        elif m: skip = 0
     f = sorted(x[1] for x in n); mu = sorted(x[3] for x in n); p = [int(x) for x in re.findall(r'pending (\d+)', t)][1:]; h = re.findall(r'held (\d+)', t)
     q = lambda a, k: a[min(len(a) - 1, int(len(a) * k))]
     v = lambda x: '-' if x > 1e8 else str(x)
