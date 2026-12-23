@@ -22,7 +22,7 @@ def main():
         if o: sets.setdefault(o, []).append(t)
     sets[(0x27A,)] = [0]; L = []                                              # 97 0x1000: 頭に付ける物
     with tempfile.TemporaryDirectory(dir=a.out) as tmp:
-        B = types.SimpleNamespace(out=tmp, max_tex=128, fill=.32, top=.2)
+        B = types.SimpleNamespace(out=tmp, max_tex=128, fill=.32, top=.2, tex_target=3000000)      # few and small: textures without compression where it pays
         for k, (o, ts) in enumerate(sorted(sets.items(), key=lambda x: x[1])):
             n = "o%02d" % ts[0]; bone = {}; B.max_tex = 32 if ts[0] == 0 else 128
             for i in o: m = np.eye(4); bone[i] = m

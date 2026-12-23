@@ -1,4 +1,4 @@
-/* made by build/work_cx2/convert_cx2.py from default.xbe - do not edit */
+/* made by tools/dc/convert_cx2.py from default.xbe - do not edit */
 static const float xvert[269][3] = {
     {-295.f, 5.f, -7491.f},
     {295.f, 5.f, -7491.f},

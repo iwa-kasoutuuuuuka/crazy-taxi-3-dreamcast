@@ -61,11 +61,12 @@ def addr_mode(f):
 
 def rgba(w): return np.array([w >> 24 & 255, w >> 16 & 255, w >> 8 & 255, w & 255]) / 255.0
 
+FIXED = os.environ.get("CT3_FIXED_LIGHT") == "1"         # what stands still (sky, sea, cities, things of Crazy X): one light for all, never lit by the program. Cars, people and props of the cities are lit where they are (light.c)
 def ndl45(ny):
     """max(0, N.L) for a light 45 degrees high, averaged over all headings of the thing"""
     f = np.linspace(0, np.pi, 33)[:, None]; ny = np.clip(np.asarray(ny, float), -1, 1); h = np.sqrt(1 - ny * ny); return np.maximum(0, .70710678 * (ny + h * np.cos(f))).mean(0)
 def lit(m):
-    e = rgba(m["hdr"][14])[:3].mean(); return bool(m["tag"] & 2) and e <= .5 * (e + .75 * rgba(m["hdr"][12])[:3].mean() + .3 * rgba(m["hdr"][11])[:3].mean())
+    e = rgba(m["hdr"][14])[:3].mean(); return not FIXED and bool(m["tag"] & 2) and e <= .5 * (e + .75 * rgba(m["hdr"][12])[:3].mean() + .3 * rgba(m["hdr"][11])[:3].mean())
 def shade_ac(vb, m, up=None):
     n = vb["n"]; h = m["hdr"]; nrm = gxmd.field(vb, "nrm") if "nrm" in vb["off"] else np.zeros((n, 3)); vc = bool(m["tag"] & 0x10); one = np.ones((n, 4)); col = lambda k: gxmd.field(vb, k)[:, [2, 1, 0, 3]] / 255.
     def pick(k, x0, mc):
@@ -74,7 +75,7 @@ def shade_ac(vb, m, up=None):
     return np.clip(np.concatenate([rgba(h[14])[:3] + am[:, :3] * .75 + di[:, :3] * .9 * k, di[:, 3:]], 1), 0, 1), nrm
 def shade(vb, m, A, stat):
     """float RGBA per vertex of the buffer, lighting baked"""
-    if m["tag"] & 2: return shade_ac(vb, m)
+    if m["tag"] & 2 and not FIXED: return shade_ac(vb, m)
     n = vb["n"]; baked = bool(m["tag"] & 0x10) and "col" in vb["off"]; h = m["hdr"]
     nrm = gxmd.field(vb, "nrm") if "nrm" in vb["off"] else np.zeros((n, 3))
     L = np.array(A.sun, float); k = np.clip(nrm @ L, 0, None)[:, None] * A.sun_scale if "nrm" in vb["off"] else np.full((n, 1), A.sun_scale)
@@ -330,7 +331,7 @@ def levels(art, base):
 def pad(b, n): return b + b"\0" * (-len(b) % n)
 
 def convert(city, A):
-    A.tex_target = A.tex_target or {"ac": 2880000, "lv": 2650000}.get(city, 3000000)      # room for people, screen texts and cars in VRAM
+    if A.tex_target is None: A.tex_target = {"ac": 2880000, "lv": 2650000}.get(city, 3000000)      # 0 = everything small (people); room for people, screen texts and cars in VRAM
     t0 = time.time(); bank, far = CITY[city]; art = open(os.path.join(ROOT, f"extracted/Media/bank{bank}.art"), "rb").read(); es = gxtx.offsets(art); raw = []; dims = []
     for e in es:
         lv = levels(art, e); im = lv[0]; a = im[..., 3].astype(int); raw.append(lv)
@@ -394,7 +395,7 @@ def jobs_src(keys, i): return min(k[0] for k, v in keys.items() if v == i)
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(); ap.add_argument("city", choices=[*CITY, "all"]); ap.add_argument("--out", default=os.path.join(ROOT, "build", "data"))
     ap.add_argument("--sun", type=float, nargs=3, default=(.4, .8, .45)); ap.add_argument("--sun-scale", type=float, default=.7); ap.add_argument("--ambient-scale", type=float, default=1.); ap.add_argument("--emissive-scale", type=float, default=1.)
-    ap.add_argument("--lit-baked", type=int, default=0); ap.add_argument("--split-normals", type=int, default=0); ap.add_argument("--pos-scale", default="auto"); ap.add_argument("--merge-radius", type=float, default=600.); ap.add_argument("--tex-target", type=int, default=0); ap.add_argument("--max-tex", type=int, default=512); ap.add_argument("--jobs", type=int, default=9)
+    ap.add_argument("--lit-baked", type=int, default=0); ap.add_argument("--split-normals", type=int, default=0); ap.add_argument("--pos-scale", default="auto"); ap.add_argument("--merge-radius", type=float, default=600.); ap.add_argument("--tex-target", type=int, default=None); ap.add_argument("--max-tex", type=int, default=512); ap.add_argument("--jobs", type=int, default=9)
     A = ap.parse_args()
     if A.city == "all":
         rest = [a for a in sys.argv[1:] if a != "all"]; ps = [subprocess.Popen([sys.executable, __file__, c, *rest], stdin=subprocess.DEVNULL) for c in CITY]; sys.exit(max(p.wait() for p in ps))

@@ -2,7 +2,7 @@
 usage: convert_window.py [--out DIR] [--png DIR]      既定の出力先 build/work_end2/out
 出力: pause.pak (枠と書体 9。起動時に読んで持ち続ける)、map.pak (地図、丸、CLEARED、枠、書体 5 と 10)、src/dc/window_data.h (元のコードを動かして記録した位置と、上下左右の行き先の表)
 pak は convert_ui.py と同じ CTUI。全部 VQ (4444 乗算済み / 565) なので色表を使わない。
-先に python build/work_end2/ref/ref2.py で ref2.json (元の描画の記録) を作る。"""
+先に python tools/dc/window_ref.py で ref2.json (元の描画の記録) を作る。"""
 import os, sys, json, zlib, argparse
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from convert_ui import *

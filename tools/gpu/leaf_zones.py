@@ -49,7 +49,7 @@ def groups(mask,mid):
             a,b=best[1:]; q=g.pop(a)+g.pop(b); g[a|b]=g.get(a|b,[])+q
         out+=[(m,sorted(v,key=lambda j:mid[j][0]+mid[j][2])) for m,v in g.items() if m]
     return sorted(out,key=lambda x:x[1][0])
-def run(src,dst,jobs=5):
+def run(src,dst,jobs=int(os.environ.get("JOBS",5))):
     p=Pack(src); leaf,tri,road,C=scene(p); al=(p.tex[leaf].levels()[0][...,3]>.5).astype("u1").copy(); mid=np.array([c[4] for c in C],"f4").copy(); nc=len(C)
     dll=os.path.join(tempfile.mkdtemp(prefix="ct3gpu_"),"leafzone.dll" if os.name=="nt" else "leafzone.so"); subprocess.check_call(["gcc","-O3","-ffast-math","-shared"]+([] if os.name=="nt" else ["-fPIC"])+["-o",dll,os.path.join(HERE,"leafzone.c"),"-lm"])
     P,_=eyes(road,1,20000,0); Q=P[:,[0,2]]; Z=Q[np.random.default_rng(5).choice(len(Q),NZ,replace=False)]

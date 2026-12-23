@@ -1,4 +1,4 @@
-/* made by build/work_cx2/gen_cars.py from default.xbe and PEV_*.bin - do not edit */
+/* made by tools/dc/convert_cxcars.py from default.xbe and PEV_*.bin - do not edit */
 static const struct { float pos[3]; uint16_t yaw; } xcar[1016] = {
     {{14645.103515625f, -1199.9998779296875f, 7200.4365234375f}, 0},
     {{14550.291015625f, -1200.0f, 8560.3896484375f}, 0},
