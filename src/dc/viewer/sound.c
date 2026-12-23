@@ -151,7 +151,7 @@ static int low(int s) { s = SONG[s]; return aud_stream_active(s) && aud_stream_m
 /* Stream 1 has three users: long speech (this thread), movies and the crowd (main thread, from RAM). Only the one that opened it may fill it:
    two at once count wrongly and never end */
 static int speech_low(void) { return speech != FILEHND_INVALID && aud_stream_active(1) && aud_stream_ms(1) < 1500; }
-void sound_io(void) {
+void sound_io(void (*between)(void)) {
     if(!on || disc_lost()) return;
     mutex_lock(&lock);
     if(long_want) {
@@ -178,7 +178,7 @@ void sound_io(void) {
     }
     if(first == 2) { first = 0; play_list(); }
     if(song_over()) { if((tries || plays(cur) || !aud_stream_cut(SONG[cur])) && ++at >= nlist) at = 0; play_list(); }       /* broken off: that song again, not the next */
-    for(int s = 0; s < 2; s++) if(low(s)) while(aud_stream_fill(SONG[s]) > 0) ;
+    for(int s = 0; s < 2; s++) if(low(s)) while(aud_stream_fill(SONG[s]) > 0) between();
     mutex_unlock(&lock);
 }
 static int roof;

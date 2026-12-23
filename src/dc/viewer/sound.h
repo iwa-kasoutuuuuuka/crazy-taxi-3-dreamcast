@@ -10,7 +10,7 @@
 #define sound_banks() ((void)0)
 #define sound_city(c, b) ((void)(c), (void)(b))
 #define sound_scene(c) ((void)(c))
-#define sound_io() ((void)0)
+#define sound_io(f) ((void)(f))
 #define sound_frame(d, h, n) ((void)(d), (void)(h), (void)(n))
 #define sound_step(d, w) ((void)(d), (void)(w))
 #define sound_place(r, u) ((void)(r), (void)(u))
@@ -65,7 +65,7 @@ void sound_mute(int on);            /* the music runs on unheard. Every frame */
 /* driving music of city 0 ac, 1 lv, 2 sa.  songs = setting of that city (prog_opt()->bgm): 0 THE OFFSPRING, 1 SILVER BULLIT, 2 BAD RELIGION: its three
    songs in turn, again and again; 3 = all nine in random order.  It waits for sound_go. SOUND_DEMO: the song of the city's demonstration, SOUND_ENDING: of its ending (docs/MISC.md B) */
 void sound_city(int city, int songs);
-void sound_io(void);                /* disc thread, between two city reads */
+void sound_io(void (*between)(void));       /* disc thread, between two city reads. between: called after every 64 KB of a song, for what cannot wait until its buffer is full */
 void sound_place(int roof, int under);       /* before sound_step: 0x2234E0 bit 0, something is above the car: its own noise of the road, reverb; under: below the surface of water */
 void sound_step(const drive_info_t *d, int water);     /* game thread, after every 1/60 s step: gears, hops, hits, tyres; water: the car is below the surface */
 /* game thread, once per frame: car (NULL = not driving), its hit flags of all steps since the last call, number of those steps */

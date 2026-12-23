@@ -20,9 +20,11 @@ void aud_update(void);          /* once per frame: moves music to sound RAM, end
 aud_bank *aud_bank_load(aud_read_fn rd, void *user);   /* .snd: everything goes to sound RAM */
 int  aud_has(const aud_bank *b, uint32_t id);           /* 1 = the bank has that sound */
 aud_bank *aud_vox_open(aud_read_fn rd, void *user);    /* .vox: only the table; sounds are loaded one by one */
-int  aud_vox_load(aud_bank *b, uint32_t id);           /* I/O thread. Loads one line into a sound RAM slot; 0 = ready for aud_play */
+int  aud_vox_load(aud_bank *b, uint32_t id);           /* I/O thread. Loads one line into sound RAM, over the one not used for the longest time; 0 = ready for aud_play */
+int  aud_vox_there(const aud_bank *b, uint32_t id);    /* 1 = such a line is in sound RAM; asking counts as use */
+void aud_vox_wide(int on);      /* 1 = lines may also use the ring of AUD_CHEER, 156 KB instead of 96: the normal state. 0 = before a stage with a crowd; stops the lines in there */
 int  aud_vox_keep(aud_bank *b, uint32_t first, uint32_t last);     /* room in main RAM for the lines first..last of a .vox. Returns the bytes used, 0 = none */
-int  aud_vox_more(aud_bank *b, int go);     /* disc thread: 1 = reads up to 64 KB of them; 0 = is there more to read? They count as kept when all are there */
+int  aud_vox_more(aud_bank *b, int go);     /* disc thread: 1 = reads up to 64 KB of them; 0 = is there more to read? A line counts as kept as soon as it is there */
 int  aud_vox_kept(const aud_bank *b, uint32_t id);     /* 1 = such a line: aud_vox_load needs no disc, any thread may call it */
 void aud_bank_free(aud_bank *b);
 
@@ -42,6 +44,7 @@ void aud_room(int kind);
 
 /* s = 0: music, s = 1: movies, long loops of the Crazy X stages, s = 2: cheers there, s = 3: every other song. Each takes 60 KB of sound RAM and 64 KB of main RAM */
 #define AUD_STREAMS 4
+#define AUD_CHEER 2                                          /* opens only after aud_vox_wide(0) */
 #define AUD_SONG2 3                                          /* the second stream for songs, so that two can overlap */
 int  aud_stream_open(int s, aud_read_fn rd, void *user, int vol); /* I/O thread; starts by itself when enough is buffered */
 int  aud_stream_fill(int s);    /* I/O thread: at most one read of <= AUD_READ_MAX. 1 = read, 0 = nothing to do, -1 = error */

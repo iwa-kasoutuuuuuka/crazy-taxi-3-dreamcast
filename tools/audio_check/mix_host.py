@@ -35,6 +35,8 @@ p = H + '/host.c'; t = rd(p)
 t = rep(t, 'if(T[b].wake > clk) clk = T[b].wake;', 'if(T[b].wake > clk) { clk = T[b].wake; sim_run(clk); }')
 t = rep(t, 'static void turn(void) {', 'void sim_run(double); void sim_finish(void); void sim_picture(void); void sim_say(const char *); double sim_clock(void) { return clk; }\nstatic void turn(void) {')
 t = rep(t, 'int __wrap_usleep(', 'int host_trylock(pthread_mutex_t *m) { if(*(int *)m) return -1; *(int *)m = me + 1; return 0; }\nint __wrap_usleep(')
+t = rep(t, '    rest(t / 2);\n    if(!okf(f, "read (closed meanwhile)")) return -1;\n    c = read(', '    rest(t / 2); sim_read(F[f].name, n, t);\n    if(!okf(f, "read (closed meanwhile)")) return -1;\n    c = read(')
+t = rep(t, 'static void turn(void) {', 'void sim_read(const char *, size_t, double);\nstatic void turn(void) {')
 t = rep(t, 'if(gsteps == 1 && in_v < 2) {', 'if(0) {')           # no jump of the clock
 t = rep(t, 'static int once; if(once++) _exit(code);', 'static int once; if(once++) _exit(code); sim_finish();')
 t = rep(t, '    if(*want) picture();', '    sim_picture(); if(*want) picture();'); wr(p, t)

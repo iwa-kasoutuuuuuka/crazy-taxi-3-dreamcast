@@ -18,10 +18,12 @@ static void *slurp(const char *dir, const char *f, size_t *n) { char s[600]; FIL
 struct aud_bank { uint8_t *b; uint32_t n; }; static struct { aud_bank *b; uint32_t id; int busy; } vs[3]; static struct { int end, slot; uint32_t id; } vh[4096]; static int nh = 1, played, vio, vbytes, sstep; int aud_effects = 255;
 static const uint32_t *ent(aud_bank *b, uint32_t id) { uint32_t i; for (i = 0; i < b->n; i++) { const uint32_t *e = (const uint32_t *)(void *)(b->b + 32 + 32 * i); if (e[0] == id) return e; } return NULL; }
 int aud_vox_load(aud_bank *b, uint32_t id) { int i, k; const uint32_t *e = ent(b, id); if (!e) { if (!bad) printf("line %x is not in the file\n", (unsigned)id), err++; return -1; } if (bad && rnd() % 5 == 0) return -1; for (i = 0; i < 3; i++) if (vs[i].b == b && vs[i].id == id) return 0; for (k = 0; k < 3; k++) { i = (sstep + k) % 3; if (vs[i].busy <= frame) { vs[i].b = b; vs[i].id = id; sstep = i + 1; vio++; vbytes += (int)e[2]; return 0; } } return -1; }
-int aud_play(aud_bank *b, uint32_t id, int vol, int pan, int pitch, int fl) { int i; const uint32_t *e; (void)pitch; (void)fl; CHECK(vol >= 0 && vol <= 255 && pan >= 0 && pan <= 255, "volume %d pan %d", vol, pan); if (!b) return 0; for (i = 0; i < 3; i++) if (vs[i].b == b && vs[i].id == id) { e = ent(b, id); if (nh > 4000) nh = 1; vh[nh].end = frame + (int)(e[3] * 60 / e[5]) + 1; vh[nh].slot = i; vh[nh].id = id; vs[i].busy = vh[nh].end; played++; return nh++; } return 0; }
+int aud_vox_there(const aud_bank *b, uint32_t id) { int i; for (i = 0; i < 3; i++) if (vs[i].b == b && vs[i].id == id) return 1; return 0; }
+int aud_vox_kept(const aud_bank *b, uint32_t id) { (void)b; (void)id; return 0; }
+int aud_play(aud_bank *b, uint32_t id, int vol, int pan, int pitch, int fl) { int i; const uint32_t *e; (void)pitch; (void)fl; CHECK(vol >= 0 && vol <= 510 && pan >= 0 && pan <= 255, "volume %d pan %d", vol, pan); if (!b) return 0; for (i = 0; i < 3; i++) if (vs[i].b == b && vs[i].id == id) { e = ent(b, id); if (nh > 4000) nh = 1; vh[nh].end = frame + (int)(e[3] * 60 / e[5]) + 1; vh[nh].slot = i; vh[nh].id = id; vs[i].busy = vh[nh].end; played++; return nh++; } return 0; }
 int aud_playing(int h) { return h > 0 && h < 4096 && vh[h].end > frame; }
 void aud_stop(int h) { if (aud_playing(h)) { vh[h].end = frame; vs[vh[h].slot].busy = frame; } }
-void aud_volume(int h, int v) { (void)h; CHECK(v >= 0 && v <= 255, "volume %d", v); } void aud_pan(int h, int v) { (void)h; CHECK(v >= 0 && v <= 255, "pan %d", v); }
+void aud_volume(int h, int v) { (void)h; CHECK(v >= 0 && v <= 510, "volume %d", v); } void aud_pan(int h, int v) { (void)h; CHECK(v >= 0 && v <= 255, "pan %d", v); }
 void aud_pitch(int h, int p) { (void)h; (void)p; } void aud_rate(int h, uint32_t q) { (void)h; (void)q; }
 
 /* ---- disc: about 12x speed, one file at a time */

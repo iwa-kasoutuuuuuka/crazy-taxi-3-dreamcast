@@ -17,6 +17,7 @@ static inline int mutex_unlock(mutex_t *m) { *m = 0; return 0; }
 static inline int mutex_trylock(mutex_t *m) { if(*m) return -1; *m = 1; return 0; }
 static inline int irq_disable(void) { return 0; }
 static inline void irq_restore(int o) { (void)o; }
+static inline void thd_sleep(unsigned ms) { (void)ms; }
 uint64_t timer_ms_gettime64(void);
 int snd_init(void); uint32_t snd_mem_malloc(size_t n); void snd_mem_free(uint32_t a);
 int snd_sfx_chn_alloc(void); void snd_sfx_chn_free(int c);

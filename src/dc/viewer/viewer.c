@@ -150,6 +150,7 @@ static void do_sound(const drive_info_t *d, unsigned hit, int steps) {
 
 static void read_land(void);
 static void read_pass(void);
+static void read_voice(void);
 static volatile int late_go;                            /* what the player does not miss in the first seconds of a drive is read during the countdown, a piece at a time */
 static int late_work(void) { return bigscreen_more(0) || sound_voices_more(0); }
 static void *io_thread(void *p) {
@@ -157,11 +158,11 @@ static void *io_thread(void *p) {
     for(;;) {
         sem_wait(&io_sem);                              /* not sem_wait_timed: with sound on, that crashed KallistiOS within seconds (docs/AUDIO.md) */
         music_asked = 0;
-        sound_io();
+        sound_io(read_voice);
         read_pass();
-        sound_io();                                     /* the music never waits for more than one of the others */
+        sound_io(read_voice);                           /* the music never waits for more than one of the others */
         read_land();
-        sound_io();
+        sound_io(read_voice);
         int c = io_chunk;
         if(late_go) { if(c < 0 && !bigscreen_more(1)) sound_voices_more(1); late_go = 0; }
         if(c < 0) continue;
@@ -1183,17 +1184,24 @@ static int pas_load(void *u, const char *file, void *dst, uint32_t max) {
     return 1;
 }
 static void pas_texture(void *u, uint32_t vram, const void *src, uint32_t n) { (void)u; pvr_txr_load(src, (pvr_ptr_t)(uintptr_t)vram, n); }
-static void read_pass(void) {                           /* disc thread */
+static void read_voice(void) { if(have_pass) vo_io(&vo); }      /* disc thread */
+static void read_pass(void) {                           /* disc thread. A voice first: 12 KB against up to 230 KB of movements for the same moment */
+    read_voice();
     if(pas_ask == 1) {
         char fn[32];
         snprintf(fn, sizeof(fn), "/cd/%s", pas_file);
         file_t f = fs_open(fn, O_RDONLY);
         size_t n = f == FILEHND_INVALID ? 0 : fs_total(f);
-        if(n > pas_max || (n && fs_read(f, pas_dst, n) != (ssize_t)n)) n = 0;
+        if(n > pas_max) n = 0;
+        for(size_t at = 0, k; at < n; at += k) {        /* the driver often speaks at the moment the movements are asked for */
+            k = n - at < 65536 ? n - at : 65536;
+            if(fs_read(f, (char *)pas_dst + at, k) != (ssize_t)k) { n = 0; break; }
+            read_voice();
+        }
         if(f != FILEHND_INVALID) fs_close(f);
         pas_got = n; pas_ask = 2;
+        read_voice();
     }
-    if(have_pass) vo_io(&vo);
 }
 static void pass_wait(void) {                           /* until the disc thread has finished with the customers */
     if(!have_pass) return;

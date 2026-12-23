@@ -11,7 +11,7 @@ void stage_sound_load(int s); void stage_sound_step(const CxGame *g, const CxOut
 aud_bank *aud_bank_load(aud_read_fn rd, void *u) { (void)rd; (void)u; return NULL; } void aud_bank_free(aud_bank *b) { (void)b; }
 int aud_stream_open(int s, aud_read_fn rd, void *u, int v) { (void)s; (void)rd; (void)u; (void)v; return -1; } int aud_stream_fill(int s) { (void)s; return 0; } int aud_stream_active(int s) { (void)s; return 0; }
 void aud_stream_volume(int s, int v) { (void)s; (void)v; } void aud_stream_pan(int s, int p) { (void)s; (void)p; } void aud_stream_close(int s) { (void)s; }
-void aud_update(void) { }
+void aud_update(void) { } void aud_vox_wide(int on) { (void)on; }
 #include "stage_sound.c"
 void host_stage_load(int s) { stage_sound_stop(); stage = s; }
 void host_stage_step(const CxGame *g, const CxOut *x, const GameOut *o) { stage_sound_step(g, x, o); }

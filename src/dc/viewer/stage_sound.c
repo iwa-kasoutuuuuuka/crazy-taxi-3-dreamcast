@@ -11,7 +11,7 @@
 #define CROWD_STAGES (ST(1) | ST(2) | ST(4) | ST(5) | ST(7))       /* 69F3A */
 #define STORM 3                                             /* 1-D: only the tornado, in a small file: traf.snd has to fit too */
 #define HUM 0x3010000u
-enum { LONG = 1, CHEER = 2, CHEERS = 5, LOOPS = 4 };        /* streams: LONG = crowd or UFO, CHEER; 0 is the music, 1 also belongs to the movies */
+enum { LONG = 1, CHEER = AUD_CHEER, CHEERS = 5, LOOPS = 4 };        /* streams: LONG = crowd or UFO, CHEER; 0 is the music, 1 also belongs to the movies */
 typedef struct { uint8_t *p; uint32_t n; } file;
 static aud_bank *bank;
 static file lng, cheers[CHEERS];
@@ -51,6 +51,7 @@ void stage_sound_load(int s) {
     if(!c || !had_crowd) drop(&lng);
     if(!c) for(int i = 0; i < CHEERS; i++) drop(&cheers[i]);
     had_crowd = c; stage = s;
+    aud_vox_wide(!c);
     if(b & BANK_STAGES && !bank) {
         file_t f = fs_open((small = s == STORM) ? "/cd/crazy1d.snd" : "/cd/crazyx.snd", O_RDONLY);
         if(f != FILEHND_INVALID) { bank = aud_bank_load(rd_disc, &f); fs_close(f); }
