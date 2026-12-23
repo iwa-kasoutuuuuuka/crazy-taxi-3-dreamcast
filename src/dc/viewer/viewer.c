@@ -3217,7 +3217,7 @@ load_failed:
         crash_watchdog(10); crash_stage("stream");
         {                                               /* second textures only while the chip has time for them: at the measured 13.5 ms they get less room, below 12 more again.  Below 0 = none at all, for 5 s: large meshes always reach the camera */
             pvr_stats_t st;
-            pvr_get_stats(&st);
+            pvr_get_stats(&st); fx_gpu((float)st.rnd_last_time * 1e-6f);
             if(st.rnd_last_time > 12000000u) cd_detail_far = cd_detail_far > 60.0f ? cd_detail_far - 60.0f : -1200.0f; else if(st.rnd_last_time < 10500000u && cd_detail_far < 900.0f) cd_detail_far += 4.0f * pic_steps;
         }
         /* the processor.  A limit of 16.7 ms: from 15.2 on (smoothed, single slow pictures do not count) the far edge comes nearer, thin 0..1, to the 3000 that the vertex limit below
