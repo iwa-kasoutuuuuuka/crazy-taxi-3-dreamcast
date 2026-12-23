@@ -444,6 +444,13 @@ int scenery_draw(int list, pvr_dr_state_t *dr, int max_verts) {
         const ctpk_chunk_t *c = (const ctpk_chunk_t *)chunk[it->chunk];
         const ctpk_mesh_t *m = (const ctpk_mesh_t *)(c + 1);
         int back = it->flags & SCN_BACK, loaded = 0;
+        float side = eye[0] - it->pos[0];
+        if(it->flags & SCN_JITTER) {                    /* water: while the near plane cuts holes into the nearer wall, the farther one stands for both; looking along them, both are drawn */
+            float n = fabsf(view[0][3]), l = 1.0f - n * n, f = 0;
+            for(int k = 0; k < 3; k++) { float r = view[k][0] - 320.0f * view[k][3]; f += r * r; }     /* focal length squared; 400: from the middle of the screen to its corner */
+            if(fabsf(side) < 5.5f + NEAR_W * (n + 400.0f * fsqrt((l > 0 ? l : 0) / (f + 1.0f)))) side = fabsf(side) > 5.5f && n > 0.35f ? -side : 0;
+        }
+        int across = (int)floorf(side), along = (int)floorf(eye[2] - it->pos[2]);
         place_t pl;
         if(!(list == CTPK_LIST_OP ? c->op_count : list == CTPK_LIST_PT ? c->pt_count : c->tr_count)) continue;
         if(it->dist > 0) { float x = eye[0] - it->pos[0], z = eye[2] - it->pos[2]; if(x * x + z * z > it->dist * it->dist) continue; }
@@ -460,6 +467,10 @@ int scenery_draw(int list, pvr_dr_state_t *dr, int max_verts) {
         for(int j = 0; j < c->mesh_count; j++, m++) {
             float o[3], p[3];
             if(m->list != list) continue;
+            if(m->reserved) {                           /* drawn only for a camera in this range; its ends -32768 and 32767 mean: no end */
+                int q = m->flags & CTPK_MESH_RANGE_Z ? along : across, lo = (int16_t)m->reserved, hi = (int32_t)m->reserved >> 16;
+                if((q < lo && lo > -32768) || (q >= hi && hi < 32767)) continue;
+            }
             for(int k = 0; k < 3; k++) o[k] = d->origin[k] + m->center[k] * d->scale;
             for(int k = 0; k < 3; k++) p[k] = o[0] * pl[0][k] + o[1] * pl[1][k] + o[2] * pl[2][k] + pl[3][k];
             if(!visible(p, m->radius * d->scale * big + (i == cloud_item ? 150.0f : 0.0f), back)) continue;

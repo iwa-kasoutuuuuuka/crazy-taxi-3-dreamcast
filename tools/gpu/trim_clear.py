@@ -1,7 +1,8 @@
-"""trim_clear.py IN.pak OUT.pak   version 2 packs: blended triangles whose picture has wide clear margins are cut down to the part that shows something, so that the chip does not blend pixels that change nothing.
+"""trim_clear.py IN.pak OUT.pak [TREES=x0,x1,z0,z1]   version 2 packs: blended triangles whose picture has wide clear margins are cut down to the part that shows something, so that the chip does not blend pixels that change nothing.
 The visible part of the picture is covered by at most BANDS trapezoids.  A texel counts as visible when it can touch a pixel in one of the 3 largest mip levels (bilinear filter included), so the picture stays the same up close.
 Only pictures that are not repeated over a triangle (at most 1.05 of one) and only when at least 30 % of the triangle goes away: repeated window panes (Crazy X 2-H) would need thousands of polygons.
-Crazy X 1-H: the arrow on the ground at the start (docs/GPU.md 8)."""
+Crazy X 1-H: the arrow on the ground at the start (docs/GPU.md 8).
+TREES: instead, the cut-out (punch-through) cards in this part of the map, seen from below their crowns nearly all of a card is clear (LAS VEGAS: the wood at the cabins, docs/GPU.md 9)."""
 import os, sys; HERE=os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0,HERE)
 from ctpk import *
 from solid_faces import sphere
@@ -43,13 +44,29 @@ def clip(P,n,c):
         if (d[i]<-1e-9 and d[j]>1e-9) or (d[i]>1e-9 and d[j]<-1e-9): o.append(P[i]+(P[j]-P[i])*(d[i]/(d[i]-d[j])))
     return o
 def area(P): return abs(sum(P[i][3]*P[i-1][4]-P[i-1][3]*P[i][4] for i in range(len(P))))/2 if len(P)>2 else 0
-def run(src,dst):
+def save_order(p,dst,chunks,add=()):
+    """only chunks with other contents are written anew; all the rest and the order in the file, made for the drive by tools/dc/reorder_pak.py, stay.  add: more textures; they get the numbers behind the last one"""
+    out=bytearray(p.b[:p.ck]); dirs=[list(d) for d in p.dir]; h=list(p.h); n=0
+    if add:
+        at=p.td+32*p.nt; assert at+32*len(add)<=p.tx and not any(out[at:at+32*len(add)]); del out[p.tx+p.ts:]
+        for t in add: out+=bytes(-(len(out)-p.tx)%32); out[at:at+32]=t.rec(len(out)-p.tx); at+=32; out+=t.data
+        h[7]+=len(add); h[10]=len(out)-p.tx; out+=bytes(-len(out)%2048); h[11]=len(out)
+    for i in sorted(range(p.nc),key=lambda i:p.dir[i][8]):
+        d=dirs[i]; raw=p.b[d[8]:d[8]+d[9]]; M,K,V,c=p.chunk(i); m,k,v,_=chunks[i]
+        if m.tobytes()!=M.tobytes() or k.tobytes()!=K.tobytes() or v.tobytes()!=V.tobytes():
+            co=32+32*len(m); vo=co+16*len(k)+31&~31; sz=vo+16*len(v)+31&~31; raw=bytearray(sz); struct.pack_into("<4s4H5I",raw,0,b"CHN2",len(m),*c,co,vo,len(k),len(v),sz); raw[32:co]=m.tobytes(); raw[co:co+16*len(k)]=k.tobytes(); raw[vo:vo+16*len(v)]=v.tobytes(); d[9]=sz; d[13],d[14]=len(v),len(k); n+=1
+        d[8]=len(out); out+=raw; out+=bytes(-len(out)%2048)
+    h[4]=len(out); h[12]=max(d[9] for d in dirs); HEAD.pack_into(out,0,*h); print("chunks changed:",n)
+    for i,d in enumerate(dirs): DIR.pack_into(out,p.cd+64*i,*d)
+    open(dst,"wb").write(out)
+def near(v,d,b): x=v["p"]*d[3]+np.array(d[:3]); return b[0]<=x[:,0].min() and x[:,0].max()<=b[1] and b[2]<=x[:,2].min() and x[:,2].max()<=b[3]
+def run(src,dst,box=None):
     p=Pack(src); out=[]; done=[0,0,0.,0.]; cov={}
     for i in range(p.nc):
         M,K,V,n=p.chunk(i); nK=[]; nV=[]; nM=[]; at=0
         for k,m in enumerate(M):
             a=int(m["fv"]); m=m.copy(); ks=[x.copy() for x in K[m["fc"]:m["fc"]+m["nc"]]]; v=V[a:a+sum(int(x["nv"]) for x in ks)]; tsp=int(m["tsp"]); t=p.tex[int(m["tex"])] if m["fl"]&2 else None
-            if k>=n[0]+n[1] and t is not None and tsp>>26 in (4<<3|5,4<<3|1) and not tsp&3<<17:
+            if k>=n[0]+n[1] and t is not None and tsp>>26 in (4<<3|5,4<<3|1) and not tsp&3<<17 and not box or box and n[0]<=k<n[0]+n[1] and t is not None and not tsp&3<<17 and near(v,p.dir[i],box):
                 q=(int(m["tex"]),tsp>>26&7); tw,th=2*t.w,2*t.h; s=np.array([2.**m["ue"]*tw,2.**m["ve"]*th]); o=0; vv=[]
                 if q not in cov: x=mask(t,q[1]==1); cov[q]=cover(x) if x.any() and x.mean()<1-GAIN else None
                 for x in ks:
@@ -77,5 +94,5 @@ def run(src,dst):
                 v=np.concatenate(vv)
             m["fv"]=at; m["fc"]=len(nK); at+=len(v); nM.append(m); nK+=ks; nV.append(v)
         out.append((np.array(nM,MESH),np.array(nK,CL),np.concatenate(nV),tuple(n)))
-    save(p,dst,out); print(os.path.basename(src),"triangles cut:",done[0],"->",done[1],"; part of their area left: %.0f%%"%(100*done[3]/max(done[2],1)))
-if __name__=="__main__": run(*sys.argv[1:3])
+    save_order(p,dst,out) if box else save(p,dst,out); print(os.path.basename(src),"triangles cut:",done[0],"->",done[1],"; part of their area left: %.0f%%"%(100*done[3]/max(done[2],1)))
+if __name__=="__main__": run(*sys.argv[1:3],[float(x) for q in sys.argv[3:] if q.startswith("TREES=") for x in q[6:].split(",")])
