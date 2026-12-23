@@ -180,7 +180,7 @@ static void others(int watch) {
           for (k = 0; k < traf.count; k++) {
               struckBy(&traf.car[traf.order[k]], &passState[traf.order[k]], &passSerial[traf.order[k]]);
           }
-          if (actsOn) {} else if (haveTraf == 2) { float p3[3], v3[3]; memcpy(p3, &C.pos, 12); memcpy(v3, &C.vel, 12); rushMove(&traf, p3, v3, C.state != 0 && C.state != 3); } else if (haveTraf >= 3) carsMove(&traf, &placed); else tfMove(&traf); railHits(); LAP(P_MOVE);
+          if (actsOn) {} else if (haveTraf == 2) { float p3[3], v3[3]; memcpy(p3, &C.pos, 12); memcpy(v3, &C.vel, 12); rushMove(&traf, p3, v3, C.state != 0 && C.state != 3); } else if (haveTraf >= 3) carsMove(&traf, &placed); else tfMove(&traf); railHits(watch); LAP(P_MOVE);
       }
       if (havePeople) {
           propsStep(&props, (const PrpVec *)(const void *)&C.pos); pins(); LAP(P_PROP); nSay = 0;

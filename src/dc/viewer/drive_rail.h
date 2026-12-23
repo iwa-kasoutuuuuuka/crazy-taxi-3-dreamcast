@@ -31,8 +31,8 @@ static int railList(HitObj **list) {
     for (q = 0; q < RAIL_LIVE; q++) if (rail.live[q].line >= 0) for (k = 0; k < rail.live[q].n; k++) list[n++] = (HitObj *)&rail.live[q].car[k].hit;
     return n;
 }
-static void railHits(void) {
+static void railHits(int watch) {                       /* watch: a replay. The recording knows no trams, they run live: no hits */
     int q, k; if (!haveRail) return;
-    for (q = 0; q < RAIL_LIVE; q++) if (rail.live[q].line >= 0) for (k = 0; k < rail.live[q].n; k++) { int s = q*RAIL_CARS + k; struckBy(&rail.live[q].car[k], &railPass[s], &railSerial[s]); }
+    for (q = 0; q < RAIL_LIVE; q++) if (!watch && rail.live[q].line >= 0) for (k = 0; k < rail.live[q].n; k++) { int s = q*RAIL_CARS + k; struckBy(&rail.live[q].car[k], &railPass[s], &railSerial[s]); }
     railMove(&rail);
 }

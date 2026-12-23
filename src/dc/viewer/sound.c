@@ -80,7 +80,7 @@ void sound_scene(int car) {
     static int now = -2;
     char fn[40];
     if(!on) return;
-    if(car == now) return;
+    if(car == now) { if(car >= 0) carsound_init(drive, engine, car); return; }      /* sound_quiet may have stopped it: the ending with the same car */
     carsound_stop();
     if(engine) { aud_bank_free(engine); engine = NULL; }
     if((now = car) < 0) return;
