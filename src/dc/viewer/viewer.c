@@ -1476,6 +1476,8 @@ static void start_car(int seg, float *cam) {
     cam[0] = a[0]; cam[1] = a[2];
 }
 
+static const CxWorld cx_world = { NULL, drive_ground_n, drive_sweep };
+
 /* car at a route point and a new round of the rules */
 static void start_game(int seg, float *cam) {
     lamps_off = 0;                                      /* 0x22FA0 */
@@ -1488,11 +1490,10 @@ static void start_game(int seg, float *cam) {
     if((cx_now < 0 || cx_tour() || (cx_own() && cx_stage(cx_now)->ncust > 0)) && have_game && pass_open()) cfg.ext_anim = 1;
     memset(&cx, 0, sizeof(cx));
     if(cx_now >= 0) {
-        static const CxWorld world = { NULL, drive_ground_n, drive_sweep };
         if(ttexn && !(cx_own() ? cx_falls() ? drive_fall(++tseed) : drive_rush(++tseed) : drive_placed(cx_stage(cx_now)->city))) printf("CT3DC: no cars\n");
         cx_init(&cxg, cx_now, &cfg);
         if(!cx_own() && (!gambuf || game_data(&cxgd, gambuf))) printf("CT3DC: bad game data\n");
-        cx_bind(&cxg, &cxobj, &world, &cxgd, ++tseed);
+        cx_bind(&cxg, &cxobj, &cx_world, &cxgd, ++tseed);
         if((cxl_on = !strcmp(cx_stage(cx_now)->file, "x1h"))) cxl_start(tseed);
         if(play.quick) cxg.time = 12 * 60;
     }
@@ -1874,6 +1875,63 @@ static uint8_t *rec_mem;
 static int rec_on, rec_ok, rec_stage, rec_night;        /* being written; there is something to see; its stage, -1 = city */
 static void *rp_card;                                   /* the file of a replay from the memory card */
 static RpyCam rcam;
+/* 1-B in a replay. The original computes everything again, so the ball comes and is hit again; the camera of the ball asks for the view of that moment: from behind (0) = from
+ * beside the home base (0x65117), on the car (1) = from the car (0x65066), the others stay (0x65060). A button for a view ends it. Our replay has the car only: the ball is computed
+ * here from its places. The hit is looked for once; from then on the flight does not depend on the car, and running backwards goes on from a key every 64 steps */
+typedef struct { int left, why, value; float dist; CxObj o; } bat_key_t;
+#define BAT_KEYS 52                                     /* 55 s; the stage has 50 */
+static struct { int at, launch, hit, nkey, cam, view; CxCar car; bat_key_t wait, key[BAT_KEYS]; float pos[3], vel[3]; } bat;     /* at = steps done, hit = its step (0: not yet), car = how it was hit, cam: 1 home base, 2 from the car */
+static void bat_take(bat_key_t *k) { const CxObj *o = cxo_bat(&cxobj); k->left = cxobj.left; k->why = cxobj.why; k->value = cxobj.value; k->dist = cxobj.dist; if(o) k->o = *o; }
+static void bat_put(const bat_key_t *k) { cxobj.left = k->left; cxobj.why = k->why; cxobj.value = k->value; cxobj.dist = k->dist; cxobj.n = 1; cxobj.o[0] = k->o; }       /* without the smoke */
+static void bat_off(void) { bat.cam = 0; batcam.on = 0; }
+static void bat_open(void) {                            /* the steps up to the launch, from the rules themselves */
+    static const GameCfg cfg;
+    static GameOut o;
+    GameIn in; CxOut x;
+    memset(&bat, 0, sizeof(bat)); batcam.on = 0; memset(&in, 0, sizeof(in));
+    bat.car.pos[1] = 1e6f;
+    cx_init(&cxg, cx_now, &cfg); cx_bind(&cxg, &cxobj, &cx_world, NULL, 1);
+    for(int n = 1; n < 1000; n++) {
+        cx_step2(&cxg, &in, &bat.car, &o, &x);
+        if(cxobj.left == 1) { bat.launch = n; break; }
+        bat_take(&bat.wait);
+    }
+    if(rp->first >= (uint32_t)bat.launch) bat.launch = -1;       /* the beginning is not in the file: no ball */
+    bat.at = 1 << 30;                                   /* the first step puts it in its place */
+}
+static void bat_step(const RpyCar *c) {                 /* after drive_replay_step */
+    int n = (int)(rp->tick + 0.5f) + 1, was = bat.at, from;
+    static GameOut o;
+    CxOut x;
+    CxObj *b;
+    if(!bat.launch) { bat_open(); was = 0; }
+    if(bat.launch < 0) return;
+    memset(&x, 0, sizeof(x)); x.state = CX_RUN; o.nsound = 0;
+    if(n < bat.at) {
+        int k = n - 1 - bat.launch;
+        if(k < 0 || !bat.nkey) { bat_put(&bat.wait); bat.at = n <= bat.launch ? n - 1 : bat.launch - 1; }
+        else { k >>= 6; if(k >= bat.nkey) k = bat.nkey - 1; bat_put(&bat.key[k]); bat.at = bat.launch + 64 * k; }
+        if(n < bat.hit) { if(bat.cam == 2) rpyCamView(&rcam, bat.view, 0); bat_off(); }
+    }
+    from = bat.at;
+    while(bat.at < n) {
+        CxCar q = bat.car;
+        int k = ++bat.at;
+        if(!bat.hit) { float t = (float)(k - from) / (float)(n - from); for(int i = 0; i < 3; i++) { q.pos[i] = bat.pos[i] + (c->pos[i] - bat.pos[i]) * t; q.vel[i] = bat.vel[i] + (c->vel[i] - bat.vel[i]) * t; } }
+        else if(k != bat.hit) q.pos[1] = 1e6f;
+        if(k == bat.launch) cxo_launch(&cxobj);
+        cxo_step(&cxobj, &q, 1, 1);
+        if(!bat.hit && cxobj.left == 2) { bat.hit = k; bat.car = q; }
+        if(k >= bat.launch && !((k - bat.launch) & 63) && (k - bat.launch) >> 6 == bat.nkey && bat.nkey < BAT_KEYS) bat_take(&bat.key[bat.nkey++]);
+        for(int i = 0; k > was && i < cxobj.nsound && o.nsound < (int)(sizeof(o.sound) / sizeof(o.sound[0])); i++) o.sound[o.nsound++] = cxobj.sound[i];
+        cxobj.nsound = cxobj.nfx = 0;
+        if(k == bat.hit && was < k) { bat.view = rcam.view; bat.cam = rcam.view == RPC_CHASE ? 1 : rcam.view == RPC_FRONT || rcam.view == RPC_BACK ? 2 : 0; }
+        if(bat.cam == 1 && (k > was || k == n)) cxo_camera(&batcam, &cxobj);
+    }
+    memcpy(bat.pos, c->pos, 12); memcpy(bat.vel, c->vel, 12);
+    if(bat.cam == 2 && cxobj.left == 2 && (b = cxo_bat(&cxobj))) rpyCamAim(&rcam, b->p, c->pos);
+    stage_sound_step(&cxg, &x, &o);
+}
 static float rp_was;                                    /* time of the last step: going back makes the customers start anew */
 static int rp_chosen, rp_first, rp_row, open_replays;   /* the camera was picked with a button; before the first step; line in the list; 1 = the menu starts there */
 static const struct { const char *name, *file; int city; } REPLAY[15] = {
@@ -1909,7 +1967,7 @@ static int replay_open(int n) {                         /* number in REPLAY, -1 
     else { rp_rider = rec_driver; rp_stage = rec_stage; rp_night = rec_night; }
     play.city = rp->city >= 0 && rp->city < 3 ? rp->city : 0; replay_who(c.car); play.minutes = 0; play.another = n < 0 ? rp_night : 0;
     cx_now = n < 0 && cx_stage(rp_stage) ? rp_stage : -1;
-    rpyCamInit(&rcam, 1); rp_chosen = 0; rp_first = 1;
+    rpyCamInit(&rcam, 1); rp_chosen = 0; rp_first = 1; bat.launch = 0; bat_off();
     printf("REPLAY %d city %d stage %d car %ld ticks %lu..%lu, %lu blocks\n", n, play.city, cx_now, (long)c.car, (unsigned long)rp->first, (unsigned long)rp->end, (unsigned long)rp->count);
     if(ap) printf("REPLAY has the other cars, %lu blocks\n", (unsigned long)rp->acts);
     if(rtp) printf("REPLAY has the trains, %lu points\n", (unsigned long)rp->rails);
@@ -2478,7 +2536,7 @@ int main(void) {
     { char d[3] = ""; if(small_file("/cd/start.txt", d, 3) == 3 && d[2] >= 'a' && d[2] <= 'l') play.driver = d[2] - 'a'; if(d[2] >= 'm' && d[2] <= 'o') play.ride = d[2] - 'a'; if(d[2] == 'q') play.quick = 1; }    /* third letter: car a..l, q = a round of 12 s */
     if(nscript) menus = 0;
     int self_replay = -1;
-    { char d[3] = ""; if(small_file("/cd/start.txt", d, 2) == 2 && d[0] == 'r') { self_replay = d[1] >= 'a' && d[1] <= 'i' ? d[1] - 'a' + 6 : d[1] == '9' ? 99 : d[1] - '0'; menus = 0; } }           /* r0..r5, ra..ri (vehicles 12..14): that replay again and again, r9: records a drive of 20 s and shows it */
+    { char d[4] = ""; int n = small_file("/cd/start.txt", d, 3); if(n == 3 && d[0] == 'x' && d[2] == 'R') { self_replay = 99; menus = 0; } if(n >= 2 && d[0] == 'r') { self_replay = d[1] >= 'a' && d[1] <= 'i' ? d[1] - 'a' + 6 : d[1] == '9' ? 99 : d[1] - '0'; menus = 0; } }           /* r0..r5, ra..ri (vehicles 12..14): that replay again and again, r9: records a drive of 20 s and shows it; xcR: the same with 15 s of a stage */
     if(self_replay >= 0 && self_replay < 15) replay_open(self_replay);
     ci = play.city;
     int have_car;
@@ -2681,10 +2739,10 @@ load_failed:
             trig = tr;
             if(rp && !attract && !paused && !showing) {             /* the original's buttons; Black and White are on the triggers */
                 int v = press & CONT_A ? RPC_CHASE : press & CONT_B ? RPC_SIDE : press & CONT_X ? RPC_ORBIT : press & CONT_Y ? RPC_ROAD : tp & 2 ? RPC_FRONT : tp & 1 ? RPC_BACK : -1;
-                if(v >= 0) { rpyCamView(&rcam, v, 0); rp_chosen = 1; }
+                if(v >= 0) { rpyCamView(&rcam, v, 0); rp_chosen = 1; bat_off(); }
                 rpyCamKey(&rcam, (in.buttons & press & CONT_DPAD_UP ? RPK_UP : 0) | (in.buttons & press & CONT_DPAD_DOWN ? RPK_DOWN : 0) | (in.buttons & press & CONT_DPAD_LEFT ? RPK_LEFT : 0) | (in.buttons & press & CONT_DPAD_RIGHT ? RPK_RIGHT : 0));
             }
-            if(self_replay == 99 && !rp && steps >= 1200) { record_stop(); replay_open(-1); have_replay_game = have_game && cx_now < 0; have_game = 0; rp_step0 = steps; }
+            if(self_replay == 99 && !rp && steps >= (cx_now >= 0 ? 740 : 1200)) { record_stop(); replay_open(-1); have_replay_game = have_game && cx_now < 0; have_game = 0; memset(&cx, 0, sizeof(cx)); rp_step0 = steps; }
             static float rfov = 60.0f, rtgt[3];
             uint64_t s0 = timer_us_gettime64();
             for(; rp && acc + dt * 60.0f >= 1.0f; acc -= 1.0f) {
@@ -2696,6 +2754,7 @@ load_failed:
                 if(k & RPY_CUT) { cut = 1; if(rp_file && !rp_chosen) rpyCamScene(&rcam, rp); replay_car(c.car); }
                 drive_replay_acts(ap, rp->tick); drive_replay_rail(rtp, rp->tick);
                 drive_replay_step(&c, (k & RPY_CUT) != 0);
+                if(cx_rule(CXR_BAT)) bat_step(&c);
                 drive_replay_camera(&rcam, &c, rp, eye, rtgt, &roll, &rfov);
                 step_world((k & RPY_CUT) != 0);
                 pass_replay(&car_now, c.aux, (k & RPY_CUT) || rp->tick < rp_was); rp_was = rp->tick;
@@ -2762,7 +2821,7 @@ load_failed:
             step_us += timer_us_gettime64() - s0;
             if(rp) memcpy(r[0], tgt, sizeof(tgt)); else drive_camera(eye, r[0], &roll);
             if(have_pass && pcam_on) { memcpy(eye, pcam.v.eye, sizeof(eye)); memcpy(r[0], pcam.v.target, sizeof(r[0])); roll = pcam.v.roll * (6.2831853f / 65536.0f); }
-            if(!rp && cx_now >= 0 && batcam.on) { memcpy(eye, batcam.eye, sizeof(eye)); memcpy(r[0], batcam.at, sizeof(r[0])); fov = batcam.fov; roll = 0; }
+            if(cx_now >= 0 && batcam.on) { memcpy(eye, batcam.eye, sizeof(eye)); memcpy(r[0], batcam.at, sizeof(r[0])); fov = batcam.fov; roll = 0; }
             cd_view_angle(fov);
             for(int i = 0; i < 3; i++) fwd[i] = r[0][i] - eye[i];
             norm(fwd);

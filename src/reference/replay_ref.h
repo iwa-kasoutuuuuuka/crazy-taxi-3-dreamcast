@@ -99,7 +99,7 @@ typedef struct {                        /* どの関数も NULL でよい */
     int  (*path)(void *u, const float p[3], float out[3]);             /* 最も近い道の点 0x4F120。無ければ0 */
 } RpyWorld;
 enum { RPC_CHASE, RPC_SPIN, RPC_RANDOM, RPC_FIXED, RPC_PATH,           /* 追従、回る(0x12300)、道端の手持ち風(0x12590)、固定(0x12AD0)、決まった線(0x513E0) */
-       RPC_FRONT, RPC_BACK, RPC_SIDE, RPC_ORBIT, RPC_ROAD, RPC_COUNT };/* 車の前(0x4F2C0)、その後ろ向き、車体に付けた6か所(0x4F480)、周回(0x4F740)、道の先(0x4FB40) */
+       RPC_FRONT, RPC_BACK, RPC_SIDE, RPC_ORBIT, RPC_ROAD, RPC_AIM, RPC_COUNT };/* 車の前(0x4F2C0)、その後ろ向き、車体に付けた6か所(0x4F480)、周回(0x4F740)、道の先(0x4FB40)、1-B の球(rpyCamAim だけが選ぶ) */
 enum { RPK_UP = 1, RPK_DOWN = 2, RPK_LEFT = 4, RPK_RIGHT = 8 };
 typedef struct {
     int32_t view, sub, init, spring;    /* sub: RPC_SIDE 0〜5、RPC_ROAD の高さ 0〜3、RPC_ORBIT の止め方 bit0,1 */
@@ -113,6 +113,8 @@ void rpyCamInit(RpyCam *k, uint32_t seed);
 void rpyCamView(RpyCam *k, int view, int sub);                         /* 視点を替える。同じ視点でも初期化し直す */
 void rpyCamScene(RpyCam *k, const RpyPlay *p);                         /* 付属リプレイ: rpyAdvance が RPY_CUT を返した時に呼ぶ */
 void rpyCamKey(RpyCam *k, unsigned press);                             /* RPK_*。元の十字キーの働き */
+/* 0x65066: 1-B の球を車の20上から見る。球が飛ぶ間、毎ティック rpyCamStep の前に呼ぶ。画角とばねは前の視点(0x4F2C0)のまま。やめる時は rpyCamView */
+void rpyCamAim(RpyCam *k, const float ball[3], const float car[3]);
 /* 1/60秒に1回。1=結果あり、0=RPC_CHASE なので camera_ref.c を使う */
 int  rpyCamStep(RpyCam *k, const RpyCar *c, const RpyPlay *p, const RpyWorld *w);
 #endif

@@ -1,5 +1,5 @@
-/* made by build/work_cx3/gen_light.py from build/work_cx/x1h.pak and the course model - do not edit. chunk, its vertex count, rows; rows: vertex, 255 * N.L * diffuse r g b, 255 * ambient r g b of the material */
-static const struct { uint16_t chunk, verts, first, n; } cxl_chunk[4] = { {1,3307,0,13}, {2,3662,13,224}, {4,3444,237,13}, {5,3489,250,185} };
+/* made by build/work_cx3/gen_light.py from build/work_cx/x1h.pak and the course model - do not edit. chunk, its vertex count, first row, rows, vertex count after tools/gpu/trim_clear.py (only the arrow, the last mesh, has more); rows: vertex, 255 * N.L * diffuse r g b, 255 * ambient r g b of the material */
+static const struct { uint16_t chunk, verts, first, n, cut; } cxl_chunk[4] = { {1,3307,0,13,3315}, {2,3662,13,224,3662}, {4,3444,237,13,3450}, {5,3489,250,185,3489} };
 static const struct { uint16_t v; uint8_t k[3], a[3]; } cxl_row[435] = {
     {2103,{0,0,0},{76,76,76}},{2104,{0,0,0},{76,76,76}},{2105,{0,0,0},{76,76,76}},{2115,{127,127,127},{127,127,127}},{2116,{120,120,120},{127,127,127}},{2117,{66,66,66},{127,127,127}},{2118,{65,65,65},{127,127,127}},{2120,{65,65,65},{127,127,127}},
     {2121,{120,120,120},{127,127,127}},{2122,{120,120,120},{127,127,127}},{2135,{148,148,148},{127,127,127}},{2137,{148,148,148},{127,127,127}},{2139,{144,144,144},{127,127,127}},{929,{208,0,0},{127,0,0}},{930,{0,0,0},{127,0,0}},{931,{0,0,0},{127,0,0}},

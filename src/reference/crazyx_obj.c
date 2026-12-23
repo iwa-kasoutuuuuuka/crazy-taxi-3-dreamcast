@@ -214,6 +214,7 @@ drag:
     shadow(b, o->p[0], y + 3.5f, o->p[2]);
 }
 
+CxObj *cxo_bat(CxObjs *b) { int i; for (i = 0; i < b->n; i++) if (b->o[i].kind == O_BAT) return &b->o[i]; return 0; }
 int cxo_camera(CxCam *k, const CxObjs *b) {                                               /* 65031 */
     const CxObj *o = 0; float x, y, z; int i;
     if (b->stage != 1 || b->left == 0 || b->left == 1) { k->on = 0; return 0; }          /* 2=飛んでいる、3 と -1=終わった。その後もそのまま */

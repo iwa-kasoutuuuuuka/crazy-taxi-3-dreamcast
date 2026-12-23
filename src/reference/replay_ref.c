@@ -528,6 +528,10 @@ void rpyCamKey(RpyCam *k, unsigned q) {
     } else if (k->view == RPC_ORBIT) { if (q & 12u) k->sub ^= 1; if (q & 3u) k->sub ^= 2; }
     else if (k->view == RPC_ROAD && !k->init) { if (q & RPK_UP) k->sub = (k->sub + 1) & 3; if (q & RPK_DOWN) k->sub = (k->sub - 1) & 3; }
 }
+void rpyCamAim(RpyCam *k, const float ball[3], const float car[3]) {                      /* 0x65066、0x651F0 */
+    float x = ball[0] - car[0], y = ball[1] - (car[1] + 20.f), z = ball[2] - car[2], h = sqrtf(x*x + z*z);
+    setArm(k, ball, (int)angOf(atan2f(y, h)), (int)angOf(atan2f(-x, -z)), 0, sqrtf(h*h + y*y)); k->view = RPC_AIM; k->init = 0;
+}
 static void goal(RpyCam *k, const RpyCar *c, const RpyWorld *w) {
     switch (k->view) {
     case RPC_SPIN: goalSpin(k, c); break;       case RPC_RANDOM: goalRandom(k, c, w); break;

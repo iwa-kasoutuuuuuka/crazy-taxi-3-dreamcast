@@ -20,7 +20,7 @@ static void cxl_frame(int steps) {
     for(unsigned c = 0; c < sizeof(cxl_chunk) / sizeof(cxl_chunk[0]); c++) {
         uint32_t at = cxl_chunk[c].chunk;
         ctpk2_chunk_t *q = at < hd.chunk_count && slot[at].state == 2 ? (ctpk2_chunk_t *)slot[at].data : NULL;
-        if(!q || q->vertex_count != cxl_chunk[c].verts) continue;                               /* another version of the pack: no light */
+        if(!q || (q->vertex_count != cxl_chunk[c].verts && q->vertex_count != cxl_chunk[c].cut)) continue;                               /* another version of the pack: no light */
         ctpk2_vertex_t *v = (ctpk2_vertex_t *)((uint8_t *)q + q->vertex_offset);
         for(int i = cxl_chunk[c].first; i < cxl_chunk[c].first + cxl_chunk[c].n; i++) {
             uint32_t *p = &v[cxl_row[i].v].argb, o = 0;

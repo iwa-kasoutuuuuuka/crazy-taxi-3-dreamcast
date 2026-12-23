@@ -50,6 +50,7 @@ void cxo_sound(CxObjs *b, uint32_t id);
 /* 1-B: 球を打ってからのカメラ 0x65031〜0x6536A。毎フレーム cxo_step の後に呼ぶ。1 = eye から at を、縦の画角 fov 度で見る。0 = ふだんのカメラ */
 typedef struct { int on; float eye[3], at[3], goal[3], v[3], fov; } CxCam;
 int  cxo_camera(CxCam *k, const CxObjs *b);
+CxObj *cxo_bat(CxObjs *b);                                               /* 1-B の球。無ければ NULL */
 typedef struct { uint32_t id; float pos[3]; } CxLoop;                    /* 物について動く、鳴り続ける音 */
 int cxo_loops(const CxObjs *b, const float car[3], CxLoop *l, int max);  /* 今鳴っているべき音。戻り値=数 */
 #endif
