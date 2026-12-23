@@ -1,0 +1,115 @@
+# the display of a replay and the word at its end (docs/REPLAY2.md 8): a short drive, then the last drive from the list; the same for a Crazy X stage
+log MENU screen 0
+wait 1
+press START
+log MENU screen 1
+wait 0.6
+press A
+log MENU screen 2
+wait 0.6
+press A
+log MENU screen 3
+wait 0.6
+press A
+log GAME phase 0 -> 1
+trig 0 255
+wait 9
+set time=120
+log RESULT total
+trig 0 0
+wait 6
+press A
+wait 6
+press A
+log MENU screen 1
+wait 1
+press DOWN
+press DOWN
+press DOWN
+press DOWN
+press A
+log MENU screen 5
+wait 0.6
+press A
+log REPLAY level
+wait 2
+shot tape_start
+wait 2.8
+shot tape_here
+wait 0.5
+shot tape_we
+wait 0.4
+shot tape_go
+wait 1.7
+wait 6
+shot tape_run
+press B
+wait 1
+shot tape_b
+log REPLAY class
+wait 0.05
+shot tape_word0
+wait 0.1
+shot tape_word1
+wait 1
+shot tape_word2
+log MENU screen 5
+wait 1
+title
+wait 1
+press START
+log MENU screen 1
+wait 0.6
+press DOWN
+press DOWN
+press DOWN
+press A
+log MENU screen 5
+wait 1
+press Y
+wait 0.3
+press Y
+wait 0.3
+press A
+log MENU screen 3
+wait 0.05
+shot tape_name0
+wait 0.1
+shot tape_name1
+wait 1
+shot tape_name2
+press A
+log GAME phase 0 -> 1
+trig 0 255
+wait 3
+trig 0 0
+set clear=85000
+log MENU screen
+wait 1
+title
+wait 1
+press START
+log MENU screen 1
+wait 0.6
+press DOWN
+press DOWN
+press DOWN
+press DOWN
+press A
+log MENU screen 5
+wait 0.6
+press A
+log REPLAY level
+wait 2.2
+shot tape_ready
+wait 2
+shot tape_stage
+log REPLAY class
+wait 0.05
+shot tape_rec0
+wait 0.1
+shot tape_rec1
+wait 1
+shot tape_rec2
+log MENU screen
+wait 1

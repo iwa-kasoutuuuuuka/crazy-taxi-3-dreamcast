@@ -531,7 +531,8 @@ int menu_ready(const menu_t *m) {               /* [+0x300] = 2: 最後の左の
 }
 static void drive_in(menu_t *m) {
     m->car_v -= 8; m->car_x += m->car_v; if(m->car_x < 0) { m->car_x = 0; m->car_v = m->car_v < -30 ? m->car_v * -.3f : 0; }
-    m->name_x += 8.0f * (float)(m->frame < 60 ? m->frame : 60); if(m->name_x > 0) m->name_x = 0;
+    if(m->stage >= 0) m->name_x = m->name_x < 0 ? 500 : m->name_x > 50 ? m->name_x - 50 : 0;      /* 0x60110: クレイジーX では右から 10 ステップで着く */
+    else { m->name_x += 8.0f * (float)(m->frame < 60 ? m->frame : 60); if(m->name_x > 0) m->name_x = 0; }
 }
 int menu_step(menu_t *m, uint32_t p) {
     int n = m->screen == MENU_STAGES ? list_n(m) + 1 : m->screen == MENU_MODE ? 8 : m->screen == MENU_RULES ? rules(m) : 0, c0 = m->cursor, ok = (p & (UI_BTN_A | UI_BTN_START)) != 0, ev = MENU_EV_NONE;

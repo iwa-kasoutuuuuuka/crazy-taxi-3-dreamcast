@@ -455,6 +455,7 @@ PY=<Pythonの場所> bash tools/setup/build_cd.sh build/disc/ct3cd_new/ct3cd.cdi
 | 音 | `dc/convert_audio.py` → `audio_check/check_conv.py voice` → `dc/convert_audio_fix.py` → `convert_sound2.py` | `say.vox` |
 | `note?` `roll` `stage` `say.vox` | `dc/convert_ending.py`(`say.vox` は続けて `convert_sound2.py`) | 音 |
 | `pause.pak` `map.pak` | `dc/window_ref.py` → `convert_window.py` | |
+| `tape.pak` | `dc/convert_tape.py`(`src/dc/tape_data.h` も作る。必ず一緒に使う) | |
 | `.ral` `rail??.snd` | `dc/convert_rail.py`(街の乗り物) | 音 |
 | 画面の素材 | `dc/convert_ui.py`、`convert_ui2.py`、`convert_dest.py`、`convert_ja.py` | |
 | `.ctm` | `dc/convert_movie.py all --rate 600` | |

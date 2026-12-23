@@ -54,6 +54,7 @@
 #include "ending.h"
 #include "window.h"
 #include "dest.h"
+#include "tape.h"
 #include "figure.h"
 #include "crazyx_ref.h"
 #include "crazyx_play.h"
@@ -1281,6 +1282,7 @@ static int roof_at(int city, const float p[3], int attr) {
     }
     return 0;
 }
+#include "tape_glue.h"
 static int noise_off;
 static void step_world(int placed) {
     drive_info_t d;
@@ -1341,7 +1343,7 @@ static void step_world(int placed) {
     else { game_step(&game, &in, &go); if(have_pass) { pass_step(&d, &in); done[0] = in.board_done; done[1] = in.alight_done; } }
     drive_riders(go.phase == GP_CARRY, go.aboard);
     if(play.minutes) { game.time_add = 0; go.time = game.time; }
-    hud_events();
+    hud_events(); tape_rec_step(&in, &d);
     hs.ranking = play.minutes || cx_now >= 0 ? 0 : prog_top100(play.city, play.another, go.total);
     if(cx_now < 0 && go.phase == GP_CARRY && go.ride % 60 == 1 && go.ride > 60 && go.ride <= game.slow && go.time >= 600) sound_play(0x30016);       /* 0x98290: the customer's seconds */
     drive_hold(go.phase == GP_COUNTDOWN && cx_now < 0 ? 2 : !go.can_drive);        /* 0x23035: the engine can be revved before GO, in Crazy X not (0x69F2E) */
@@ -1877,7 +1879,6 @@ static void run_options(int screen) {
 /* ---------------------------------------------------------------- replays (docs/REPLAY.md) */
 #define REC_BYTES (96 * 1024)                           /* about 8 minutes; older parts are dropped */
 #define ACT_BYTES (64 * 1024)                           /* the other cars, about 7 minutes */
-static RpyRec rec;
 static RpaRec arec;
 #define RPT_BYTES (8 * 1024)                            /* the trains, 1,024 points: about one per second */
 static RptRec rrec;
@@ -1889,9 +1890,8 @@ static RptPlay *rtp;                                /* NULL = the running replay
 static uint8_t *act_mem;
 static RpaPlay *ap;                                     /* NULL = the running replay has no other cars: ordinary traffic */
 static uint8_t *rec_mem;
-static int rec_on, rec_ok, rec_stage, rec_night;        /* being written; there is something to see; its stage, -1 = city */
+static int rec_ok, rec_night;                           /* there is something to see */
 static void *rp_card;                                   /* the file of a replay from the memory card */
-static RpyCam rcam;
 /* 1-B in a replay. The original computes everything again, so the ball comes and is hit again; the camera of the ball asks for the view of that moment: from behind (0) = from
  * beside the home base (0x65117), on the car (1) = from the car (0x65066), the others stay (0x65060). A button for a view ends it. Our replay has the car only: the ball is computed
  * here from its places. The hit is looked for once; from then on the flight does not depend on the car, and running backwards goes on from a key every 64 steps */
@@ -1981,7 +1981,7 @@ static void fires_step(void) {
     if(cx_now >= 0 && rp->evs && !strcmp(cx_stage(cx_now)->file, "x1i") && cxeOk(rp->ev, (int)rp->evs))
         for(int i = 0; i < 8; i++) { uint32_t k = cxeWhen(rp->ev, (int)rp->evs, CXE_CUST + i); cxg.slot[i] = k && (float)(k - 1) <= rp->tick + 0.5f ? 7 : 0; }
 }
-static float rp_was;                                    /* time of the last step: going back makes the customers start anew */
+static float rp_back; static float rp_was;                                    /* time of the last step: going back makes the customers start anew */
 static int rp_chosen, rp_first, rp_row, open_replays;   /* the camera was picked with a button; before the first step; line in the list; 1 = the menu starts there */
 static const struct { const char *name, *file; int city; } REPLAY[15] = {
     { "WEST COAST DEMO", "adv_ac", 0 }, { "GLITTER OASIS DEMO", "adv_lv", 1 }, { "SMALL APPLE DEMO", "adv_sa", 2 },
@@ -1990,7 +1990,7 @@ static const struct { const char *name, *file; int city; } REPLAY[15] = {
     { "GLITTER OASIS ENDING 2", "end_lv_1", 1 }, { "GLITTER OASIS ENDING 3", "end_lv_2", 1 }, { "GLITTER OASIS ENDING 4", "end_lv_3", 1 },
     { "SMALL APPLE ENDING 2", "end_sa_1", 2 }, { "SMALL APPLE ENDING 3", "end_sa_2", 2 }, { "SMALL APPLE ENDING 4", "end_sa_3", 2 } };     /* 2..4: vehicles 12..14 */
 
-static void replay_close(void) { things_drop(); sky_drop(); free(pin_play); pin_play = NULL; free(ap); ap = NULL; free(rtp); rtp = NULL; free(rp); free(rp_file); free(rp_card); rp = NULL; rp_file = rp_card = NULL; cd_view_angle(60.0f); }
+static void replay_close(void) { tape_close(); things_drop(); sky_drop(); free(pin_play); pin_play = NULL; free(ap); ap = NULL; free(rtp); rtp = NULL; free(rp); free(rp_file); free(rp_card); rp = NULL; rp_file = rp_card = NULL; cd_view_angle(60.0f); }
 static int rec_driver, rp_rider, rp_stage, rp_night;    /* who rode vehicle 12..14 in the last drive; the same, stage and time of day of the replay that runs */
 static void replay_who(int car) {                       /* 0..11 = taxi and its driver, 12..14 = vehicle; its rider in the bundled replays: 0x1A2B84[city * 4 + (car & 3)] */
     static const uint8_t rider[3][3] = { { 8, 9, 10 }, { 0, 1, 2 }, { 4, 5, 6 } };
@@ -2035,6 +2035,7 @@ static void record_start(void) {
     if(pins) pinRecInit(pins, pins_mem, PIN_POINTS * sizeof(PinKey));
     memset(&rrec, 0, sizeof(rrec));                         /* it begins with the first step, when the lines are there */
     rec.city = play.city; rec_stage = cx_now; rec_night = play.another; rec_driver = play.driver; rec_on = 2;       /* 2: the first step begins a scene */
+    tape_rec_start();
 }
 static void record_rail(uint32_t tick) {                /* every RPA_STEP steps */
     static RptAt o[RPT_CH];
@@ -2065,7 +2066,7 @@ static void record_stop(void) {
     if(pins && cx_rule(CXR_PINS)) { pinRecEnd(pins); rec.pin = (const uint16_t *)pins_mem; rec.pins = (uint32_t)pins->n; if(pins->n) printf("RECORD %ld points of pins, %ld dropped\n", (long)pins->n, (long)pins->lost); }
     rec.score = go.total; rec.user[0] = rcPack(vehicle(), play.driver, rec_stage, rec_night);
     { time_t t = time(NULL); struct tm d; if(localtime_r(&t, &d)) rec.user[1] = (uint32_t)((d.tm_year + 1900) * 10000 + (d.tm_mon + 1) * 100 + d.tm_mday); }
-    rpyRecEnd(&rec); rpaRecEnd(&arec); rptRecEnd(&rrec); rec_on = 0; rec_ok = rec.count > 0;
+    tape_rec_stop(); rpyRecEnd(&rec); rpaRecEnd(&arec); rptRecEnd(&rrec); rec_on = 0; rec_ok = rec.count > 0;
     printf("RECORD %lu ticks, %lu blocks\n", (unsigned long)rec.tick, (unsigned long)rec.count);
     if(rrec.k) printf("RECORD %lu points of trains, %lu dropped\n", (unsigned long)rrec.count, (unsigned long)rrec.lost);
 }
@@ -2137,6 +2138,7 @@ static void ahead_scenes(void) {
 }
 static void replay_text(int help) {
     if(!ui_loaded(UI_SET_HUD)) { replay_draw(&dr); return; }
+    if(tape_loaded()) { if(help) ui_text(UI_F_SMALL, 320, 430, UI_CENTER, 1, 0, 0xffffffff, 0xffc0c0c0, "STICK: SPEED   START: PAUSE"); return; }
     ui_text(UI_F_SMALL, 600, 40, UI_RIGHT, 1.5f, 0, 0xffffff00, 0xffa0a000, "REPLAY");
     if(help) ui_text(UI_F_SMALL, 320, 430, UI_CENTER, 1, 0, 0xffffffff, 0xffc0c0c0, "A B X Y L R: CAMERA   STICK: SPEED   START: PAUSE");
 }
@@ -2208,6 +2210,11 @@ static void menu_voice(const menu_t *m, int was, int ev) {
     if(m->screen == MENU_DRIVER && was == MENU_RULES) wait = 45;
     if(m->screen != MENU_DRIVER) wait = 0; else if(wait && !--wait) sound_say(0x101005e);       /* 0x6AF6C: with the next screen, on top of the end of the line before; here after it, there is one voice */
     if(m->screen == MENU_DRIVER && m->wait && !m->waited) { wait = 0; sound_say(0x1010000 | name[m->driver % 12]); }      /* 0x6EA27 */
+    { static int shown, next; static float x; int a = m->screen == MENU_STAGES && !m->kind && m->advice, c = m->screen == MENU_DRIVER && m->stage >= 0;
+      if(a && !shown) sound_say(0x10100AF + next++ % 3);      /* 0x5FDC2: Y, from RULE to ADVICE; the way back is silent */
+      if(c && was != MENU_DRIVER) sound_ready(0x3001B);
+      if(c && x > 0 && m->name_x <= 0) sound_say(0x3001B);   /* 0x601B8: the name of the driver has arrived */
+      shown = a; x = m->name_x; }
     menu_figure_voice(m);
     if(ev == MENU_EV_START && m->stage >= 0) sound_say_now(0x1010000 | stage[m->stage % 25]);      /* 0x6C91E */
     if(ev == MENU_EV_REPLAY) sound_say_now(0x101007c);      /* 0x6FF98 */
@@ -2691,6 +2698,7 @@ load_failed:
     if(menus && !have_game) goto load_failed;           /* without the rules the round would never end */
     load_tick(); load_traffic(ci); load_tick(); load_people(ci); load_rail(ci);
     if(rp && rp_file) { film_n = 0; film_t = -1; ahead_scenes(); while(ra_busy()) { load_tick(); do_sound(NULL, 0, 0); thd_sleep(10); } }      /* the first cuts come within seconds */
+    if(rp && !rp_file) tape_begin(rp_card ? rmNumber() : -1);
     load_close();
     if(rp && rp_number > 2) sound_city(ci, SOUND_ENDING); else if(attract || (rp && rp_number >= 0)) sound_city(ci, SOUND_DEMO); else drive_song(ci);     /* after the last long read: the music needs aud_update */
     if(showing && !end_load_file(END_ROLL, "/cd/roll.pak")) printf("CT3DC: no roll.pak\n");
@@ -2702,6 +2710,7 @@ load_failed:
     ahead_end();
     if(mode) { replay_close(); showing = 0; }
     have_replay_game = rp && have_game && (cx_now < 0 || cx_fares()); replay_state = 0;
+    if(tape_loaded()) tape_hud();
     if(rp) have_game = 0; else if(mode == 0 && !attract && !nscript) record_start();
     if(rp || mode || attract || !have_game) sound_go();   /* no countdown */
     int rp_step0 = steps;
@@ -2828,7 +2837,7 @@ load_failed:
                 pass_replay(&car_now, c.aux, (k & RPY_CUT) || rp->tick < rp_was); rp_was = rp->tick;
                 world_sounds();
                 steps++;
-                if(rp_number < 0 && cx_now < 0) { if(steps - rp_step0 == 1) sound_play(0x30015); if(steps - rp_step0 == 88) sound_say(0x101007E); }      /* 0x54726, 0x8566A */
+                if(rp_number < 0) { if(cx_now < 0 && steps - rp_step0 == 88) sound_say(0x101007E); tape_play(c.aux, rp->tick < rp_back); rp_back = rp->tick; }      /* 0x8566A */
                 if(showing) {                           /* the roll counts from 0, the replay begins at step 180 */
                     int e = end_show_step(&show, 0);
                     if(e & END_EV_VOICE) sound_long(show.voice);
@@ -2965,7 +2974,7 @@ load_failed:
         pvr_dr_init(&dr);
         pvr_list_begin(PVR_LIST_OP_POLY); sent += scenery_draw(CTPK_LIST_OP, &dr, CAP_OP - sent); if(mode == 0) { draw_car(CTPK_LIST_OP); draw_cars(CTPK_LIST_OP); draw_rail(CTPK_LIST_OP); draw_people(CTPK_LIST_OP); draw_pass(CTPK_LIST_OP); } cd_draw_city(CTPK_LIST_OP, CAP_OP); diag_draw(&dr); pvr_list_finish();
         pvr_list_begin(PVR_LIST_PT_POLY); sent += scenery_draw(CTPK_LIST_PT, &dr, CAP_PT - sent); if(mode == 0) { draw_car(CTPK_LIST_PT); draw_cars(CTPK_LIST_PT); draw_rail(CTPK_LIST_PT); draw_people(CTPK_LIST_PT); draw_pass(CTPK_LIST_PT); } cd_draw_city(CTPK_LIST_PT, CAP_PT); pvr_list_finish();
-        pvr_list_begin(PVR_LIST_TR_POLY); sent += scenery_draw(CTPK_LIST_TR, &dr, CAP_TR - sent); if(mode == 0) { draw_car(CTPK_LIST_TR); draw_cars(CTPK_LIST_TR); draw_rail(CTPK_LIST_TR); draw_people(CTPK_LIST_TR); draw_pass(CTPK_LIST_TR); } cd_draw_city(CTPK_LIST_TR, CAP_TR); if(mode == 0) sent += fx_draw(&dr, CAP_TR + 600 - sent); sent += li_under_draw(&dr); if(showing) sent += end_show_draw(&show, &dr, UI_TR) / 32; if(cx_now >= 0 && have_game && mode == 0 && end_loaded(END_STAGE)) sent += stage_over_draw() / 32; if(rp && !showing && mode == 0) { ui_begin(&dr, UI_TR); replay_text(!attract && steps - rp_step0 < 600); ui_end(); } if(have_game && mode == 0) { ui_begin(&dr, UI_TR); hud_draw(&hs); if(cx_now >= 0) stage_text(); sent += ui_end() / 32; } if(mode || (paused && !(rp && win_loaded(WIN_PAUSE))) || attract) note_draw(); if(paused && !mode) sent += pause_draw(&pz, &dr) / 32; pvr_list_finish();
+        pvr_list_begin(PVR_LIST_TR_POLY); sent += scenery_draw(CTPK_LIST_TR, &dr, CAP_TR - sent); if(mode == 0) { draw_car(CTPK_LIST_TR); draw_cars(CTPK_LIST_TR); draw_rail(CTPK_LIST_TR); draw_people(CTPK_LIST_TR); draw_pass(CTPK_LIST_TR); } cd_draw_city(CTPK_LIST_TR, CAP_TR); if(mode == 0) sent += fx_draw(&dr, CAP_TR + 600 - sent); sent += li_under_draw(&dr); if(showing) sent += end_show_draw(&show, &dr, UI_TR) / 32; if(cx_now >= 0 && have_game && mode == 0 && end_loaded(END_STAGE)) sent += stage_over_draw() / 32; if(rp && !showing && mode == 0) { ui_begin(&dr, UI_TR); replay_text(!attract && steps - rp_step0 < 600); ui_end(); if(tape_loaded()) sent += tape_show() / 32; } if(have_game && mode == 0) { ui_begin(&dr, UI_TR); hud_draw(&hs); if(cx_now >= 0) stage_text(); sent += ui_end() / 32; } if(mode || (paused && !(rp && win_loaded(WIN_PAUSE))) || attract) note_draw(); if(paused && !mode) sent += pause_draw(&pz, &dr) / 32; pvr_list_finish();
         pvr_dr_finish();
         bigscreen_upload();
         pvr_scene_finish();

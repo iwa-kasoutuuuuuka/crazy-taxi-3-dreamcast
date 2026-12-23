@@ -13,5 +13,6 @@ int  rmFast(void);                                                /* 1 = 一覧:
 void rmDraw(void);                                                /* 3つのリストすべてで、ui_begin と ui_end の間 */
 int  rmQuit(void);                                                /* 途中でやめる(ソフトリセット)。0 = カードの仕事がまだ記録を読んでいる。1 になるまで毎フレーム呼ぶ */
 uint32_t rmTest(int frame);                                       /* 自己試験で押すボタン。frame は画面を開いてからの数 */
+int  rmNumber(void);                                               /* その番号 0..999 (CT3RPY.nnn)、-1 = 不明 */
 void *rmFile(const void **rpy, size_t *len);                      /* 戻り値を free する。rpy は rpyOpen で開ける事を確かめてある */
 #endif

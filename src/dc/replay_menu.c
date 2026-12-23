@@ -209,4 +209,5 @@ uint32_t rmTest(int frame) {                                      /* 自己試�
     if(S.state == S_LIST && (saved || !saveRow())) return S.cursor < S.n - 2 ? UI_BTN_DOWN : UI_BTN_A;
     return UI_BTN_A;
 }
+int rmNumber(void) { const char *s = S.list.item[S.item].name; return S.item < S.list.count && strlen(s) >= 10 ? (s[7] - '0') * 100 + (s[8] - '0') * 10 + s[9] - '0' : -1; }
 void *rmFile(const void **rpy, size_t *len) { void *o = S.own; *rpy = S.rpy; *len = S.len; S.own = NULL; return o; }

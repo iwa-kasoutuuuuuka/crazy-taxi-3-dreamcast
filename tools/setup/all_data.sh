@@ -37,7 +37,7 @@ step("passengers", "game", 1, "dc/convert_passenger.py"); step("pass", "chars pa
 step("hold", "pass", 1, "dc/convert_hold.py"); step("gesture", "pass audio", 1, "dc/convert_gesture.py --vox")
 # ---- screens
 for f in ("ui", "ui2", "dest"): step(f, "", 1, f"dc/convert_{f}.py")
-step("ja", "", 1, f"dc/convert_ja.py {D}/ja", f"mv {D}/ja/ja_data.h src/dc/"); step("window", "", 1, "dc/window_ref.py", "dc/convert_window.py"); step("ending", "audio", 1, "dc/convert_ending.py")
+step("ja", "", 1, f"dc/convert_ja.py {D}/ja", f"mv {D}/ja/ja_data.h src/dc/"); step("window", "", 1, "dc/window_ref.py", "dc/convert_window.py"); step("tape", "", 1, "dc/convert_tape.py"); step("ending", "audio", 1, "dc/convert_ending.py")
 # ---- sound, films
 step("audio", "", 4, f"dc/convert_audio.py all --procs {J}"); step("audio_check", "audio", 4, "audio_check/check_conv.py voice")
 step("audio_fix", "audio_check ending gesture", 1, "dc/convert_audio_fix.py", f"cp build/work_audio2/out/* {D}/audio/", "dc/convert_sound2.py build/work_snd2", f"mv build/work_snd2/say.vox build/work_end/out/", f"cp build/work_snd2/*.snd {D}/audio/")
