@@ -1,0 +1,11 @@
+# nobody presses anything on the title: the demonstration of the first city, then START
+log MENU screen 0
+log loaded
+wait 4
+shot demo
+wait 6
+shot demo2
+press START
+log MENU screen
+wait 0.5
+shot back

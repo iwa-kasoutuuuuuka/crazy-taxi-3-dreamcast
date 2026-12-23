@@ -1,0 +1,36 @@
+# NAME | script in scripts/ or - | arguments of vh (host/host.c). NAME "x" = one run for every Crazy X stage on the disc, named after its file (xac xlv xsa: the three in the cities)
+menus | menus.txt |
+round | round.txt | start=mq
+stage | stage.txt | start=mx
+drive | drive.txt | start=ac
+ac | - | start=ac frames=900 shots=2,60,150,300,450,600,750,900
+lv | - | start=lv frames=900 shots=2,60,150,300,450,600,750,900
+sa | - | start=sa frames=900 shots=2,60,150,300,450,600,750,900
+x | - | frames=360 shots=30,120,240,360
+r0 | - | start=r0 frames=500 shots=100,300,500
+r1 | - | start=r1 frames=500 shots=100,300,500
+r2 | - | start=r2 frames=500 shots=100,300,500
+ra | - | start=ra frames=400 shots=100,400
+re | - | start=re frames=400 shots=100,400
+ri | - | start=ri frames=400 shots=100,400
+r9 | - | start=r9 frames=900 shots=650,900
+car12 | - | start=acm frames=240 shots=100,240
+car13 | - | start=lvn frames=240 shots=100,240
+car14 | - | start=sao frames=240 shots=100,240
+car00 | - | start=aca frames=40 shots=40
+car01 | - | start=acb frames=40 shots=40
+car02 | - | start=acc frames=40 shots=40
+car03 | - | start=acd frames=40 shots=40
+car04 | - | start=lve frames=40 shots=40
+car05 | - | start=lvf frames=40 shots=40
+car06 | - | start=lvg frames=40 shots=40
+car07 | - | start=lvh frames=40 shots=40
+car08 | - | start=sai frames=40 shots=40
+car09 | - | start=saj frames=40 shots=40
+car10 | - | start=sak frames=40 shots=40
+car11 | - | start=sal frames=40 shots=40
+attract | attract.txt |
+ending0 | - | start=e0 frames=1200 shots=60,300,600,900,1200
+ending1 | - | start=e1 frames=600 shots=60,300,600
+ending2 | - | start=e2 frames=600 shots=60,300,600
+notices | - | start=n0 frames=540 shots=30,150,270,390,510
