@@ -13,7 +13,7 @@
 | `0x2BA37C` | ポーズ。1 要求、2 中(`0x738E0`) |
 | `0x2BA380` | 運転手または車種 0〜14(11 節) |
 | `0x2BA384` | 1 = リプレイ再生中(`0x7AAA0`) |
-| `0x2BA38C` | 遊び方。0 通常と ANOTHER DAY、1 デモ、**2 WORK FOR 3/5/10 MIN**、3 クレイジーX |
+| `0x2BA38C` | 遊び方。0 通常と ANOTHER DAY、1 CRAZY DRIVIN'(記録専用。[REPLAY2.md](REPLAY2.md) の9)、**2 WORK FOR 3/5/10 MIN**、3 クレイジーX |
 | `0x2BA390` | 2 のとき 0/1/2 = 3/5/10 分。3 のときステージ 0〜24 |
 | `0x2BA394` | 街。0 WEST COAST(AC)、1 TINSEL TOWN(LV)、2 SMALL APPLE(SA)、3 クレイジーX専用コース |
 | `0x2BA398` | 街では 1 = ANOTHER DAY。専用コースでは衝突データの番号(表 `0x1C02F0`、46 件) |

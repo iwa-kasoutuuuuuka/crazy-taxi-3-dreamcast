@@ -21,8 +21,8 @@ def main():
         P[k].vq(f"T{k}", M, 4444, q)
     ch = lambda s: "".join(sorted(set(s) - {" "}))
     # ---- 一時停止: 表 0x1CE29C (走行中), 0x1CE28C (リプレイ), 0x1BF9E8 (確認)
-    rows = [text(L4(a + 4*i)) for a in (0x1ce29c, 0x1ce28c) for i in range(4)]; ask = [text(L4(0x1bf9e8 + 4*i)) for i in range(1, 5)]; print("  rows", rows, ask)
-    f9 = fontblock(9, 190, ch("".join(rows + ask) + "PAUSEYESNOOFF")); ld = crop(upright("gSprites", 0)); one(0, 256, 128, [("P_END", f(49), 0, 0), ("P_MID", f(50), 32, 0), ("PF9", pm(f9[1][0]), 65, 0), ("LOADING", pm(ld[0]), 65, 88)]); H.append("#define LOAD_X %d\n#define LOAD_Y %d" % (261 + ld[1], 256 + ld[2]))
+    rows = [text(L4(a + 4*i)) for a in (0x1ce29c, 0x1ce28c) for i in range(4)]; ask = [text(L4(0x1bf9e8 + 4*i)) for i in range(1, 5)]; end = [text(L4(L4(0x1bf0c0) + 4*i)) for i in range(4)]; print("  rows", rows, ask, end)      # end = CRAZY DRIVIN' の終わりの窓 (0x73430)
+    f9 = fontblock(9, 190, ch("".join(rows + ask + end) + "PAUSEYESNOOFF")); ld = crop(upright("gSprites", 0)); one(0, 256, 128, [("P_END", f(49), 0, 0), ("P_MID", f(50), 32, 0), ("PF9", pm(f9[1][0]), 65, 0), ("LOADING", pm(ld[0]), 65, 88)]); H.append("#define LOAD_X %d\n#define LOAD_Y %d" % (261 + ld[1], 256 + ld[2]))
     # ---- 地図
     names = [text(L4(0x1bec38 + 4*i)) for i in range(25)]; labels = [text(L4(0x1beca0 + 4*i)) for i in range(25)]; print("  stages", list(zip(labels, names)))
     P[1].vq("MAP0", m(62), 565); f5 = fontblock(5, 220, ch("".join(names + labels))); f10 = fontblock(10, 150, ch("".join(labels)))
@@ -31,7 +31,7 @@ def main():
     fd = lambda s, F: "{%s,%d,%d,{%s}}" % (s, F[0], F[1], ",".join("{%d,%d,%d,%d}" % F[2].get(c, (0, 0, 0, F[1])) for c in CH)); H.append("enum { WF_9, WF_5, WF_10, WF_COUNT };"); ctab("w_font_t", "WFNT[WF_COUNT]", [fd("W_PF9", FONT[9]), fd("W_MF5", FONT[5]), fd("W_MF10", FONT[10])], 1)
     q = lambda s: '"' + s + '"'
     H.append("#define TITLE_TOP 0x%08xu\n#define TITLE_BOTTOM 0x%08xu" % (0xff000000 | L4(0x1ce27c), 0xff000000 | L4(0x1ce284)))
-    ctab("char *const", "P_ROW[2][4]", ["{" + ",".join(map(q, rows[4*i:4*i+4])) + "}" for i in range(2)], 1); ctab("char *const", "P_ASK[4]", list(map(q, ask)), 4)
+    ctab("char *const", "P_ROW[2][4]", ["{" + ",".join(map(q, rows[4*i:4*i+4])) + "}" for i in range(2)], 1); ctab("char *const", "P_ASK[4]", list(map(q, ask)), 4); ctab("char *const", "P_END[4]", list(map(q, end)), 4)
     ctab("char *const", "STAGE_NAME[25]", list(map(q, names)), 5); ctab("char *const", "STAGE_LABEL[25]", list(map(q, labels)), 25)
     T = [tuple(mem[0x1cc208 + 5*i:0x1cc208 + 5*i + 5]) for i in range(25)]; L = [s for s in REF["m_all"] if s[0] == "font" and s[1] == 7]; assert len(L) == 75
     H.append("/* 地図の丸 0x1CC208: ステージ、列、行、名札 3 文字の左端と幅 */"); ctab("w_node_t", "NODES[25]", ["{%d,%d,%d,{%d,%d,%d},{%d,%d,%d}}" % (t[0], t[2], t[3], *[s[2] for s in L[3*i:3*i+3]], *[s[4] for s in L[3*i:3*i+3]]) for i, t in enumerate(T)], 5)

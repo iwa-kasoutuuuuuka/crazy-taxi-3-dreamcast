@@ -1,0 +1,62 @@
+# a Crazy X stage that was not cleared: its replay shows the FAILED board (0x69480), and the display can be put out (0x56843)
+log MENU screen 0
+wait 1
+press START
+log MENU screen 1
+wait 0.6
+press DOWN
+press DOWN
+press DOWN
+press A
+log MENU screen 5
+wait 1
+press A
+log MENU screen 3
+wait 1
+press A
+log GAME phase 0 -> 1
+wait 1
+trig 0 255
+log STAGE state 1 -> 
+wait 1
+shot fail_play
+trig 0 0
+wait 4
+shot fail_ask
+press DOWN
+wait 0.2
+press A
+log MENU screen 5
+title
+wait 1
+press START
+log MENU screen 1
+wait 0.6
+press DOWN
+press DOWN
+press DOWN
+press DOWN
+press A
+log MENU screen 7
+wait 0.6
+press DOWN
+press A
+log MENU screen 5
+wait 0.6
+press A
+log REPLAY level
+wait 4
+shot fail_run
+stick 0 100
+wait 0.1
+stick 0 0
+wait 0.3
+shot fail_off
+stick 0 100
+wait 0.1
+stick 0 0
+log REPLAY failed
+wait 0.5
+shot fail_board
+log MENU screen 5
+wait 1

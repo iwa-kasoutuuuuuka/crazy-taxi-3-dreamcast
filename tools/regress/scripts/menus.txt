@@ -108,6 +108,10 @@ log MENU screen 1
 wait 0.6
 press DOWN
 press A
+log MENU screen 7
+wait 0.6
+press DOWN
+press A
 log MENU screen 5
 wait 0.8
 shot replays
@@ -115,6 +119,9 @@ press UP
 press UP
 wait 0.8
 shot replays_end
+press B
+log MENU screen 7
+wait 0.6
 press B
 log MENU screen 1
 wait 0.6
@@ -315,6 +322,10 @@ wait 0.6
 press DOWN
 press DOWN
 press DOWN
+press DOWN
+press A
+log MENU screen 7
+wait 0.6
 press DOWN
 press A
 log MENU screen 5

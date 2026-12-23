@@ -81,7 +81,7 @@ int  hud_landmark(int slot, int dest, const void *data);          /* 32バイト
 #define UI_BTN_X     128u
 #define UI_BTN_Y     256u
 #define UI_BTN_AGAIN 512u                                       /* 押し続けた方向の 2 回目から。長い一覧は端で止まる */
-enum { MENU_TITLE, MENU_MODE, MENU_RULES, MENU_DRIVER, MENU_LOADING, MENU_STAGES, MENU_DEST };
+enum { MENU_TITLE, MENU_MODE, MENU_RULES, MENU_DRIVER, MENU_LOADING, MENU_STAGES, MENU_DEST, MENU_REPLAY, MENU_DRIVIN };      /* REPLAY = 0x6D2B0、DRIVIN = CRAZY DRIVIN' の設定 0x6F1E0 */
 enum { MENU_EV_NONE, MENU_EV_START, MENU_EV_CRAZYX, MENU_EV_REPLAY, MENU_EV_OPTIONS, MENU_EV_RECORDS };   /* START 以外は行き先が未実装。画面はそのまま */
 enum { MENU_SND_NONE, MENU_SND_MOVE, MENU_SND_OK, MENU_SND_CANCEL, MENU_SND_END };      /* END: 値がもう端 (0x3001E) */
 typedef struct {
@@ -96,7 +96,9 @@ typedef struct {
     const char *const *replays; int nreplays, kind;               /* リプレイの一覧。MENU_STAGES の画面を kind = 1 で使い、選ぶと stage = 番号で MENU_EV_REPLAY */
     int wait, waited;                                             /* 規則か運転手を決めた後、次へ進むまでのステップ数 (0 = 待っていない) と過ぎた数。その間ボタンは効かない */
     int talking, gesture;                                         /* talking = 案内の声が続いている (呼ぶ側が毎ステップ入れる)。gesture = 決めた運転手の身振りが始まってからのステップ数、0 = まだ */
+    int drivin, card;                                             /* CRAZY DRIVIN' (MENU_EV_START の時): 0 = ほかの遊び、1..5 = 出発点。card = replays の中のメモリーカードの行 (呼ぶ側が入れる)。DELETE で始めた時は drivin = -1 */
 } menu_t;
+void menu_open_drivin(menu_t *m, int replay);                     /* CRAZY DRIVIN' の設定から始める。replay = 1: 一つ前の画面の DELETE の行から */
 void menu_open_replays(menu_t *m, int cursor);
 void menu_open_stages(menu_t *m, int cursor);                     /* 題名を飛ばしてステージ選択から始める */
 void stage_result_draw(const char *name, const char *line1, const char *line2, int cursor, int frame);      /* 独自の画面。UI_SET_MENU と UI_SET_RESULT。行は RETRY / STAGE SELECTION / EXIT */

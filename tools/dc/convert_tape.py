@@ -1,7 +1,7 @@
 """リプレイの表示 (0x54690) と終わりの言葉 (0x54CC0) の素材。説明: docs/REPLAY2.md 8
 usage: convert_tape.py [--out DIR] [--png DIR] [--header FILE]      既定の出力先 build/work_end2/out
-出力: tape.pak (CTUI。1 枚目 = 帯と記号と字、2 枚目から 15 枚 = 言葉。tape.c は 1 枚目と、要る言葉 1 枚だけを読む)、src/dc/tape_data.h
-元の素材: extracted/Media/Sprites の gmcSprites (帯 28..36、言葉 8..16 と 37..42) と書体 9、5、4。全部 VQ 4444 乗算済みなので色表を使わない。"""
+出力: tape.pak (CTUI。1 枚目 = 帯と記号と字、2 枚目から 15 枚 = 言葉、次 = 記録中の記号とカセット、最後の 2 枚 = REPLAY と CRAZY DRIVIN' の見出し。tape.c は要る物だけを読む)、src/dc/tape_data.h
+元の素材: extracted/Media/Sprites の gmcSprites (帯 28..36、カセット 32、言葉 8..16 と 37..42)、mSprites (見出し 13 と 7 = 0x1CCCF0 の 4 番と 10 番) と書体 9、5、4。全部 VQ 4444 乗算済みなので色表を使わない。"""
 import os, sys, zlib, argparse
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from convert_ui import *
@@ -26,9 +26,11 @@ def main():
             c = crop(upright("gmcSprites", i)); mid = im.shape[1] // 2; w = 2 * (max(mid - c[1], c[1] + c[0].shape[1] - mid) + 1); x0 = mid - w // 2
             im = np.stack([np.asarray(Image.fromarray(im[:, x0:x0+w, j]).resize((512, 64), Image.LANCZOS)) for j in range(4)], -1); im[..., :3] = np.minimum(im[..., :3], im[..., 3:]); P.vq(f"WORD{k}", im, 4444); WIDE = (k, w)
         else: P.vq(f"WORD{k}", im, 4444)
-    H.append("enum { " + ", ".join(f"T_{s[0]}" for s in SPR if not s[0].startswith("WORD")) + ", T_COUNT };"); ctab("t_spr_t", "TSPR[T_COUNT]", ["{%d,%d,%d,%d}" % s[3:7] for s in SPR if not s[0].startswith("WORD")], 8)
+    N = len(SPR); M = np.zeros((64, 128, 4), np.uint8); M[:, :64] = g(32); M[:32, 64:80] = g(30); P.vq("REC", M, 4444)
+    for nm, i in (("HEAD0", 13), ("HEAD1", 7)): im = upright("mSprites", i); P.vq(nm, im, 565 if im[..., 3].min() > 250 else 4444)
+    T = [s for s in SPR[:N] if not s[0].startswith("WORD")]; H.append("enum { " + ", ".join(f"T_{s[0]}" for s in T) + ", T_COUNT };"); ctab("t_spr_t", "TSPR[T_COUNT]", ["{%d,%d,%d,%d}" % s[3:7] for s in T], 8)
     chars = "".join(map(chr, range(33, 91))) + "mpst"
-    H.append(f"#define TAPE_WORDS {len(WORDS)}\n#define TAPE_WIDE {WIDE[0]}      /* この言葉だけ、横 512 の絵を {WIDE[1]} の幅で描く */\n#define TAPE_WIDTH {WIDE[1]}"); H.append("#define TAPE_LOW \"mpst\"             /* 'Z' の次に並ぶ字 */")
+    H.append(f"#define TAPE_WORDS {len(WORDS)}\n#define TAPE_REC {1 + len(WORDS)}         /* 128x64: 左の 64x64 = カセット 0x1F28D8、x 64 の 16x32 = 記録中の記号 0x1CB88C */\n#define TAPE_HEAD {2 + len(WORDS)}        /* 見出し 2 枚 */\n#define TAPE_PICTURES {4 + len(WORDS)}\n#define TAPE_WIDE {WIDE[0]}      /* この言葉だけ、横 512 の絵を {WIDE[1]} の幅で描く */\n#define TAPE_WIDTH {WIDE[1]}"); H.append("#define TAPE_LOW \"mpst\"             /* 'Z' の次に並ぶ字 */")
     H.append("enum { TF_9, TF_5, TF_4, TF_COUNT };"); ctab("t_font_t", "TFNT[TF_COUNT]", ["{T_F%d,%d,%d,{%s}}" % (n, FONT[n][0], FONT[n][1], ",".join("{%d,%d,%d,%d}" % FONT[n][2].get(c, (0, 0, 0, 0)) for c in chars)) for n, _, _ in fonts], 1)
     F = lambda a: struct.unpack("<i", bytes(mem[a:a+4]))[0]
     H.append("/* 0x195158: 街。3 分、5 分、10 分ごとに、段階 0..8 になる CRAZY LEVEL の下限 */"); ctab("int32_t", "CITY_AT[3][9]", ["{" + ",".join(str(F(0x195158 + 36*r + 4*i)) for i in range(9)) + "}" for r in range(3)], 1)

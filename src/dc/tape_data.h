@@ -1,5 +1,5 @@
 /* tools/dc/convert_tape.py が default.xbe と gmcSprites.art から作る。手で直さない。tape.c 用 */
-#define TAPE_DATA_ID 0x6b6f96d5u
+#define TAPE_DATA_ID 0x0c5ec437u
 typedef struct { uint16_t x, y, w, h; } t_spr_t;
 typedef struct { uint8_t x, y, w, adv; } t_glyph_t;
 typedef struct { uint8_t spr, h, space; t_glyph_t g[62]; } t_font_t;
@@ -9,6 +9,9 @@ static const t_spr_t TSPR[T_COUNT] = {
     {128,0,32,32}, {0,33,250,33}, {0,67,250,47}, {161,0,80,18},
 };
 #define TAPE_WORDS 15
+#define TAPE_REC 16         /* 128x64: 左の 64x64 = カセット 0x1F28D8、x 64 の 16x32 = 記録中の記号 0x1CB88C */
+#define TAPE_HEAD 17        /* 見出し 2 枚 */
+#define TAPE_PICTURES 19
 #define TAPE_WIDE 12      /* この言葉だけ、横 512 の絵を 554 の幅で描く */
 #define TAPE_WIDTH 554
 #define TAPE_LOW "mpst"             /* 'Z' の次に並ぶ字 */

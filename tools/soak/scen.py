@@ -19,9 +19,9 @@ class S:
         s.rep('RIGHT', cur % 4)
     def stage(s, i, cur):
         s.mode(); s.rep('DOWN', 3); s.p('A'); s('log MENU screen 5', f'goto {i}'); s.p('A'); s('log MENU screen 3'); s.cursor(cur, True); s.p('A'); s('log MENU start')
-    def replay(s, i): s.mode(); s.rep('DOWN', 4); s.p('A'); s('log MENU screen 5', f'goto {i}'); s.p('A')
+    def replay(s, i): s.mode(); s.rep('DOWN', 4); s.p('A'); s('log MENU screen 7', 'wait .6'); s.p('DOWN', 'A'); s('log MENU screen 5', f'goto {i}'); s.p('A')
     def result(s): s('log RESULT', 'wait 3'); s.p('A'); s('title', 'wait 1')
-    def home(s): s.p('B'); s('log MENU screen 1'); s.p('B'); s('log MENU screen 0', 'wait 1')
+    def home(s): s.p('B'); s('log MENU screen 7', 'wait .6'); s.p('B'); s('log MENU screen 1'); s.p('B'); s('log MENU screen 0', 'wait 1')      # from the list of replays
     def mark(s, k): s('base' if k == 1 else 'same' if k > 1 else 'wait 0')       # rounds 0..3 of the same thing
     def save(s): open(f'{O}/{s.n}.txt', 'w', newline='\n').write('\n'.join(s.l) + '\n')
 
@@ -39,7 +39,7 @@ for r in range(2):
     s.rep('DOWN', 3); s.p('A'); s('log MENU screen 5')
     for i in range(25): s(f'goto {i}'); s.p('A'); s('log MENU screen 3'); s.p('RIGHT', 'DOWN', 'LEFT', 'UP', 'UP', 'B'); s('log MENU screen 5')
     s('goto 99'); s.p('A'); s('log MENU screen 1'); s.p('A'); s('log MENU screen 5'); s.p('UP', 'UP', 'B'); s('log MENU screen 1')
-    s.p('DOWN', 'A'); s('log MENU screen 5', 'goto 99'); s.p('A'); s('log MENU screen 1'); s.p('A'); s('log MENU screen 5'); s.p('B'); s('log MENU screen 1')
+    s.p('DOWN', 'A'); s('log MENU screen 7', 'wait .6'); s.p('DOWN', 'A'); s('log MENU screen 5', 'goto 99'); s.p('A'); s('log MENU screen 7'); s.p('A'); s('log MENU screen 5'); s.p('B'); s('log MENU screen 7', 'wait .6'); s.p('B'); s('log MENU screen 1')
     for k in range(2): s.p('DOWN', 'A'); s('log OPTIONS screen'); s.p('DOWN', 'DOWN', 'UP', 'LEFT', 'B'); s('log OPTIONS left')
     s.p('B'); s('log MENU screen 0', 'wait 1')
 s.save()
@@ -196,13 +196,13 @@ def drive_with(s, c, party, n=2, flee=0):
     s('set bot=-1', 'wait 2'); s.p('START'); s('wait .5'); s.p('DOWN', 'DOWN', 'A', 'DOWN', 'A'); s('log MENU screen', 'wait .5')
 def shots(s, w, n, every=3):
     for k in range(n): s(f'wait {every}', f'shot {w}{k:02d}')
-def cardscreen(s, last=1): s.mode(); s.rep('DOWN', 4); s.p('A'); s('log MENU screen 5', 'wait 1'); s.rep('DOWN', last); s.p('A'); s('log CARD list', 'wait .5')
+def cardscreen(s, last=1): s.mode(); s.rep('DOWN', 4); s.p('A'); s('log MENU screen 7', 'wait .6'); s.p('DOWN', 'A'); s('log MENU screen 5', 'wait 1'); s.rep('DOWN', last); s.p('A'); s('log CARD list', 'wait .5')
 def savedrive(s, q): s.p('A'); s('wait .3'); s.rep('DOWN', q); s.p('A'); s('log CARD save A1: error 0', 'wait .5'); s.p('A'); s('log CARD list', 'wait .5')
 s = S('p5_save'); boot(s); drive_with(s, 2, 2, 2, 1); s('title', 'wait 1'); cardscreen(s)
 for q in range(3): savedrive(s, q)
 s('shot list'); s.p('DOWN', 'A'); s('wait .3'); s.p('A'); s('log loaded'); shots(s, 'one', 24); s('title'); s.save()
 for q in range(3):
-    s = S(f'p5_load{q}'); boot(s); s.mode(); s.rep('DOWN', 4); s.p('A'); s('log MENU screen 5', 'wait 1', 'press A', 'log CARD list', 'wait .5'); s.rep('DOWN', q); s.p('A'); s('wait .3'); s.p('A'); s('log loaded'); shots(s, 'load', 24); s('title'); s.save()
+    s = S(f'p5_load{q}'); boot(s); s.mode(); s.rep('DOWN', 4); s.p('A'); s('log MENU screen 7', 'wait .6'); s.p('DOWN', 'A'); s('log MENU screen 5', 'wait 1', 'press A', 'log CARD list', 'wait .5'); s.rep('DOWN', q); s.p('A'); s('wait .3'); s.p('A'); s('log loaded'); shots(s, 'load', 24); s('title'); s.save()
 s = S('p5_flee'); boot(s); drive_with(s, 0, 1, 0, 1); s('title', 'wait 1'); s.replay(0); s('log loaded', 'stick 127 0', 'wait 11', 'stick 0 0'); shots(s, 'flee', 25, 1); s('title'); s.save()
 # SAVE in the pause menu of the replay of the last drive, then on with the replay from the card
 s = S('p5_pause'); boot(s); drive_with(s, 0, 3, 1); s('title', 'wait 1'); s.replay(0); s('log loaded', 'wait 8'); s.p('START'); s('wait .3'); s.p('DOWN', 'DOWN'); s('shot pause'); s.p('A'); s('wait .2', 'shot ask'); s.p('A'); s('log CARD list', 'wait .5')
@@ -265,7 +265,7 @@ for q in range(5):
 # (6) A+B+X+Y+START from every screen
 s = S('p6_menus'); boot(s)
 s.mode(); reset(s, 1); s.mode(); s.p('A'); s('log MENU screen 2', 'wait .5'); reset(s, 2); s.mode(); s.p('A'); s('log MENU screen 2'); s.p('A'); s('log MENU screen 3', 'wait .3'); reset(s, 3)
-s.mode(); s.rep('DOWN', 3); s.p('A'); s('log MENU screen 5', 'wait .5'); reset(s, 4); s.mode(); s.rep('DOWN', 4); s.p('A'); s('log MENU screen 5', 'wait .5'); reset(s, 5)
+s.mode(); s.rep('DOWN', 3); s.p('A'); s('log MENU screen 5', 'wait .5'); reset(s, 4); s.mode(); s.rep('DOWN', 4); s.p('A'); s('log MENU screen 7', 'wait .6'); s.p('DOWN', 'A'); s('log MENU screen 5', 'wait .5'); reset(s, 5)
 opt(s); reset(s, 6)
 for r in (4, 5, 6): opt(s); s.rep('DOWN', r); s.p('A'); s('wait 1'); reset(s, r)
 opt(s, 6); reset(s, 7); s.city(0, 0, 0); s('wait .5'); reset(s, 'loading', 30)

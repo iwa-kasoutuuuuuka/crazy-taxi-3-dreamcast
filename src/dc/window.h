@@ -15,7 +15,7 @@ int  win_loaded(int set);
 
 /* ---- 一時停止。走行中は EXIT RETRY MENU VIBRATION、リプレイは EXIT / RESTART REPLAY / SAVE / MENU */
 enum { PAUSE_STAY, PAUSE_EXIT, PAUSE_RETRY, PAUSE_MENU, PAUSE_AGAIN, PAUSE_SAVE, PAUSE_VIBRATION };       /* AGAIN = リプレイを初めから。VIBRATION = p->vibration が変わった */
-typedef struct { int replay, can_save, vibration, cursor, ask, no, blink, sound; } pause_t;     /* ask 1..4 = 確認の窓、sound = 鳴らす音の番号 (0 = なし) */
+typedef struct { int replay, can_save, vibration, cursor, ask, no, blink, sound; } pause_t;     /* replay 2 = CRAZY DRIVIN' の終わりの窓 (0x73AF0): SAVE、AGAIN、MENU だけを返す。ask 1..4 = 確認の窓、sound = 鳴らす音の番号 (0 = なし) */
 void pause_init(pause_t *p, int replay, int can_save, int vibration);       /* can_save = 0: SAVE は灰色で、選べない */
 int  pause_step(pause_t *p, uint32_t pressed, int frames);        /* 描画1回ごと。frames = 進んだ 1/60 秒の数。戻り値 PAUSE_* */
 int  pause_draw(const pause_t *p, pvr_dr_state_t *dr);

@@ -90,6 +90,7 @@ void __wrap_cx_step2(CxGame *g, const GameIn *in, const CxCar *c, GameOut *o, Cx
     __real_cx_step2(g, in, c, o, x); bot_stage(g, in, o, x);
 }
 void __wrap_game_step(Game *g, const GameIn *in, GameOut *o) {
+    extern int host_left; if(host_left >= 0) { g->time = host_left * 60; host_left = -1; }
     __real_game_step(g, in, o); bot_city(g, in, o);
     if(host_earn >= 0 && g->phase == 1) { g->total = host_earn; host_earn = -1; g->result = 1; o->total = g->total; o->rank = game_rank(g->total); o->phase = GP_RESULT; }
 }

@@ -60,6 +60,12 @@ void level_step(level_t *l, const GameIn *in, const float vel[3], const float ah
 
 /* ================= 見出しの値と段階 ================= */
 void tape_pack(uint32_t user[4], int value, int end, int row) { user[2] = 1u << 31 | ((uint32_t)value & 0x7fffffff); user[3] = end < 0 ? 0 : (uint32_t)((end + 1) & 0xffffff) | (uint32_t)row << 24; }
+void tape_place(uint32_t user[4], int start) { user[3] = (user[3] & 0x3ffffff) | (uint32_t)(start & 7) << 26; }
+void tape_fail(uint32_t user[4], int tick, int why) { user[2] = 1u << 31 | ((uint32_t)tick & 0xffffff); user[3] = (uint32_t)((why & 7) + 1) << 24; }
+int tape_failed(const uint32_t user[4], int stage, int *why) {
+    if(stage < 0 || !(user[2] >> 31) || user[3] & 0xffffff || !(user[3] >> 24 & 15)) return -1;
+    *why = (int)(user[3] >> 24 & 15) - 1; return (int)(user[2] & 0xffffff);
+}
 static int value_of(const uint32_t user[4]) { return (int)(user[2] << 1) >> 1; }
 int tape_class(const uint32_t user[4], int stage) {
     int v = value_of(user), row = (int)(user[3] >> 24 & 3), i;
@@ -70,10 +76,10 @@ int tape_class(const uint32_t user[4], int stage) {
 }
 
 /* ================= 素材 (window.c と同じ形式) ================= */
-static struct { uint32_t tcw, tsp; pvr_ptr_t mem; } tex[2];       /* 帯と字、言葉 */
+static struct { uint32_t tcw, tsp; pvr_ptr_t mem; } tex[4];       /* 帯と字、言葉 (記録中は記号とカセット)、メニューの見出し 2 枚 */
 static int word_w;
 int  tape_loaded(void) { return tex[0].mem != NULL; }
-void tape_free(void) { for(int i = 0; i < 2; i++) if(tex[i].mem) pvr_mem_free(tex[i].mem); memset(tex, 0, sizeof tex); }
+void tape_free(void) { for(int i = 0; i < 2; i++) if(tex[i].mem) { pvr_mem_free(tex[i].mem); memset(&tex[i], 0, sizeof tex[i]); } }
 static int pow2(uint32_t v) { return v >= 8 && v <= 1024 && !(v & (v - 1)); }
 static int load(file_t f, uint32_t size, int from, int to) {
     uint32_t e[8] __attribute__((aligned(32))); void *b; int ok = 0;
@@ -83,22 +89,51 @@ static int load(file_t f, uint32_t size, int from, int to) {
     if(fs_seek(f, (off_t)e[3], SEEK_SET) >= 0 && fs_read(f, b, e[4]) == (ssize_t)e[4] && (tex[to].mem = pvr_mem_malloc((e[4] + 31) & ~31u))) {
         pvr_txr_load(b, tex[to].mem, e[4]); ok = 1;
         tex[to].tcw = e[0] | (((uint32_t)(uintptr_t)tex[to].mem & 0x7fffff) >> 3); tex[to].tsp = (uint32_t)(__builtin_ctz(e[1]) - 3) << 3 | (uint32_t)(__builtin_ctz(e[2]) - 3);
-        if(to) word_w = (int)e[1];
+        if(to == 1) word_w = (int)e[1];
     }
     free(b);
     return ok;
 }
+static file_t open_pak(const char *fn, uint32_t *size) {
+    uint32_t h[8] __attribute__((aligned(32))); file_t f = fs_open(fn, O_RDONLY);
+    if(f == FILEHND_INVALID) return f;
+    if(fs_read(f, h, 32) == 32 && !memcmp(h, "CTUI", 4) && h[1] == 1 && h[2] == TAPE_PICTURES && h[4] == TAPE_DATA_ID && h[6] == fs_total(f)) { *size = h[6]; return f; }
+    fs_close(f);
+    return FILEHND_INVALID;
+}
 int tape_open(tape_t *t, const char *fn, int city, int stage, int kind, int number, const uint32_t user[4]) {
-    uint32_t h[8] __attribute__((aligned(32))); file_t f; int k, ok = 0;
+    uint32_t n; file_t f; int k, ok;
     tape_free(); memset(t, 0, sizeof *t); t->city = city; t->stage = stage; t->kind = kind; t->number = number; t->word_t = -1; memcpy(t->user, user, sizeof t->user);
     t->cls = tape_class(user, stage); k = t->cls < 0 ? -1 : t->cls + (stage < 0 ? 0 : 9);
-    if((f = fs_open(fn, O_RDONLY)) == FILEHND_INVALID) return 0;
-    if(fs_read(f, h, 32) == 32 && !memcmp(h, "CTUI", 4) && h[1] == 1 && h[2] == 1 + TAPE_WORDS && h[4] == TAPE_DATA_ID && h[6] == fs_total(f)) {
-        ok = load(f, h[6], 0, 0);
-        if(ok && k >= 0 && load(f, h[6], 1 + k, 1) && k == TAPE_WIDE) word_w = TAPE_WIDTH;
-    }
+    if((f = open_pak(fn, &n)) == FILEHND_INVALID) return 0;
+    ok = load(f, n, 0, 0);
+    if(ok && k >= 0 && load(f, n, 1 + k, 1) && k == TAPE_WIDE) word_w = TAPE_WIDTH;
     fs_close(f);
     return ok;
+}
+int tape_open_rec(tape_t *t, const char *fn, int city, int start, uint32_t date) {
+    uint32_t n; file_t f; int ok;
+    tape_free(); memset(t, 0, sizeof *t); t->city = city; t->stage = t->number = t->word_t = t->cls = -1; t->user[1] = date; tape_place(t->user, start);
+    if((f = open_pak(fn, &n)) == FILEHND_INVALID) return 0;
+    ok = load(f, n, 0, 0) && load(f, n, TAPE_REC, 1);
+    fs_close(f);
+    if(!ok) tape_free();
+    return ok;
+}
+int tape_heads(const char *fn) {
+    uint32_t n; file_t f;
+    if(!fn) { for(int i = 2; i < 4; i++) if(tex[i].mem) { pvr_mem_free(tex[i].mem); memset(&tex[i], 0, sizeof tex[i]); } return 0; }
+    if(tex[2].mem && tex[3].mem) return 1;
+    tape_heads(NULL);
+    if((f = open_pak(fn, &n)) == FILEHND_INVALID) return 0;
+    for(int i = 0; i < 2; i++) load(f, n, TAPE_HEAD + i, 2 + i);
+    fs_close(f);
+    return tex[2].mem && tex[3].mem;
+}
+int tape_head(int k, tape_put_t put) {
+    if(k < 0 || k > 1 || !tex[2 + k].mem) return 0;
+    put(tex[2 + k].tcw, tex[2 + k].tsp, 80, 0, 512, 128, 0, 0, 512, 128, WHITE);
+    return 1;
 }
 
 /* ================= 四角形。半透明リストだけ ================= */
@@ -171,29 +206,45 @@ static void record_text(char *s, size_t n, int kind, int v) {     /* 0x69660 */
     else if(v < 10000) snprintf(s, n, "RECORD:  %d\"%02d", v / 100, v % 100);
     else snprintf(s, n, "RECORD:  %d'%02d\"%02d", v / 10000, v / 100 % 100, v % 100);
 }
-int tape_draw(const tape_t *t, int hold, int over, int view, pvr_dr_state_t *dr) {
-    static const char *const place[3] = { "WC/01", "GO/01", "SA/01" };
-    static const struct { int16_t x, y, w; uint32_t c0, c1; int16_t lx, ly; char s[2]; } key[6] = {      /* 0x1CB7E8.. 最後の 2 つは元の Black (前) と White (後ろ)。ここでは R と L。字は元には無い */
-        { 495, 185, 32, 0x40f040, 0x208020, 503, 191, "A" }, { 530, 150, 32, 0xf04040, 0x802020, 539, 158, "B" }, { 460, 150, 32, 0x4040f0, 0x202080, 468, 158, "X" }, { 495, 115, 32, 0xf0f040, 0x808020, 504, 124, "Y" },
-        { 555, 180, 25, 0x000000, 0x202020, 562, 184, "R" }, { 525, 210, 25, 0xf0f0f0, 0x808080, 532, 214, "L" } };
-    const uint32_t g0 = 0xff707070, g1 = 0xffe0e0e0, y0 = 0xfff0a000, y1 = 0xffffff00; char b[40]; uint32_t d = t->user[1];
-    if(!tex[0].mem) return 0;
-    drp = dr; sent = 0; zq = 2100; last = -1;
+static void picture(float x, float y, float u, float w, float h, uint32_t c) { const float X[4] = { x, x + w, x, x + w }, Y[4] = { y, y, y + h, y + h }; quad(1, X, Y, u, 0, w, h, c, c); }      /* 記録中の 2 枚の絵 */
+static void strip(const tape_t *t, int icon, int hold) {          /* icon = T_COUNT: 記録中 */
+    static const char *const place[3] = { "WC", "GO", "SA" };
+    const uint32_t g0 = 0xff707070, g1 = 0xffe0e0e0; char b[40]; uint32_t d = t->user[1], at = t->user[3] >> 26 & 7;
     spr(T_LEFT, 250, 40, 0, 0, WHITE, WHITE); box(&TSPR[T_MID], 266, 40, 296, 32, 2, 0, 4, 32, WHITE, WHITE); spr(T_RIGHT, 562, 40, 0, 0, WHITE, WHITE);      /* 横には一様な絵 */
-    spr(over ? T_STOP : T_PLAY, 266, 40, 0, 0, WHITE, WHITE); if(hold) spr(T_RUN, 282, 40, 0, 0, WHITE, WHITE);
+    if(icon < T_COUNT) spr(icon, 266, 40, 0, 0, WHITE, WHITE);
+    if(hold) spr(T_RUN, 282, 40, 0, 0, WHITE, WHITE);
     for(int i = 0; i < 3; i++) { static const int16_t x[3] = { 298, 362, 442 }; spr(T_SEP, x[i], 40, 0, 0, WHITE, WHITE); }
     if(t->number >= 0) snprintf(b, sizeof b, "%03d", t->number % 1000); else strcpy(b, "--");
     text(TF_9, 335, 49, 1, g0, g1, b);
     if(t->stage >= 0) { int s = t->stage; snprintf(b, sizeof b, s < 12 ? "CX/1-%c" : s < 22 ? "CX/2-%c" : s < 24 ? "CX/3-%c" : "CX/S-S", 'A' + (s < 12 ? s : s < 22 ? s - 12 : s - 22)); }
-    text(TF_9, 407, 49, 1, g0, g1, t->stage >= 0 ? b : place[t->city % 3 < 0 ? 0 : t->city % 3]);
+    else snprintf(b, sizeof b, "%s/%02d", place[t->city % 3 < 0 ? 0 : t->city % 3], at ? (int)at : 1);
+    text(TF_9, 407, 49, 1, g0, g1, b);
     if(d) snprintf(b, sizeof b, "%04u/%02u/%02u", (unsigned)(d / 10000 % 10000), (unsigned)(d / 100 % 100), (unsigned)(d % 100)); else strcpy(b, "- - - -/- -/- -");
     text(TF_9, 511, 49, 1, g0, g1, b);
-    if(t->user[2] >> 31) {
+}
+int tape_draw_rec(const tape_t *t, int time, int hold, pvr_dr_state_t *dr) {
+    int r = (time + 59) % 60, a = time > 300 || r <= 30 ? 0 : (r - 30) * 255 / 29;      /* 0x54AAF */
+    if(!tex[0].mem || !tex[1].mem) return 0;
+    drp = dr; sent = 0; zq = 2100; last = -1;
+    strip(t, time <= 0 ? T_STOP : T_COUNT, hold);
+    if(time > 0) picture(266, 40, 64, 16, 32, WHITE);             /* 0x1CB88C */
+    if(a) picture(288, 270, 0, 64, 64, fade(WHITE, a));           /* 0x1F28D8 */
+    return sent;
+}
+int tape_draw(const tape_t *t, int hold, int over, int view, pvr_dr_state_t *dr) {
+    static const struct { int16_t x, y, w; uint32_t c0, c1; int16_t lx, ly; char s[2]; } key[6] = {      /* 0x1CB7E8.. 最後の 2 つは元の Black (前) と White (後ろ)。ここでは R と L。字は元には無い */
+        { 495, 185, 32, 0x40f040, 0x208020, 503, 191, "A" }, { 530, 150, 32, 0xf04040, 0x802020, 539, 158, "B" }, { 460, 150, 32, 0x4040f0, 0x202080, 468, 158, "X" }, { 495, 115, 32, 0xf0f040, 0x808020, 504, 124, "Y" },
+        { 555, 180, 25, 0x000000, 0x202020, 562, 184, "R" }, { 525, 210, 25, 0xf0f0f0, 0x808080, 532, 214, "L" } };
+    const uint32_t g0 = 0xff707070, g1 = 0xffe0e0e0, y0 = 0xfff0a000, y1 = 0xffffff00; char b[40];
+    if(!tex[0].mem) return 0;
+    drp = dr; sent = 0; zq = 2100; last = -1;
+    strip(t, over ? T_STOP : T_PLAY, hold);
+    if(t->user[2] >> 31 && !t->off) {
         int v = value_of(t->user);
         if(t->stage < 0) snprintf(b, sizeof b, v < 0 ? "CRAZY LEVEL: -%d" : "CRAZY LEVEL:  %d", v < 0 ? -v : v); else record_text(b, sizeof b, t->kind, v);
         if(t->stage < 0 || t->user[3] & 0xffffff) text(TF_5, 570, 80, 2, y0, y1, b);
     }
-    if(t->word_t < 0) {                                           /* 0x1CB918: 言葉が出るまで */
+    if(t->word_t < 0 && !t->off) {                                /* 0x1CB918: 言葉が出るまで */
         int p = t->t % 18, a = p < 9 ? 10 - p : p - 8;            /* 0x1CB7E8: 1.0 と 0.1 の間を 0.1 ずつ */
         spr(T_CAMERA, 495, 150, 0, 0, WHITE, WHITE);
         for(int i = 0; i < 6; i++) { int al = i == view ? a * 255 / 10 : 0xc8; spr(T_RING, key[i].x, key[i].y, key[i].w, key[i].w, fade(key[i].c0, al), fade(key[i].c1, al)); }

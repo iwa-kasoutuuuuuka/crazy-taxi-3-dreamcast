@@ -101,7 +101,7 @@ for(l = 0; l < 3; l++) { pvr_list_begin(LIST[l]); ui_begin(&dr, l); menu_draw(&m
 | 結果 | 免許証 (320,150)、合計 y=210、評価 (140,322)、順位 x=354 から、客数 中央 (483,46) | 7c3e0–7de00, 40520 | 確認。現れる順の時間は近似、「OUT OF RANKING」は文字で代用 |
 | ANOTHER DAY | 行があること | 6b4e0 ほか | 出る条件と選んだ後は不明。`unlock_day` で出し、`another_day=1` を返すだけ |
 
-CRAZY X と REPLAY の一覧は `MENU_STAGES` の画面を使う(`kind` 0 / 1、独自の表示)。`over.pak` は街の中でVRAMが足りないためVQ(164KB → 84KB)。日本語の案内文は入れていない。
+REPLAY は先に小さなメニュー(`MENU_REPLAY`)、CRAZY DRIVIN' の設定は `MENU_DRIVIN`([REPLAY2.md](REPLAY2.md) の9)。CRAZY X と REPLAY の一覧は `MENU_STAGES` の画面を使う(`kind` 0 / 1、独自の表示)。`over.pak` は街の中でVRAMが足りないためVQ(164KB → 84KB)。日本語の案内文は入れていない。
 
 ## 5. 検査の結果 (PC と SH-4)
 - `kos-cc -O2 -Wall -Wextra` で警告0、リンク可。コードと表で約32KB、変数約4KB(ほかに色表の写しを確保する)。

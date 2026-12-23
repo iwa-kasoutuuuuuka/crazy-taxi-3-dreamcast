@@ -28,6 +28,10 @@ press DOWN
 press DOWN
 press DOWN
 press A
+log MENU screen 7
+wait 0.6
+press DOWN
+press A
 log MENU screen 5
 wait 0.6
 press A
@@ -94,6 +98,10 @@ wait 0.6
 press DOWN
 press DOWN
 press DOWN
+press DOWN
+press A
+log MENU screen 7
+wait 0.6
 press DOWN
 press A
 log MENU screen 5

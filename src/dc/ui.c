@@ -9,6 +9,7 @@
 #include "ja.h"
 #include "dest.h"
 #include "figure.h"
+#include "tape.h"
 
 #define PAL_BASE 0x1000                     /* PVR の色表 (1024 x 32ビット) */
 #define PAL_CFG  0x0108
@@ -588,9 +589,9 @@ void hud_draw(const hud_state_t *s) {
 }
 
 /* ================= メニュー ================= */
-static const char HELP[] = "Use the D-pad to select. / Press the A button to accept.", HELP_BACK[] = "Use the D-pad to select. / Press the B button to cancel.";
+static const char HELP[] = "Use the D-pad to select. / Press the A button to accept.", HELP_BACK[] = "Use the D-pad to select. / Press the B button to cancel.", HELP_CHANGE[] = "Use the D-pad to select. / Use the D-pad to change.";
 static const struct { const char *s; uint8_t n; } ROW_MODE[8] = { { "WEST COAST", 23 }, { "GLITTER OASIS", 26 }, { "SMALL APPLE", 24 }, { "CRAZY X", 17 }, { "REPLAY", 15 }, { "OPTIONS", 16 }, { "RECORDS", 17 }, { "EXIT", 11 } },
-    ROW_RULE[7] = { { "PLAY BY NORMAL RULES", 41 }, { "WORK FOR 3 MINUTES", 37 }, { "WORK FOR 5 MINUTES", 37 }, { "WORK FOR 10 MINUTES", 38 }, { "ANOTHER DAY", 25 }, { "MAP", 10 }, { "EXIT", 10 } };
+    ROW_REPLAY[4] = { { "CRAZY DRIVIN'", 25 }, { "PLAY", 12 }, { "DELETE", 15 }, { "EXIT", 11 } }, ROW_RULE[7] = { { "PLAY BY NORMAL RULES", 41 }, { "WORK FOR 3 MINUTES", 37 }, { "WORK FOR 5 MINUTES", 37 }, { "WORK FOR 10 MINUTES", 38 }, { "ANOTHER DAY", 25 }, { "MAP", 10 }, { "EXIT", 10 } };
 static const uint8_t FIRST_DRIVER[3] = { 0, 8, 4 };                      /* 都市 -> 運転手 (0x1a2ad0) */
 static const uint8_t ORDER12[12] = { 0, 1, 2, 3, 8, 9, 10, 11, 4, 5, 6, 7 };
 
@@ -610,6 +611,33 @@ static int dest_key(menu_t *m, uint32_t p, uint32_t b) {        /* 0x3FCE0、0x3
     if(!(m->held & b) || !m->hold || ++m->hold <= 15) return 0;
     m->hold = 1; return 1;
 }
+/* CRAZY DRIVIN' の設定 0x6F1E0。選んだ物は電源を切るまで残る。cab = 街の順 (AC LV SA) の運転手 = ORDER12 の番号 */
+static struct { int start, cab, ride, time; } dv;
+enum { DV_START, DV_CAB, DV_RIDE, DV_TIME, DV_REC, DV_EXIT };
+static int dv_row(const menu_t *m, int i) { return i >= DV_RIDE && !m->rides ? i + 1 : i; }      /* [+0x355]: CAB の行は乗り物が開いてから */
+static int dv_range(const menu_t *m, int row, int **v) {      /* 値の最小を返し、*v に場所。個数は DV_N */
+    *v = row == DV_START ? &dv.start : row == DV_CAB ? &dv.cab : row == DV_RIDE ? &dv.ride : &dv.time;
+    return row == DV_CAB && !m->all_drivers ? dv.start / 5 * 4 : 0;
+}
+static int dv_count(const menu_t *m, int row) { return row == DV_START ? 15 : row == DV_CAB ? (m->all_drivers ? 12 : 4) : row == DV_RIDE ? 4 : 3; }
+static void dv_fit(const menu_t *m) { if(!m->rides) dv.ride = 0; if(!m->all_drivers && dv.cab / 4 != dv.start / 5) dv.cab = dv.start / 5 * 4; }
+static int dv_step(menu_t *m, uint32_t p, int ok) {
+    int n = 5 + !!m->rides, c0 = m->cursor, row = dv_row(m, c0), *v;
+    dv_fit(m); m->city = dv.start / 5; m->drivin = 1 + dv.start % 5; m->driver = ORDER12[dv.cab]; m->ride = dv.ride;      /* 先読みのために、いつも */
+    if(p & UI_BTN_UP) m->cursor = (c0 + n - 1) % n; else if(p & UI_BTN_DOWN) m->cursor = (c0 + 1) % n;
+    if(m->cursor != c0) { m->sound = MENU_SND_MOVE; return MENU_EV_NONE; }
+    if(row < DV_REC && (p & (UI_BTN_LEFT | UI_BTN_RIGHT))) {
+        int lo = dv_range(m, row, &v), to = *v + (p & UI_BTN_LEFT ? -1 : 1);
+        if(to < lo || to >= lo + dv_count(m, row)) { m->sound = MENU_SND_END; return MENU_EV_NONE; }
+        *v = to; dv_fit(m); m->frame = 10000; m->sound = MENU_SND_MOVE; return MENU_EV_NONE;
+    }
+    if((p & UI_BTN_B) || (ok && row == DV_EXIT)) { m->sound = MENU_SND_CANCEL; go_screen(m, MENU_REPLAY); return MENU_EV_NONE; }
+    if(!ok || row != DV_REC) return MENU_EV_NONE;
+    static const uint8_t mins[3] = { 3, 5, 10 };                /* 0x1BF9DC */
+    m->sound = MENU_SND_OK; m->mode = 1; m->minutes = mins[dv.time]; m->another_day = 0; m->stage = -1;
+    go_screen(m, MENU_LOADING);
+    return MENU_EV_START;
+}
 /* 決めてから次へ進むまで。元はアナウンサーの声の長さではなく、表の数だけ待つ */
 static const uint8_t RULE_WAIT[ROW_MAP] = { 126, 66, 72, 78, 132 };         /* 0x1CDE20 (0x6C766) */
 /* 運転手 (画面の並び): 名前の声の長さ。声が終わると身振りが始まり (0x7EB50)、そこから表 0x1CDEB8 + 49 ステップで次へ (0x6F033)。
@@ -620,7 +648,7 @@ static void hold_on(menu_t *m, int n) { m->wait = n; m->waited = 0; m->gesture =
 int menu_person(const menu_t *m) { return m->screen == MENU_DRIVER ? clampi(m->driver, 0, 11) : m->screen == MENU_RULES && m->wait ? all12(m) ? ORDER12[0] : FIRST_DRIVER[m->city] : -1; }
 int menu_fast(const menu_t *m) { return m->screen == MENU_STAGES && !map_on(m); }
 int menu_ready(const menu_t *m) {               /* [+0x300] = 2: 最後の左の行が止まるまで (0x6A800、行の表 0x1A2C38 0x1A2D18)、運転手は車が止まるまで (0x6E8A0) */
-    return m->frame >= (m->screen == MENU_MODE ? 30 : m->screen == MENU_RULES ? 25 : m->screen == MENU_DRIVER ? 16 : 0);
+    return m->frame >= (m->screen == MENU_MODE ? 30 : m->screen == MENU_RULES ? 25 : m->screen == MENU_DRIVER || m->screen == MENU_REPLAY ? 16 : m->screen == MENU_DRIVIN ? 33 : 0);
 }
 static void drive_in(menu_t *m) {
     m->car_v -= 8; m->car_x += m->car_v; if(m->car_x < 0) { m->car_x = 0; m->car_v = m->car_v < -30 ? m->car_v * -.3f : 0; }
@@ -628,8 +656,8 @@ static void drive_in(menu_t *m) {
     else { m->name_x += 8.0f * (float)(m->frame < 60 ? m->frame : 60); if(m->name_x > 0) m->name_x = 0; }
 }
 int menu_step(menu_t *m, uint32_t p) {
-    int n = m->screen == MENU_STAGES ? list_n(m) + 1 : m->screen == MENU_MODE ? 8 : m->screen == MENU_RULES ? rules(m) : 0, c0 = m->cursor, ok = (p & (UI_BTN_A | UI_BTN_START)) != 0, ev = MENU_EV_NONE;
-    m->sound = MENU_SND_NONE; if(m->frame < 1000000) m->frame++;
+    int n = m->screen == MENU_STAGES ? list_n(m) + 1 : m->screen == MENU_MODE ? 8 : m->screen == MENU_RULES ? rules(m) : m->screen == MENU_REPLAY ? 4 : 0, c0 = m->cursor, ok = (p & (UI_BTN_A | UI_BTN_START)) != 0, ev = MENU_EV_NONE;
+    m->sound = MENU_SND_NONE; m->drivin = 0; if(m->frame < 1000000) m->frame++;
     if(m->wait) {                                                   /* 0x3FF30: 元はボタンを見ない。ここでは半秒の後の A と START で残りを飛ばせる (移植版だけ) */
         if(ok && m->waited >= 30) m->waited = m->wait;
         if(m->screen == MENU_DRIVER) {
@@ -645,6 +673,15 @@ int menu_step(menu_t *m, uint32_t p) {
     }
     switch(m->screen) {
         case MENU_TITLE: m->advice = 0; if(m->frame >= 5 && (p & UI_BTN_START)) {              /* 0x11455 */ m->sound = MENU_SND_OK; go_screen(m, MENU_MODE); } break;
+        case MENU_DRIVIN: ev = dv_step(m, p, ok); break;
+        case MENU_REPLAY:                                               /* 0x6D2B0 */
+            if(p & (UI_BTN_UP | UI_BTN_DOWN)) { m->cursor = (c0 + (p & UI_BTN_UP ? 3 : 1)) % 4; m->sound = MENU_SND_MOVE; break; }
+            if((p & UI_BTN_B) || (ok && c0 == 3)) { m->sound = MENU_SND_CANCEL; go_screen(m, MENU_MODE); m->cursor = 4; break; }
+            if(!ok) break;
+            m->sound = MENU_SND_OK;
+            if(c0 == 2) { m->stage = m->card; m->kind = 1; m->drivin = -1; ev = MENU_EV_REPLAY; go_screen(m, MENU_LOADING); break; }      /* 削除はカードの画面の中 */
+            if(c0) m->kind = 1;
+            go_screen(m, c0 ? MENU_STAGES : MENU_DRIVIN); break;
         case MENU_MODE: case MENU_RULES: case MENU_STAGES:
             if(map_on(m)) m->cursor = map_move(m->cursor, p, m->open);
             else if(menu_fast(m) && (p & UI_BTN_AGAIN) && (p & UI_BTN_UP ? !c0 : (p & UI_BTN_DOWN) && c0 == n - 1)) break;      /* 0x40FF0: 元の一覧は端で止まる。ここでは押し直すと反対の端へ */
@@ -653,7 +690,7 @@ int menu_step(menu_t *m, uint32_t p) {
             if(m->cursor != c0) { m->sound = MENU_SND_MOVE; break; }
             if(m->screen == MENU_STAGES && !m->kind && (p & UI_BTN_Y)) { m->advice = !m->advice; m->sound = MENU_SND_OK; break; }
             if(m->screen == MENU_STAGES && !map_on(m) && (p & (UI_BTN_LEFT | UI_BTN_RIGHT))) { m->cursor = clampi(m->cursor + (p & UI_BTN_LEFT ? -6 : 6), 0, list_n(m)); if(m->cursor != c0) { m->sound = MENU_SND_MOVE; break; } }
-            if(m->screen == MENU_STAGES && ((p & UI_BTN_B) || (ok && c0 == list_n(m)))) { m->sound = MENU_SND_CANCEL; go_screen(m, MENU_MODE); m->cursor = 3 + m->kind; break; }
+            if(m->screen == MENU_STAGES && ((p & UI_BTN_B) || (ok && c0 == list_n(m)))) { m->sound = MENU_SND_CANCEL; go_screen(m, m->kind ? MENU_REPLAY : MENU_MODE); m->cursor = m->kind ? 1 : 3; break; }
             if(p & UI_BTN_B) { m->sound = MENU_SND_CANCEL; c0 = m->city; go_screen(m, m->screen == MENU_MODE ? MENU_TITLE : MENU_MODE); if(m->screen == MENU_MODE) m->cursor = c0; break; }
             if(!ok) break;
             if(m->screen == MENU_STAGES && !m->kind && c0 < 25 && !(m->open >> c0 & 1)) { m->sound = MENU_SND_CANCEL; break; }      /* まだ選べないステージ (一覧の時だけ。地図では止まれない) */
@@ -662,7 +699,8 @@ int menu_step(menu_t *m, uint32_t p) {
             else if(m->screen == MENU_STAGES) { m->stage = c0; m->minutes = m->mode = m->another_day = 0; go_screen(m, MENU_DRIVER); m->driver = driver_at(m); }
             else if(m->screen == MENU_MODE) {
                 m->stage = -1;
-                if((c0 == 3 && m->nstages) || (c0 == 4 && m->nreplays)) { m->kind = c0 - 3; go_screen(m, MENU_STAGES); break; }
+                if(c0 == 3 && m->nstages) { m->kind = 0; go_screen(m, MENU_STAGES); break; }
+                if(c0 == 4 && m->nreplays) { go_screen(m, MENU_REPLAY); break; }
                 if(c0 < 3) { m->city = c0; go_screen(m, MENU_RULES); }
                 else if(c0 == 7) { m->sound = MENU_SND_CANCEL; go_screen(m, MENU_TITLE); }
                 else ev = MENU_EV_CRAZYX + (c0 - 3);
@@ -720,12 +758,33 @@ static void bar(float x, float y, int n, float a) {             /* 0x60d20 */
 }
 static void paper(void) { spr(S_BG0, 0, 0, WHITE); spr(S_BG1, 512, 0, WHITE); }
 static void backdrop(int header) { paper(); spr(header, 80, 0, WHITE); }
+static void backdrop_tape(int k) { paper(); if(!tape_head(k, ui_put)) spr(S_H_MODE, 80, 0, WHITE); }      /* tape.pak の見出し */
 static void rows(const menu_t *m, int n) {      /* 左右から毎フレーム45画素で中央へ (0x1cd4d4) */
     for(int i = 0; i < n; i++) {
-        float d = 520.0f + 200.0f * (float)(i / 2) - 45.0f * (float)m->frame, x = 320 + (d > 0 ? (i & 1 ? d : -d) : 0), y = 135 + 28.0f * (float)i; int r = m->screen == MENU_MODE ? i : rule_row(m, i), on = i == m->cursor;
-        if(on) bar(x, y, m->screen == MENU_MODE ? ROW_MODE[r].n : ROW_RULE[r].n, m->wait ? (float)(m->waited >= 21 || m->waited % 5 < 2) : .72f - .22f * fsin((float)(m->frame % 60) * .10472f));     /* 決めた行は点滅する (0x61210) */
-        text_i(F_4, x, y, UI_CENTER, 1, 0, on ? WHITE : BLACK, on ? WHITE : BLACK, m->screen == MENU_MODE ? ROW_MODE[r].s : ROW_RULE[r].s);
+        float d = 520.0f + 200.0f * (float)(i / 2) - 45.0f * (float)m->frame, x = 320 + (d > 0 ? (i & 1 ? d : -d) : 0), y = 135 + 28.0f * (float)i; int r = m->screen == MENU_RULES ? rule_row(m, i) : i, on = i == m->cursor; const char *s = m->screen == MENU_MODE ? ROW_MODE[r].s : m->screen == MENU_REPLAY ? ROW_REPLAY[r].s : ROW_RULE[r].s;
+        if(on) bar(x, y, m->screen == MENU_MODE ? ROW_MODE[r].n : m->screen == MENU_REPLAY ? ROW_REPLAY[r].n : ROW_RULE[r].n, m->wait ? (float)(m->waited >= 21 || m->waited % 5 < 2) : .72f - .22f * fsin((float)(m->frame % 60) * .10472f));     /* 決めた行は点滅する (0x61210) */
+        text_i(F_4, x, y, UI_CENTER, 1, 0, on ? WHITE : BLACK, on ? WHITE : BLACK, s);
     }
+}
+static void drivin_screen(const menu_t *m) {    /* 0x6F1E0。左の列は左から、値は右から、毎フレーム 45 画素 (0x1A2C88、0x1A2CD0) */
+    static const struct { const char *s; uint8_t n; } L[6] = { { "START POINT", 0x17 }, { "CABBIE", 0xe }, { "CAB", 9 }, { "TIME", 9 }, { "REC", 9 }, { "EXIT", 10 } };
+    static const char *const city[3] = { "WEST COAST", "GLITTER OASIS", "SMALL APPLE" }, *const ride[4] = { "CAR", "BIKE", "STROLLER", "CARRIAGE" }, *const mins[3] = { "3 MINUTES", "5 MINUTES", "10 MINUTES" },
+        *const who[12] = { "AXEL", "B.D.Joe", "GENA", "GUS", "ANGEL", "BIXBITE", "Mrs.VENUS", "ZAX", "SLASH", "ICEMAN", "CINNAMON", "HOT-D" };      /* 0x1BEBBC を 0x1A2D90 の順に */
+    char b[24]; int n = 5 + !!m->rides;
+    for(int i = 0; i < n; i++) {
+        int r = dv_row(m, i), on = i == m->cursor, w = !m->rides && r == DV_TIME ? 10 : L[r].n, *v; float y = 135 + 28.0f * (float)i, x = -200.0f - 200.0f * (float)i + 45.0f * (float)m->frame, xv = 840.0f + 200.0f * (float)i - 45.0f * (float)m->frame;
+        if(x > 270) x = 270;
+        if(xv < 290) xv = 290;
+        if(on) bar(x + 11 - 4.0f * (float)w, y, w, .72f - .22f * fsin((float)(m->frame % 60) * .10472f));
+        text_i(F_4, x, y, UI_RIGHT, 1, 0, on ? WHITE : BLACK, on ? WHITE : BLACK, L[r].s);
+        if(r >= DV_REC) continue;
+        int lo = dv_range(m, r, &v), hi = lo + dv_count(m, r) - 1, lit = on && m->frame % 40 < 20; const char *s = r == DV_CAB ? who[clampi(*v, 0, 11)] : r == DV_RIDE ? ride[*v & 3] : mins[clampi(*v, 0, 2)];
+        if(r == DV_START) { snprintf(b, sizeof b, "%s-%02d", city[clampi(*v / 5, 0, 2)], *v % 5 + 1); s = b; }
+        if(lit && *v > lo) text_i(F_4, xv, y, UI_LEFT, 1, 0, BLACK, BLACK, "<");
+        text_i(F_4, xv + 20, y, UI_LEFT, 1, 0, BLACK, BLACK, s);
+        if(lit && *v < hi) text_i(F_4, xv + 20 + width_i(F_4, s, 1, 0) + width_i(F_4, " ", 1, 0), y, UI_LEFT, 1, 0, BLACK, BLACK, ">");
+    }
+    help(dv_row(m, m->cursor) < DV_REC ? HELP_CHANGE : HELP);
 }
 static void title(int t) {                      /* 0x5e2a0。黒から明ける */
     spr(S_T_L, 0, 0, WHITE); spr(S_T_MID, 64, 0, WHITE); spr(S_T_R, 576, 0, WHITE);
@@ -784,6 +843,8 @@ void menu_draw(const menu_t *m) {
             }
             if(rows_all > 13) { char b[16]; snprintf(b, sizeof(b), "%d/%d", m->cursor + 1 < rows_all ? m->cursor + 1 : rows_all - 1, rows_all - 1); text_i(F_4, 520, 100, UI_RIGHT, .7f, 0, BLACK, BLACK, b); }
             help(HELP); break;
+        case MENU_REPLAY: backdrop_tape(0); rows(m, 4); help(HELP); break;
+        case MENU_DRIVIN: backdrop_tape(1); drivin_screen(m); break;
         case MENU_RULES: backdrop(head[clampi(m->city, 0, 2)]); rows(m, rules(m)); help(HELP); break;
         case MENU_DEST: paper(); dest_draw(m->city, m->cursor, m->frame % 61, m->photo_x); help(HELP_BACK); break;      /* 見出しは無い。地図の絵に入っている */
         case MENU_DRIVER: driver_screen(m); break;
@@ -930,6 +991,7 @@ void result_draw(const result_t *r) {
 }
 
 void menu_open_replays(menu_t *m, int cursor) { m->kind = 1; go_screen(m, MENU_STAGES); m->cursor = clampi(cursor, 0, m->nreplays); }
+void menu_open_drivin(menu_t *m, int replay) { go_screen(m, replay ? MENU_REPLAY : MENU_DRIVIN); if(replay) m->cursor = 2; }
 void menu_open_stages(menu_t *m, int cursor) { m->kind = 0; go_screen(m, MENU_STAGES); m->cursor = clampi(cursor, 0, m->nstages); }
 void stage_result_draw(const char *name, const char *l1, const char *l2, int cursor, int frame) {
     static const char *const row[3] = { "RETRY", "STAGE SELECTION", "EXIT" };

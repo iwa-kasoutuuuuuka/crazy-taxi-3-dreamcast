@@ -51,6 +51,10 @@ press DOWN
 wait 0.2
 end
 press A
+log MENU screen 7
+wait 0.6
+press DOWN
+press A
 log MENU screen 5
 wait 1
 hold DOWN
@@ -66,5 +70,8 @@ wait 1
 hold -
 wait 0.3
 shot list_up
+press B
+log MENU screen 7
+wait 0.6
 press B
 log MENU screen 1

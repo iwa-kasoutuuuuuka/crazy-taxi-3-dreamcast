@@ -90,15 +90,15 @@ static void frame(int end, int x, int y, int w, int h, int n) {
 }
 
 /* ================= 一時停止 ================= */
-void pause_init(pause_t *p, int replay, int can_save, int vibration) { memset(p, 0, sizeof *p); p->replay = !!replay; p->can_save = !!can_save; p->vibration = !!vibration; }
+void pause_init(pause_t *p, int replay, int can_save, int vibration) { memset(p, 0, sizeof *p); p->replay = replay; p->can_save = !!can_save; p->vibration = !!vibration; p->cursor = replay == 2 && !can_save; }
 int pause_step(pause_t *p, uint32_t b, int frames) {
     static const uint8_t yes[5] = { 0, PAUSE_MENU, PAUSE_RETRY, PAUSE_SAVE, PAUSE_AGAIN };
-    int d = b & UI_BTN_DOWN ? 1 : b & UI_BTN_UP ? 3 : 0, ok = (b & (UI_BTN_A | UI_BTN_START)) != 0;
+    const int n = p->replay == 2 ? 3 : 4, dead = p->replay == 2 ? 0 : 2; int d = b & UI_BTN_DOWN ? 1 : b & UI_BTN_UP ? n - 1 : 0, ok = (b & (UI_BTN_A | UI_BTN_START)) != 0;
     p->sound = 0; p->blink = (p->blink + (frames > 0 ? frames : 0)) % 61;
     if(d) {
         p->blink = 0; p->sound = 0x3001C;
         if(p->ask) p->no ^= 1;
-        else { p->cursor = (p->cursor + d) & 3; if(p->replay && !p->can_save && p->cursor == 2) p->cursor = (p->cursor + d) & 3; }
+        else { p->cursor = (p->cursor + d) % n; if(p->replay && !p->can_save && p->cursor == dead) p->cursor = (p->cursor + d) % n; }
         return PAUSE_STAY;
     }
     if(p->ask) {                                                  /* 0x73080 */
@@ -114,8 +114,9 @@ int pause_step(pause_t *p, uint32_t b, int frames) {
     }
     if(!ok) return PAUSE_STAY;
     p->sound = 0x30019; p->blink = 0;                             /* 0x735C0 */
+    if(p->replay == 2 && p->cursor < 2) return p->cursor ? PAUSE_AGAIN : PAUSE_SAVE;      /* 聞き返さない */
     if(p->cursor == 0) return PAUSE_EXIT;
-    p->ask = p->replay ? (p->cursor == 1 ? 4 : p->cursor == 2 ? 3 : 1) : p->cursor == 1 ? 2 : 1;
+    p->ask = p->replay == 2 ? 1 : p->replay ? (p->cursor == 1 ? 4 : p->cursor == 2 ? 3 : 1) : p->cursor == 1 ? 2 : 1;
     p->no = p->ask != 3;                                          /* はじめは NO。保存だけ YES */
     return PAUSE_STAY;
 }
@@ -130,7 +131,11 @@ int pause_draw(const pause_t *p, pvr_dr_state_t *dr) {
         for(int i = 0; i < 2; i++) if(i != p->no || lit) text(WF_9, 325, 160 + 26.0f * (float)i, 1, 0, i == p->no ? on : WHITE, i == p->no ? on : WHITE, L[i]);
         return sent;
     }
-    text(WF_9, 320, 124, 1, -1, TITLE_TOP, TITLE_BOTTOM, "PAUSE");
+    text(WF_9, 320, 124, 1, -1, TITLE_TOP, TITLE_BOTTOM, p->replay == 2 ? P_END[0] : "PAUSE");
+    if(p->replay == 2) {                                          /* 0x72C90 */
+        for(int i = 0; i < 3; i++) if(i != p->cursor || lit) { uint32_t c = i == p->cursor ? on : !i && !p->can_save ? 0xff888888 : WHITE; text(WF_9, 320, 145 + 23.0f * (float)i, 1, -1, c, c, P_END[1 + i]); }
+        return sent;
+    }
     for(int i = 0; i < 4; i++) {                                  /* 0x72C90 */
         uint32_t c = i == p->cursor ? on : p->replay && i == 2 && !p->can_save ? 0xff888888 : WHITE;
         if(i != p->cursor || lit) text(WF_9, 320, 145 + 23.0f * (float)i, 1, -1, c, c, P_ROW[p->replay][i]);

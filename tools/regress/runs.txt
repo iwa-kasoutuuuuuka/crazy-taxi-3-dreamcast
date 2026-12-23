@@ -46,3 +46,5 @@ tour | - | start=xn frames=900 shots=90,94,98,100,104,110,130,150,170,200
 special | - | start=xo frames=900 shots=100,240,600,900
 result | result.txt | start=mq
 tape | tape.txt |
+drivin | drivin.txt |
+fail | fail.txt |
