@@ -13,6 +13,7 @@
 #define sound_io() ((void)0)
 #define sound_frame(d, h, n) ((void)(d), (void)(h), (void)(n))
 #define sound_step(d, w) ((void)(d), (void)(w))
+#define sound_place(r, u) ((void)(r), (void)(u))
 #define sound_fade(n) ((void)(n))
 #define sound_freeze() ((void)0)
 #define sound_traffic(n) ((void)(n))
@@ -60,6 +61,7 @@ void sound_mute(int on);            /* the music runs on unheard. Every frame */
    songs in turn, again and again; 3 = all nine in random order.  It waits for sound_go. SOUND_DEMO: the song of the city's demonstration, SOUND_ENDING: of its ending (docs/MISC.md B) */
 void sound_city(int city, int songs);
 void sound_io(void);                /* disc thread, between two city reads */
+void sound_place(int roof, int under);       /* before sound_step: 0x2234E0 bit 0, something is above the car: its own noise of the road, reverb; under: below the surface of water */
 void sound_step(const drive_info_t *d, int water);     /* game thread, after every 1/60 s step: gears, hops, hits, tyres; water: the car is below the surface */
 /* game thread, once per frame: car (NULL = not driving), its hit flags of all steps since the last call, number of those steps */
 void sound_frame(const drive_info_t *d, unsigned hit, int steps);

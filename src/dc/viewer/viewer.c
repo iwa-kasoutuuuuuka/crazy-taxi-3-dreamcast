@@ -1261,6 +1261,19 @@ static void progress(int n) {
     if(ev & (PROG_EV_LOADED | PROG_EV_SAVED | PROG_EV_FAILED)) printf("CARD event %d state %d slot %d\n", ev, prog_state(), prog_slot());
 }
 
+/* 0x2D7A0, bit 0 of 0x2234E0: the car is in a tunnel or under a roof. Below the streets by the ground, in WEST COAST two more places (0x2DF14); 0x2E669: a circle of SMALL APPLE does not count */
+static int roof_at(int city, const float p[3], int attr) {
+    static const float Q[2][4][2] = { { { -1575.085f, -7012.388f }, { -1281.187f, -7275.456f }, { -482.242f, -6168.805f }, { -1045.615f, -6108.161f } },
+        { { -11690, -8170 }, { -10790, -7690 }, { -11650, -5960 }, { -12550, -6460 } } }, top[2] = { -530, -680 };      /* 189478, 189498 */
+    if(city == 2 && (p[0] + 2945) * (p[0] + 2945) + (p[2] + 205) * (p[2] + 205) < 1200.f * 1200.f) return 0;
+    if(car_layer && (attr < 19 || attr > 21)) return 1;
+    if(!city) for(int k = 0; k < 2; k++) if(p[1] < top[k]) {
+        int in = 1;
+        for(int i = 0; i < 4; i++) { const float *a = Q[k][(i + 3) & 3], *b = Q[k][i]; if((b[1] - p[2]) * (a[0] - p[0]) - (b[0] - p[0]) * (a[1] - p[2]) < 0) in = 0; }    /* 0x2DD50 */
+        if(in) return 1;
+    }
+    return 0;
+}
 static void step_world(int placed) {
     static int hits;
     drive_info_t d;
@@ -1275,6 +1288,8 @@ static void step_world(int placed) {
     rumble_extra(water, water_y, drive_dust());
     taxi_wet = water; wet_y = water_y;
     if(!rp) rumble_step(&d, drive_touch(), placed);
+    int roof = roof_at(cx_own() ? 3 : cx_now >= 0 ? cx_stage(cx_now)->city : play.city, d.pos, ground_attr), under = water && d.pos[1] < water_y - 2;
+    sound_place(roof, under);
     car_now = d; car_hit |= d.hit; sound_step(&d, water); rail_step();
     { float at[3], p[3], r[3][3]; unsigned q = drive_clash(at); if(q) { drive_pose(p, r); sound_at(q, at, p, r); } }
     if(play.ride) {

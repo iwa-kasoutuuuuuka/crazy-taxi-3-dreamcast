@@ -99,7 +99,7 @@ void sound_freeze(void) { if(!on || !nlist) return; frozen = 1; aud_stream_freez
 void sound_go(void) { if(!on) return; if(waiting) printf("CT3DC: music begins, %d ms ready\n", sound_ms()); waiting = 0; aud_stream_wait(SONG[0], 0); aud_stream_wait(SONG[1], 0); }
 void sound_quiet(void) {                                 /* no music and no engine: the disc is free */
     if(!on) return;
-    carsound_stop(); stage_sound_stop();
+    carsound_stop(); stage_sound_stop(); sound_place(0, 0);
     if(tick) { aud_stop(tick); tick = 0; }
     sound_spin(0); sound_fountain(-1, 0, NULL, NULL); for(int k = 0; k < 4; k++) sound_loop(k, 0, NULL, NULL, NULL, 0);
     mutex_lock(&lock);
@@ -177,11 +177,13 @@ void sound_io(void) {
     for(int s = 0; s < 2; s++) if(low(s)) while(aud_stream_fill(SONG[s]) > 0) ;
     mutex_unlock(&lock);
 }
+static int roof;
+void sound_place(int over, int under) { roof = over; if(on) aud_room(under ? 2 : over ? 1 : 0); }        /* 0x84384 */
 static void car(carsound_in *c, const drive_info_t *d) {
     c->rpm = d->rpm; c->speed = d->speed; c->brake = d->brake; c->vel = sqrtf(d->vel[0] * d->vel[0] + d->vel[1] * d->vel[1] + d->vel[2] * d->vel[2]);
     c->slipF = d->slip[0]; c->slipR = d->slip[1]; c->state = d->state; c->gear = d->gear; c->dash = d->dash; c->hop = d->hop;
     c->yaw = d->rot[1]; c->roll = d->rot[2]; c->heading = d->heading; c->hit = d->hit;
-    memcpy(c->attr, d->attr, sizeof(c->attr));
+    memcpy(c->attr, d->attr, sizeof(c->attr)); c->roof = roof;
 }
 void sound_step(const drive_info_t *d, int water) {
     carsound_in c;

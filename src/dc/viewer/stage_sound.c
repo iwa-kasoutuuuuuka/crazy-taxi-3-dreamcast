@@ -71,11 +71,30 @@ static void shot(uint32_t id) {
     if(at) { float p[3], r[3][3]; drive_pose(p, r); carsound_3d(at, p, r, &vol, &pan); }
     aud_play(bank, id, vol ? vol : CARSOUND_2D, pan, 256, AUD_STEAL);
 }
+/* 0x61350: how many are left to go, 180 steps after the number went down: 1-I 2-I (who = 0), 3-B (1), S-S (2) */
+static int say_was, say_t, check_n, check_t, check_d;
+static void say_left(int who, int left) {
+    static const uint8_t last[5] = { 0xa5, 0xa4, 0xa3, 0xa2, 0xa1 }, five[3][5] = { { 0x15, 0, 0, 0, 0 }, { 0x15, 0x51, 0x50, 0x4f, 0x4e }, { 0x15, 0x14, 0x13, 0x12, 0 } };       /* 10 15 20 25 30 */
+    uint32_t n = 0;
+    if(left < say_was) { say_was = left; say_t = 180; }
+    if(say_t < 0 || --say_t) return;
+    if(left > 0 && left <= 5) n = last[left - 1]; else if(left >= 10 && left <= 30 && left % 5 == 0) n = five[who][left / 5 - 2];
+    if(n) sound_say(0x1010000 | n);
+}
+/* 0x66400, 0x64770: 3-A, CHECK POINT and 90 steps later how far ahead or behind */
+static void say_point(const CxOut *x) {
+    int n = 0;
+    for(int k = 0; k < 6; k++) if(x->sector[k] >= 0) { n++; if(n > check_n) check_d = x->sector[k] - x->sector_goal[k]; }
+    if(n > check_n) { sound_say(0x10100a6); check_t = 90; } else if(check_t > 0 && !--check_t)
+        sound_say(check_d < -1200 ? 0x10100a7 : check_d < -600 ? 0x10100a8 : check_d < 0 ? 0x10100a9 : check_d < 600 ? 0x10100aa : check_d < 1200 ? 0x10100ab : 0x10100ac);
+    check_n = n;
+}
 void stage_sound_step(const CxGame *g, const CxOut *x, const GameOut *o) {
     static const float far_z[3] = { -2097, -5097, -7097 };  /* 1A2654.. */
     float p[3], r[3][3];
     live = 1; game = g; drive_pose(p, r);
-    if(x->state == CX_READY) { crowd = over = leaps = nwant = 0; asked = -1; return; }
+    if(x->state == CX_READY) { crowd = over = leaps = nwant = 0; asked = -1; say_was = x->left; say_t = -1; check_n = check_t = 0; return; }
+    if(x->state == CX_RUN) { if(stage == 8 || stage == 20 || stage == 23 || stage == 24) say_left(stage < 23 ? 0 : stage - 22, x->left); if(stage == 22) say_point(x); }
     if(stage >= 0 && stage < 32 && ST(stage) & CROWD_STAGES && !over) {
         if(!crowd) crowd = 70;                              /* 81970 */
         if(stage == 5) {                                    /* 621B0: 1-F, louder down the field */

@@ -32,6 +32,11 @@ typedef struct { char magic[4]; uint32_t rate, ch, frames, loop, blk, vol, leak,
 
 typedef struct { int ch, gen, on, own, loop, rate, base, vol, pan, slot; uint32_t group, n, serial, freq; float left; uint64_t t, end; const aud_bank *b; } voice;
 typedef struct { aud_bank *b; uint32_t id; } vslot;
+/* The room (docs/AUDIO.md): an approximation of the original's I3DL2 reverb with the stock sound driver, no program for the DSP. A tap is the same data once more:
+   no sound RAM. Taps never take a channel from anything else */
+#define ECHOES 16
+#define TAPS   4
+typedef struct { volatile int state; int ch, slot, gen, delay; const voice *of; const aud_bank *b; aica_channel_t c; uint64_t t, end; } echo;    /* state 0 = free, 1 = waits for t, 2 = sounds until end */
 typedef struct {
     int ch[2]; uint32_t ram, size; uint8_t *fifo; aud_read_fn rd; void *user; strhdr h; int vol, pan, err;
     volatile int open, playing, wait, cut, frozen;
@@ -43,6 +48,8 @@ typedef struct {
 
 static voice V[VOICES];
 static vslot VS[VSLOTS];
+static echo E[ECHOES];
+static int room;
 static uint32_t vram;
 static stream S[AUD_STREAMS];
 static uint32_t serial;
@@ -80,7 +87,10 @@ int aud_init(void) {
     }
     for(i = 0; i < VOICES; i++) { if((V[i].ch = snd_sfx_chn_alloc()) < 0) return -1; V[i].slot = -1; }
     if(!(vram = snd_mem_malloc(VSLOTS * VSIZE))) return -1;
-    probe_ch = snd_sfx_chn_alloc(); ready = 1;
+    probe_ch = snd_sfx_chn_alloc();
+    memset(E, 0, sizeof(E));
+    for(i = 0; i < ECHOES; i++) E[i].ch = snd_sfx_chn_alloc();      /* none left: fewer taps */
+    ready = 1;
     return 0;
 }
 
@@ -92,6 +102,7 @@ void aud_shutdown(void) {
         aud_stream_close(i); snd_mem_free(S[i].ram); free(S[i].fifo); snd_sfx_chn_free(S[i].ch[0]); snd_sfx_chn_free(S[i].ch[1]);
     }
     if(probe_ch >= 0) { chcmd(probe_ch, AICA_CH_CMD_STOP, NULL); snd_sfx_chn_free(probe_ch); probe_ch = -1; }
+    for(i = 0; i < ECHOES; i++) if(E[i].ch >= 0) { chcmd(E[i].ch, AICA_CH_CMD_STOP, NULL); snd_sfx_chn_free(E[i].ch); E[i].ch = -1; E[i].state = 0; }
     snd_mem_free(vram); ready = 0;
 }
 
@@ -157,19 +168,22 @@ static int slot_of(const aud_bank *b, uint32_t id) {
 int aud_vox_load(aud_bank *b, uint32_t id) {
     static int next, filling[2] = { -1, -1 };                /* the game thread may load a kept line while the disc thread reads another */
     const ent *e = find(b, id);
-    int i, k, s = -1, irq, m, r;
+    int i, k, s = -1, irq, m, r, pass, cut[ECHOES], ncut = 0;
     if(!e || e->bytes > VSIZE || b->ram) return -1;
     m = kept(b, e);
     if(slot_of(b, id) >= 0) return 0;
     irq = irq_disable();
-    for(k = 0; k < VSLOTS && s < 0; k++) {                 /* a slot nobody is playing */
+    for(pass = 0; pass < 2; pass++) for(k = 0; k < VSLOTS && s < 0; k++) {       /* a slot nobody is playing; if need be one that only taps still use */
         s = (next + k) % VSLOTS;
         if(s == filling[!m]) { s = -1; continue; }
         for(i = 0; i < VOICES; i++) if(V[i].on && V[i].slot == s) { s = -1; break; }
+        if(!pass) for(i = 0; i < ECHOES && s >= 0; i++) if(E[i].state && E[i].slot == s) s = -1;
     }
+    if(s >= 0) for(i = 0; i < ECHOES; i++) if(E[i].state && E[i].slot == s) { if(E[i].state == 2) cut[ncut++] = E[i].ch; E[i].state = 0; }
     if(s >= 0) { next = s + 1; VS[s].b = NULL; filling[m] = s; }
     irq_restore(irq);
     if(s < 0) return -1;
+    for(i = 0; i < ncut; i++) chcmd(cut[i], AICA_CH_CMD_STOP, NULL);
     if(m) { spu_memload_sq(vram + s * VSIZE, b->keep + (e->off - b->k0), (e->bytes + 31) & ~31); r = 0; }
     else r = to_ram(b->rd, b->user, b->data + e->off, vram + s * VSIZE, (e->bytes + 31) & ~31);
     if(!r) { VS[s].id = id; __sync_synchronize(); VS[s].b = b; }
@@ -214,7 +228,48 @@ static void probe(uint64_t now) {
     n = 0; next = now + 50;
     if(m == 2) { snd_sfx_chn_free(probe_ch); probe_ch = -1; m = 0; printf("CT3DC: AICA loop end minus: streams %d effects %d\n", aud_loop_end[0], aud_loop_end[1]); }
 }
-static void vstop(voice *v) { if(v->on) chcmd(v->ch, AICA_CH_CMD_STOP, NULL); v->on = 0; v->slot = -1; }
+/* ---- the room */
+void aud_room(int kind) { room = clampi(kind, 0, 2); }
+/* sounds with a place in the original: only these buffers feed its reverb (flag bit 0 of their group in the TMBR tables, 0xA099B) */
+static int placed(uint32_t id) {
+    uint32_t b = id >> 24, g = id >> 16 & 255;
+    return b == 0 ? g == 2 || (g >= 8 && g <= 10) : b == 1 ? g >= 2 : b == 2 ? 1 : g <= 1;
+}
+/* 1D22B8 (roof): decay 1.49 s, 0.88 s at 1 kHz, reverb -4 dB, 3 dB less at 1 kHz: the energy of each stretch of that tail in one tap.
+   1D2288 (water): one reflection after 106 ms, the reverb after 206 ms with a decay of 0.25 s. Its level, louder than the sound itself, is not believed: the same as the reflection */
+static void room_play(const voice *v, uint32_t id, const aica_channel_t *c) {
+    static const struct { uint16_t ms; uint8_t vol; } T[2][TAPS] = { { { 40, 61 }, { 90, 50 }, { 160, 34 }, { 260, 21 } }, { { 106, 123 }, { 215, 123 } } };
+    int i, k = 0, irq, r = room;
+    if(!r || v->loop || !placed(id)) return;                /* a loop: the reverb only makes it a little louder, a second one beside it would whistle */
+    for(i = 0; i < ECHOES && k < TAPS && T[r - 1][k].ms; i++) {
+        echo *e = &E[i];
+        uint32_t vol = c->vol * T[r - 1][k].vol >> 8;
+        if(e->state || e->ch < 0) continue;
+        if(!vol) break;
+        e->c = *c; e->c.vol = vol; e->c.pan = k & 1 ? 104 : 152;        /* from the walls, in turn */
+        e->of = v; e->gen = v->gen; e->b = v->b; e->delay = T[r - 1][k].ms; e->t = v->t + e->delay; e->end = v->end + e->delay;
+        irq = irq_disable(); e->slot = v->slot; e->state = 1; irq_restore(irq);
+        k++;
+    }
+}
+static void room_end(const voice *v) {                      /* a sound that is broken off is broken off in its taps, each at its time */
+    uint64_t now = timer_ms_gettime64();
+    for(int i = 0; i < ECHOES; i++) if(E[i].state && E[i].of == v && E[i].gen == v->gen && now + E[i].delay < E[i].end) E[i].end = now + E[i].delay;
+}
+static void room_step(uint64_t now) {
+    for(int i = 0; i < ECHOES; i++) {
+        echo *e = &E[i];
+        int irq, go = 0;
+        if(!e->state) continue;
+        irq = irq_disable();                                /* against aud_vox_load taking the slot */
+        if(e->state == 1 && now >= e->t) { go = now < e->t + 100 && now < e->end; e->state = go ? 2 : 0; }      /* nobody called for a while: too late */
+        else if(e->state == 2 && now >= e->end) { go = -1; e->state = 0; }
+        irq_restore(irq);
+        if(go > 0) { chcmd(e->ch, AICA_CH_CMD_START, &e->c); if(e->state != 2) go = -1; }                       /* the slot was taken just now */
+        if(go < 0) chcmd(e->ch, AICA_CH_CMD_STOP, NULL);
+    }
+}
+static void vstop(voice *v) { if(v->on) { chcmd(v->ch, AICA_CH_CMD_STOP, NULL); room_end(v); } v->on = 0; v->slot = -1; }
 /* a sound without a loop ends by the clock: `left` samples from time t at `freq` */
 static void vend(voice *v, uint32_t freq) { v->freq = freq ? freq : 1; v->end = v->t + (uint64_t)(v->left * 1000.f / (float)v->freq) + 20; }
 
@@ -222,6 +277,7 @@ void aud_bank_free(aud_bank *b) {
     int i;
     if(!b) return;
     for(i = 0; i < VOICES; i++) if(V[i].on && V[i].b == b) vstop(&V[i]);
+    for(i = 0; i < ECHOES; i++) if(E[i].state && E[i].b == b) { if(E[i].state == 2) chcmd(E[i].ch, AICA_CH_CMD_STOP, NULL); E[i].state = 0; }
     for(i = 0; i < VSLOTS; i++) if(VS[i].b == b) VS[i].b = NULL;
     if(b->ram) snd_mem_free(b->ram);
     free(b->keep); free(b->e); free(b);
@@ -251,6 +307,7 @@ int aud_play(aud_bank *b, uint32_t id, int vol, int pan, int pitch, int flags) {
     c.freq = (e->rate * (uint32_t)clampi(pitch, 1, 4096)) >> 8; c.vol = v->vol = level(b, v->own, e->vol, vol); c.pan = v->pan = clampi(pan, 0, 255);
     v->t = timer_ms_gettime64(); v->left = (float)e->n; vend(v, c.freq);
     chcmd(v->ch, AICA_CH_CMD_START, &c);
+    room_play(v, id, &c);
     return v->gen << 8 | ((int)(v - V) + 1);
 }
 void aud_stop(int h) { voice *v = get(h); if(v) vstop(v); }
@@ -407,6 +464,7 @@ void aud_update(void) {
     if(!ready) return;
     probe(now);
     for(i = 0; i < VOICES; i++) if(V[i].on && !V[i].loop && now >= V[i].end) vstop(&V[i]);
+    room_step(now);
     if(mutex_trylock(&slock)) return;                       /* being closed: next frame */
     if(redo) { redo = 0; for(i = 0; i < AUD_STREAMS; i += AUD_SONG2) if(S[i].playing) { sstop(&S[i]); S[i].cut = 1; S[i].open = 0; } }                      /* the music began with the wrong loop end: sound.c opens a song again */
     for(i = 0; i < AUD_STREAMS; i++) if(S[i].open) pump(&S[i]);

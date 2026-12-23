@@ -35,6 +35,9 @@ void aud_pan(int h, int pan);
 void aud_pitch(int h, int pitch);
 void aud_rate(int h, uint32_t q16);     /* same, 65536 = normal: for the engine, where 1/256 is too coarse */
 int  aud_playing(int h);
+/* Where the listener is: 0 = in the open, 1 = under a roof or in a tunnel, 2 = under water. Sounds that begin from now on and have a place in the original
+   (its reverb takes nothing else: no engine, tyres, music, announcer) get quieter copies of themselves a little later, on channels of their own */
+void aud_room(int kind);
 
 /* s = 0: music, s = 1: movies, long loops of the Crazy X stages, s = 2: cheers there, s = 3: every other song. Each takes 60 KB of sound RAM and 64 KB of main RAM */
 #define AUD_STREAMS 4
