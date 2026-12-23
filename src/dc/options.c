@@ -104,9 +104,9 @@ static float text(int f, float x, float y, int align, uint32_t c, const char *s)
 static void backdrop(int word, int dx, int dy) { spr(O_BG0, 0, 0, WHITE); spr(O_BG1, 512, 0, WHITE); spr(O_BANNER, 80, 0, WHITE); spr(word, (float)(80 + dx), (float)dy, WHITE); }
 static void help_tile(float x, float y) { spr(O_HELP_MID, x, y, WHITE); }
 static void help(const char *s) {               /* 0x60690 */
-    if(ja_help(s, help_tile, ja_put)) return;
+    if(ja_help(s, help_tile, ja_put)) return;                     /* 「お待ちください」だけは独自なので、下で帯の上に置く */
     for(int i = 0; i < 17; i++) spr(O_HELP_MID, 10.0f + 30.0f * (float)i, 406, WHITE);
-    spr(O_HELP_END, 520, 405, WHITE); text(OF_15, 110, 410, UI_LEFT, WHITE, s);
+    spr(O_HELP_END, 520, 405, WHITE); if(!ja_text(s, 110, 410, UI_LEFT, WHITE, ja_put)) text(OF_15, 110, 410, UI_LEFT, WHITE, s);
 }
 static const char HELP_PICK[] = "Use the D-pad to select.", HELP_OK[] = "Use the D-pad to select. / Press the A button to accept.", HELP_CHANGE[] = "Use the D-pad to select. / Use the D-pad to change.";
 /* 選択の帯。x = 左端、n = 8 画素の数。右端は左右を返す */
@@ -247,7 +247,7 @@ static void draw_options(const options_t *o) {
     gauge(360, 163, s->time_difficulty, "EASY ", " HARD", .5f); arrows(o, c == 1, 344, 548, 163, s->time_difficulty > 0, s->time_difficulty < 8);
     gauge(360, 191, s->traffic_difficulty, "EASY ", " HARD", .5f); arrows(o, c == 2, 344, 548, 191, s->traffic_difficulty > 0, s->traffic_difficulty < 8);
     text(OF_4, 380, 219, UI_LEFT, BLACK, s->vibration ? "ON" : "OFF"); arrows(o, c == 3, 360, 430, 219, !s->vibration, s->vibration);
-    { float x = text(OF_4, 380, 331, UI_LEFT, BLACK, s->locks ? "ORIGINAL" : "ALL OPEN"); arrows(o, c == 7, 360, x + 9, 331, s->locks, !s->locks); }
+    { const char *v = s->locks ? "ORIGINAL" : "ALL OPEN"; float x = ja_text(v, 380, 329, UI_LEFT, BLACK, ja_put) ? 380.0f + (float)ja_text_width(v) : text(OF_4, 380, 331, UI_LEFT, BLACK, v); arrows(o, c == 7, 360, x + 9, 331, s->locks, !s->locks); }
     help(c < 4 || c == 7 ? HELP_CHANGE : HELP_OK);
 }
 static void draw_sound(const options_t *o) {
@@ -346,12 +346,14 @@ static void draw_save(const options_t *o) {
     arrows(o, o->cursor == 0 && !o->ask, 296, 356, 135, lo, hi);
     s = !any ? "No memory card" : !q->known ? "Checking..." : q->st == SV_OK ? (q->same ? "This game is saved here" : "Another saved game") : q->st == SV_NONE ? (q->free_blocks < 8 ? "Not enough free blocks" : "No saved game") : q->st == SV_BROKEN ? "The save is damaged" : q->st == SV_NEWER ? "Save of a newer version" : "Unable to read";
     if(o->ask) {
-        text(OF_4, 320, 258, UI_CENTER, BLACK, o->ask == 1 ? "OVERWRITE THE SAVED GAME?" : "LOAD THE SAVED GAME?");
-        if(o->ask == 2) text2(OF_4, 320, 282, UI_CENTER, .7f, .8f, 0, BLACK, prog_dirty() ? "Changes that are not saved will be lost." : "Records and options are replaced.");
+        const char *t = o->ask == 1 ? "OVERWRITE THE SAVED GAME?" : "LOAD THE SAVED GAME?";
+        if(!ja_text(t, 320, 256, UI_CENTER, WHITE, ja_put)) text(OF_4, 320, 258, UI_CENTER, BLACK, t);
+        t = prog_dirty() ? "Changes that are not saved will be lost." : "Records and options are replaced.";
+        if(o->ask == 2 && !ja_text(t, 320, 280, UI_CENTER, WHITE, ja_put)) text2(OF_4, 320, 282, UI_CENTER, .7f, .8f, 0, BLACK, t);
         for(int i = 0; i < 2; i++) { int on = o->yes == !i; float x = i ? 380 : 260; if(on) bar(x - 32, 305, 8, o->frame); if(!ja_text(i ? "NO" : "YES", x, 306, UI_CENTER, WHITE, ja_put)) text(OF_4, x, 308, UI_CENTER, on ? WHITE : BLACK, i ? "NO" : "YES"); }
     } else {
         int three = ja_on() && any && q->known && q->st != SV_IO; float y = 286;
-        if(three) {                                 /* 日本語: 状態、空きブロック数 (pfont 47)、自動保存の3行。元に日本語が無い状態は英語のまま */
+        if(three) {                                 /* 日本語: 状態、空きブロック数 (pfont 47)、自動保存の3行 */
             if(!ja_text(s, 320, 256, UI_CENTER, WHITE, ja_put)) text2(OF_4, 320, 258, UI_CENTER, .8f, .9f, 0, BLACK, s);
             snprintf(b, sizeof b, "%d", q->free_blocks);
             if(ja_text("Free blocks", 340, 280, UI_RIGHT, WHITE, ja_put)) text2(OF_4, 352, 282, UI_LEFT, .8f, .9f, 0, BLACK, b);
@@ -359,8 +361,10 @@ static void draw_save(const options_t *o) {
         } else if(ja_text(s, 320, 256, UI_CENTER, WHITE, ja_put)) ;
         else if(any && q->known && q->st != SV_IO) { snprintf(b, sizeof b, "%s   Free blocks %d", s, q->free_blocks); text2(OF_4, 320, 258, UI_CENTER, .8f, .9f, 0, BLACK, b); }
         else text2(OF_4, 320, 258, UI_CENTER, .8f, .9f, 0, BLACK, s);
-        if(prog_state() == PROG_OK && prog_card(prog_slot())) snprintf(b, sizeof b, "AUTOSAVE: %s", prog_slot_name(prog_slot())); else strcpy(b, "AUTOSAVE: OFF");
-        text2(OF_4, 320, y, UI_CENTER, .8f, .9f, 0, BLACK, b);
+        int on = prog_state() == PROG_OK && prog_card(prog_slot());
+        if(on) snprintf(b, sizeof b, "AUTOSAVE: %s", prog_slot_name(prog_slot())); else strcpy(b, "AUTOSAVE: OFF");
+        if(on && ja_text(b, 340, y - 2, UI_RIGHT, WHITE, ja_put)) text2(OF_4, 352, y, UI_LEFT, .8f, .9f, 0, BLACK, prog_slot_name(prog_slot()));
+        else if(on || !ja_text(b, 320, y - 2, UI_CENTER, WHITE, ja_put)) text2(OF_4, 320, y, UI_CENTER, .8f, .9f, 0, BLACK, b);
     }
     s = prog_notice();
     if(s) { for(int i = 0; i < 17; i++) spr(O_HELP_MID, 10.0f + 30.0f * (float)i, 346, WHITE); spr(O_HELP_END, 520, 345, WHITE); if(!ja_text(s, 110, 350, UI_LEFT, WHITE, ja_put)) text(OF_15, 110, 350, UI_LEFT, WHITE, s); }

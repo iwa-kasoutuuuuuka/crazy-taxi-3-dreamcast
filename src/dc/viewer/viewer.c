@@ -2372,11 +2372,12 @@ static void ahead_scenes(void) {
     ra_drop(RA_OLD);
 #endif
 }
+static void replay_keys(const char *s) { if(!ja_text(s, 320, 428, UI_CENTER, 0xffffffff, ui_put)) ui_text(UI_F_SMALL, 320, 430, UI_CENTER, 1, 0, 0xffffffff, 0xffc0c0c0, s); }
 static void replay_text(int help) {
     if(!ui_loaded(UI_SET_HUD)) { replay_draw(&dr); return; }
-    if(tape_loaded()) { if(help && !tape.off) ui_text(UI_F_SMALL, 320, 430, UI_CENTER, 1, 0, 0xffffffff, 0xffc0c0c0, "STICK: SPEED   STICK DOWN: DISPLAY   START: PAUSE"); return; }
+    if(tape_loaded()) { if(help && !tape.off) replay_keys("STICK: SPEED   STICK DOWN: DISPLAY   START: PAUSE"); return; }
     ui_text(UI_F_SMALL, 600, 40, UI_RIGHT, 1.5f, 0, 0xffffff00, 0xffa0a000, "REPLAY");
-    if(help) ui_text(UI_F_SMALL, 320, 430, UI_CENTER, 1, 0, 0xffffffff, 0xffc0c0c0, "A B X Y L R: CAMERA   STICK: SPEED   START: PAUSE");
+    if(help) replay_keys("A B X Y L R: CAMERA   STICK: SPEED   START: PAUSE");
 }
 
 /* memory card: save the last drive, list, play, delete (docs/REPLAY2.md). 1 = a replay was opened */

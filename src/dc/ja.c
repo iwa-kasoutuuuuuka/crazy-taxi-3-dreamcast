@@ -83,21 +83,26 @@ int ja_help(const char *en, ja_tile_t tile, ja_put_t put) {
 static const struct { const char *en; uint16_t pic; } T[] = {
     { "Saving to memory card", J_SAVING }, { "No memory card. Play", J_NOSAVE }, { "Not enough free blocks", J_FULL }, { "The memory card", J_SAVEFAIL }, { "Unable to use the memory card", J_SAVEFAIL },
     { "Unable to save", J_SAVEFAIL }, { "Unable to load", J_LOADFAIL },
+    { "No memory card", J_S_NOCARD }, { "No saved game", J_S_NONE }, { "There is no saved game", J_S_NONE }, { "This game is saved here", J_S_HERE }, { "Another saved game", J_S_ANOTHER }, { "Save of a newer version", J_S_NEWER },      /* 元に無い文 (ja_own.py) */
+    { "OVERWRITE THE SAVED GAME?", J_S_OVER }, { "LOAD THE SAVED GAME?", J_S_LOAD }, { "Changes that are not saved", J_S_LOSE }, { "Records and options are replaced", J_S_REPLACE }, { "AUTOSAVE: OFF", J_S_AUTOOFF }, { "AUTOSAVE:", J_S_AUTO },
+    { "The game has been saved", J_S_SAVED }, { "The game has been loaded", J_S_LOADED }, { "Please wait", J_S_WAIT }, { "ALL OPEN", J_O_ALL }, { "ORIGINAL", J_O_RULES },
+    { "X:  TAXI", J_X_TAXI }, { "X:  RICKSHAW", J_X_BIKE }, { "X:  BABY CARRIAGE", J_X_BABY }, { "X:  HORSE CARRIAGE", J_X_HORSE }, { "A B X Y L R: CAMERA", J_R_KEYS }, { "STICK: SPEED", J_R_TAPE },
     { "Checking...", J_LOADING }, { "The save is damaged", J_DAMAGED }, { "Unable to read", J_LOADFAIL }, { "Free blocks", J_FREE },      /* SAVE & LOAD */
     { "Return to Menu?", J_TOMENUQ }, { "Return to Menu", J_TOMENU }, { "Replay the last run", J_WATCHRUN }, { "Save the last run", J_SAVERUN }, { "Delete this replay?", J_DELETEQ }, { "Do you wish to delete this replay?", J_DELETEQ },
     { "Delete the highlighted replay and then save", J_DELSAVE }, { "Delete the highlighted replay", J_DELETE }, { "Watch the highlighted replay", J_WATCH }, { "Not enough room for the replay", J_RPFULL }, { "YES", J_YES }, { "NO", J_NO },
 };
 static int find(const char *s) {
-    if(!strncmp(s, "The saved game on ", 18)) return strstr(s, "damaged") ? J_DAMAGED : J_LOADFAIL;
+    if(!strncmp(s, "The saved game on ", 18)) return strstr(s, "damaged") ? J_DAMAGED : strstr(s, "newer") ? J_S_NEWER : J_LOADFAIL;
     for(int i = 0; i < N(T); i++) { size_t n = strlen(T[i].en); if(!strncmp(s, T[i].en, n) && (n > 3 || !s[n])) return T[i].pic; }        /* YES と NO は全部が同じ時だけ */
     return -1;
 }
 int ja_text(const char *en, float x, float y, int align, uint32_t c, ja_put_t put) {
-    int id = ja_on() && S[JA_MENU].n ? find(en) : -1;
-    if(id < 0) return 0;
+    int id = ja_on() ? find(en) : -1;
+    if(id < 0 || S[JPIC[id].set].n <= JPIC[id].tex) return 0;
     pic(id, align == 1 ? x - (float)(JPIC[id].w / 2) : align == 2 ? x - JPIC[id].w : x, y + JPIC[id].dy, c, put);
     return 1;
 }
+int ja_text_width(const char *en) { int id = ja_on() ? find(en) : -1; return id < 0 || S[JPIC[id].set].n <= JPIC[id].tex ? 0 : JPIC[id].w; }
 int ja_warn(int w, ja_put_t put) {              /* 位置は 0x53F90 (179,240)、0x54079、0x54109、0x54199 */
     static const struct { uint16_t pic; int16_t x, y; } W[4] = { { J_W_PICKUP, 179, 240 }, { J_W_WRONG, 217, 240 }, { J_W_EXIT, 222, 90 }, { J_W_BRAKE, 248, 90 } };
     if(!ja_on() || !S[JA_HUD].n || w < 0 || w > 3) return 0;

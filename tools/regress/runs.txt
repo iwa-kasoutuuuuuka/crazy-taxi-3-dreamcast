@@ -3,6 +3,7 @@ menus | menus.txt |
 dest | dest.txt |
 card | card.txt |
 ja | ja.txt |
+ja2 | ja2.txt |
 waits | waits.txt |
 locks | locks.txt |
 cards | cards.txt |
