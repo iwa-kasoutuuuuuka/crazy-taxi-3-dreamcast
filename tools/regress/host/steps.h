@@ -6,11 +6,11 @@
 #include "ui.h"
 #include "traffic_ref.h"
 #include "audio.h"
-static struct { int from; cont_state_t s; } in_l[4096]; static int nin; static PadQ in_q; static cont_state_t in_s; static uint32_t in_taps; static double in_asked = -1;
+static struct { int from; cont_state_t s; } in_l[16384]; static int nin; static PadQ in_q; static cont_state_t in_s; static uint32_t in_taps; static double in_asked = -1; static int in_steps;
 static void in_read(const char *fn) {
     FILE *f = fopen(fn, "r"); char b[128]; int t, x, l, r;
     if(!f) { fprintf(stdout, "no %s\n", fn); exit(2); }
-    for(char q[256]; nin < 4096 && fgets(q, sizeof q, f); ) if(sscanf(q, "%d %127s %d %d %d", &t, b, &x, &l, &r) == 5) { in_l[nin].from = t; in_l[nin++].s = (cont_state_t){ btn(b), l, r, x, 0 }; }
+    for(char q[256]; nin < 16384 && fgets(q, sizeof q, f); ) if(sscanf(q, "%d %127s %d %d %d", &t, b, &x, &l, &r) == 5) { in_l[nin].from = t; in_l[nin++].s = (cont_state_t){ btn(b), l, r, x, 0 }; }
     fclose(f);
 }
 /* the answers of the controller until now: number in_v = the 1/60 s since the first step. Without a pause that is the number of the step it is meant for */
@@ -24,8 +24,10 @@ static void in_poll(void) {
         in_taps |= s.buttons & ~in_s.buttons; in_s = s; padq_put(&in_q, &s);
     }
 }
-static cont_state_t *in_now(void) { static cont_state_t s; if(!in_v && !strcmp(start, "---")) { in_v = 1; in_t = clk; } in_poll(); s = in_s; return &s; }
-int host_pads_take(cont_state_t *d, int n) { in_poll(); return nin && fps_n > 0 ? padq_take(&in_q, d, n) : 0; }
+/* stepinput=: the state for step n (from 1) of the drive, no matter what time it is */
+static cont_state_t in_step(int n) { static int at; while(at && in_l[at - 1].from > n) at--; while(at < nin && in_l[at].from <= n) at++; return at ? in_l[at - 1].s : (cont_state_t){ 0 }; }
+static cont_state_t *in_now(void) { static cont_state_t s; if(in_steps) { s = in_step(gsteps + 1); return &s; } if(!in_v && !strcmp(start, "---")) { in_v = 1; in_t = clk; } in_poll(); s = in_s; return &s; }
+int host_pads_take(cont_state_t *d, int n) { if(in_steps) { for(int i = 0; i < n; i++) d[i] = in_step(gsteps + 1 + i); return n; } in_poll(); return nin && fps_n > 0 ? padq_take(&in_q, d, n) : 0; }
 void host_pads_drop(void) { in_poll(); padq_drop(&in_q); }
 uint32_t host_pads_taps(void) { uint32_t t = in_taps; in_poll(); t |= in_taps; in_taps = 0; if(clk - in_asked > .25) t = 0; in_asked = clk; return t; }
 
