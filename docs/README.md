@@ -126,8 +126,8 @@ Xbox版『クレイジータクシー3 ハイローラー』のデータとプ�
 | `build/disc/SDカードへ_9回目/02/` | **GDEMU用(本命)** | 約1.2GB(間を埋める空のデータを含む) | 最新。起動の順番は8回目までと同じ。実機では未確認 |
 | `build/disc/SDカードへ_9回目/03/` | GDEMU用(試験) | 約1.2GB | `02` と同じ内容で、起動を速くした版。実機では未確認 |
 | `build/disc/SDカードへ/` | 1回目 | 約280MB | **実機では起動しない**([BOOT](BOOT.md)) |
-| `build/disc/gdi/ct3dc.gdi` と `track01`〜`03` | エミュレーター用 | 約222MB | 最新 |
-| `build/disc/ct3cd/ct3cd.cdi` | CD-R用の予備 | 約284MB | 9回目の `02` と同じ内容。Flycastで起動を確認。実機とCD-Rでは未確認 |
+| `build/disc/gdi/ct3dc.gdi` と `track01`〜`03` | エミュレーター用 | 約286MB | 最新 |
+| `build/disc/ct3cd/ct3cd.cdi` | CD-R用の予備 | 約341MB | 9回目の `02` と同じ内容。Flycastで起動を確認。実機とCD-Rでは未確認 |
 
 ## 2. GDEMUで遊ぶ
 
