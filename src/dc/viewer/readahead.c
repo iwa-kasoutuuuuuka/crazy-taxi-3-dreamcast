@@ -242,7 +242,7 @@ static void open_lz(const block_t *run) {
 void ra_init(void) {
     CDROM_TOC toc;
     uint32_t base;
-    if(alive || (cdrom_read_toc(&toc, false) != ERR_OK && (cdrom_reinit() != ERR_OK || cdrom_read_toc(&toc, false) != ERR_OK)) || !(base = cdrom_locate_data_track(&toc))) return;
+    if(alive || ncat || (cdrom_read_toc(&toc, false) != ERR_OK && (cdrom_reinit() != ERR_OK || cdrom_read_toc(&toc, false) != ERR_OK)) || !(base = cdrom_locate_data_track(&toc))) return;
     uint8_t *h;
     uint32_t root, size, from, len = HEAD;
     for(;; len *= 2) {

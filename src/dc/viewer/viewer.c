@@ -2893,7 +2893,8 @@ int main(void) {
     diag_boot("GRAPHICS"); pvr_init(&pp);
     crash_init(); diag_boot("THREADS");
     watch_pvr();
-    ui_room = big; ui_room_free = big_free;             /* ra_init() was in diag_start() */
+    ra_init();                                          /* only if the drive gave no answer yet in diag_start(), before the file system had started it */
+    ui_room = big; ui_room_free = big_free;
     pvr_set_zclip(1e-9f);                               /* the sea reaches past w = 10000 */
     note_tex = pvr_mem_malloc(512 * 32 * 2);
     note_text("LOADING");
