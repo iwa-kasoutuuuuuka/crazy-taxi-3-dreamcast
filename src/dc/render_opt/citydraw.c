@@ -135,6 +135,8 @@ void cd_collect(const ctpk_dir_t *dir, int n, const void *(*chunk)(int)) {
     nvis = k;
 }
 
+void *cd_picked(int k) { return k < nvis ? (void *)vis[k].c : NULL; }
+
 /* clip space: screen x = X / W, y = Y / W, W = distance along the view direction */
 CD_NEAR void cd_matrix(const float rot[3][3], const float pos[3], float s) {        /* world = v * s * rot + pos (row vectors) */
 #ifdef __sh__

@@ -12,6 +12,7 @@ void li_open(const char *place);        /* "ac", "lv", "sa", "x1f" ...; call it 
 void li_at(const float taxi[3]);        /* once per frame */
 void li_mall_open(void *file, size_t size);     /* lv.lit (tools/look/mall_light.py), memory of malloc; NULL = none. After li_open */
 void li_mall(void *(*chunk)(int));      /* after li_at, before the city is drawn: the colours of the mall in LV without its own light while the taxi is not in it. chunk(i) = data in memory or NULL */
+void li_city(void *(*chunk)(int));      /* after li_at and cd_collect(), before the city is drawn: gives the visible chunks that have a ctpk2_light_t the light at the taxi, some per picture. chunk(k) = k-th visible one, NULL = no more */
 void li_under(int city, float depth);   /* after li_at: the eye is depth below the water (0x13C03), <= 0 = it is not. City 3 = Crazy X */
 int li_under_draw(pvr_dr_state_t *dr);  /* the colour of the water over the whole picture, in the translucent list before the HUD; vertices sent */
 static inline uint32_t li_tsp(uint32_t tsp) { return (tsp >> 26 & 7) == 1 ? tsp : tsp & li_fog; }      /* what is added to the picture stays without fog */

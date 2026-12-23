@@ -19,7 +19,8 @@ C = ("ac", "lv", "sa"); CX = ["x1" + c for c in "abcdefghijkl"] + ["x2" + c for 
 for c in C: step("city_" + c, "path", 4, f"look/convert_fix.py {c} {K} --jobs {J}", f"bash tools/look/pack_fix.sh \"$PY\" {K} {c}", f"mv {K}/{c}.pak {K}/{c}_full.pak", *(["light2/halve_detail.py build/look/ac_full.pak build/data/v2/ac.pak"] if c == "ac" else [f"cp {K}/{c}_full.pak {D}/v2/{c}.pak"]))
 step("lv_dark", "path", 4, f"mkdir -p {K}/dark", f"CT3_SKIP_ZONE=lv:14 \"$PY\" tools/look/convert_fix.py lv {K}/dark --jobs {J}", f"bash tools/look/pack_fix.sh \"$PY\" {K}/dark lv")
 step("lv_lit", "lv_dark city_lv", 1, f"look/mall_light.py {D}/v2/lv.pak {K}/lv_full.pak {K}/dark/lv.pak {D}/lv.lit")
-step("zones", "city_ac city_lv city_sa", 1, f"dc/convert_zones.py {D}")
+step("sa_light", "city_sa", 4, f"look/city_light.py sa {K}/sa_full.pak {D}/v2/sa.pak --jobs {J}")       # what the light does to every vertex, docs/LOOK2.md 8
+step("zones", "city_ac city_lv sa_light", 1, f"dc/convert_zones.py {D}")
 for c in C: step("hidden_" + c, "zones col_" + c, 1, f"dc/convert_pvs.py {c} {D}/{c}.pvs")      # needs a graphics card, 15 to 55 minutes each; without the file everything is drawn
 step("cx_ground", "", 1, "dc/convert_crazyx.py all --only col,wal"); step("cx2_ground", "", 1, "dc/convert_cx2.py all --only col,wal"); step("cx_things", "", 1, "dc/convert_cxobj.py")
 for c in CX: step(c, "cx2_ground" if c in NEW else "cx_ground", 1, f"look/convert_fix.py {c} {K}/cx --jobs 1 {'--no-layers' if c == 'x2h' else ''}")      # 2-H: with the layers the clouds take too long to draw

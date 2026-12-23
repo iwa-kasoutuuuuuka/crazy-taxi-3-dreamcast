@@ -51,6 +51,9 @@ void cd_begin(const float eye[3], const float fwd[3], const float rgt[3], const 
 /* per frame: picks the visible chunks, near ones first. chunk(i) returns the data or NULL while it is not loaded. */
 void cd_collect(const ctpk_dir_t *dir, int n, const void *(*chunk)(int));
 
+/* chunk k of those picked by cd_collect(), near ones first; NULL = no more */
+void *cd_picked(int k);
+
 /* per list, between pvr_list_begin/finish, after pvr_dr_init(&cd_dr). cap = limit for cd_stat.sent */
 void cd_draw_city(int list, int cap);
 /* one chunk with its own placement: world = v * scale * rot + pos (rot orthonormal, row vectors) */

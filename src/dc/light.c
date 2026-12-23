@@ -122,6 +122,60 @@ void li_mall(void *(*chunk)(int)) {
     }
 }
 
+/* The original lights the whole picture with the light at the taxi. The city is baked with the light at every vertex, so its colours are made again when the light has changed.
+ * At most CITY_STEP vertices per picture (CITY_FAST while something is far off), the chunk that is the farthest off first; all at once after a jump */
+#define CITY_STEP 2048
+#define CITY_FAST 5120
+static int16_t want[6];                 /* light at the taxi * 256: ambient, diffuse */
+static int city_all;                    /* the light jumped: no limit */
+static ctpk2_light_t *city_light(ctpk2_chunk_t *c) {
+    uint32_t at = (c->vertex_offset + c->vertex_count * sizeof(ctpk2_vertex_t) + 31) & ~31u;
+    ctpk2_light_t *l = (ctpk2_light_t *)((uint8_t *)c + at);
+    return at + sizeof(*l) <= c->size && l->magic == CTPK2_LIGHT_MAGIC && at + sizeof(*l) + l->entries * sizeof(l->e[0]) + c->vertex_count <= c->size ? l : NULL;
+}
+static void city_relight(ctpk2_chunk_t *c, ctpk2_light_t *l) {
+    uint32_t pal[256];
+    int n = l->entries < 256 ? l->entries : 256;
+    for(int i = 0; i < n; i++) {
+        uint32_t v = 0;
+        for(int j = 0; j < 3; j++) {
+            int x = l->e[i].s[j] + ((l->e[i].a[j] * want[j] + l->e[i].d[j] * want[3 + j] + 128) >> 8);
+            v = v << 8 | (uint32_t)(x < l->e[i].t[j] ? x : l->e[i].t[j]);
+        }
+        pal[i] = v;
+    }
+    const uint8_t *k = (const uint8_t *)&l->e[l->entries];
+    ctpk2_vertex_t *v = (ctpk2_vertex_t *)((uint8_t *)c + c->vertex_offset);
+    for(int i = c->vertex_count; i > 0; i--, v++) {
+#ifdef __sh__
+        __builtin_prefetch(v + 4);
+#endif
+        v->argb = (v->argb & 0xff000000u) | pal[*k++];
+    }
+    memcpy(l->light, want, sizeof(want));
+}
+void li_city(void *(*chunk)(int)) {
+    static struct { ctpk2_chunk_t *c; ctpk2_light_t *l; int off; } q[256];
+    int n = 0, sum = 0;
+    ctpk2_chunk_t *c;
+    if(!at->zones) return;
+    for(int k = 0; n < 256 && (c = chunk(k)); k++) {
+        ctpk2_light_t *l = city_light(c);
+        int off = 0;
+        if(!l) continue;
+        for(int j = 0; j < 6; j++) { int e = abs(want[j] - l->light[j]); if(e > off) off = e; }
+        if(off > 3) { q[n].c = c; q[n].l = l; q[n++].off = off; }
+    }
+    while(n > 0) {
+        int b = 0;
+        for(int i = 1; i < n; i++) if(q[i].off > q[b].off) b = i;       /* of equal ones the nearest: the order of the rest is kept */
+        if(!city_all && sum && sum + (int)q[b].c->vertex_count > (q[b].off > 24 ? CITY_FAST : CITY_STEP)) break;
+        sum += q[b].c->vertex_count; city_relight(q[b].c, q[b].l);
+        memmove(&q[b], &q[b + 1], (--n - b) * sizeof(q[0]));
+    }
+    city_all = 0;
+}
+
 void li_at(const float p[3]) {
     mall_k = 0;
     float a[3], d[3];
@@ -134,6 +188,11 @@ void li_at(const float p[3]) {
         if(k > 1.0f) k = 1.0f;
         if(mall && i == mall->zone) mall_k = k;
         for(int j = 0; j < 3; j++) { a[j] += (z->amb[j] - at->amb[j]) * k; d[j] += (z->dif[j] - at->dif[j]) * k; }
+    }
+    for(int j = 0; j < 6; j++) {
+        int16_t w = (int16_t)((j < 3 ? a[j] : d[j - 3]) * 256.0f + 0.5f);
+        if(abs(w - want[j]) > 40) city_all = 1;
+        want[j] = w;
     }
     float x = p[0] - 1390.0f, y = p[1] - 100.0f, w = p[2] + 4600.0f, q = x * x + y * y + w * w, lamp = 0;        /* the one point light of the game, 0x5c000; there in every place */
     if(q < 1e6f) lamp = 0.6f / (0.46f + 0.001f * sqrtf(q) + 0.00001f * q);

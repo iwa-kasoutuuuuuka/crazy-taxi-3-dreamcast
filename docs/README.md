@@ -454,7 +454,7 @@ PY=<Pythonの場所> bash tools/setup/build_cd.sh build/disc/ct3cd_new/ct3cd.cdi
 
 | ディスクのファイル | スクリプト(`tools/`) | 先に要る物 |
 |---|---|---|
-| `ac.pak` `lv.pak` `sa.pak` | `look/convert_fix.py` → `look/pack_fix.sh`。AC は続けて `light2/halve_detail.py` | `.cam` |
+| `ac.pak` `lv.pak` `sa.pak` | `look/convert_fix.py` → `look/pack_fix.sh`。AC は続けて `light2/halve_detail.py`、SA は続けて `look/city_light.py` | `.cam` |
 | `.cam` `.wal` `.trf` `.gam` | `dc/make_path.py`、`convert_walls.py`、`convert_traffic.py trf`、`convert_game.py` | |
 | `.cl2` | `dc/convert_col.py` → `convert_col2.py` | |
 | 街の `.sky` `.prp` | `dc/convert_scenery.py`、`convert_props.py` → `small_vq.py` | |

@@ -49,6 +49,16 @@ typedef struct {                        /* 16 B, in strip order, no index list *
     uint32_t argb;
 } ctpk2_vertex_t;
 
+#define CTPK2_LIGHT_MAGIC 0x4554494Cu   /* "LITE" */
+typedef struct {                        /* 32 B, on the first multiple of 32 behind the vertices of some chunks (tools/look/city_light.py): what the light does to them, for li_city() */
+    uint32_t magic;
+    uint16_t entries, zero;
+    int16_t  light[6];                  /* the light its vertices have, * 256; in the file 0x7fff = that of the places they are at */
+    uint32_t pad[3];
+    struct { uint8_t s[3], a[3], d[3], t[3]; } e[];     /* r g b: colour = min(t, s + a * ambient + d * diffuse). Then one byte per vertex: its entry */
+} ctpk2_light_t;
+
+CTPK_ASSERT(sizeof(ctpk2_light_t) == 32, "light size");
 CTPK_ASSERT(sizeof(ctpk2_chunk_t) == 32, "chunk2 size"); CTPK_ASSERT(sizeof(ctpk2_mesh_t) == 32, "mesh2 size");
 CTPK_ASSERT(sizeof(ctpk2_cluster_t) == 16, "cluster size"); CTPK_ASSERT(sizeof(ctpk2_vertex_t) == 16, "vertex2 size");
 #endif

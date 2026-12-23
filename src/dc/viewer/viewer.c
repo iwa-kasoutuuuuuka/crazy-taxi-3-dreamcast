@@ -58,6 +58,7 @@
 #include "tape.h"
 #include "figure.h"
 #include "crazyx_ref.h"
+#include "crazyx_cars.h"                                  /* TF_PLACED */
 #include "crazyx_play.h"
 #include "props_ref.h"
 #include <malloc.h>
@@ -67,7 +68,7 @@
 #define CAP_PT       34000
 #define CAP_TR       35000
 #define CAP_HARD     36000          /* VBUF_BYTES / 32 minus a margin */
-#define RAM_BUDGET   (4 * 1024 * 1024)
+#define RAM_BUDGET   (4 * 1024 * 1024 + (cx_own() ? 0 : hd.reserved[1]))        /* + what the light data of a city takes (tools/look/city_light.py) */
 #define NEAR_W       4.0f
 #define MAX_VERTS    8192
 
@@ -853,7 +854,7 @@ static void load_traffic(int city) {
     tex_file = "trafcar.pak"; coming(tex_file, 0, 0);
     if((fd = fs_open("/cd/trafcar.pak", O_RDONLY)) != FILEHND_INVALID) {
         if(read_at(0, &h, sizeof(h)) && h.magic == CTPK_MAGIC && h.version == CTPK2_VERSION && h.chunk_count < 224) {
-            uint32_t end = 0, use = cx_now >= 0 && !cx_own() && city < 2 ? h.chunk_count : h.reserved[0] ? h.reserved[0] : h.chunk_count;      /* the last parts only stand about in 3-A and 3-B */
+            uint32_t end = 0, use = !cx_own() && city < 2 ? h.chunk_count : h.reserved[0] ? h.reserved[0] : h.chunk_count;      /* the last parts only stand about in WEST COAST and GLITTER OASIS */
             if(tcar && ntcar != (int)use) { free(tcar); tcar = NULL; free((void *)tdir); tdir = NULL; ntcar = 0; }
             free(ttex); free(ttx); free(ttcw);
             ttex = memalign(32, h.texture_count * sizeof(*ttex)); ttx = calloc(h.texture_count, sizeof(*ttx)); ttcw = calloc(h.texture_count, sizeof(*ttcw));
@@ -869,7 +870,7 @@ static void load_traffic(int city) {
                 for(int i = 0; i < ntcar; i++) { uint32_t q = TFIND(d[i].id); while(tfind[q]) q = (q + 1) & 255; tfind[q] = i + 1; }
             }
             if(!ok) { free(tcar); tcar = NULL; free((void *)tdir); tdir = NULL; ntcar = 0; }      /* nothing half read may stay for the next round */
-            ttexn = h.texture_count; tex_mask = cx_falls() ? 7u : cx_own() ? 1u | 4u : 1u << city | (cx_now >= 0 && city < 2 ? 8u : 0u);      /* the trucks of 1-F are cars of SMALL APPLE */
+            ttexn = h.texture_count; tex_mask = cx_falls() ? 7u : cx_own() ? 1u | 4u : 1u << city | (city < 2 ? 8u : 0u);      /* the trucks of 1-F are cars of SMALL APPLE */
             ok = ok && load_textures(&h, ttex, ttx);
             tex_mask = 0;
             for(uint32_t i = 0; ok && i < ttexn; i++) ttcw[i] = cd_tcw(&ttex[i], ttx[i]);
@@ -901,6 +902,14 @@ static int eye_inside(const ctpk_dir_t *d, const float m[4][3]) {
     for(int k = 0; k < 3; k++) if(fabsf(dot(rel, m[k]) - d->origin[k]) > d->half[k] + 1.0f) return 0;
     return 1;
 }
+/* the car park under the streets of SMALL APPLE holds up to 100 cars at y = -80. Its roof (y = 0) has three openings; a car whose line to the camera goes through the roof elsewhere is hidden */
+static int under_street(const TfVec *p) {
+    static const float hole[3][4] = { { -3270, -3190, -600, -520 }, { -3790, -3580, -170, -140 }, { -2050, -1940, 150, 250 } };
+    if(eye[1] < 1.0f || p->y > -60.0f || p->y < -85.0f || p->x < -3800.0f || p->x > -2050.0f || p->z < -700.0f || p->z > 490.0f) return 0;
+    float k = eye[1] / (eye[1] - p->y), x = eye[0] + (p->x - eye[0]) * k, z = eye[2] + (p->z - eye[2]) * k;
+    for(int i = 0; i < 3; i++) if(x > hole[i][0] - 110.0f && x < hole[i][1] + 110.0f && z > hole[i][2] - 110.0f && z < hole[i][3] + 110.0f) return 0;
+    return 1;
+}
 /* once a frame: parts of the cars in view, their shadows go to fx */
 static void collect_cars(void) {
     const Traffic *t = drive_cars();
@@ -910,8 +919,8 @@ static void collect_cars(void) {
         const TfCar *c = &t->car[t->order[k]];
         TfPart q[TF_PARTS];
         float d[3] = { c->pos.x - eye[0], c->pos.y - eye[1], c->pos.z - eye[2] }, f = dot(d, fwd), s = dot(d, rgt), u = dot(d, upv);
-        if(f < -90.0f || fabsf(s) > (f > 0 ? f * 0.78f * WIDE : 0) + 120.0f || fabsf(u) > (f > 0 ? f * 0.6f * WIDE : 0) + 120.0f) continue;
-        int far = f * WIDE > (cx_own() ? 150.0f : 450.0f), n = tfParts(c, far, q);     /* 1-F has 59 cars at once */
+        if(f < -90.0f || fabsf(s) > (f > 0 ? f * 0.78f * WIDE : 0) + 120.0f || fabsf(u) > (f > 0 ? f * 0.6f * WIDE : 0) + 120.0f || (t->city == 2 && under_street(&c->pos))) continue;
+        int far = f * WIDE > (cx_own() || (c->flags & (TF_PLACED | TF_DYNAMIC)) == TF_PLACED ? 150.0f : 450.0f), n = tfParts(c, far, q);     /* 1-F has 59 cars at once, a car park up to 47 */
         for(int i = 0; i < n && ntpart < (int)(sizeof(tpart) / sizeof(tpart[0])); i++) {
             const ctpk_dir_t *t = find_part(q[i].id), *few;
             if(!t) continue;
@@ -1674,6 +1683,7 @@ static void start_game(int seg, float *cam) {
     GameCfg cfg;
     int lv[4];
     prog_game_cfg(&cfg, play.another, play.driver); cfg.work = play.minutes != 0; prog_traffic(1, lv); drive_traffic_level(lv);
+    if(cx_now < 0 && play.city < 2) drive_placed(play.city);      /* the cars that stand about: 0x87440 calls 0x86690 in every mode. Not in SMALL APPLE: up to 15.7 ms of processor time by the model, too near to 16.7 (docs/TRAFFIC.md) */
     if((cx_now < 0 || cx_tour() || (cx_own() && cx_stage(cx_now)->ncust > 0)) && have_game && pass_open()) cfg.ext_anim = 1;
     memset(&cx, 0, sizeof(cx));
     if(cx_now >= 0) {
@@ -3241,7 +3251,7 @@ load_failed:
         if(cxl_on && cx_now >= 0) cxl_frame(steps - posed);
         cd_begin(eye, fwd, rgt, upv, far_dist);
         cd_collect(dir, hd.chunk_count, ready_chunk);
-        { float tp[3], tr[3][3]; if(mode == 0) { drive_pose(tp, tr); li_at(tp); } else li_at(eye); li_under(cx_own() ? 3 : ci, mode == 0 && taxi_wet ? wet_y - eye[1] : 0); if(!cx_own()) li_mall(chunk_data); }
+        { float tp[3], tr[3][3]; if(mode == 0) { drive_pose(tp, tr); li_at(tp); } else li_at(eye); li_under(cx_own() ? 3 : ci, mode == 0 && taxi_wet ? wet_y - eye[1] : 0); if(!cx_own()) { li_mall(chunk_data); li_city(cd_picked); } }
         if(mode == 0 && play.ride) pose_ride(); else if(mode == 0 && have_man) pose_man(steps - posed);
         if(mode == 0) pass_frame(steps - posed);
         posed = steps;
