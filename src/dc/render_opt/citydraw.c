@@ -1095,6 +1095,7 @@ static __attribute__((noinline)) void mesh_careful(const job_t *j, const ctpk2_m
             if(first) { header(j->list, q); start = cd_stat.sent; first = 0; }
             if(r->n < 0 || odd) { slow(r->v, one, us, vs, zk, j->cap); continue; }
             if(tight) n = one; else for(z = r; z->n > 0; z++) n += z->n;
+            if(cd_stat.sent + n + 8 > j->cap) { cd_stat.dropped++; continue; }      /* slow() makes up to 4 vertices of a cut triangle: more than nverts said */
             run_t keep = *z;
             z->n = 0; fast(r, n, us, vs, zk); *z = keep; cd_stat.sent += n;
         }

@@ -16,6 +16,8 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <elf.h>
+#include <xmmintrin.h>
+#include <setjmp.h>
 #include "pvrmodel.h"
 typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u32; typedef uint64_t u64; typedef int32_t s32; typedef int8_t s8; typedef int16_t s16;
 
@@ -192,13 +194,23 @@ static inline u8 *mem(u32 a, int wr) {
     stall(cur + UNC, &st_d);
     return io(a);
 }
-static void die(const char *s) { printf("STOP %s pc %08x %s pr %08x thread %d frame time %.1f\n", s, C->pc, C->pc >= text0 && C->pc < text1 ? SY[fidx[(C->pc - text0) >> 1]].name : "?", C->pr, C->id, now()); fprintf(lg, "STOP %s\n", s); for(int i = C->nc - 1; i >= 0; i--) printf("  from %s\n", SY[C->cs[i].f].name); fflush(lg); exit(1); }
-#define L8(a) (*(s8 *)mem(a, 0))
-#define L16(a) (*(s16 *)mem(a, 0))
-#define L32(a) (*(u32 *)mem(a, 0))
-#define S8(a, v) (*(u8 *)mem(a, 1) = (u8)(v))
-#define S16(a, v) (*(u16 *)mem(a, 1) = (u16)(v))
-#define S32(a, v) (*(u32 *)mem(a, 1) = (u32)(v))
+static jmp_buf *died;
+static void die(const char *s) { if(died) { printf("  STOP %s pc %08x\n", s, C->pc); longjmp(*died, 1); } printf("STOP %s pc %08x %s pr %08x thread %d frame time %.1f\n", s, C->pc, C->pc >= text0 && C->pc < text1 ? SY[fidx[(C->pc - text0) >> 1]].name : "?", C->pr, C->id, now()); fprintf(lg, "STOP %s\n", s); for(int i = C->nc - 1; i >= 0; i--) printf("  from %s\n", SY[C->cs[i].f].name); fflush(lg); exit(1); }
+#ifdef SH4_STRICT                       /* asm_test/sim.c: every access is looked at, functions can be run by themselves, FIPR and the like can be made as inexact as on the chip */
+static u32 chk(u32 a, int n, int wr);
+static void enter(u32 pc);
+static u32 stop_pc; static u64 ins_limit = ~0ull; static u8 *ran; static u32 last_sq;
+static double rough(double v, double size);
+#else
+#define chk(a, n, wr) (a)
+#define rough(v, size) (v)
+#endif
+#define L8(a) (*(s8 *)mem(chk(a, 1, 0), 0))
+#define L16(a) (*(s16 *)mem(chk(a, 2, 0), 0))
+#define L32(a) (*(u32 *)mem(chk(a, 4, 0), 0))
+#define S8(a, v) (*(u8 *)mem(chk(a, 1, 1), 1) = (u8)(v))
+#define S16(a, v) (*(u16 *)mem(chk(a, 2, 1), 1) = (u16)(v))
+#define S32(a, v) (*(u32 *)mem(chk(a, 4, 1), 1) = (u32)(v))
 static u8 *H(u32 a) { return ram + pa(a); }                 /* for the hooks: no time */
 #define H32(a) (*(u32 *)H(a))
 
@@ -208,6 +220,9 @@ static void sqflush(u32 a) {
     int q = a >> 5 & 1; u64 b = cur > busfree ? cur : busfree;
     if(sqbusy[q ^ 1] > cur) { u64 w = sqbusy[q ^ 1]; if(w > b) b = w; }
     busfree = b + SQB; sqbusy[q] = b + SQB; n_sqf++;
+#ifdef SH4_STRICT
+    last_sq = a;
+#endif
     if(in_scene && tn + 32 <= sizeof(ta)) { memcpy(ta + tn, sq + q * 8, 32); tn += 32; }
 }
 
@@ -445,6 +460,11 @@ static void run(void) {
             u64 b0 = cur; h(); if(C == me) { fx_ex[f] += cur - b0; pop(pr); } else { thr *q = C; C = me; pop(pr); C = q; } continue;
         }
         fetch(pc);
+#ifdef SH4_STRICT
+        if(pc == stop_pc) return;
+        if(n_ins > ins_limit) die("does not end");
+        ran[k] = 1; enter(pc);
+#endif
         u32 w = *(u16 *)(ram + pa(pc)); const ins *i = &IT[w]; u32 npc = pc + 2;
         n_ins++; fx_n[f]++; issue(i);
         if(C->r[15] < C->minsp) C->minsp = C->r[15];
@@ -456,6 +476,9 @@ static void run(void) {
 }
 /* the instruction behind a delayed branch */
 static void delay(u32 pc) {
+#ifdef SH4_STRICT
+    ran[(pc - text0) >> 1] = 1;
+#endif
     fetch(pc); u32 w = *(u16 *)(ram + pa(pc)); const ins *i = &IT[w]; u32 n = 0; n_ins++; fx_n[fidx[(pc - text0) >> 1]]++; issue(i); exec(i, w, pc, &n);
 }
 static void taken(u64 at, int lat) { if(nextmin < at + lat) nextmin = at + lat; slot2 = 1; }
@@ -532,8 +555,8 @@ static void exec(const ins *i, u32 w, u32 pc, u32 *npc) {
     case O_FLDI0: fr[n] = 0; break; case O_FLDI1: fr[n] = 1; break;
     case O_FMOV: if(!SZ) fi[n] = fi[m]; else { int x = (n & 14) + (n & 1) * 16, y = (m & 14) + (m & 1) * 16; fi[x] = fi[y]; fi[x + 1] = fi[y + 1]; } break;
 #define FX(q) (((q) & 14) + ((q) & 1) * 16)
-#define FLD(ad) if(!SZ) fi[n] = L32(ad); else { u32 q_ = (ad); u32 *p_ = (u32 *)mem(q_, 0); fi[FX(n)] = p_[0]; fi[FX(n) + 1] = p_[1]; ready[16 + (n ^ 1)] = cur + 2; }
-#define FST(ad) if(!SZ) S32(ad, fi[m]); else { u32 q_ = (ad); u32 *p_ = (u32 *)mem(q_, 1); p_[0] = fi[FX(m)]; p_[1] = fi[FX(m) + 1]; }
+#define FLD(ad) if(!SZ) fi[n] = L32(ad); else { u32 q_ = chk(ad, 8, 0); u32 *p_ = (u32 *)mem(q_, 0); fi[FX(n)] = p_[0]; fi[FX(n) + 1] = p_[1]; ready[16 + (n ^ 1)] = cur + 2; }
+#define FST(ad) if(!SZ) S32(ad, fi[m]); else { u32 q_ = chk(ad, 8, 1); u32 *p_ = (u32 *)mem(q_, 1); p_[0] = fi[FX(m)]; p_[1] = fi[FX(m) + 1]; }
     case O_FMOVL: FLD(r[m]) break; case O_FMOVLX: FLD(r[m] + r[0]) break; case O_FMOVLP: FLD(r[m]) r[m] += SZ ? 8 : 4; break;
     case O_FMOVS: FST(r[n]) break; case O_FMOVSX: FST(r[n] + r[0]) break; case O_FMOVSD: r[n] -= SZ ? 8 : 4; FST(r[n]) break;
     case O_FLDS: C->fpul = fi[n]; break; case O_FSTS: fi[n] = C->fpul; break; case O_FABS: fi[n] &= 0x7fffffff; break; case O_FNEG: fi[n] ^= 0x80000000u; break;
@@ -544,10 +567,12 @@ static void exec(const ins *i, u32 w, u32 pc, u32 *npc) {
     case O_FCMPEQ: SETT(DBL ? getd(n) == getd(m) : fr[n] == fr[m]); break; case O_FCMPGT: SETT(DBL ? getd(n) > getd(m) : fr[n] > fr[m]); break;
     case O_FLOAT: if(DBL) setd(n, (s32)C->fpul); else fr[n] = (float)(s32)C->fpul; break;
     case O_FTRC: { double q = DBL ? getd(n) : fr[n]; C->fpul = q != q ? 0x80000000u : q >= 2147483648.0 ? 0x7fffffffu : q < -2147483648.0 ? 0x80000000u : (u32)(s32)q; } break;
-    case O_FSQRT: if(DBL) setd(n, sqrt(getd(n))); else fr[n] = sqrtf(fr[n]); break; case O_FSRRA: fr[n] = 1.0f / sqrtf(fr[n]); break;
-    case O_FSCA: { double q = (C->fpul & 0xffff) * (2 * M_PI / 65536); fr[n] = (float)sin(q); fr[n + 1] = (float)cos(q); } break;
-    case O_FIPR: { int x = n & 12, y = n << 2 & 12; fr[x + 3] = fr[x] * fr[y] + fr[x + 1] * fr[y + 1] + fr[x + 2] * fr[y + 2] + fr[x + 3] * fr[y + 3]; } break;
-    case O_FTRV: { int x = n & 12; const float *q = fr + 16; float o[4]; for(int k = 0; k < 4; k++) o[k] = q[k] * fr[x] + q[k + 4] * fr[x + 1] + q[k + 8] * fr[x + 2] + q[k + 12] * fr[x + 3]; memcpy(fr + x, o, 16); } break;
+    case O_FSQRT: if(DBL) setd(n, sqrt(getd(n))); else fr[n] = sqrtf(fr[n]); break; case O_FSRRA: { float q = 1.0f / sqrtf(fr[n]); fr[n] = rough(q, q * 2); } break;
+    case O_FSCA: { double q = (C->fpul & 0xffff) * (2 * M_PI / 65536); fr[n] = (float)rough(sin(q), 2); fr[n + 1] = (float)rough(cos(q), 2); } break;
+    
+#define BIG(a, b, c, d) fmaxf(fmaxf(fabsf(a), fabsf(b)), fmaxf(fabsf(c), fabsf(d)))
+    case O_FIPR: { int x = n & 12, y = n << 2 & 12; fr[x + 3] = rough(fr[x] * fr[y] + fr[x + 1] * fr[y + 1] + fr[x + 2] * fr[y + 2] + fr[x + 3] * fr[y + 3], BIG(fr[x] * fr[y], fr[x + 1] * fr[y + 1], fr[x + 2] * fr[y + 2], fr[x + 3] * fr[y + 3])); } break;
+    case O_FTRV: { int x = n & 12; const float *q = fr + 16; float o[4]; for(int k = 0; k < 4; k++) o[k] = rough(q[k] * fr[x] + q[k + 4] * fr[x + 1] + q[k + 8] * fr[x + 2] + q[k + 12] * fr[x + 3], BIG(q[k] * fr[x], q[k + 4] * fr[x + 1], q[k + 8] * fr[x + 2], q[k + 12] * fr[x + 3])); memcpy(fr + x, o, 16); } break;
     case O_FCNVDS: { union { float f; u32 i; } u; u.f = (float)getd(n); C->fpul = u.i; } break; case O_FCNVSD: setd(n, ff(C->fpul)); break;
     case O_FRCHG: fswap(); C->fpscr ^= 1u << 21; break; case O_FSCHG: C->fpscr ^= 1u << 20; break;
     default: C->pc = pc; die("unknown instruction");
@@ -592,6 +617,7 @@ int main(int c, char **v) {
     if(getenv("B")) { pm_bypass = 1; pm_c.miss[1] = 31; }       /* second reading of the model: docs/GPU.md */
     ram = calloc(1, (16 << 20) + 64); char b[600]; snprintf(b, 600, "%s.log", prefix); lg = fopen(b, "w"); snprintf(b, 600, "%s.frames.csv", prefix); fcsv = fopen(b, "w"); snprintf(b, 600, "%s.disc.csv", prefix); dcsv = fopen(b, "w"); setvbuf(lg, NULL, _IOLBF, 0);
     fprintf(fcsv, "frame,us,cpu,draw,step,io,steps,ins,st_i,st_d,st_dw,st_sq,imiss,dmiss,ta,ex,ey,ez,glow,gmid,ghigh,g0,g1,g2,g3,g4,g5,g6,g7,param,opb_op,opb_pt,opb_tr,opb_extra,layers,px_pt,px_tr,tris,culled,heads,max_pt,max_tr\n"); fprintf(dcsv, "us,thread,what,file,offset,bytes\n");
+    _mm_setcsr(_mm_getcsr() | 0x8040);                      /* FPSCR.DN is set on the console: numbers below 2^-126 count as 0 */
     mktab(); memset(itag, 255, sizeof(itag)); memset(dtag, 255, sizeof(dtag)); load(v[1]); if(hotms > 0) { hx = calloc(nsy + ((text1 - text0) >> 1), 8); hp = calloc(nsy, 8); pcf = calloc((text1 - text0) >> 1, 8); }
     sbrk_now = (end_sym + 31) & ~31u; u32 sb = data_of("_sbrk_base"); if(sb) H32(sb) = sbrk_now;
     SH.n = 1; SH.b[0].n = (2 << 20) - 0x31000;

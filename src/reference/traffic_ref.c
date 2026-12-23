@@ -637,8 +637,8 @@ static TfPart *part(TfPart *p, uint32_t id, const TfOrient *o, TfVec at, int slo
 }
 int tfParts(const TfCar *c, int far, TfPart out[TF_PARTS]) {
     TfPart *p = out; TfOrient b = c->o, w; const float *a = tfMesh[c->type].at; const uint32_t *id = tfMesh[c->type].wheel; int slot = tfColorSlot(c->type, c->color), s = (int)((float)c->steer*1.4f), k;
-    if (!(c->flags & TF_TUMBLE)) {      /* 影は地面に沿わせる。元の 0x18050 / 0x18620 は未移植 */
-        TfOrient g = c->o; TfVec r = vnorm(vcross(c->normal, g.fwd)); g.up = c->normal; g.fwd = vcross(r, c->normal); p = part(p, tfMesh[c->type].shadow, &g, vv(c->pos.x, c->groundY + .2f, c->pos.z), 0);
+    if (!(c->flags & TF_TUMBLE)) {      /* 影は地面に沿わせる。元の 0x18050 / 0x18620 は未移植。長い車の normal は2つの平均で長さが1より短いので、描画用にそろえる */
+        TfOrient g = c->o; TfVec up = vnorm(c->normal), r = vnorm(vcross(up, g.fwd)); g.up = up; g.fwd = vcross(r, up); p = part(p, tfMesh[c->type].shadow, &g, vv(c->pos.x, c->groundY + .2f, c->pos.z), 0);
     }
     rotX(&b, c->swayPitch); rotZ(&b, c->swayRoll); p = part(p, far ? tfMesh[c->type].far : tfMesh[c->type].near, &b, c->pos, slot);
     if (c->variant >= 0) p = part(p, tfMesh[c->type].var[c->variant], &b, c->pos, 0);

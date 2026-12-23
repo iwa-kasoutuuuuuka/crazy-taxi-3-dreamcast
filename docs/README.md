@@ -490,6 +490,7 @@ PY=<Pythonの場所> bash tools/setup/build_cd.sh build/disc/ct3cd_new/ct3cd.cdi
 | 保存中にカードを抜く、替える、壊す(約15秒) | `bash tools/regress/save_test.sh` | 同上 |
 | 自動操作の通し試験、約13時間分(実時間で約6分) | 先に `python tools/soak/scen.py build/work_soak/s` で台本を作る。`bash tools/soak/build_host.sh`、続けて `bash tools/soak/run.sh live all`。データは上の `tools/regress/run.sh` が用意する([SOAK.md](SOAK.md)) | WSL |
 | 読み取りやメモリーの失敗を276通り起こす | `bash tools/soak/fault.sh live 40` | WSL |
+| 手書きのSH-4命令を実行してC版と比べる(約1分) | `bash tools/hw/asm_test/run.sh` | WSL |
 | 今の状態を新しい基準にする | `bash tools/regress/accept.sh` | 同上 |
 | 3都市とメニューをパソコン版で動かす | `bash tools/setup/host_viewer.sh` | WSL |
 | Flycastで45秒動かし、画面を6枚撮る | `bash emulator/run.sh gdi gdi/ct3dc.gdi 45 6` | Git Bash |

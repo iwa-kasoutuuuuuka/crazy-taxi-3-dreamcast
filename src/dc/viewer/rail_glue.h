@@ -72,6 +72,7 @@ static void collect_rail(void) {
         const uint32_t *id = MODEL[c->type - 35];
         TfVec g = c->o.fwd; float s = g.x * c->normal.x + g.y * c->normal.y + g.z * c->normal.z;
         g.x -= s * c->normal.x; g.y -= s * c->normal.y; g.z -= s * c->normal.z;
+        s = frsqrt(g.x * g.x + g.y * g.y + g.z * g.z + 1e-20f); g.x *= s; g.y *= s; g.z *= s;        /* length 1 again, as cd_draw_chunk() asks for: on a slope it was up to 0.6% short */
         rail_mat(m, &g, &c->normal, c->pos.x, c->groundY + 0.2f, c->pos.z); rail_part(id[1], m, 1500.0f);
         rail_mat(m, &c->o.fwd, &c->o.up, c->pos.x, c->pos.y, c->pos.z); rail_part(id[0], m, far_dist); if(id[2]) rail_part(id[2], m, far_dist);
     }
