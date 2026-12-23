@@ -18,7 +18,7 @@ class S:
         if twelve: s.rep('DOWN', cur // 4)
         s.rep('RIGHT', cur % 4)
     def stage(s, i, cur):
-        s.mode(); s.rep('DOWN', 3); s.p('A'); s('log MENU screen 5', f'goto {i}'); s.p('A'); s('log MENU screen 3'); s.cursor(cur, True); s.p('A'); s('log MENU start')
+        s.mode(); s.rep('DOWN', 3); s.p('A'); s('log MENU screen 5', 'wait .5', 'goto 98'); s.rep('LEFT', 11); s.rep('RIGHT', cur); s(f'goto {i}'); s.p('A'); s('log MENU start')
     def replay(s, i): s.mode(); s.rep('DOWN', 4); s.p('A'); s('log MENU screen 7', 'wait .6'); s.p('DOWN', 'A'); s('log MENU screen 5', f'goto {i}'); s.p('A')
     def result(s): s('log RESULT', 'wait 3'); s.p('A'); s('title', 'wait 1')
     def home(s): s.p('B'); s('log MENU screen 7', 'wait .6'); s.p('B'); s('log MENU screen 1'); s.p('B'); s('log MENU screen 0', 'wait 1')      # from the list of replays
@@ -37,7 +37,8 @@ for r in range(2):
             s.p('A'); s('log MENU screen 2'); s.rep('DOWN', rule); s.p('A'); s('log MENU screen 3'); s.p('RIGHT', 'RIGHT', 'RIGHT', 'RIGHT', 'LEFT', 'UP', 'DOWN', 'B'); s('log MENU screen 2'); s.p('B'); s('log MENU screen 1')
         s.rep('UP', c)
     s.rep('DOWN', 3); s.p('A'); s('log MENU screen 5')
-    for i in range(25): s(f'goto {i}'); s.p('A'); s('log MENU screen 3'); s.p('RIGHT', 'DOWN', 'LEFT', 'UP', 'UP', 'B'); s('log MENU screen 5')
+    for i in range(25): s(f'goto {i}'); s.p('Y', 'Y')
+    s('goto 97'); s.p('RIGHT', 'RIGHT', 'RIGHT', 'RIGHT', 'LEFT', 'LEFT', 'LEFT', 'LEFT'); s('goto 98'); s.p('RIGHT', 'LEFT', 'LEFT')
     s('goto 99'); s.p('A'); s('log MENU screen 1'); s.p('A'); s('log MENU screen 5'); s.p('UP', 'UP', 'B'); s('log MENU screen 1')
     s.p('DOWN', 'A'); s('log MENU screen 7', 'wait .6'); s.p('DOWN', 'A'); s('log MENU screen 5', 'goto 99'); s.p('A'); s('log MENU screen 7'); s.p('A'); s('log MENU screen 5'); s.p('B'); s('log MENU screen 7', 'wait .6'); s.p('B'); s('log MENU screen 1')
     for k in range(2): s.p('DOWN', 'A'); s('log OPTIONS screen'); s.p('DOWN', 'DOWN', 'UP', 'LEFT', 'B'); s('log OPTIONS left')
@@ -57,7 +58,7 @@ CLEAR = ('set poke=1', 'log STAGE clear', 'log MENU screen 5', 'wait 1')        
 def tour_stage(s, i):
     s.stage(i, i % 12); s('log GAME phase', 'log STAGE ask', 'wait 0.5'); s.p('A')                                                       # time up, "Try again?" YES
     s('log GAME phase', 'wait 2', f'set demo={i % 2}', 'set poke=2', 'log STAGE ask', 'wait 0.5'); s.p('UP', 'DOWN', 'A')                # again
-    s('log GAME phase', 'wait 5', *CLEAR); s.p('A'); s('log MENU screen 3'); s.p('A'); s('log MENU start', 'log GAME phase')              # same stage from the list
+    s('log GAME phase', 'wait 5', *CLEAR); s.p('A'); s('log MENU start', 'log GAME phase')              # same stage from the list
     s('set demo=0', 'wait 0.2'); s.p('START'); s('wait 0.5'); s.p('START'); s('wait 0.2', 'set poke=3', 'log STAGE ask', 'wait 0.5'); s.p('DOWN', 'A'); s('log MENU screen 5', 'wait 1', 'title', 'wait 1')       # NO
 for q in range(5):
     s = S(f'crazyx{q}'); s('set demo=0', 'set timeout=900')
@@ -220,7 +221,7 @@ for q, i in enumerate((0, 6, 12, 20, 22, 24)):
         elif k % 4 == 3: s('log STAGE ask', 'wait .2'); s.p('DOWN', 'UP', 'UP', 'DOWN', 'START')
         else: s('log STAGE ask', 'wait .3', f'shot ask{k}'); s.p('A')
         s('wait .3', f'shot again{k}', 'wait 3.2'); s('base' if k == 4 else 'same' if k == 8 else 'wait 0')
-    s('set poke=2', 'log STAGE ask', 'wait .3'); s.p('DOWN'); s('shot no'); s.p('A'); s('log MENU screen 5', 'wait 1', 'shot list'); s.p('A'); s('log MENU screen 3'); s.p('A'); s('log MENU start', 'log GAME phase', 'set poke=2', 'log STAGE ask', 'wait .3'); s.p('UP', 'START'); s('log MENU screen 5', 'wait 1', 'title'); s.save()
+    s('set poke=2', 'log STAGE ask', 'wait .3'); s.p('DOWN'); s('shot no'); s.p('A'); s('log MENU screen 5', 'wait 1', 'shot list'); s.p('A'); s('log MENU start', 'log GAME phase', 'set poke=2', 'log STAGE ask', 'wait .3'); s.p('UP', 'START'); s('log MENU screen 5', 'wait 1', 'title'); s.save()
 # THE WRONG WAY !: driven against the arrow until the sign is there, then FAILED and Try again?; a city until the time is up
 for n, i in (('2G', 18), ('3B', 23)):
     s = S('p1_wrong' + n); boot(s); s('set demo=0'); s.stage(i, 0); s('log GAME phase')

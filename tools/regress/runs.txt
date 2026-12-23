@@ -44,6 +44,9 @@ gotext | - | start=ac frames=170 shots=142,144,147,152,155,160,163
 gotextx | - | start=x0 frames=120 shots=30,40,50,60,64,68,72,76,80,84,88,92
 tour | - | start=xn frames=900 shots=90,94,98,100,104,110,130,150,170,200
 special | - | start=xo frames=900 shots=100,240,600,900
+tourR | - | start=xnR frames=1250 shots=850,870,890,910,1000,1200
+specialR | - | start=xoR frames=1250 shots=850,870,890,910,1000,1200
+saR | - | start=saR frames=2330 shots=1300,2230,2290,2310,2330
 result | result.txt | start=mq
 tape | tape.txt |
 drivin | drivin.txt |

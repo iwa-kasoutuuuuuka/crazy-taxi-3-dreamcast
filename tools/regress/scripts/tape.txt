@@ -74,14 +74,14 @@ press Y
 wait 0.3
 press Y
 wait 0.3
-press A
-log MENU screen 3
+goto 98
 wait 0.05
 shot tape_name0
 wait 0.1
 shot tape_name1
 wait 1
 shot tape_name2
+goto 0
 press A
 log GAME phase 0 -> 1
 trig 0 255

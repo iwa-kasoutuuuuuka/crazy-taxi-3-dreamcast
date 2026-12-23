@@ -199,7 +199,7 @@ int pasTour(Pas *p, const PgCar *car, int total, int served, int driving, int de
     PgWorld *w = &p->w; PasTour *t = &p->tour; PasGroup *q = &p->grp[0]; int i, lv = p->city == 1; const ct_motion *m;
     p->frame++; if (p->hold) p->hold--; pgFrame(w, car); t->puff = 0;
     if (!t->on) {
-        t->on = t->show_man = 1; t->total = total > 40 ? 40 : total; t->served = served;
+        t->seed = w->rng &= 0xFFFFFFFu; t->on = t->show_man = 1; t->total = total > 40 ? 40 : total; t->served = served;
         for (i = 0; i < t->total; i++) t->order[i] = (uint8_t)(45 + i % 15);
         for (i = 0; i < 128 && t->total > 0; i++) { int a = (int)(pgRand(w) % (uint32_t)t->total), b = (int)(pgRand(w) % (uint32_t)t->total); uint8_t c = t->order[a]; t->order[a] = t->order[b]; t->order[b] = c; }
         pgPlace(w, &q->g, t->order[0], 1, car->m[3], 1); q->use = 2; q->want = 1; q->idx = -2; q->dist = 0; p->cur = q; q->fig[0] = figOf(p, t->order[0], 0);
@@ -236,6 +236,27 @@ int pasTour(Pas *p, const PgCar *car, int total, int served, int driving, int de
     if (t->show_out) { pgSeated(w, &t->out, 0); if (t->out.done) t->show_out = 0; }
     { uint32_t miss = p->miss_id; for (i = 0; i < PAS_HOLD; i++) if (p->prop[i].on && (!setOf(p, p->prop[i].motion, &m) || ++p->prop[i].t >= m->frames)) p->prop[i].on = 0; p->miss_id = miss; }
     p->held = t->things; requests(p); return t->done;
+}
+
+void pasTourReplay(Pas *p, const PgCar *car, int total, int served, int driving, int dest, uint32_t seed, int jump) {
+    PgWorld *w = &p->w; PasTour *t = &p->tour; PasGroup *q = &p->grp[0]; int i;
+    int same = t->on && seed == t->seed && served == t->served;
+    if (same && jump && t->state == 2 && t->show_guest) { pasTour(p, car, total, served, 1, dest); w->nev = 0; return; }      /* running backwards during a ride: nothing to begin again */
+    if (jump || (t->on && (seed != t->seed || served < t->served))) {
+        for (i = 0; i < PAS_GROUPS; i++) if (p->grp[i].use) drop(p, &p->grp[i]);
+        memset(t, 0, sizeof *t); w->aboard = NULL; for (i = 0; i < PAS_HOLD; i++) p->prop[i].on = 0;
+    }
+    if (!t->on) {
+        w->rng = seed; pasTour(p, car, total, served, 0, dest);          /* the order of the guests again */
+        if (t->total > 0 && served >= t->total) { t->n = t->total; t->show_man = 0; t->state = 5; }      /* all are gone */
+        else if (t->total > 0 && (served > 0 || (jump && driving))) {
+            t->n = served; t->state = 2; q->fig[0] = figOf(p, t->order[t->n], 0); pgGuest(w, &q->g, t->order[t->n++], dest); t->show_guest = 1; t->man.speed = 0;
+            for (i = 0; i < 240 && !q->g.done; i++) pgStep(w, &q->g);
+            memset(w->pend, 0, sizeof w->pend);
+        }
+        w->nev = 0; return;
+    }
+    pasTour(p, car, total, served, driving, dest);
 }
 
 /* ---- replays */

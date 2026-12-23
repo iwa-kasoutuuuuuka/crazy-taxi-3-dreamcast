@@ -20,13 +20,15 @@ static int reach(uint32_t open, int ways) {
     static const uint32_t dir[8] = { UI_BTN_LEFT, UI_BTN_RIGHT, UI_BTN_UP, UI_BTN_DOWN, UI_BTN_LEFT | UI_BTN_UP, UI_BTN_RIGHT | UI_BTN_UP, UI_BTN_LEFT | UI_BTN_DOWN, UI_BTN_RIGHT | UI_BTN_DOWN };
     for(int i = 0; i < n; i++) for(int k = 0; k < ways; k++) {
         int s = map_move(q[i], dir[k], open);
-        if(s == MAP_EXIT) { exit_ = 1; continue; }
-        assert(s >= 0 && s < 25 && (open >> s & 1));
+        if(s == MAP_EXIT) exit_ = 1;
+        assert(s >= 0 && s < MAP_PLACES && (s >= MAP_EXIT || (open >> s & 1)));
         if(!(seen >> s & 1)) { seen |= 1u << s; q[n++] = s; }
     }
-    for(int i = 0; i <= 25; i++) for(int k = 0; k < 8; k++) { int s = map_move(i, dir[k], open); assert(s == MAP_EXIT || s == i || (open >> s & 1)); }
-    assert(map_move(MAP_EXIT, UI_BTN_UP, open) == 6 && map_move(MAP_EXIT, UI_BTN_DOWN, open) == 0);
-    return exit_ && seen == open;
+    for(int i = 0; i <= 25; i++) for(int k = 0; k < 8; k++) { int s = map_move(i, dir[k], open); assert(s >= MAP_EXIT || s == i || (open >> s & 1)); }
+    const uint32_t r = open | MAP_RIDES, u = UI_BTN_UP, d = UI_BTN_DOWN;      /* 行の順: CABBIE、CAB (開いた時だけ)、地図、EXIT */
+    assert(map_move(MAP_EXIT, u, open) == 6 && map_move(MAP_EXIT, d, open) == MAP_CABBIE && map_move(MAP_CABBIE, u, open) == MAP_EXIT && map_move(MAP_CABBIE, d, open) == 0 && map_move(0, u, open) == MAP_CABBIE);
+    assert(map_move(MAP_CABBIE, d, r) == MAP_CAB && map_move(MAP_CAB, d, r) == 0 && map_move(MAP_CAB, u, r) == MAP_CABBIE && map_move(0, u, r) == MAP_CAB && map_move(MAP_CAB, UI_BTN_LEFT, r) == MAP_CAB);
+    return exit_ && (seen & 0x1ffffff) == open;
 }
 int main(void) {
     assert(!pause_draw(&(pause_t){ 0 }, &dr) && !map_draw(0, 1, 0, 1, &(float){ 1 }, &dr));

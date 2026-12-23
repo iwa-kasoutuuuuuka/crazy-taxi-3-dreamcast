@@ -29,7 +29,7 @@ audio.o carsound.o sound.o stage_sound.o: audio.h carsound.h sound.h drive.h sta
 stage_sound.o viewer.o: stage_sound.h crazyx_ref.h crazyx_obj.h
 fx.o: fx.h ctpack.h
 movie.o viewer.o: movie.h audio.h
-window.o ui.o viewer.o: window.h window_data.h ui.h
+window.o ui.o viewer.o: window.h window_data.h cabbie_data.h msg_data.h ui.h
 tape.o viewer.o: tape.h tape_data.h tape_glue.h game_ref.h crazyx_ref.h
 figure.o ui.o viewer.o: figure.h chars.h ctpack.h ui.h readahead.h
 dest.o ui.o viewer.o: dest.h dest_data.h ui.h

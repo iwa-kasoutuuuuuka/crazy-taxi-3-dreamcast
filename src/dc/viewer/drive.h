@@ -21,8 +21,11 @@ int  drive_traffic(const void *trf, size_t len, uint32_t seed);     /* .trf file
 const void *drive_cars(void);                               /* const Traffic *, or NULL */
 /* people and street furniture (src/reference/{peds,props}_ref.c), table from a .prp file, stays in memory; NULL = none. After drive_walls. */
 int  drive_people(const void *table, size_t len, void *wal);
+int  drive_region(const float p[3]);                        /* part of the city this place is in, -1 = none; drive_region_seen: 1 = the car is in it or it can be seen from there (0x2234F0). For game_regions */
+int  drive_region_seen(int region);
 int  drive_ped_view(void *out, int max);                    /* PedDraw[] / PropDraw[] of this moment */
 int  drive_prop_view(void *out, int max, const float eye[3]);
+int  drive_bus_hit(void);                                /* in the last step the taxi struck the double-decker with this TfCar.serial (0x771C9); -1 = none */
 const float *drive_sound_pos(void);                         /* of the last drive_sound() if that was a line of a pedestrian (0x01......) */
 int  drive_dust(void);                                      /* 1 = a prop of kind 16 fell to pieces in a cloud of dust since the last call (80A50) */
 unsigned drive_sound(void);                                 /* next sound of a prop or a pedestrian since the last step, 0 = no more */

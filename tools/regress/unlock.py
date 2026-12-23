@@ -42,7 +42,7 @@ def look(rows):
 def rows_of(c): lv = want_level(c); return 5 + (lv >= 1) + (lv >= 3)
 VALUE = {0: 40100, 1: 45100, 7: 8}
 def play(s, v, ride, start=0):
-    return f"goto {s}\nwait 0.3\npress A\nlog MENU screen 3\nwait 2\n" + ("press X\nwait 2\n" if ride else "") + f"press A\nlog STAGE state 0 -> 1\nwait 0.5\nset clear={v}\nlog STAGE clear stage {s} \n" + ("wait 1\npress START\nwait 0.6\npress DOWN\npress DOWN\npress A\n" if start else "") + f"log MENU screen 5\nwait 4\nstate after\nshot after\n"
+    return ("goto 97\nwait 0.3\npress RIGHT\nwait 0.3\n" if ride else "") + f"goto {s}\nwait 0.3\npress A\nlog STAGE state 0 -> 1\nwait 0.5\nset clear={v}\nlog STAGE clear stage {s} \n" + ("wait 1\npress START\nwait 0.6\npress DOWN\npress DOWN\npress A\n" if start else "") + f"log MENU screen 5\nwait 4\nstate after\nshot after\n"
 def at(log): return [tuple(map(int, x)) for x in re.findall(r"AT screen (\d+) row (\d+) driver (\d+) ride (\d+) minutes (\d+) day (\d) wait (\d+)", log)]
 def check_look(name, log, c):
     check(name, state(log, "rules"), c, False); check(name, state(log, "map"), c)

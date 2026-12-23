@@ -201,6 +201,10 @@ int game_init(Game *g, const void *gam, const GameCfg *cfg, const float start[3]
     g->cust = g->nline = -1; g->last_rating = -1; return 0;
 }
 
+void game_regions(Game *g, int (*at)(const float pos[3]), int (*seen)(int region)) {
+    int i, k = g->cfg.variant != 0; const GCust *C = g->d.cust[k]; for (i = 0; i < g->d.h->ncust[k]; i++) g->region[i] = (int16_t)at(C[i].pos); g->seen = seen;
+}
+
 /* ================= チップ 553c0 / 47900 ================= */
 static void tip(Game *g, GameOut *o, int kind, int level) {
     int i, k, c;
@@ -315,7 +319,7 @@ static float ring_s(const GCust *c, int s) { float t = (c->D[s] - 2000.0f) * 5.8
 static void slots(Game *g, const GameIn *in, GameOut *o, const GCust *C, int n) {
     int i;
     for (i = 0; i < n; i++) switch (g->slot[i] & 7) {
-    case 0: if ((i & 1) != (g->parity & 1) && hd2(C[i].pos, in->pos) < 490000.f) {   /* 元は区画の可視判定も使う。ここは距離だけ [仮] */
+    case 0: if ((i & 1) != (g->parity & 1) && hd2(C[i].pos, in->pos) < 490000.f && (!g->seen || g->region[i] < 0 || g->seen(g->region[i]))) {   /* 5ab8b: 地区の無い客は距離だけ */
                 int s = g->slot_frame / 600 % 3; if (C[i].nd[s]) g->slot[i] = (uint8_t)(1 | s << 4); } break;
     case 3: if (!g->boarding && g->phase != 2) { g->slot[i] = (uint8_t)((g->slot[i] & 0x30) | 4); g->boarding = 1; SND(o, 6); } else g->slot[i] = (uint8_t)((g->slot[i] & 0x30) | 1); break;
     case 6: g->boarding = 0; g->slot[i] = 7; break;                                  /* 7=この試合では二度と出ない [確] */

@@ -11,9 +11,6 @@ press A
 log MENU screen 5
 wait 1
 press A
-log MENU screen 3
-wait 1
-press A
 log GAME phase 0 -> 1
 wait 1
 trig 0 255

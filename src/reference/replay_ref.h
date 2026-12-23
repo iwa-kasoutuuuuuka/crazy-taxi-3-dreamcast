@@ -32,6 +32,14 @@ typedef struct {
     float spin[2];                      /* 車輪の回転(ラジアン)。rpyAdvance だけが進める */
 } RpyCar;
 
+/* 車が何かに触れた所(0x43390、0x269A7)。火花と音のため。続く間は 1 つにまとめる */
+#define RPS_MAX 1024
+enum { RPS_LOUD = 128 };
+typedef struct { uint32_t t; int8_t p[3]; uint8_t n; } RpyKnock;       /* t = 初めのティック << 8 | 長さ-1、p = 描く車から見た位置 x2、n = 1 ティックの火花の数(63 まで) | RPS_LOUD = 音も出る */
+typedef struct { RpyKnock *k; int32_t cap, n, lost; } RpsRec;          /* cap は 16 以上。溢れたら古い方から捨てる */
+void rpsRecAdd(RpsRec *r, uint32_t tick, const float p[3], int sparks, int loud);
+int  rpsFind(const RpyKnock *k, int n, uint32_t from, uint32_t to, const RpyKnock **o, int max);    /* from..to(両端を含む)に掛かる物 */
+
 /* 区画の見出し。続けて符号化した標本 */
 typedef struct {
     uint32_t tick;                      /* 最初の標本の時刻 */
@@ -63,6 +71,7 @@ typedef struct {
     int32_t step;
     const uint32_t *ev; uint32_t evs, evSeed;      /* 一緒に保存する出来事(crazyx_play.h の CxEvents)と、物の乱数の種。evs = 0: なし。rpyRecInit の後に入れる */
     const uint16_t *pin; uint32_t pins;            /* 2-F のピンの点(PinKey)。pins = 0: なし */
+    const RpyKnock *knock; uint32_t knocks;        /* 触れた所(RpsRec の中身)。knocks = 0: なし */
     const RpaRec *acts;                 /* 一緒に保存するほかの車(rpaRecEnd 済み)。NULL = なし */
 } RpyRec;
 int  rpyRecInit(RpyRec *r, void *mem, size_t bytes, int mode);         /* mem は4バイト境界。使える区画の数。0=小さすぎる */
@@ -85,6 +94,7 @@ typedef struct {
     const RptKey *rail; uint32_t railCap, railHead, rails; int32_t railLen[2];      /* 線路の上の物。rptOpen へ渡す。rails = 0: 記録されていない */
     const uint32_t *ev; uint32_t evs, evSeed;       /* 出来事の記録。evs = 0: 記録されていない。中身は cxeOk で調べる */
     const uint16_t *pin; uint32_t pins;             /* ピンの点。中身は pinOpen で調べる */
+    const RpyKnock *knock; uint32_t knocks;         /* 触れた所。rpsFind へ渡す */
 } RpyPlay;
 enum { RPY_CUT = 1, RPY_ATEND = 2, RPY_ATSTART = 4 };
 int  rpyOpen(RpyPlay *p, const void *file, size_t len);                /* 1=成功。file は再生中も残す。4バイト境界 */

@@ -99,7 +99,21 @@ press A
 log MENU screen 5
 wait 0.8
 shot stages
-press UP
+# the rows above the map: CAB (when open), CABBIE; then EXIT
+goto 97
+press RIGHT
+wait 0.5
+shot stages_cab
+press LEFT
+goto 98
+wait 0.3
+press RIGHT
+wait 0.1
+shot stages_slide
+wait 0.8
+shot stages_cabbie
+press LEFT
+wait 0.2
 press UP
 wait 0.8
 shot stages_end

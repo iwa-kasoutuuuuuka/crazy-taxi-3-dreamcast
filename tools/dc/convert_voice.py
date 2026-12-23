@@ -7,7 +7,7 @@ from multiprocessing import Pool
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import convert_audio as A
 R = A.ROOT; T = open(os.path.join(R, "src", "reference", "passenger_vtab.h"), encoding="utf-8").read()
-USED = {int(x, 16) for x in re.findall(r"0x[0-9A-Fa-f]{7}\b", T)} | set(range(0x1010064, 0x1010068)) | set(range(0x1030046, 0x1030051)) | {0x1020001, 0x1020003, *range(0x1020005, 0x102000F)}      # last: pedestrians jumping aside (peds_ref.c); cars going by and horns (traffic_ref.c)
+USED = {int(x, 16) for x in re.findall(r"0x[0-9A-Fa-f]{7}\b", T)} | set(range(0x1010064, 0x1010068)) | set(range(0x1030046, 0x1030051)) | (set(range(0x103007D, 0x1030089)) - {0x1030082, 0x1030083, 0x1030086}) | {0x1020001, 0x1020003, *range(0x1020005, 0x102000F)}      # last: pedestrians jumping aside (peds_ref.c); people on the double-decker (viewer.c); cars going by and horns (traffic_ref.c)
 def subset(src, dst):
     b = open(src, "rb").read(); mg, n, do = struct.unpack_from("<3I", b); E = [b[32 + 32 * i:64 + 32 * i] for i in range(n)]; E = [e for e in E if struct.unpack_from("<I", e)[0] in USED]; T = b""; D = bytearray(); mx = 0
     for e in E: k, o, z = struct.unpack_from("<3I", e); T += struct.pack("<2I", k, len(D)) + e[8:]; D += b[do + o:do + o + z] + bytes(-z % 32); mx = max(mx, z)

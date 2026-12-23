@@ -112,6 +112,7 @@ python build/work_end/make_patch.py --apply    今のソースへ書き込む
 | `src/dc/window.c` `.h`、`window_data.h`(生成物) | 一時停止の窓、地図、読込中の文字、デモの REPLAY の文字 |
 | `tools/dc/convert_window.py` | `pause.pak`(10KB)と `map.pak`(36KB)→ `build/work_end2/out/`。元の位置の記録 `build/work_end2/ref/ref2.json`(`tools/dc/window_ref.py`)を使う |
 | `tools/dc/convert_tape.py` | `tape.pak`(201KB)→ `build/work_end2/out/`、`src/dc/tape_data.h`。[REPLAY2.md](REPLAY2.md) の8 |
+| `tools/dc/convert_cabbie.py` | `cabbie.pak`(免許証12枚 256x128 と略歴の書体)→ `build/work_end2/out/`、`src/dc/cabbie_data.h`(文と文字の幅)。必ず一緒に使う |
 | `tools/dc/window_test.c` `.sh` `.py` | 描画を元の記録と比較、操作、壊した pak |
 | `tools/dc/unlock_test.c` `.sh` | 開放と乗り物の記録を、偽の VMU への保存と読み直しで試す |
 | `src/host/movie_stub.c` | PC 版ビューアー用(読込中の動画の代わり) |
@@ -148,7 +149,11 @@ python build/work_end2/make_patch.py --apply 1 2 4    0 と、選んだ物だけ
 - 丸の場所 `0x1CC208`、上下左右の行き先 `0x19DC00`(閉じた所は飛ばす。3 段の候補)。閉じたステージは点線の丸のままで、名前も出ない。クリア済みは CLEARED
 - 上下左右だけでは行けない開いたステージが出る組がある(無作為の 2 万通りのうち 613)。斜めも使えば全部の組で全ステージに行ける。元も斜めを読む
 - 絵の合成は元が MIN。PVR に無いので乗算にした。白と黒だけの絵なので同じ見え方になる
-- **元と違う所** [仮]: EXIT の横の位置(元は左から滑って入る。止まる位置を確かめていない)。上へ出た時は元は CABBIE、ここでは EXIT(運転手と乗り物は次の画面で選ぶため)
+- 行 `0x5FDC2` [確]: 左の列に CABBIE、CAB、EXIT、下に RULE。値は1フレーム45画素ずつ滑って x=120 / 200 で止まる。左右で運転手と車を替える。CAB の行は車が1つでも開いている時だけ。地図の上へ出ると CABBIE
+- 運転手の行に居る間、免許証(`convert_cabbie.py`)、名前 `0x60110`、略歴7行 `0x60220` が右から入り、`0x3001B` が鳴る。選んだ運転手と車は電源を切るまで残る(元は [+0x70] と [+0x6C])
+- 地図でステージを決めるとすぐ始まる。次に運転手を選ぶ画面は、`map.pak` が無い時だけ使う。この画面に見出しは無い(`0x1CCCF0` の項目3は空)
+- `cabbie.pak`(129,472 B)は地図を開いた時に先読みで読む。VRAM は地図の間だけ 129,024 B。無い時は行だけが動き、免許証と略歴が出ない
+- **元と違う所** [仮]: EXIT の横の位置(元は左から滑って入る。止まる位置を確かめていない)
 - `map.pak` が無い時は今までの一覧が出る
 
 ## 開放の切替

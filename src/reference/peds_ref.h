@@ -47,6 +47,8 @@ int  pedsInit(Peds *p, const void *table, size_t len, PrpGround ground, void *us
 void pedsStep(Peds *p, const PedInput *in);                     /* 1フレーム(1/60秒)。0x2E6F0 の車の分 + 0x749F0 */
 int  pedsVisible(const Peds *p, const PedInput *in, PedDraw *out, int max);     /* 描く物の数。近い順ではない */
 void pedShadow(const PedDraw *d, float hipX, float hipZ, float m[4][3]);        /* 影の行列。hip = 動きの CH 0, 2 */
+int  pedsRegionAt(const Peds *p, const PrpVec *at);              /* 0x2E2E0: 場所の地区、-1 = 無し */
+int  pedsSeen(const Peds *p, int region);                       /* 1 = 車の居る地区か、そこから見える地区 */
 extern const uint32_t pedMotion[20];                            /* 0..15 待機(1A3C00)、16..19 よける(1A3C40) */
 /* 部品(検査用) */
 void pedsRegion(Peds *p, const PrpVec *car);

@@ -92,7 +92,7 @@ static void script(void) {
                 if(n_ > 1600 && n_ % 200 == 199) { printf("TITLE by the five buttons\n"); pad[0].buttons = CONT_A | CONT_B | CONT_X | CONT_Y | CONT_START; }
                 return; }
 #endif
-            int k = ++press_n % 90; pad[0].buttons = k == 5 ? CONT_START : k == 40 || k == 80 ? CONT_B : 0;       /* the menus take no button while their rows slide in */ return; }
+            int k = ++press_n % 90; pad[0].buttons = k == 5 && screen_now != 5 ? CONT_START : k == 40 || k == 80 ? CONT_B : 0;       /* the menus take no button while their rows slide in; START on the map begins a stage */ return; }
         if(!strcmp(a[0], "goto") && !press_n && screen_now == 5 && clk < moved_at + 1.0) return;
         if(!strcmp(a[0], "goto")) { if(press_n++ % 5) { pad[0].buttons = 0; if(press_n % 5) return; } int e = map_go(atoi(a[1]), &pad[0].buttons); if(!e) return; pad[0].buttons = 0; if(e < 0) { printf("SCRIPT line %d: no way to %s on the map\n", pc + 1, a[1]); finish(5); } NEXT }      /* the map of the stages or the list of the replays (99 = EXIT): by the buttons of a player, one step in 5 pictures */
         if(!strcmp(a[0], "state")) { say_state(rest_); NEXT }      /* what is open: the numbers of the menu, and the stages the cursor can get to */

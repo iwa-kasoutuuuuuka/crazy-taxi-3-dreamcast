@@ -84,7 +84,7 @@ static void customers(CxGame *g, const GameIn *in, GameOut *o) {
     static const uint32_t COL[5] = {0xcfbf0000,0xcfb83808,0xcfbfbf00,0xcf68b808,0xd800b818};
     const GCust *C = &xcust[g->s->cust0]; int i, n = g->s->ncust, born = 0;      /* 出た最初のフレームは乗車を調べない (59b88) */
     for (i = 0; i < n; i++) switch (g->slot[i]) {                                    /* 5ab30。開始の合図の前でも動く */
-    case 0: if ((i & 1) != (g->parity & 1) && hd2(C[i].pos, in->pos) < 490000.f) g->slot[i] = 1, born |= 1 << i; break;      /* 元は区画の可視判定も使う。ここは距離だけ [仮] */
+    case 0: if ((i & 1) != (g->parity & 1) && hd2(C[i].pos, in->pos) < 490000.f) g->slot[i] = 1, born |= 1 << i; break;      /* 客の居るステージには地区の表が無く (0x2D93A)、元も距離だけ [確] */
     case 3: if (!g->boarding && g->phase != 2) { g->slot[i] = 4; g->boarding = 1; g->drive = 0; SND(o, 6); } else g->slot[i] = 1; break;
     case 6: g->boarding = 0; g->slot[i] = 7; break;
     }

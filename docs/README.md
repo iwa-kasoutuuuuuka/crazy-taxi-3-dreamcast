@@ -341,7 +341,7 @@ Dreamcastの処理を模した計算では、街でのCPUの計算時間は平�
 | 記録 | 5回目までの版で保存した 1-A、1-B、1-H の記録は、距離や点ではなく時間になっている。新しい記録は正しく、その上に入る |
 | 速さ | クレイジーXの 2-I、1-H、2-H は、計算では60fpsに収まるが余裕が小さい。実機で未確認([GPU.md](GPU.md)) |
 | 街の絵 | 遠くの建物が急に現れることがある。原作も同じで、模擬計算では原作の方が多い([LOOK2.md](LOOK2.md)) |
-| クレイジーX | 1-B は自動の試験運転ではほとんど成功しないが、原作のプログラムでも同じ割合。3-B と S-S のリプレイでは、乗り降りする客が出ない |
+| クレイジーX | 1-B は自動の試験運転ではほとんど成功しないが、原作のプログラムでも同じ割合 |
 | 画面 | 移植版だけにある文(保存の知らせなど)は英語だけ。原作に日本語が無いため |
 | 読み込み | 短縮した版が実機で動いた。実際の時間は未測定([LOAD.md](LOAD.md)) |
 | 音 | トンネルの響きは、音を遅らせて重ねた近似。開けた場所の短い残響は無い([AUDIO.md](AUDIO.md)) |
@@ -458,6 +458,8 @@ PY=<Pythonの場所> bash tools/setup/build_cd.sh build/disc/ct3cd_new/ct3cd.cdi
 | 音 | `dc/convert_audio.py` → `audio_check/check_conv.py voice` → `dc/convert_audio_fix.py` → `convert_sound2.py` | `say.vox` |
 | `note?` `roll` `stage` `say.vox` | `dc/convert_ending.py`(`say.vox` は続けて `convert_sound2.py`) | 音 |
 | `pause.pak` `map.pak` | `dc/window_ref.py` → `convert_window.py` | |
+| `cabbie.pak` | `dc/convert_cabbie.py`(`src/dc/cabbie_data.h` も作る。必ず一緒に使う) | |
+| (`src/dc/msg_data.h`) | `dc/convert_msg.py`(HERE、WE、GO、READY の立体の文字) | |
 | `tape.pak` | `dc/convert_tape.py`(`src/dc/tape_data.h` も作る。必ず一緒に使う) | |
 | `.ral` `rail??.snd` | `dc/convert_rail.py`(街の乗り物) | 音 |
 | 画面の素材 | `dc/convert_ui.py`、`convert_ui2.py`、`convert_dest.py`、`convert_ja.py` | |

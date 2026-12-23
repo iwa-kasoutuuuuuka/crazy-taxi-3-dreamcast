@@ -38,7 +38,7 @@ typedef struct { const PasModel *model; int n; ct_part part[CT_NODES]; } PasDraw
 
 typedef struct { uint32_t motion, object; float at[4][3]; int t; uint8_t kind, on; } PasProp;       /* a thing a customer holds (0x975C0), placed in the car */
 typedef struct {                        /* 3-B and S-S: the entertainer in the front seat (0x9E8D0, 0x9F800) and what he does with the guests */
-    PgPerson man, out; const ct_figure *fig, *fig_out, *things; uint8_t on, show_man, show_guest, show_out, coming, done; int state, timer, n, total, served, puff; uint8_t order[40]; } PasTour;
+    PgPerson man, out; const ct_figure *fig, *fig_out, *things; uint8_t on, show_man, show_guest, show_out, coming, done; int state, timer, n, total, served, puff; uint8_t order[40]; uint32_t seed; } PasTour;      /* seed: the random numbers the order of the guests came from */
 typedef struct {
     PasIo io; uint8_t *ram; uint32_t vram, vram_n; const void *map; size_t map_n; int city, driver;
     PgWorld w; PasGroup grp[PAS_GROUPS]; PasGroup *cur; int watch;
@@ -61,6 +61,8 @@ void pasStep(Pas *p, const PgCar *car, const Game *g, const GameOut *o, GameIn *
 /* 3-B and S-S instead of pasStep. served = destinations reached, driving = the clock runs, dest = where to. Returns 1 when the car may go on (0x990D0).
  * p->tour.puff: 0, or 1 = smoke at the back seat, 2 = at the front seat in this step (0x99070) */
 int  pasTour(Pas *p, const PgCar *car, int total, int served, int driving, int dest);
+/* The same in a replay, from what was recorded: seed = PasTour.seed of the round. jump = 1: another place or time, whoever rides then sits there at once */
+void pasTourReplay(Pas *p, const PgCar *car, int total, int served, int driving, int dest, uint32_t seed, int jump);
 /* A replay instead of pasStep: what was recorded about the customer (docs/REPLAY2.md). state: 0 nobody, 1 getting in, 2 riding, 3 running away, 4 getting out (GameOut has the same numbers in Game.cstate) */
 typedef struct { int16_t type, idx; float pos[3]; int8_t party, state, cur, rating, alive, dest[4]; int16_t wait_type, wait_idx; int8_t wait_n; float wait_pos[3]; } PasRide;      /* type: figure 45.., idx: tells customers apart; alive: bit i = person i has not left; wait: who stands nearest, wait_type 0 = nobody */
 void pasReplay(Pas *p, const PgCar *car, const PasRide *r, int jump);      /* jump = 1: another place or time: customers who ride sit in the car at once */

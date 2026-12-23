@@ -67,6 +67,8 @@ int drive_people(const void *table, size_t len, void *wal) {
     peds.full2 = 180.f * 180.f;                             /* original 300: whole figures are expensive here */
     return havePeople = 1;
 }
+int drive_region(const float p[3]) { PrpVec v = { p[0], p[1], p[2] }; return havePeople ? pedsRegionAt(&peds, &v) : -1; }
+int drive_region_seen(int r) { return !havePeople || pedsSeen(&peds, r); }
 int drive_ped_view(void *out, int max) { if (!havePeople) return 0; pedIn(); return pedsVisible(&peds, &pin, out, max); }
 int drive_prop_view(void *out, int max, const float e[3]) { PrpVec v = { e[0], e[1], e[2] }; return havePeople ? propsVisible(&props, &v, out, max) : 0; }
 const float *drive_sound_pos(void) { return &peds.soundPos.x; }
@@ -159,6 +161,8 @@ static int actsOn;                                          /* the other cars of
 void drive_start(int car, const float p[3], const float a[3]) { actsOn = 0; T.id = car; memset(&old, 0, sizeof old); place(V(p[0], p[1], p[2]), atanAng(a[0], a[2])); }
 #ifdef CT3_HIT
 /* the player's car against one car of the traffic, a tram or a wagon */
+static int busHit = -1;
+int drive_bus_hit(void) { return busHit; }
 static void struckBy(const TfCar *c, int32_t *state, int32_t *serial) {
     const HitObj *h = (const HitObj *)&c->hit; int q;
     if (*serial != c->serial) { *serial = c->serial; *state = 0; }
@@ -168,13 +172,13 @@ static void struckBy(const TfCar *c, int32_t *state, int32_t *serial) {
         float w = h->push * 1.5f; clash = 0x20000u | T[w > 10 ? 10 : w > 0 ? (int)w : 0]; memcpy(clashAt, &h->pos, 12); clashWait = 10;
     }
     if (!*state && h->o->near50 && c->speed > .23148f && !(h->hit & 1 && !(h->o->lateral >= -.1f && h->o->lateral <= .05f))) { noise = c->type & 1 ? 0x1020003 : 0x1020001; noiseAt = &c->pos.x; }      /* 0x75FD0 */
-    if (h->hit & 1 && !(h->o->lateral >= -.1f && h->o->lateral <= .05f)) drive_traffic_ease(-1);      /* 0x75F4C: more room between the cars after a crash */
+    if (h->hit & 1 && !(h->o->lateral >= -.1f && h->o->lateral <= .05f)) { drive_traffic_ease(-1); if (c->type == 23) busHit = c->serial; }      /* 0x75F4C: more room between the cars after a crash; 0x771C9 */
     q = throughFrame(state, h); if (q < 0) passed = -1; else if (q > 0 && passed >= 0) { passed = 1; if (h->o->closing > passSpeed) passSpeed = h->o->closing; }
 }
 #include "drive_rail.h"
 /* everybody else for one step, and the hits between all of them; watch = 1: a replay, the player's car is not changed */
 static void others(int watch) {
-    scrape = 0; int k; if (clashWait) clashWait--; if (!watch) railOn = 0;
+    scrape = 0; busHit = -1; int k; if (clashWait) clashWait--; if (!watch) railOn = 0;
     { static HitObj *list[TF_MAX + 1 + PROP_MAX + RAIL_CLASH + BOAT_HITS]; HitObj o; Orient r; int n = 1; list[0] = &o;
       if (havePeople) { propsGroups(&props, (const PrpVec *)(const void *)&C.pos); LAP(P_GROUP); pedIn(); pedsStep(&peds, &pin); LAP(P_PED); }
       if (haveTraf) { float p3[3], v3[3]; memcpy(p3, &C.pos, 12); memcpy(v3, &C.vel, 12); if (actsOn) {} else if (haveTraf == 2) rushSpawn(&traf, p3, C.rot[1]); else if (haveTraf == 3) fallSpawn(&traf, &placed, p3, v3, C.rot[1], fallClock); else if (haveTraf == 4) carsSpawn(&traf, &placed, p3, v3, C.rot[1]); else tfSpawn(&traf, p3, v3, C.rot[1]); for (k = 0; k < traf.count; k++) list[n++] = (HitObj *)&traf.car[traf.order[k]].hit; }
@@ -286,6 +290,14 @@ void drive_pins_get(PinPose o[PIN_MAX]) {
     for (int i = 0; i < PROP_SLOTS; i++) {
         const Prop *q = &props.prop[i]; if (q->state < 0 || q->type != 17 || q->variant >= PIN_MAX) continue;
         PinPose *p = &o[q->variant]; p->there = 1; memcpy(p->pos, &q->hit.pos, 12); memcpy(p->fwd, &q->o.fwd, 12); memcpy(p->up, &q->o.up, 12);
+    }
+}
+void drive_replay_knocks(const RpyPlay *p, float was) {
+    const RpyKnock *k[KNOCKS]; float at[3], r[3][3]; int n; if (!p->knocks || !(p->tick >= was) || p->tick - was > 8) return;
+    n = rpsFind(p->knock, (int)p->knocks, (uint32_t)was + (p->tick > was), (uint32_t)p->tick, k, KNOCKS); drive_pose(at, r);
+    for (int i = 0; i < n; i++) {
+        float v[3]; for (int j = 0; j < 3; j++) v[j] = at[j] + .5f * ((float)k[i]->p[0] * r[0][j] + (float)k[i]->p[1] * r[1][j] + (float)k[i]->p[2] * r[2][j]);
+        knockAt(V(v[0], v[1], v[2]), k[i]->n & 63); if (k[i]->n & RPS_LOUD) C.hitMask |= 1;
     }
 }
 void drive_replay_pins(PinPlay *p, float tick) {

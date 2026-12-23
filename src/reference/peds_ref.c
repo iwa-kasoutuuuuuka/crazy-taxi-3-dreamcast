@@ -32,18 +32,23 @@ int pedsInit(Peds *p, const void *table, size_t len, PrpGround ground, void *use
     return 1;
 }
 /* 0x2E2E0, 0x2DC70: 車の居る地区と、そこから見える地区 */
-void pedsRegion(Peds *p, const PrpVec *c) {
+int pedsRegionAt(const Peds *p, const PrpVec *c) {
     const PrpHead *h = p->h; const uint16_t *ix = (const uint16_t *)prp_at(h, h->oIndex); const int16_t *l; int i = (int)((c->x - h->minx)/h->sx), j = (int)((c->z - h->minz)/h->sz), n;
     i = i < 0 ? 0 : i > 9 ? 9 : i; j = j < 0 ? 0 : j > 9 ? 9 : j;
     for (l = (const int16_t *)prp_at(h, h->oList) + ix[i*10 + j]; *l != -1; l++) {      /* 0x2DD50: 四角形の内側(辺の上も) */
         const float *q = (const float *)prp_at(h, h->oQuad) + *l*8; float ax = q[6] - c->x, az = q[7] - c->z;
         for (n = 0; n < 4; n++) { float bx = q[2*n] - c->x, bz = q[2*n+1] - c->z; if (bz*ax - bx*az < 0) break; ax = bx; az = bz; }
-        if (n == 4) { p->region = *l; break; }
+        if (n == 4) return *l;
     }
+    return -1;
+}
+void pedsRegion(Peds *p, const PrpVec *c) {
+    const PrpHead *h = p->h; const uint16_t *ix = (const uint16_t *)prp_at(h, h->oIndex); const int16_t *l; int r = pedsRegionAt(p, c);
+    if (r >= 0) p->region = r;                              /* 地区の外では前の地区のまま */
     p->nvis = 0; if (p->region < 0) return;
     for (l = (const int16_t *)prp_at(h, h->oList) + ix[100 + p->region]; *l != -1 && p->nvis < PED_VISIBLE; l++) p->vis[p->nvis++] = *l;
 }
-static int seen(const Peds *p, int r) { int i; if (r == p->region) return 1; for (i = 0; i < p->nvis; i++) if (p->vis[i] == r) return 1; return 0; }
+int pedsSeen(const Peds *p, int r) { int i; if (r == p->region) return 1; for (i = 0; i < p->nvis; i++) if (p->vis[i] == r) return 1; return 0; }
 /* 0x73D90: 見える地区を1フレームに1つずつ、出現点の表へ読む */
 void pedsLoad(Peds *p) {
     const uint16_t *first = (const uint16_t *)prp_at(p->h, p->h->oFirst); int r, i, k, n = 0;
@@ -62,7 +67,7 @@ int pedsSpawn(Peds *p, const PedInput *in) {
     for (t = 0; t < 25; t++, p->cursor = p->cursor + 1 < PED_SPAWNERS ? p->cursor + 1 : 0) {
         PedSpawner *s = &p->sp[p->cursor]; const PrpSpawn *r = s->rec; PrpVec at; float d;
         if (s->region == -1 || s->active) continue;
-        if (!seen(p, s->region)) { s->region = -1; continue; }
+        if (!pedsSeen(p, s->region)) { s->region = -1; continue; }
         at.x = r->x; at.y = r->y; at.z = r->z; d = d2(&in->car, &at); if (!(d > 90000.f && d < 2250000.f)) continue;
         n = (r->density - in->aboard/2 + 2)/2; if (n <= 0 || n >= 8) continue;
         p->rng = r->seed;

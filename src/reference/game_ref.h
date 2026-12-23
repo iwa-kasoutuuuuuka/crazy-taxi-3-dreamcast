@@ -74,11 +74,14 @@ typedef struct {
     int cust, cstate, party, left, cur, hold, anim; int8_t cdest[4], alive[4]; int tslot; /* 客オブジェクト (0x59690) */
     int nline, nidx; uint16_t arrow; float pulse; int wrong;
     int served, result; int last_rating;
+    int (*seen)(int region); int16_t region[G_MAXCUST];                          /* game_regions。seen=NULL なら距離だけ。[2bf140]+4 */
 } Game;
 
 /* gam は4バイト境界に置く。cfg=NULL で標準 (難易度3、時間設定4=50秒)。戻り値0=成功 */
 int  game_init(Game *g, const void *gam, const GameCfg *cfg, const float start[3]);
 void game_step(Game *g, const GameIn *in, GameOut *out);
+/* 客の居る地区 (0x5A431) を調べ、出る時に地区が見えるかも問う (0x5AB8B)。game_init の後に。at: 場所の地区、-1=無し。seen: 1=車の居る地区か、そこから見える地区 */
+void game_regions(Game *g, int (*at)(const float pos[3]), int (*seen)(int region));
 void game_cfg_default(GameCfg *c);
 
 /* 検証用に公開 */

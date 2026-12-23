@@ -4,10 +4,13 @@
 #include <string.h>
 #include "window.h"
 #include "window_data.h"
+#include "cabbie_data.h"
 #include "ui.h"
 
 #define WHITE 0xffffffffu
-#define NTEX 4
+#define NTEX 13
+#define CARD (W_COUNT)                                            /* 免許証 12 枚と書体。番号は WSPR の続き */
+static const w_spr_t *spr_of(int id) { return id < W_COUNT ? &WSPR[id] : &CSPR[id - W_COUNT]; }
 
 /* ================= 素材 (ending.c と同じ読み方) ================= */
 static struct { uint32_t tcw, tsp; pvr_ptr_t mem; } tex[WIN_SETS][NTEX];
@@ -19,10 +22,10 @@ void win_free(int set) {
     memset(tex[set], 0, sizeof tex[set]); ready[set] = 0;
 }
 static int pow2(uint32_t v) { return v >= 8 && v <= 1024 && !(v & (v - 1)); }
-static int textures(int set) { int n = 0; for(int i = 0; i < W_COUNT; i++) if(WSPR[i].set == set && WSPR[i].tex >= n) n = WSPR[i].tex + 1; return n; }
+static int textures(int set) { int n = 0; for(int i = 0; i < W_COUNT + 13; i++) if(spr_of(i)->set == set && spr_of(i)->tex >= n) n = spr_of(i)->tex + 1; return n; }
 int win_load_mem(int set, const void *image, size_t size) {
     const uint8_t *b = image; const uint32_t *h = image;
-    if(set < 0 || set >= WIN_SETS || !b || size < 64 || memcmp(b, "CTUI", 4) || h[1] != 1 || (int)h[2] != textures(set) || h[2] > NTEX || h[3] || h[4] != WIN_DATA_ID || h[6] != size || h[5] > size || (h[5] & 31) || h[5] < 32 + 32 * h[2]) return 0;
+    if(set < 0 || set >= WIN_SETS || !b || size < 64 || memcmp(b, "CTUI", 4) || h[1] != 1 || (int)h[2] != textures(set) || h[2] > NTEX || h[3] || h[4] != (set == WIN_CABBIE ? CABBIE_DATA_ID : WIN_DATA_ID) || h[6] != size || h[5] > size || (h[5] & 31) || h[5] < 32 + 32 * h[2]) return 0;
     int n = (int)h[2];
     for(int i = 0; i < n; i++) { const uint32_t *e = h + 8 + 8 * i; if(!(e[0] >> 30 & 1) || !pow2(e[1]) || !pow2(e[2]) || (e[3] & 31) || e[3] < h[5] || e[3] > size || e[4] > size - e[3] || e[4] < 2048 + e[1] * e[2] / 4) return 0; }
     win_free(set);
@@ -39,7 +42,7 @@ int win_load_file(int set, const char *fn) {
     if(win_loaded(set)) return 1;
     file_t f = fs_open(fn, O_RDONLY); int ok = 0;
     if(f == FILEHND_INVALID) return 0;
-    size_t n = fs_total(f); void *b = n > 64 && n < (1u << 17) ? memalign(32, (n + 31) & ~(size_t)31) : NULL;
+    size_t n = fs_total(f); void *b = n > 64 && n < (1u << 18) ? memalign(32, (n + 31) & ~(size_t)31) : NULL;
     if(b && fs_read(f, b, n) == (ssize_t)n) ok = win_load_mem(set, b, n);
     free(b); fs_close(f);
     return ok;
@@ -53,7 +56,7 @@ static uint32_t last[2];
 static void begin(pvr_dr_state_t *dr, float z) { drp = dr; sent = 0; zq = z; last[0] = last[1] = 0; }
 /* c0 = 上、c1 = 下の色 (どれも不透明)。mode 1 半透明 (4444 乗算済み)、2 背景に掛ける (元は MIN 合成 0x8007。白は背景のまま) */
 static void box(int id, float x, float y, float w, float h, float sx, float sy, float sw, float sh, uint32_t c0, uint32_t c1) {
-    const w_spr_t *s = &WSPR[id]; uint32_t tcw = tex[s->set][s->tex].tcw, tsp = tex[s->set][s->tex].tsp, w2 = 2u << 22 | 1u << 13 | 3u << 15 | tsp | 3u << 6 | (s->mode == 2 ? 2u << 29 : 1u << 29 | 5u << 26 | 1u << 20);
+    const w_spr_t *s = spr_of(id); uint32_t tcw = tex[s->set][s->tex].tcw, tsp = tex[s->set][s->tex].tsp, w2 = 2u << 22 | 1u << 13 | 3u << 15 | tsp | 3u << 6 | (s->mode == 2 ? 2u << 29 : 1u << 29 | 5u << 26 | 1u << 20);
     zq += 0.5f;
     if(!sent || last[0] != w2 || last[1] != tcw) {
         uint32_t *q = (uint32_t *)pvr_dr_target(*drp);
@@ -67,9 +70,9 @@ static void box(int id, float x, float y, float w, float h, float sx, float sy, 
         pvr_dr_commit(o); sent += 32;
     }
 }
-static void spr(int id, float x, float y) { const w_spr_t *s = &WSPR[id]; box(id, x, y, s->w, s->h, 0, 0, s->w, s->h, WHITE, WHITE); }
+static void spr(int id, float x, float y) { const w_spr_t *s = spr_of(id); box(id, x, y, s->w, s->h, 0, 0, s->w, s->h, WHITE, WHITE); }
 static void text(int font, float x, float y, int center, float sp, uint32_t c0, uint32_t c1, const char *s) {       /* 0x4DDF0。字の場所は元と同じく整数へ切り捨てる */
-    const w_font_t *f = &WFNT[font];
+    const w_font_t *f = font == WF_COUNT ? &CFNT : &WFNT[font];
     if(center) { float w = 0; for(const char *q = s; *q; q++) w += (float)(*q > 32 && *q < 127 ? f->g[*q - 33].adv : f->space) + sp; x -= w * .5f; }
     for(; *s; s++) {
         if(*s <= 32 || *s >= 127) { x += (float)f->space + sp; continue; }
@@ -159,12 +162,16 @@ int replay_draw(pvr_dr_state_t *dr) {
 static int node_of(int stage) { for(int i = 0; i < 25; i++) if(NODES[i].stage == stage) return i; return 0; }
 int map_move(int stage, uint32_t b, uint32_t open) {              /* 0x5EF30, 0x6D134 */
     int l = !!(b & UI_BTN_LEFT), r = !!(b & UI_BTN_RIGHT), u = !!(b & UI_BTN_UP), d = !!(b & UI_BTN_DOWN), way = l ? (u ? 4 : d ? 6 : 0) : r ? (u ? 5 : d ? 7 : 1) : u ? 2 : d ? 3 : -1, at;
-    if(way < 0 || stage < 0 || stage > MAP_EXIT) return stage;
-    if(stage == MAP_EXIT) return way == 2 || way == 4 || way == 5 ? NODES[19].stage : way == 3 || way >= 6 ? NODES[0].stage : stage;      /* 0x6D008: 上は 1-G から、下は 1-A から */
+    if(way < 0 || stage < 0 || stage >= MAP_PLACES) return stage;
+    const int rides = open >> 31, up = way == 2 || way == 4 || way == 5, down = way == 3 || way >= 6;
+    if(stage >= MAP_EXIT && !up && !down) return stage;
+    if(stage == MAP_EXIT) return up ? NODES[19].stage : MAP_CABBIE;      /* 0x6CFD8..0x6D038: 上は 1-G、下は初めの行へ回る */
+    if(stage == MAP_CABBIE) return up ? MAP_EXIT : rides ? MAP_CAB : NODES[0].stage;
+    if(stage == MAP_CAB) return up ? MAP_CABBIE : NODES[0].stage;
     at = node_of(stage);
     for(int k = 0; k < 3; k++) {
         int n = NEXT[k][at][way];
-        if(n > 25) return MAP_EXIT;                               /* 元は上へ出ると CABBIE、下へ出ると EXIT。ここでは運転手が次の画面なので両方 EXIT */
+        if(n > 25) return n == 27 ? MAP_EXIT : rides ? MAP_CAB : MAP_CABBIE;      /* 0x6D20B、0x6D229 */
         if(n < 25 && (open >> NODES[n].stage & 1)) return NODES[n].stage;
     }
     return stage;
@@ -184,6 +191,20 @@ int map_draw(int stage, uint32_t open, uint32_t cleared, int brief, float *z, pv
     if(stage >= 0 && stage < 25) {                                /* 0x5FFA0 */
         frame(W_M_END, 378, 42, 29, 21, 5);
         text(WF_5, 388, 43, 0, 0, WHITE, WHITE, STAGE_LABEL[stage]); text(WF_5, 388, 62, 0, 0, WHITE, WHITE, STAGE_NAME[stage]);
+    }
+    *z = zq;
+    return sent;
+}
+int cabbie_draw(int cab, int steps, float *z, pvr_dr_state_t *dr) {      /* 毎ステップ 50 画素、219 で止まる。経歴は描く前に、免許証は描いた後に動く */
+    if(!ready[WIN_CABBIE] || cab < 0 || cab > 11) return 0;
+    if(steps > 100) steps = 100;
+    begin(dr, *z);
+    spr(CARD + cab, steps < 10 ? 720 - 50.0f * (float)steps : steps == 10 ? 220 : 219, 130);
+    for(int i = 0; i < 7; i++) {
+        float x = 970 + 100.0f * (float)i - 50.0f * (float)steps, y = 263 + 17.0f * (float)i;
+        if(x < 219) x = 219;
+        if(x > 640) continue;
+        text(WF_COUNT, x, y, 0, 0, 0xff000000, 0xff000000, CARD_LABEL[i]); text(WF_COUNT, x + 160, y, 0, 0, 0xff000000, 0xff000000, CARD_VALUE[cab][i]);
     }
     *z = zq;
     return sent;
