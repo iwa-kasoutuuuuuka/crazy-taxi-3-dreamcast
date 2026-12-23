@@ -409,7 +409,7 @@ python tools/dc/make_gdemu.py build/disc/gdi build/disc/gdemu/hand_out
 python tools/dc/make_boot.py gdi build/disc/gdemu/hand_out build/disc/sd/02
 ```
 
-できた `build/disc/sd/02` を、フォルダーごとSDカードへ入れます。2行目は省けません。実機は、市販のディスクと同じ並びにしないと起動しませんでした([BOOT.md](BOOT.md))。手順4と5は、`bash tools/setup/hand_out.sh build/disc/sd 02`(Git Bash)でまとめて実行できます。
+できた `build/disc/sd/02` を、フォルダーごとSDカードへ入れます。2行目は省けません。実機は、市販のディスクと同じ並びにしないと起動しませんでした([BOOT.md](BOOT.md))。手順4と5は、`PY=<Pythonの場所> bash tools/setup/hand_out.sh build/disc/sd 02`(Git Bash)でまとめて実行できます。
 
 CD-R用は、WSLで `bash src/dc/game_images.sh` を実行し、続けて次を実行します。
 
