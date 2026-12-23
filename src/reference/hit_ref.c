@@ -123,7 +123,9 @@ typedef struct { float dist, touch, nearA, nearB, ratio; } Pair;   /* 21F7E4 21E
 /* 火花の場所: 接触点 rel(物体の位置から)を車体の座標で高さ5にした点 */
 static void knockBody(const HitObj *h, Vec3 rel, int n) { Mtx m = hitMtx(h); Vec3 q = unrot(&m, rel); q.y = 5.f; knockAt(xform(&m, q), n); }
 /* 0x26430: 箱と箱 */
-static void boxBox(HitObj *a, HitObj *b, const Pair *p) {
+/* 別の関数のままにする。SH-4 用は -ffast-math なので、呼ぶ側へ埋め込まれると足し算の順が変わり、結果が最後の1ビットずれる */
+#define APART __attribute__((noinline))
+static APART void boxBox(HitObj *a, HitObj *b, const Pair *p) {
     int ta = a->type, tb = b->type, r1, r2; Contact c1, c2;
     if (ta == 0) {
         b->o->near50 = p->dist < hitType[0].near;
@@ -154,7 +156,7 @@ static void boxBox(HitObj *a, HitObj *b, const Pair *p) {
     if (p->dist < p->nearB) nearAhead(b, a, ta);
 }
 /* 0x26D90: 箱 a と点 b。点だけを動かして箱の外へ出す */
-static void boxPoint(HitObj *a, HitObj *b, const Pair *p) {
+static APART void boxPoint(HitObj *a, HitObj *b, const Pair *p) {
     int ta = a->type, tb = b->type;
     if (p->dist < p->touch) {
         const Box *x = &hitBox[ta]; float r = hitType[tb].radius, best, v, lim = 2.f * r; Mtx m = hitMtx(a); Vec3 e = add(x->half, V(r, r, r)), q, n; int got = 0;
@@ -178,7 +180,7 @@ static void boxPoint(HitObj *a, HitObj *b, const Pair *p) {
     if (p->dist < p->nearB) b->near |= bit(ta);
 }
 /* 0x261E0: 点と点 */
-static void pointPoint(HitObj *a, HitObj *b, const Pair *p) {
+static APART void pointPoint(HitObj *a, HitObj *b, const Pair *p) {
     int ta = a->type, tb = b->type; Vec3 n; float pen, rel;
     if (p->dist == 0) { a->pos.x += hitType[ta].radius; b->pos.x -= hitType[tb].radius; return; }
     if (p->dist < p->touch) {
@@ -290,67 +292,92 @@ static void hitPair(HitObj *a, HitObj *b, float ratio, int player) {
     if (!(p.dist < range)) return;
     if (a->type >= 24) pointPoint(a, b, &p); else if (b->type >= 24) boxPoint(a, b, &p); else boxBox(a, b, &p);
 }
-/* 元コードは種類の組ごとに全物体を見る。物が100個を超えると遅いので、先に種類別(登録順)に並べ、届かない組は平方根の前に除く。
- * 判定の順番と結果は元と同じ(tools/hit_order_check.py)。 */
+/* 元コードは種類の組ごとに全物体を見る。物が200個近くなると遅いので、先に種類別(登録順)に並べ、届くかもしれない組だけを拾い、元と同じ順番に並べて判定する。
+ * 拾い方: 物ごとに「届く距離」の幅で x と z を32のますに分け、ますごとに居る物の印を作る。両方のますを共有しない組は、平方根まで行っても必ず届かない。
+ * 共通の group を持つ組(止まっている車どうし、止まっている物どうし)も拾わない。
+ * 判定の途中で物が動く(押し戻し)か、group が 0 になったら、その続きから拾い直す。だから判定の順番と結果は元と同じ(tools/hit_order_check.py)。 */
 #define HIT_MAX 512
-static float hitAt[HIT_MAX + 1][2];      /* it[] の順の x, z。hitPair が動かした物は書き直す */
-/* j から先で、(x, z) との距離の2乗が r を超えない最初の番号。無ければ n。粗いふるいで、正しい判定は後の hitPair */
-static int hitNext(const float (*at)[2], int j, int n, float x, float z, float r) {
-#ifdef __sh__
-    const float *p = at[j]; int left = n - j;           /* 2個ずつ、1個あたり約8サイクル。n が奇数の時は次の1個も読むが、使わない(hitAt は1個多い) */
-    register float X __asm__("fr8") = x, Z __asm__("fr9") = z, R __asm__("fr10") = r;
-    if (left <= 0) return n;
-    __asm__ __volatile__(
-        "   fldi0  fr2\n"
-        "   fldi0  fr6\n"
-        ".align 2\n"
-        "1: fmov.s @%[p]+,fr0\n"
-        "   fmov.s @%[p]+,fr1\n"
-        "   fsub   fr8,fr0\n"
-        "   fmov.s @%[p]+,fr4\n"
-        "   fsub   fr9,fr1\n"
-        "   fmov.s @%[p]+,fr5\n"
-        "   fsub   fr8,fr4\n"
-        "   fldi0  fr3\n"
-        "   fsub   fr9,fr5\n"
-        "   fldi0  fr7\n"
-        "   fipr   fv0,fv0\n"
-        "   add    #-2,%[left]\n"
-        "   fipr   fv4,fv4\n"
-        "   cmp/pl %[left]\n"
-        "   movt   r0\n"
-        "   fcmp/gt fr10,fr3\n"
-        "   bf     2f\n"
-        "   fcmp/gt fr10,fr7\n"
-        "   bf/s   3f\n"
-        "   tst    r0,r0\n"
-        "   bf     1b\n"
-        "   bra    3f\n"
-        "   add    #8,%[p]\n"
-        "2: add    #-8,%[p]\n"
-        "3:\n"
-        : [p] "+r"(p), [left] "+r"(left)
-        : "f"(X), "f"(Z), "f"(R)
-        : "r0", "fr0", "fr1", "fr2", "fr3", "fr4", "fr5", "fr6", "fr7", "t", "memory");
-    j = (int)(p - at[0]) / 2 - 1;                       /* p は当たりの次を指す */
-    return j < n ? j : n;
-#else
-    for (; j < n; j++) { float dx = x - at[j][0], dz = z - at[j][1]; if (!(dx*dx + dz*dz > r)) break; }
-    return j < n ? j : n;
-#endif
-}
-static void hitRow(HitObj *a, HitObj **obj, const int16_t *it, int n, int tb, float ratio, int ia, int ib) {      /* ia, ib: a と it[0] の hitAt の番号 */
-    const HitType *A = &hitType[a->type], *B = &hitType[tb]; uint32_t k = A->mask & B->mask; float r = A->radius + B->radius, q; int j; const float (*at)[2] = (const float (*)[2])hitAt + ib; float x = a->pos.x, z = a->pos.z;
-    if (k & 0xffff0000u || !(k & 0xffff)) return;
-    q = A->near + B->radius; if (q > r) r = q;
-    q = A->radius + B->near; if (q > r) r = q;
-    r = r * r * 1.001f;
-    for (j = 0; (j = hitNext(at, j, n, x, z, r)) < n; j++) {
-        HitObj *b; Vec3 d;                              /* 高さは後。r の余裕 0.1% は丸めの差よりずっと大きい */
-        b = obj[it[j]]; d = sub(a->pos, b->pos); if (dot(d, d) > r) continue;
-        hitPair(a, b, ratio, 0);
-        x = hitAt[ia][0] = a->pos.x; z = hitAt[ia][1] = a->pos.z; hitAt[ib + j][0] = b->pos.x; hitAt[ib + j][1] = b->pos.z;
+#define HIT_PAIRS 1024
+#define HIT_CELL 128.f
+enum { HIT_WORDS = HIT_MAX / 32 };
+static uint32_t hitGrid[64 * HIT_WORDS];                            /* x の32ます、z の32ます。ますは32個(4096)で一周する */
+static struct { float x, z; uint32_t group; float reach; int32_t x0, xn, z0, zn; } hitAt[HIT_MAX];       /* 拾った時の値。reach = 届く距離 */
+static uint32_t hitPairs[HIT_PAIRS];
+#define HIT_PAD 4.f                                                 /* 拾い直さずに動いてよい距離 */
+/* 一番下の1の位置(x は0でない)。SH-4 には命令が無いので浮動小数点数の指数から読む */
+static inline int hitBit(uint32_t x) { union { float f; uint32_t u; } k = { (float)(int32_t)(x & -x) }; return (int)(k.u >> 23 & 255) - 127; }
+/* it[from..n-1] の組を拾って番号順に並べる。番号の順 = 元の順: 違う種類の組(種類、種類、登録、登録)の後に同じ種類の組。戻り値 -1 = 多すぎる */
+#define HIT_KEY(ta, tb, i, j) ((uint32_t)((ta) == (tb)) << 28 | (uint32_t)(ta) << 23 | (uint32_t)(tb) << 18 | (uint32_t)(i) << 9 | (uint32_t)(j))
+static int hitFind(HitObj **obj, const int16_t *it, int from, int n) {
+    int W = (n - from + 31) >> 5, sh = W <= 4 ? 2 : W <= 8 ? 3 : 4, i, k, w, got = 0; uint32_t rest[HIT_WORDS], still[HIT_WORDS]; float reach[29];
+    if (n - from < 2) return 0;
+    for (k = 0; k < 29; k++) reach[k] = hitType[k].near > hitType[k].radius ? hitType[k].near : hitType[k].radius;
+    memset(hitGrid, 0, sizeof hitGrid[0] * 64 << sh); memset(rest, 0, sizeof rest); memset(still, 0, sizeof still);
+    for (i = from; i < n; i++) {                                    /* v-r から v+r までのますに印 */
+        const HitObj *o = obj[it[i]]; float r = reach[o->type], x = o->pos.x, z = o->pos.z; uint32_t b = 1u << ((i - from) & 31), *g = hitGrid + ((i - from) >> 5);
+        hitAt[i].x = x; hitAt[i].z = z; hitAt[i].group = o->group; hitAt[i].reach = r;
+        if (fabsf(x) < 1e6f && fabsf(z) < 1e6f) {
+            int x1, z1; r = (r + HIT_PAD + .5f) * (1.f / HIT_CELL); x = x * (1.f / HIT_CELL) + 16384.f; z = z * (1.f / HIT_CELL) + 16384.f;
+            hitAt[i].x0 = (int)(x - r); x1 = (int)(x + r); hitAt[i].z0 = (int)(z - r); z1 = (int)(z + r);
+            hitAt[i].xn = x1 - hitAt[i].x0 + 1; hitAt[i].zn = z1 - hitAt[i].z0 + 1;
+        } else { hitAt[i].x0 = hitAt[i].z0 = 0; hitAt[i].xn = hitAt[i].zn = 32; }
+        for (k = 0; k < hitAt[i].xn; k++) g[((hitAt[i].x0 + k) & 31) << sh] |= b;
+        g += 32 << sh; for (k = 0; k < hitAt[i].zn; k++) g[((hitAt[i].z0 + k) & 31) << sh] |= b;
+        if (o->group & 1) rest[(i - from) >> 5] |= b;
+        if (o->group & 2) still[(i - from) >> 5] |= b;
     }
+    for (i = from; i < n; i++) {                                    /* 止まっている物(group 1)は相手の側から見つかる */
+        float r = hitAt[i].reach + 2 * HIT_PAD + 1.f;
+        if (hitAt[i].group & 1) continue;
+        for (w = 0; w < W; w++) {
+            const uint32_t *g = hitGrid + w; uint32_t x = 0, z = 0, m = w > (i - from) >> 5 ? ~0u : w < (i - from) >> 5 ? 0 : ~0u << ((i - from) & 31) << 1;
+            m |= rest[w]; if (hitAt[i].group & 2) m &= ~still[w];
+            if (!m) continue;
+            for (k = 0; k < hitAt[i].xn; k++) x |= g[((hitAt[i].x0 + k) & 31) << sh];
+            if (!(x &= m)) continue;
+            g += 32 << sh; for (k = 0; k < hitAt[i].zn; k++) z |= g[((hitAt[i].z0 + k) & 31) << sh];
+            for (x &= z; x; x &= x - 1) {
+                int j = from + w * 32 + hitBit(x), a, b; uint32_t key, q; float dx = hitAt[i].x - hitAt[j].x, dz = hitAt[i].z - hitAt[j].z, l = r + hitAt[j].reach;
+                if (dx*dx + dz*dz > l*l) continue;
+                a = i < j ? i : j; b = i < j ? j : i; key = HIT_KEY(obj[it[a]]->type, obj[it[b]]->type, a, b);
+                if (got == HIT_PAIRS) return -1;
+                for (k = got++; k > 0 && (q = hitPairs[k - 1]) > key; k--) hitPairs[k] = q;
+                hitPairs[k] = key;
+            }
+        }
+    }
+    return got;
+}
+static int hitMoved(const HitObj *o, int i) { return !(fabsf(o->pos.x - hitAt[i].x) <= HIT_PAD && fabsf(o->pos.z - hitAt[i].z) <= HIT_PAD) || o->group != hitAt[i].group; }
+static void hitOne(HitObj **obj, const int16_t *it, uint32_t key) {
+    int ta = key >> 23 & 31, tb = key >> 18 & 31;
+    hitPair(obj[it[key >> 9 & 511]], obj[it[key & 511]], ta == tb ? .5f : hitType[tb].mass / (hitType[ta].mass + hitType[tb].mass), 0);
+}
+/* 動いた物 m の組だけを拾い直す。hitPairs[p] までは済んでいる。戻り値は新しい数、-1 = 多すぎる */
+static int hitAgain(HitObj **obj, const int16_t *it, int from, int n, int m, int p, int got) {
+    const HitObj *o = obj[it[m]]; uint32_t after = hitPairs[p], group = o->group; float x = o->pos.x, z = o->pos.z, r = hitAt[m].reach + 2 * HIT_PAD + 1.f; int j, k, w = p + 1;
+    for (k = w; k < got; k++) { uint32_t q = hitPairs[k]; if ((int)(q >> 9 & 511) != m && (int)(q & 511) != m) hitPairs[w++] = q; }
+    hitAt[m].x = x; hitAt[m].z = z; hitAt[m].group = group;
+    for (j = from; j < n; j++) {
+        float dx = hitAt[j].x - x, dz = hitAt[j].z - z, l = r + hitAt[j].reach; int a, b; uint32_t key, q;
+        if (dx*dx + dz*dz > l*l || hitAt[j].group & group & 3 || j == m) continue;
+        a = m < j ? m : j; b = m < j ? j : m; key = HIT_KEY(obj[it[a]]->type, obj[it[b]]->type, a, b); if (key <= after) continue;
+        if (w == HIT_PAIRS) return -1;
+        for (k = w++; k > p + 1 && (q = hitPairs[k - 1]) > key; k--) hitPairs[k] = q;
+        hitPairs[k] = key;
+    }
+    return w;
+}
+static void hitRest(HitObj **obj, const int16_t *it, const int *first) {        /* 自車のほかの全部の組。種類 1..28 */
+    uint32_t after = 0; int from = first[1], end = first[29], n = hitFind(obj, it, from, end), p, ta, tb, i, j;
+    for (p = 0; p < n; p++) {
+        after = hitPairs[p]; hitOne(obj, it, after); i = after >> 9 & 511; j = after & 511;
+        if (hitMoved(obj[it[i]], i)) n = hitAgain(obj, it, from, end, i, p, n);
+        if (n > 0 && hitMoved(obj[it[j]], j)) n = hitAgain(obj, it, from, end, j, p, n);
+    }
+    if (n >= 0) return;
+    for (ta = 1; ta < 29; ta++) for (tb = ta + 1; tb < 29; tb++) for (i = first[ta]; i < first[ta + 1]; i++) for (j = first[tb]; j < first[tb + 1]; j++) if (HIT_KEY(ta, tb, i, j) > after) hitOne(obj, it, HIT_KEY(ta, tb, i, j));
+    for (ta = 1; ta < 29; ta++) for (i = first[ta]; i < first[ta + 1]; i++) for (j = i + 1; j < first[ta + 1]; j++) if (HIT_KEY(ta, ta, i, j) > after) hitOne(obj, it, HIT_KEY(ta, ta, i, j));
 }
 API void hitFrame(const Ikenai *k, HitObj **obj, int count) {
     int i, j, ta, tb, first[31]; int16_t it[HIT_MAX]; HitObj *me = 0;
@@ -359,18 +386,16 @@ API void hitFrame(const Ikenai *k, HitObj **obj, int count) {
     for (i = 0; i < count; i++) { int t = obj[i]->type; obj[i]->hit = obj[i]->near = 0; if (!me && t == 0) me = obj[i]; if (t >= 0 && t < 30) first[t + 1]++; }
     for (i = 0; i < 30; i++) first[i + 1] += first[i];
     { int at[30]; memcpy(at, first, sizeof at); for (i = 0; i < count; i++) { int t = obj[i]->type; if (t >= 0 && t < 30) it[at[t]++] = (int16_t)i; } }
-    if (me) for (tb = 1; tb <= 29; tb++) for (j = first[tb]; j < first[tb + 1]; j++) {
-        HitObj *b = obj[it[j]];
-        if (tb == 29) b->dist = distOf(me, b);
-        else hitPair(me, b, hitType[tb].mass / (hitType[0].mass + hitType[tb].mass), 1);
+    if (me) for (tb = 1; tb < 29; tb++) if (first[tb + 1] > first[tb]) {
+        const HitType *A = &hitType[0], *B = &hitType[tb]; uint32_t m = A->mask & B->mask; float ratio = B->mass / (A->mass + B->mass), r = A->radius + B->radius;
+        if (m & 0xffff0000u || !(m & 0xffff)) continue;
+        if (A->near + B->radius > r) r = A->near + B->radius;
+        if (A->radius + B->near > r) r = A->radius + B->near;
+        r *= 1.001f;                                    /* 届かない物は距離を書くだけ。元と同じ */
+        for (j = first[tb]; j < first[tb + 1]; j++) { HitObj *b = obj[it[j]]; b->dist = distOf(me, b); if (!(b->dist > r)) hitPair(me, b, ratio, 1); }
     }
-    for (i = 0; i < first[30]; i++) { const HitObj *b = obj[it[i]]; hitAt[i][0] = b->pos.x; hitAt[i][1] = b->pos.z; }
-    for (ta = 1; ta < 29; ta++) if (first[ta + 1] > first[ta]) for (tb = ta + 1; tb < 29; tb++) if (first[tb + 1] > first[tb]) {
-        float ratio = hitType[tb].mass / (hitType[ta].mass + hitType[tb].mass);
-        for (i = first[ta]; i < first[ta + 1]; i++) hitRow(obj[it[i]], obj, it + first[tb], first[tb + 1] - first[tb], tb, ratio, i, first[tb]);
-    }
-    for (ta = 1; ta < 29; ta++) if (!(hitType[ta].mask & 0xffff0000u))
-        for (i = first[ta]; i < first[ta + 1]; i++) hitRow(obj[it[i]], obj, it + i + 1, first[ta + 1] - i - 1, ta, .5f, i, i + 1);
+    if (me) for (j = first[29]; j < first[30]; j++) obj[it[j]]->dist = distOf(me, obj[it[j]]);
+    hitRest(obj, it, first);
     if (k) for (ta = 0; ta < 24; ta++) for (i = first[ta]; i < first[ta + 1]; i++) obj[it[i]]->hit |= hitWalls(k, obj[it[i]]);
 }
 

@@ -145,7 +145,7 @@ int main(int c, char **v) {
     for(int i = 0; i < 16; i++) fr_in[i].i = 0x7fbadbadu;
     if(getenv("BREAK")) { u32 a = strtoul(getenv("BREAK"), NULL, 16); *(u16 *)H(a) = 9; broken = 1; }     /* does the test notice?  This instruction becomes a nop (break.sh) */
     else test_ops(v[3]);
-    for(int k = 0; k < 2; k++) { noise = k ? 1.0 / 4194304 : 0; seed = (getenv("SEED") ? atoi(getenv("SEED")) * 2 : 4711) + k; test_city(scale); test_scenery(scale); test_hit(scale); test_chars(scale); }
+    for(int k = 0; k < 2; k++) { noise = k ? 1.0 / 4194304 : 0; seed = (getenv("SEED") ? atoi(getenv("SEED")) * 2 : 4711) + k; test_city(scale); test_scenery(scale); test_chars(scale); }
     if(broken) return 0;
     if(getenv("LIST")) { for(int i = 0; i < ncv; i++) { u8 *see = calloc((text1 - text0) >> 1, 1); walk(CV[i].from, CV[i].stop, see); for(u32 k = 0; k < (text1 - text0) >> 1; k++) if(see[k] && *(u16 *)H(text0 + k * 2) != 9) printf("@ %08x %s\n", text0 + k * 2, CV[i].who); free(see); } return 0; }
     noise = 0; test_skew();

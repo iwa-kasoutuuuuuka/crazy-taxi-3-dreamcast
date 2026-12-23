@@ -91,6 +91,8 @@ static ctpk_dir_t *dir;
 static ctpk_texture_t *tex;
 static pvr_ptr_t *txaddr;
 static slot_t *slot;
+/* When nothing was found to read, the next pictures need not look through all chunks again: the nearest of the others is idle_free away from the edge of the drawing distance */
+static float idle_x, idle_z, idle_free, idle_far = -1.0f;       /* idle_far < 0: look */
 #define AHEAD_HEAD (128 * 1024)                         /* begin of a pak: header, table of the chunks; also the blocks of readahead.c */
 static int cx_now = -1;                                 /* Crazy X stage being played 0..24, -1 = a city */
 static int cx_own(void) { return cx_now >= 0 && cx_stage(cx_now)->city < 0; }          /* a stage with its own course; 3-A 3-B S-S use a city */
@@ -214,7 +216,7 @@ static void unload_city(void) {
     col_drop();
     free(slot); free(txaddr); free(dir); free(tex); free(path);
     free(join_buf); free(by_pos); free(pos_of); join_buf = NULL; by_pos = pos_of = NULL;
-    slot = NULL; txaddr = NULL; dir = NULL; tex = NULL; path = NULL; npath = 0; resident = 0;      /* npath of the last city with no path: start_car crashed when xx.cam did not open */
+    idle_far = -1.0f; slot = NULL; txaddr = NULL; dir = NULL; tex = NULL; path = NULL; npath = 0; resident = 0;      /* npath of the last city with no path: start_car crashed when xx.cam did not open */
     if(fd != FILEHND_INVALID) fs_close(fd);
     fd = FILEHND_INVALID;
 }
@@ -589,21 +591,27 @@ static void join_reads(int best) {
 }
 
 static int stream(void) {
-    int best = -1, pending = 0;
-    float bd = 1e9f;
+    int best = -1, pending = 0, busy = 0;
+    float bd = 1e9f, room = 1e9f;
+    if(far_dist <= idle_far && fabsf(eye[0] - idle_x) < idle_free && fabsf(eye[2] - idle_z) < idle_free) return 0;
+    idle_far = -1.0f;
     for(uint32_t i = 0; i < hd.chunk_count; i++) {
         if(slot[i].state == 0) {
             /* most are far away: no square root for them */
-            if(fabsf(eye[0] - dir[i].origin[0]) - dir[i].half[0] >= far_dist || fabsf(eye[2] - dir[i].origin[2]) - dir[i].half[2] >= far_dist) continue;
+            float ax = fabsf(eye[0] - dir[i].origin[0]) - dir[i].half[0] - far_dist, az = fabsf(eye[2] - dir[i].origin[2]) - dir[i].half[2] - far_dist;
+            if(az > ax) ax = az;
+            if(ax >= 0) { if(ax < room) room = ax; continue; }
             float d = chunk_dist(i);
-            if(d >= far_dist) continue;
+            if(d >= far_dist) { d = (d - far_dist) * 0.7f; if(d < room) room = d; continue; }
             pending++;
             float vx = dir[i].origin[0] - eye[0], vz = dir[i].origin[2] - eye[2];
             if(vx * fwd[0] + vz * fwd[2] < -dir[i].radius) d += 1500.0f;       /* behind the camera: later */
             if(d < bd) { bd = d; best = i; }
         }
-        else if(slot[i].state == 3) { free(slot[i].data); slot[i].data = NULL; slot[i].state = 0; resident -= dir[i].size; failed_reads++; }
+        else if(slot[i].state == 3) { free(slot[i].data); slot[i].data = NULL; slot[i].state = 0; resident -= dir[i].size; failed_reads++; busy = 1; }
+        else if(slot[i].state == 1) busy = 1;
     }
+    if(best < 0 && !busy) { idle_x = eye[0]; idle_z = eye[2]; idle_free = room - 2.0f; idle_far = far_dist; }      /* 2: rounding */
     if(best < 0 || io_chunk >= 0) return pending;
     while(resident + dir[best].size > RAM_BUDGET || !(slot[best].data = memalign(32, dir[best].size))) {
         int v = -1;
@@ -713,6 +721,8 @@ static void clip_tri(const cv_t *in, float zk) {
     }
 }
 
+/* which bit of a power of two: the exponent of the float, the SH-4 has no instruction for it */
+static inline uint32_t log2of(uint32_t p) { union { float f; uint32_t u; } k = { (float)(int)p }; return (k.u >> 23) - 127; }
 CD_NEAR static void send_header(const ctpk_mesh_t *m) {
     static const uint32_t lists[3] = { 0, 4, 2 };       /* OP, PT, TR */
     uint32_t h1, h3 = 0, *h;
@@ -723,7 +733,7 @@ CD_NEAR static void send_header(const ctpk_mesh_t *m) {
     if(t) {
         int ti = m->texture;
         const ctpk_texture_t *x = &cur_tex[ti];
-        tsp |= 1u << 13 | (uint32_t)(x->mip_adjust & 15) << 8 | (uint32_t)(__builtin_ctz(x->width) - 3) << 3 | (uint32_t)(__builtin_ctz(x->height) - 3);
+        tsp |= 1u << 13 | (uint32_t)(x->mip_adjust & 15) << 8 | (log2of(x->width) - 3) << 3 | (log2of(x->height) - 3);
         h3 = x->tcw | ((((uint32_t)cur_tx[ti] - x->reserved0) & 0x7fffff) >> 3);
     }
     lit = m->reserved != 0;
@@ -848,7 +858,7 @@ static uint32_t *ttcw;                  /* texture number -> TCW word */
 static uint32_t ttexn, tseed = 1;
 static const ctpk_dir_t *tdir;
 static int ntcar;
-static struct { const ctpk_dir_t *d; TfPart p; } tpart[160];
+static struct { const ctpk_dir_t *d; int lists; TfPart p; } tpart[160];       /* lists: bit 0 opaque, 1 punch-through, 2 translucent: spares two of three looks at the chunk */
 static uint8_t tfind[256];              /* model id -> 1 + place in tdir */
 #define TFIND(id) (((id) * 0x9E3779B1u) >> 24)
 static int ntpart;
@@ -938,6 +948,8 @@ static void collect_cars(void) {
             if(!t) continue;
             if(f < 90.0f && t->half[1] > 1.0f && eye_inside(t, (const float (*)[3])q[i].m)) break;       /* the shadow is flat and comes first */
             if(far && t->radius * FOCAL < 8.0f * f && (few = find_part(t->id + (t->radius * FOCAL < 4.0f * f ? 0x200000 : 0x100000)))) t = few;     /* a few pixels wide: coarser copy, corners move by less than a pixel (convert_parts2.py) */
+            const ctpk2_chunk_t *h = (const ctpk2_chunk_t *)((const uint8_t *)tcar + t->offset);
+            tpart[ntpart].lists = (h->op_count != 0) | (h->pt_count != 0) << 1 | (h->tr_count != 0) << 2;
             tpart[ntpart].d = t; tpart[ntpart++].p = q[i];
         }
     }
@@ -946,11 +958,11 @@ static void collect_cars(void) {
 static void draw_cars(int l) {
     int most = l == CTPK_LIST_OP ? CAP_OP - 2000 : l == CTPK_LIST_PT ? CAP_PT - 1000 : CAP_TR - 1000;
     for(int i = 0; i < ntpart && sent < most; i++) {
+        if(!(tpart[i].lists >> l & 1)) continue;
         const ctpk_dir_t *d = tpart[i].d;
         const ctpk2_chunk_t *c = (const ctpk2_chunk_t *)((const uint8_t *)tcar + d->offset);
         const float (*r)[3] = (const float (*)[3])tpart[i].p.m, *g = d->origin;
         float p[3];
-        if(!(l == CTPK_LIST_OP ? c->op_count : l == CTPK_LIST_PT ? c->pt_count : c->tr_count)) continue;
         for(int k = 0; k < 3; k++) p[k] = r[3][k] + g[0] * r[0][k] + g[1] * r[1][k] + g[2] * r[2][k];
         cd_textures(ttcw, tpart[i].p.slot);
         cd_draw_chunk(c, l, r, p, d->scale, most + 900);
@@ -997,7 +1009,7 @@ static ct_motions pedmots;
 static ct_char figure[20];
 static ct_part ppart[PEOPLE][CT_NODES];
 static int nppart[PEOPLE], npeople;
-static struct { const ctpk_dir_t *d; float m[4][3]; } thing[256];
+static struct { const ctpk_dir_t *d; int lists; float m[4][3]; } thing[256];      /* lists: as in tpart */
 static int nthing, prop_shadow;
 
 static void load_people(int city) {
@@ -1060,6 +1072,8 @@ static void collect_cx(void) {
 static void add_thing(int chunk, float m[4][3]) {
     if(chunk < 0 || chunk >= (int)prp.h->chunk_count || nthing >= (int)(sizeof(thing) / sizeof(thing[0]))) return;
     if(!in_view(m[3], prp.dir[chunk].radius + fsqrt(dot(prp.dir[chunk].origin, prp.dir[chunk].origin)))) return;
+    const ctpk_chunk_t *c = (const ctpk_chunk_t *)((const uint8_t *)prp.mem + prp.dir[chunk].offset);
+    thing[nthing].lists = (c->op_count != 0) | (c->pt_count != 0) << 1 | (c->tr_count != 0) << 2;
     thing[nthing].d = &prp.dir[chunk]; thing_c[nthing].on = 0; memcpy(thing[nthing++].m, m, sizeof(thing[0].m));
 }
 /* the six people on top of the double-decker of SMALL APPLE (0x4CC40, 0x4BFE0) and their bow when the taxi strikes it (0x4BF60) */
@@ -1151,6 +1165,7 @@ static void draw_people(int l) {
     if(!prp.mem) return;
     cur_tex = prp.tex; cur_tx = prp.addr;
     for(int i = 0; i < nthing && sent < (l == CTPK_LIST_OP ? CAP_OP - 6000 : l == CTPK_LIST_PT ? CAP_PT - 1000 : CAP_TR - 600); i++) {
+        if(!(thing[i].lists >> l & 1)) continue;
         mul_on = thing_c[i].on; memcpy(mul_c, thing_c[i].c, sizeof(mul_c));
         draw_chunk1(prp.mem, thing[i].d, (const float (*)[3])thing[i].m, l);
     }
@@ -1695,7 +1710,7 @@ static void start_game(int seg, float *cam) {
     GameCfg cfg;
     int lv[4];
     prog_game_cfg(&cfg, play.another, play.driver); cfg.work = play.minutes != 0; prog_traffic(1, lv); drive_traffic_level(lv);
-    if(cx_now < 0 && play.city < 2) drive_placed(play.city);      /* the cars that stand about: 0x87440 calls 0x86690 in every mode. Not in SMALL APPLE: up to 15.7 ms of processor time by the model, too near to 16.7 (docs/TRAFFIC.md) */
+    if(cx_now < 0 && play.city < 2) drive_placed(play.city);      /* the cars that stand about: 0x87440 calls 0x86690 in every mode. Not in SMALL APPLE: up to 15.1 ms of processor time by the model, too near to 16.7 (docs/TRAFFIC.md) */
     if((cx_now < 0 || cx_tour() || (cx_own() && cx_stage(cx_now)->ncust > 0)) && have_game && pass_open()) cfg.ext_anim = 1;
     memset(&cx, 0, sizeof(cx));
     if(cx_now >= 0) {

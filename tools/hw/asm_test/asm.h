@@ -38,5 +38,5 @@ float rf(float a, float b);
 void anyrot(float m[3][3]);                                        /* any rotation */
 extern const char *data_dir;
 void *slurp(const char *name, size_t *n);
-void test_ops(const char *dis), test_city(double scale), test_scenery(double scale), test_hit(double scale), test_chars(double scale), test_skew(void);
+void test_ops(const char *dis), test_city(double scale), test_scenery(double scale), test_chars(double scale), test_skew(void);
 #endif

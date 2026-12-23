@@ -110,13 +110,18 @@ void cd_collect(const ctpk_dir_t *dir, int n, const void *(*chunk)(int)) {
     const float fx = FOCAL / MARGIN_X, cx = 320.0f / MARGIN_X, fy = FOCAL / MARGIN_Y, cy = 240.0f / MARGIN_Y;
     if(n > 65536) n = 65536;
     cd_stat.chunks = n;
+    static matrix_t m __attribute__((aligned(32)));     /* to the right, up and ahead with one instruction; nobody has a matrix loaded yet */
+    for(int c = 0; c < 3; c++) { m[c][0] = rgt[c] * fx; m[c][1] = upv[c] * fy; m[c][2] = 0; m[c][3] = fwd[c]; m[3][c] = 0; }
+    m[3][2] = m[3][3] = 0;                              /* the distance ahead comes out as w: the PC build does not work out z */
+    mat_load(&m);
     for(int i = 0; i < n; i++) {
         const ctpk_dir_t *d = &dir[i];
         PREF(d + 2);
         float v[3] = { d->origin[0] - eye[0], d->origin[1] - eye[1], d->origin[2] - eye[2] }, r = d->radius;
-        float z = dot3(v, fwd);
-        if(z < NEAR_W - r || z - r > far_dist) continue;
-        if(fabsf(dot3(v, rgt)) * fx - z * cx > r || fabsf(dot3(v, upv)) * fy - z * cy > r) continue;
+        float x = v[0], y = v[1], z = v[2], w = 1.0f;
+        mat_trans_nodiv(x, y, z, w);
+        if(w < NEAR_W - r || w - r > far_dist) continue;
+        if(FABS(x) - w * cx > r || FABS(y) - w * cy > r) continue;
         if(k >= MAX_CHUNKS || !chunk(i)) continue;
         float dx = fabsf(v[0]) - d->half[0], dz = fabsf(v[2]) - d->half[2];
         if(dx < 0) dx = 0;
@@ -215,7 +220,7 @@ static inline void put(uint32_t cmd, float x, float y, float z, float u, float v
 }
 void cd_put(uint32_t cmd, float x, float y, float z, float u, float v, uint32_t argb) { put(cmd, x, y, z, u, v, argb, 0); last_hdr[0] = 0; }
 
-CD_NEAR static __attribute__((noinline)) void header(int list, const ctpk2_mesh_t *m) {
+CD_NEAR static __attribute__((noinline)) void header_own(int list, const ctpk2_mesh_t *m) {      /* own textures, a hue or an offset colour: things that move, some glass */
     static const uint8_t lists[3] = { 0, 4, 2 };        /* OP, PT, TR */
     uint32_t t = m->flags & CTPK2_TEXTURED, pcw = 0x808C0002u | (uint32_t)lists[list] << 24 | (t ? 8 : 0);
     uint32_t isp = 6u << 29 | (uint32_t)((m->flags & CTPK2_TWO_SIDED) ? 0 : cd_cull) << 27 | (t ? 1u << 25 : 0) | 1u << 23;
@@ -230,6 +235,19 @@ CD_NEAR static __attribute__((noinline)) void header(int list, const ctpk2_mesh_
     uint32_t *h = (uint32_t *)pvr_dr_target(cd_dr);
     h[0] = pcw; h[1] = isp; h[2] = li_tsp(m->tsp); h[3] = tcw;
     if(hue) { h[0] |= 0x20; li_face(h, hue, NULL); } else h[4] = h[5] = h[6] = h[7] = 0;
+    pvr_dr_commit(h);
+    cd_stat.sent++; cd_stat.headers++;
+}
+/* the same for the meshes of the city: short, it runs for every mesh */
+CD_NEAR static __attribute__((noinline)) void header(int list, const ctpk2_mesh_t *m) {
+    uint32_t f = m->flags;
+    if(own_tcw || f & (CTPK2_HUE | CTPK2_SUM)) { header_own(list, m); return; }
+    uint32_t t = f & CTPK2_TEXTURED, isp = (6u << 29 | 1u << 23) + (t << 24) + (f & CTPK2_TWO_SIDED ? 0 : (uint32_t)cd_cull << 27), tsp = m->tsp, tcw = m->tcw;
+    sum = lit = 0; odd = li_on && f & CTPK2_LIT;
+    if(last_hdr[2] == tcw && last_hdr[1] == tsp && last_hdr[0] == isp && !last_hdr[3]) return;
+    last_hdr[0] = isp; last_hdr[1] = tsp; last_hdr[2] = tcw; last_hdr[3] = 0;
+    uint32_t *h = (uint32_t *)pvr_dr_target(cd_dr);
+    h[0] = 0x808C0002u + (uint32_t)(list ? 6 - 2 * list : 0) * 0x1000000u + (t << 2); h[1] = isp; h[2] = li_tsp(tsp); h[3] = tcw; h[4] = h[5] = h[6] = h[7] = 0;
     pvr_dr_commit(h);
     cd_stat.sent++; cd_stat.headers++;
 }

@@ -39,10 +39,11 @@ int game_inside(const float p[3], const float (*v)[3], int n) {                 
         if ((v[i][2] > p[2]) != (v[j][2] > p[2]) && p[0] < (v[j][0]-v[i][0]) * (p[2]-v[i][2]) / (v[j][2]-v[i][2]) + v[i][0]) c = !c;
     return c;
 }
+static const GLine *boxOf;                                                           /* lineBox() の箱が出来ている線 */
 int game_data(GameData *d, const void *gam) {
     const char *b = gam; const GamHeader *h = gam; int k;
     if (memcmp(h->magic, "GAM1", 4) || h->ncust[0] > G_MAXCUST || h->ncust[1] > G_MAXCUST) return -1;
-    d->h = h; d->dest = (const GDest *)(b + h->o_dest); d->vert = (V3)(b + h->o_vert); d->line = (const GLine *)(b + h->o_line); d->point = (V3)(b + h->o_point);
+    boxOf = NULL; d->h = h; d->dest = (const GDest *)(b + h->o_dest); d->vert = (V3)(b + h->o_vert); d->line = (const GLine *)(b + h->o_line); d->point = (V3)(b + h->o_point);
     for (k = 0; k < 2; k++) d->cust[k] = (const GCust *)(b + h->o_cust[k]);
     d->ring = (const GRing *)(b + h->o_ring); d->way = (V3)(b + h->o_way); return 0;
 }
@@ -57,7 +58,20 @@ float game_nearest(const GameData *d, const float p[3], int *line, int *idx) {  
     return sqrtf(best);
 }
 /* 車のいる線。前回の線 *line を先に調べ、上下に重なる場所では線ごとに高さの条件が変わる (3bf20) */
+/* 線を囲む箱(x, z)。箱までの距離だけでもう遠い線は、点を見ない */
+#define BOXES 128
+static const float (*lineBox(const GameData *d))[4] {
+    static float box[BOXES][4]; int i, k, n = d->h->nline;
+    if (n > BOXES) return NULL;
+    if (boxOf != d->line) for (boxOf = d->line, i = 0; i < n; i++) {
+        V3 q = &d->point[d->line[i].first]; float *b = box[i]; b[0] = b[2] = 3e18f; b[1] = b[3] = -3e18f;
+        for (k = 0; k < d->line[i].n; k++) { if (q[k][0] < b[0]) b[0] = q[k][0]; if (q[k][0] > b[1]) b[1] = q[k][0]; if (q[k][2] < b[2]) b[2] = q[k][2]; if (q[k][2] > b[3]) b[3] = q[k][2]; }
+    }
+    return (const float (*)[4])box;
+}
+static float beyond(float v, const float *b) { return v < b[0] ? b[0] - v : v > b[1] ? v - b[1] : 0; }
 float game_locate(const GameData *d, const float p[3], int *line, int *idx) {
+    const float (*box)[4] = lineBox(d);
     int city = d->h->city, cur = *line, mode = 0, i, k, pass; float v = 0, lim, best = 3.4e38f;
     if (city == 0) { if (cur == 0x15) mode = 1, v = 1.5f; }
     else if (city == 1) switch (cur) { case 13: case 26: case 48: mode = 2, v = 25; break; case 14: case 15: case 52: mode = 3, v = 10; break; case 27: case 54: mode = 1, v = 3.5f; break; case 58: mode = 4, v = 10; break; }
@@ -65,6 +79,7 @@ float game_locate(const GameData *d, const float p[3], int *line, int *idx) {
     lim = mode == 2 ? p[1] - v : p[1] + v; *line = -1; *idx = 0;
     for (pass = cur >= 0 ? -1 : 0; pass < d->h->nline; pass++) {
         const GLine *l; V3 q; i = pass < 0 ? cur : pass; if (pass >= 0 && i == cur) continue;
+        if (box) { float x = beyond(p[0], box[i]), z = beyond(p[2], box[i] + 2); if (x*x >= best || z*z >= best) continue; }
         l = d->line + i; q = &d->point[l->first];
         for (k = 0; k < l->n; k++) {
             float t = p[0] - q[k][0];

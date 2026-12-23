@@ -274,7 +274,7 @@ API int groundAt(const World *w, Vec3 p, float tol, float *yOut) {
     if (idx < 0 || idx >= w->count || !(fc = col2_cell(w->c2, idx, &ng, &na))) return -1;
     for (i = 0; i < ng && n < 160; i++) {
         const Face *f = fc + i;
-        if (f->attr == 13 || !faceY(f, p, &y)) continue;
+        if (!faceY(f, p, &y) || f->attr == 13) continue;    /* 属性は構造体の端にあるので、ほとんどの面が落ちる内外判定の後で見る */
         if (y > yb && y <= p.y) { yb = y; below = n; }
         if (y > yb || y <= p.y) { }
         if (y < lo) { lo = y; best = n; }

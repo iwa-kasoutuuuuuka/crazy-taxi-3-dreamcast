@@ -6,7 +6,13 @@ DIAG_WRAP = $(foreach f,fs_iso9660_init vmu_fs_init maple_wait_scan malloc callo
 OBJS += readahead.o
 all: $(TARGET)
 include $(KOS_BASE)/Makefile.rules
-$(TARGET): $(OBJS)
+# The linker script of KallistiOS takes the sections file by file, so the functions marked CD_NEAR (citydraw.h) would lie in three places and push each other out of the
+# instruction cache whenever a file before them grows (up to 0.3 ms in the model). Joined first, they are one piece: those of the city, then those of the models
+NEAR = citydraw.o viewer.o chars.o
+near.o: $(NEAR)
+	echo 'SECTIONS { .text.hot.draw : { *(.text.hot.draw) } }' > near.ld
+	$(KOS_LD) -m shlelf -r -T near.ld -o $@ $(NEAR)
+$(TARGET): near.o $(filter-out $(NEAR),$(OBJS))
 	kos-cc $(DIAG_WRAP) -Wl,--wrap=cdrom_read_toc,--wrap=fs_open,--wrap=fs_read,--wrap=cdrom_read_sectors_ex,--wrap=maple_dev_status,--wrap=maple_dma_irq_hnd,--wrap=cdrom_get_status,--wrap=cdrom_reinit -o $@ $^ -lm
 # KallistiOS compiles with -fno-builtin: fabsf was a call, 3,000 times in a picture, and so was every memcpy of 12 bytes. Only what draws: the arithmetic of the car must not be regrouped (fastmath.c)
 viewer.o citydraw.o scenery.o light.o chars.o ride.o fx.o: KOS_CFLAGS += -Dfabsf=__builtin_fabsf -Dmemcpy=__builtin_memcpy

@@ -25,7 +25,7 @@ int drive_walls(const void *file, size_t len) {
 }
 static Traffic traf; static int haveTraf, haveRail, scrape, passed; static float passSpeed; static int32_t passState[TF_MAX], passSerial[TF_MAX];
 static int trafGround(void *u, const TfVec *p, float tol, float *y, TfVec *n) {
-    int a = groundAt(u, V(p->x, p->y, p->z), tol, y); if (a != -1) memcpy(n, &groundN, 12); return a;
+    int a = groundAt(u, V(p->x, p->y, p->z), tol, y); if (a != -1) { n->x = groundN.x; n->y = groundN.y; n->z = groundN.z; } return a;
 }
 static World W; static Car C;             /* defined below */
 static CxCars placed; static int fallClock;
@@ -48,13 +48,12 @@ const char *drive_profile(void) {
 }
 /* Most people stand still and ask for the same place every step, all over the neighbourhood: remembering the answers avoids unpacking collision cells again and again. */
 #define ASKED 512
-static struct { PrpVec p; float tol, y; PrpVec n; int32_t a, full; } asked[ASKED];
+static struct { union { PrpVec p; uint32_t b[3]; }; float tol, y; PrpVec n; int32_t a, full; } asked[ASKED];
 static int propGround(void *u, const PrpVec *p, float tol, float *y, PrpVec *n) {
-    uint32_t b[2]; memcpy(b, &p->x, 4); memcpy(b + 1, &p->z, 4); b[0] = (b[0] * 2654435761u ^ b[1] * 2246822519u) >> 23;
-    __typeof__(&asked[0]) e = &asked[b[0]];
-    askN += !e->full || memcmp(&e->p, p, 12) || e->tol != tol;
-    if (!e->full || memcmp(&e->p, p, 12) || e->tol != tol) { e->p = *p; e->tol = tol; e->full = 1; e->a = trafGround(u, (const TfVec *)p, tol, &e->y, (TfVec *)&e->n); }
-    if (e->a != -1) { *y = e->y; *n = e->n; }
+    union { float f[3]; uint32_t b[3]; } k = { { p->x, p->y, p->z } };
+    __typeof__(&asked[0]) e = &asked[(k.b[0] * 2654435761u ^ k.b[2] * 2246822519u) >> 23];
+    if (!e->full || e->b[0] != k.b[0] || e->b[1] != k.b[1] || e->b[2] != k.b[2] || e->tol != tol) { askN++; e->b[0] = k.b[0]; e->b[1] = k.b[1]; e->b[2] = k.b[2]; e->tol = tol; e->full = 1; e->a = trafGround(u, (const TfVec *)p, tol, &e->y, (TfVec *)&e->n); }
+    if (e->a != -1) { *y = e->y; n->x = e->n.x; n->y = e->n.y; n->z = e->n.z; }
     return e->a;
 }
 static void pedIn(void) {
