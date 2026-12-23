@@ -39,6 +39,7 @@ typedef struct {
     int32_t dir, steer, contacts, stuck, hitTimer, laneTimer; uint32_t cornerMask;
     int32_t owner;                      /* 荷台: 引く車の番号 */
     float wheel;                        /* E8 車輪の回転(ラジアン) */
+    int32_t horn;                       /* 120 次の警笛までのステップ */
 } TfCar;
 
 /* 地面: pos の高さ以下で最も高い面(tol まで上も可)。戻り値は属性、無ければ -1。*y と *n に書く */
@@ -55,8 +56,10 @@ typedef struct {
     uint8_t order[TF_MAX], nFree, freeList[TF_MAX];
     uint32_t occ[TF_MAX_OCC], seg[2][TF_MAX_LINES][5];
     TfCar car[TF_MAX];
+    int32_t honk; uint32_t hornSeed;    /* このステップで警笛を鳴らした車の番号 + 1(0 = なし)。乱数は車の動きと別 */
 } Traffic;
 
+uint32_t tfHornSound(int type);          /* 警笛の番号 0x10200xx(表 0x1A3608)、0 = なし */
 int  tfInit(Traffic *t, const void *trf, size_t len, TfGround ground, void *user, uint32_t seed);       /* 1=成功 */
 /* 自車の位置・速度・向きを渡して1ステップ進める。衝突処理(0x272A0)は tfStep の「前半」と「後半」の間:
  *   tfSpawn(...);  hitFrame(...);  tfMove(t);      tfStep は間を空けずに両方を呼ぶだけ */

@@ -120,6 +120,8 @@ static void finished(RcErr e) {
     }
     if(e == RC_CANCEL) go(S_LIST, 0); else say(message(e), "");
 }
+static uint32_t voice;
+uint32_t rmVoice(void) { uint32_t v = voice; voice = 0; return v; }
 int rmFast(void) { return S.state == S_LIST; }
 int rmStep(uint32_t p, int *sound) {
     int ok = (p & (UI_BTN_A | UI_BTN_START)) != 0, back = (p & UI_BTN_B) != 0, old = S.cursor, m;
@@ -170,7 +172,7 @@ int rmStep(uint32_t p, int *sound) {
         case S_LIST:
             if(saveRow() && S.cursor == 0) { go(S_SIZE, 0); break; }
             S.item = S.cursor - saveRow(); memcpy(S.row[RC_ITEMS + 1], S.row[S.cursor], sizeof S.row[0]); go(S_ITEM, 0); break;
-        case S_ITEM: if(S.cursor == 0) start(W_LOAD); else go(S_ERASE, 0); break;
+        case S_ITEM: if(S.cursor == 0) { start(W_LOAD); voice = 0x101007A; } else { go(S_ERASE, 0); voice = 0x101005C; } break;      /* 0x70FED 再生、0x70F60 消す前の問い */
         case S_ERASE: if(S.cursor == 1) start(W_DELETE); else go(S_ITEM, 1); break;
         case S_SIZE: {
             int bl; S.q = S.cursor; drop();

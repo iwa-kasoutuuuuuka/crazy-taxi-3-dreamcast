@@ -61,6 +61,7 @@ static int start(Voice *v, aud_bank *b, const VoItem *q, int who) {
     if (who == VO_WHO_PASS) base = (275 - 20 * q->n) * 5 / 4;
     else if (who == VO_WHO_STREET) base = (v->aboard ? 150 : 255) * 7 / 8;
     else if (who == VO_WHO_INFO) base = CARSOUND_2D;
+    else if (who == VO_WHO_NOISE) base = v->level;
     if (q->at) carsound_3d(q->pos, v->car, v->rot, &vol, &pan);
     else if (q->op == PG_EV_PASS) { float x = SEAT_X[q->seat & 7], r = fabsf(x) > 1 ? fabsf(x) : 1; pan = 128 - (int)(40 * x / r); }
     if ((h = aud_play(b, q->id, vol * base / 255, pan, 256, 0)) <= 0) return 0;
@@ -70,6 +71,15 @@ static void ask(Voice *v, aud_bank *b, uint32_t id, int who) { if (v->job || !b)
 int  vo_wants(const Voice *v) { return v->job == 1; }
 void vo_io(Voice *v) { int r; if (v->job != 1) return; __sync_synchronize(); r = aud_vox_load(v->job_bank, v->job_id); __sync_synchronize(); v->job = r ? 3 : 2; }
 static void pop(Voice *v) { v->nq--; memmove(v->q, v->q + 1, (size_t)v->nq * sizeof *v->q); }
+
+static int speaking(const Voice *v) { unsigned i; int n = 0; for (i = 0; i < sizeof v->on / sizeof *v->on; i++) n += v->on[i].h && !(v->on[i].who & VO_WHO_NOISE) && aud_playing(v->on[i].h); return n; }
+/* the original has 8 channels for these (0x825E0). Here they share the three places of the lines and always come last */
+void vo_noise(Voice *v, uint32_t id, const float *pos, int level) {
+    VoItem q; aud_bank *b = v->speech;
+    if (!b || v->nq || v->info.id || v->street.id || v->job || speaking(v) > 1 || !aud_vox_kept(b, id)) return;
+    if (busy(v, VO_WHO_NOISE)) { if (id >= 0x1020005) return; vo_stop(v, VO_WHO_NOISE); }      /* a car going by is nearer than a horn */
+    item(&q, PG_EV_WORLD, 0, id, pos); v->level = level; if (!aud_vox_load(b, id)) start(v, b, &q, VO_WHO_NOISE);
+}
 
 /* 0 = wait, 1 = begun, -1 = left out */
 static int serve(Voice *v, VoItem *q, int who, int f, int late, int steps) {
@@ -97,6 +107,7 @@ void vo_frame(Voice *v, int steps, const float car[3], const float rot[3][3], in
             carsound_3d(p->pos, v->car, v->rot, &vol, &pan); aud_volume(p->h, vol * p->vol / 255); aud_pan(p->h, pan);
         }
     }
+    if ((v->nq || v->info.id || v->street.id) && speaking(v) > 1) vo_stop(v, VO_WHO_NOISE);
     if (v->info.id && serve(v, &v->info, VO_WHO_INFO, F_INFO, 180, steps)) v->info.id = 0;        /* before the queue, which would keep the disc busy: 0x1010066 (time is running out) came too late */
     v->gap += steps;
     while (v->nq) {                     /* 82870, 8AB30: one list, in order */

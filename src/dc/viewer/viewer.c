@@ -1121,7 +1121,7 @@ static void pass_wait(void) {                           /* until the disc thread
     pas_ask = 0;
 }
 static void pass_close(void) {
-    pass_wait(); vo_stop(&vo, 15); have_pass = 0;
+    pass_wait(); vo_stop(&vo, 31); have_pass = 0;
     free(pas_ram); pas_ram = NULL;
     if(pas_vram) pvr_mem_free(pas_vram);
     pas_vram = NULL;
@@ -1274,6 +1274,7 @@ static int roof_at(int city, const float p[3], int attr) {
     }
     return 0;
 }
+static int noise_off;
 static void step_world(int placed) {
     static int hits;
     drive_info_t d;
@@ -1292,6 +1293,7 @@ static void step_world(int placed) {
     sound_place(roof, under);
     car_now = d; car_hit |= d.hit; sound_step(&d, water); rail_step();
     { float at[3], p[3], r[3][3]; unsigned q = drive_clash(at); if(q) { drive_pose(p, r); sound_at(q, at, p, r); } }
+    { const float *at; unsigned q = drive_noise(&at); if(q && have_pass && !noise_off && (q < 0x1020005 || !car_layer)) vo_noise(&vo, q, at, sound_level()); }      /* silent in the replays on the disc (0x825E1); 0x77798: no horns below the streets */
     if(play.ride) {
         if(placed) ride_init(&ride, play.ride);
         drive_ride(&ride_now);
@@ -1823,6 +1825,13 @@ static uint32_t ui_repeat(uint32_t p, int fast) {
     return p;
 }
 
+/* 0x3FD3E up and down, 0x3FE50 left and right, 0x4004F the value goes no further, 0x3FFD7 back */
+static void menu_sound(int snd, uint32_t p) {
+    if(snd == MENU_SND_MOVE) sound_play(p & (UI_BTN_LEFT | UI_BTN_RIGHT) && !(p & (UI_BTN_UP | UI_BTN_DOWN)) ? 0x3001D : 0x3001C);
+    if(snd == MENU_SND_OK) sound_play(0x30019);
+    if(snd == MENU_SND_CANCEL) sound_play(0x3001F);
+    if(snd == MENU_SND_END) sound_play(0x3001E);
+}
 /* settings, records, memory card: from the title menu and back */
 static void run_options(int screen) {
     static options_t o;
@@ -1841,9 +1850,7 @@ static void run_options(int screen) {
             if(auto_menu) { if(o.frame % 60 == 59) p |= UI_BTN_DOWN; if(o.frame > 300) p |= UI_BTN_B; }
             progress(1);
             int ev = opt_step(&o, p);
-            if(o.sound == MENU_SND_MOVE) sound_play(0x3001C);
-            if(o.sound == MENU_SND_OK) sound_play(0x30019);
-            if(o.sound == MENU_SND_CANCEL) sound_play(0x3001F);
+            menu_sound(o.sound, p);
             if(ev == OPT_EV_APPLY) sound_volume(prog_volume(PROG_VOL_MUSIC), prog_volume(PROG_VOL_SE), prog_volume(PROG_VOL_VOICE));
             if(ev == OPT_EV_EXIT) leave = 1;
         }
@@ -2084,13 +2091,14 @@ static int run_card(void) {
     while(ev == RM_NONE) {
         p |= ui_buttons(pad_press(NULL));
         if(quit_all && rmQuit()) { idle_pvr(); ja_free(JA_CARD); return 0; }      /* only when the card no longer reads the recording */
+        uint32_t said;
         for(int n = menu_steps(&last), snd; n > 0 && ev == RM_NONE && !quit_all; n--, p = 0) {
             p = ui_repeat(p, rmFast());
             if(card_test) p |= rmTest(frames++);
             progress(1);
             ev = rmStep(p, &snd);
-            if(snd == MENU_SND_MOVE) sound_play(0x3001C);
-            if(snd == MENU_SND_OK) sound_play(0x30019);
+            menu_sound(snd, p);
+            if((said = rmVoice()) != 0) sound_say(said);
         }
         crash_watchdog(10); do_sound(NULL, 0, 0);
         wait_pvr(); pvr_scene_begin(); pvr_dr_init(&dr);
@@ -2204,9 +2212,7 @@ static int run_menu(void) {
             if(m.screen != MENU_TITLE) hello = 0;
             if(hello && m.frame == 30) sound_say(END_SAY_TITLE);
             if(hello && m.frame == 180) sound_say(END_SAY_TITLE2);
-            if(m.sound == MENU_SND_MOVE) sound_play(m.screen == MENU_DEST ? 0x30002 : 0x3001C);
-            if(m.sound == MENU_SND_OK) sound_play(0x30019);
-            if(m.sound == MENU_SND_CANCEL) sound_play(0x3001F);     /* 0x3FFD7 */
+            if(m.sound == MENU_SND_MOVE && m.screen == MENU_DEST) sound_play(0x30002); else menu_sound(m.sound, p);
             menu_voice(&m, screen, ev);
             if(ev != MENU_EV_START || m.stage < 0) sound_music(ev == MENU_EV_START || m.screen == MENU_TITLE || (m.screen == MENU_RULES && m.wait) ? -1 : m.screen == MENU_DRIVER && m.stage < 0 ? 1 + 5 * m.city : m.screen == MENU_LOADING && !(ev == MENU_EV_REPLAY && m.stage == rec_ok) ? -1 : 0);     /* 0x6A1C1, 0x6AF32, 0x6FF8D */
             if(m.screen != screen) { screen = m.screen; idle = 0; printf("MENU screen %d city %d driver %d minutes %d\n", m.screen, m.city, m.driver, m.mode ? m.minutes : 0); }
@@ -2756,10 +2762,11 @@ load_failed:
                 drive_replay_step(&c, (k & RPY_CUT) != 0);
                 if(cx_rule(CXR_BAT)) bat_step(&c);
                 drive_replay_camera(&rcam, &c, rp, eye, rtgt, &roll, &rfov);
-                step_world((k & RPY_CUT) != 0);
+                noise_off = rp_number >= 0; step_world((k & RPY_CUT) != 0); noise_off = 0;
                 pass_replay(&car_now, c.aux, (k & RPY_CUT) || rp->tick < rp_was); rp_was = rp->tick;
                 world_sounds();
                 steps++;
+                if(rp_number < 0 && cx_now < 0) { if(steps - rp_step0 == 1) sound_play(0x30015); if(steps - rp_step0 == 88) sound_say(0x101007E); }      /* 0x54726, 0x8566A */
                 if(showing) {                           /* the roll counts from 0, the replay begins at step 180 */
                     int e = end_show_step(&show, 0);
                     if(e & END_EV_VOICE) sound_long(show.voice);

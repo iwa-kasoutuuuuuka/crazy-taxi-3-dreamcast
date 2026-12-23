@@ -79,7 +79,7 @@ int  hud_landmark(int slot, int dest, const void *data);          /* 32バイト
 #define UI_BTN_AGAIN 512u                                       /* 押し続けた方向の 2 回目から。長い一覧は端で止まる */
 enum { MENU_TITLE, MENU_MODE, MENU_RULES, MENU_DRIVER, MENU_LOADING, MENU_STAGES, MENU_DEST };
 enum { MENU_EV_NONE, MENU_EV_START, MENU_EV_CRAZYX, MENU_EV_REPLAY, MENU_EV_OPTIONS, MENU_EV_RECORDS };   /* START 以外は行き先が未実装。画面はそのまま */
-enum { MENU_SND_NONE, MENU_SND_MOVE, MENU_SND_OK, MENU_SND_CANCEL };
+enum { MENU_SND_NONE, MENU_SND_MOVE, MENU_SND_OK, MENU_SND_CANCEL, MENU_SND_END };      /* END: 値がもう端 (0x3001E) */
 typedef struct {
     int city, mode, minutes, another_day, driver, ride;                 /* 答え。city 0 AC 1 LV 2 SA、mode 0 通常ルール 1 時間制(minutes=3/5/10)、driver 0..11 (AC 0-3, SA 4-7, LV 8-11) */
     int screen, cursor, frame, all_drivers, unlock_day, sound;    /* sound = このステップで鳴らす音 */

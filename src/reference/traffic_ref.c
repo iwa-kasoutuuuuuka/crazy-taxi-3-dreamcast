@@ -167,7 +167,7 @@ static TfCar *carNew(Traffic *t, int type, int line, TfVec pos) {      /* 0x7609
     }
     if (k && type != 15 && type != 17) c->variant = rnd(t) % k;
     c->mass = tfType[type].mass; c->dir = 1; c->normal = c->o.up = vv(0, 1, 0); c->o.fwd = vv(0, 0, 1); c->flags = TF_ALIVE | TF_DYNAMIC | TF_INHIT;
-    c->laneTimer = rnd(t) & 0x7ff; c->maxAccel = 0;
+    c->laneTimer = rnd(t) & 0x7ff; c->maxAccel = 0; c->horn = 120;
     if (type <= 5 && (!(rnd(t) & 15) || !type)) c->flags |= TF_FAST;
     c->hit.type = tfType[type].hull; c->hit.o = &c->o; c->hit.pos = c->pos;
     if (line) nearest(t, 0, line, &c->idx, c->pos);
@@ -326,6 +326,16 @@ static int steerTo(TfCar *c, int *angle) {     /* 0x16CC0 */
     w = (int)((float)a * .6f); w = w < -0x1800 ? -0x1800 : w > 0x1800 ? 0x1800 : w; w -= c->steer;
     w = (int)((float)w * (isgn(c->steer) == isgn(w) ? .4f : .5f)); return w < -64 ? -64 : w > 64 ? 64 : w;
 }
+uint32_t tfHornSound(int type) {               /* 0x1A3608 */
+    static const uint8_t T[23] = { 0xd, 0xd, 0xd, 0xe, 0xe, 0xd, 0xd, 0xe, 0xe, 5, 6, 7, 8, 0xb, 0xc, 5, 6, 0xa, 0xa, 0xa, 0xa, 0xa, 9 };
+    return type >= 0 && type < 23 ? 0x1020000u | T[type] : 0;
+}
+static void horn(Traffic *t, TfCar *c, float s) {       /* 0x77766: 自車から800以内で止められている車。待つ時間は 60..571 ステップ */
+    if (!(c->hit.dist < 800.f)) return;
+    if (s != 0) { c->horn = 120; return; }
+    if (--c->horn >= 0) return;
+    t->hornSeed = t->hornSeed*0x41c64e6du + 0x3039u; c->horn = (int)(t->hornSeed >> 16 & 0x1ff) + 60; t->honk = (int32_t)(c - t->car) + 1;
+}
 static void drive(Traffic *t, TfCar *c) {      /* 0x76B30 */
     int alt, l, i, a, reason = 0; float s, d;
     chooseWay(t, c); alt = (c->flags & TF_NEXT1) != 0;
@@ -386,6 +396,7 @@ static void drive(Traffic *t, TfCar *c) {      /* 0x76B30 */
             if (m + m < c->accel) c->accel = m;
         } else if (d < .6944444f) c->accel -= inc; else c->accel = 0;
     }
+    horn(t, c, s);
 }
 
 /* ---- 動き */

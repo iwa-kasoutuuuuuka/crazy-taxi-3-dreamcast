@@ -76,6 +76,8 @@ unsigned drive_sound(void) { return nSay > 0 ? say[--nSay] : 0; }
 const void *drive_cars(void) { return haveTraf ? &traf : NULL; }
 static unsigned clash; static float clashAt[3]; static int clashWait;       /* 0x2D1E4C */
 unsigned drive_clash(float pos[3]) { unsigned r = clash; clash = 0; if (r) memcpy(pos, clashAt, 12); return r; }
+static unsigned noise; static const float *noiseAt;          /* a car that goes by close (0x7600C), or a horn (0x777DF) */
+unsigned drive_noise(const float **pos) { unsigned r = noise; noise = 0; *pos = noiseAt; return r; }
 int drive_passed(float *v) { int r = passed; *v = passSpeed; passed = 0; passSpeed = 0; return r; }
 static void afterFall(Car *c) {                              /* 0x3B400: nearest route point, 30 above it */
     float best = FMAX; int i, k = -1;
@@ -164,6 +166,7 @@ static void struckBy(const TfCar *c, int32_t *state, int32_t *serial) {
         static const uint8_t T[11] = { 0x13, 0x14, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x15 };
         float w = h->push * 1.5f; clash = 0x20000u | T[w > 10 ? 10 : w > 0 ? (int)w : 0]; memcpy(clashAt, &h->pos, 12); clashWait = 10;
     }
+    if (!*state && h->o->near50 && c->speed > .23148f && !(h->hit & 1 && !(h->o->lateral >= -.1f && h->o->lateral <= .05f))) { noise = c->type & 1 ? 0x1020003 : 0x1020001; noiseAt = &c->pos.x; }      /* 0x75FD0 */
     q = throughFrame(state, h); if (q < 0) passed = -1; else if (q > 0 && passed >= 0) { passed = 1; if (h->o->closing > passSpeed) passSpeed = h->o->closing; }
 }
 #include "drive_rail.h"
@@ -180,7 +183,7 @@ static void others(int watch) {
           for (k = 0; k < traf.count; k++) {
               struckBy(&traf.car[traf.order[k]], &passState[traf.order[k]], &passSerial[traf.order[k]]);
           }
-          if (actsOn) {} else if (haveTraf == 2) { float p3[3], v3[3]; memcpy(p3, &C.pos, 12); memcpy(v3, &C.vel, 12); rushMove(&traf, p3, v3, C.state != 0 && C.state != 3); } else if (haveTraf >= 3) carsMove(&traf, &placed); else tfMove(&traf); railHits(watch); LAP(P_MOVE);
+          if (actsOn) {} else if (haveTraf == 2) { float p3[3], v3[3]; memcpy(p3, &C.pos, 12); memcpy(v3, &C.vel, 12); rushMove(&traf, p3, v3, C.state != 0 && C.state != 3); } else if (haveTraf >= 3) carsMove(&traf, &placed); else tfMove(&traf); if (traf.honk) { TfCar *c = &traf.car[traf.honk - 1]; traf.honk = 0; if (!noise && (noise = tfHornSound(c->type))) noiseAt = &c->pos.x; } railHits(watch); LAP(P_MOVE);
       }
       if (havePeople) {
           propsStep(&props, (const PrpVec *)(const void *)&C.pos); pins(); LAP(P_PROP); nSay = 0;

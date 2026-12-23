@@ -232,6 +232,7 @@ int opt_step(options_t *o, uint32_t p) {
         default: return do_save(o, p, ok);
     }
     if(ch) { o->sound = MENU_SND_MOVE; return OPT_EV_APPLY; }
+    if((p & (UI_BTN_LEFT | UI_BTN_RIGHT)) && !o->sound && o->cursor == c0 && (o->screen == OPT_OPTIONS ? c0 < 4 : o->screen == OPT_SOUND ? c0 < 6 : o->screen == OPT_CONTROL && !c0)) o->sound = MENU_SND_END;      /* 0x6D77A、0x70291、0x6AB5C */
     return OPT_EV_NONE;
 }
 

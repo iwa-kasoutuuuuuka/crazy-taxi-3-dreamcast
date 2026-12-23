@@ -109,4 +109,4 @@
 
 ## 6. 道具(`tools/audio_check/`)
 
-`check_conv.py`(変換)、`outliers.py`、`spec.py`(図)、`aica_sim.c`+`sim.sh`(再生)、`simlog.py`(声の遅れ)、`mus_state.py`(曲の状態)。WAVは `build/work_audio2/sim/`。`base_*.wav` が現在、`fix_*.wav` が修正後で、人が聴き比べられる。
+`check_conv.py`(変換)、`check_ids.py`(移植が鳴らす番号が全部ファイルにあるか)、`outliers.py`、`spec.py`(図)、`aica_sim.c`+`sim.sh`(再生)、`simlog.py`(声の遅れ)、`mus_state.py`(曲の状態)。WAVは `build/work_audio2/sim/`。`base_*.wav` が現在、`fix_*.wav` が修正後で、人が聴き比べられる。

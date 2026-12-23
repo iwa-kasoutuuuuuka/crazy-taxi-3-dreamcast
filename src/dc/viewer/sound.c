@@ -284,6 +284,7 @@ void sound_hush(void) {
     if(speech != FILEHND_INVALID) { aud_stream_close(1); fs_close(speech); speech = FILEHND_INVALID; }
     mutex_unlock(&lock);
 }
+int sound_level(void) { return aud_voices > aud_effects ? 255 * aud_effects / aud_voices : 255; }      /* 0x81E60 */
 int sound_talking(void) { return on && (say_want || say_got || long_want || aud_playing(say_h) || (speech != FILEHND_INVALID && long_hold <= 0 && aud_stream_active(1))); }
 void sound_also(unsigned id) { if(on) aud_play(say, id, CARSOUND_2D, 128, 256, AUD_STEAL); }
 void sound_cheer(int want) { if(!on || (!want && !extra)) return; aud_bank_free(extra); extra = want ? bank("/cd/ride.snd") : NULL; if(want && !extra) printf("CT3DC: no ride.snd\n"); }

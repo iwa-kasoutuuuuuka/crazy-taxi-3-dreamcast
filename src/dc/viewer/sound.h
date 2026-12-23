@@ -32,6 +32,7 @@ static inline int sound_say(unsigned id) { (void)id; return 0; }
 #define sound_begin(id) ((void)(id))
 #define sound_hush() ((void)0)
 #define sound_talking() 0
+#define sound_level() 255
 #define sound_also(id) ((void)(id))
 #define sound_cheer(n) ((void)(n))
 #define sound_turn() (-1)
@@ -77,6 +78,7 @@ void sound_ready(unsigned id);      /* the class on the result screen: brings th
 void sound_begin(unsigned id);      /* says it; without sound_ready a little later */
 void sound_hush(void);              /* 0x82360(4): stops the announcer */
 int  sound_talking(void);           /* 1 = he speaks or is about to */
+int  sound_level(void);             /* volume of vo_noise: the setting of the effects for a sound that is played as a line */
 void sound_also(unsigned id);       /* a line sound_ready has brought in, at once and together with another one */
 void sound_cheer(int on);           /* loads or frees ride.snd, 51 KB, for sound_play: the calls of the vehicles in the menu. Like sound_result beside traf.snd, in the room of the engine */
 int  sound_turn(void);              /* place in the loop of the song, 0..65535, -1 = silence */

@@ -47,6 +47,7 @@ const void *drive_rails(void);                              /* const Rail *, or 
 const void *drive_boats(void);                              /* const Boats *, or NULL */
 void drive_blow(float pos[3], float ahead[3]);              /* the car as fly_ref.c wants it */
 int  drive_passed(float *closing);                          /* since the last call: 1 = near miss (its speed), -1 = crash that ends a combo, 0 */
+unsigned drive_noise(const float **pos);                     /* 0x10200xx: a car going by close, or a horn; the place moves with the car. 0 = none */
 unsigned drive_clash(float pos[3]);                         /* number and place of the sound of this step's hit against another car, 0 = none */
 void drive_start(int car, const float pos[3], const float ahead[3]);
 int  drive_step(int steer, int accel, int brake, int d, int r, int hop);  /* 0..255, held buttons; 1 = fell out, was put back */
