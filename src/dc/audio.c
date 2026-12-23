@@ -117,7 +117,7 @@ static int to_ram(aud_read_fn rd, void *user, uint32_t off, uint32_t ram, uint32
     int r = t ? 0 : -1;
     while(!r && len) {
         uint32_t n = len > AUD_READ_MAX ? AUD_READ_MAX : len;
-        if(!(r = rd(user, off, t, n))) spu_memload_sq(ram, t, n);
+        if(!(r = rd(user, off, t, n))) for(uint32_t i = 0; i < n; i += PIECE) spu_memload_sq(ram + i, t + i, n - i > PIECE ? PIECE : n - i);      /* interrupts are off meanwhile: PIECE */
         off += n; ram += n; len -= n;
     }
     free(t);
@@ -189,7 +189,7 @@ static int place(uint32_t size, int *cut, int *ncut) {
     for(i = 0; i < VOICES; i++) if(V[i].on && V[i].slot >= 0) held[V[i].slot] = 2;
     for(k = -1; k < LINES && best; k++) {                   /* the begin of the pool, then the end of each line */
         uint32_t a = k < 0 ? vfrom : VS[k].at + VS[k].size, cost = 0;
-        if((k >= 0 && !VS[k].size) || a + size > VLEND + VPOOL) continue;
+        if((k >= 0 && !VS[k].size) || a < vfrom || a + size > VLEND + VPOOL) continue;      /* a < vfrom: behind a line that aud_vox_wide(0) is about to stop */
         for(i = 0; i < LINES && cost < best; i++) if(VS[i].size && VS[i].at < a + size && a < VS[i].at + VS[i].size) {
             uint32_t c = held[i] == 2 || !VS[i].b || i == moving ? 0xFFFFFFFF : held[i] ? VS[i].used | 0x80000000 : VS[i].used;
             if(c > cost) cost = c;

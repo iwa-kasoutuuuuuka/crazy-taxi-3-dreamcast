@@ -58,8 +58,9 @@ void sound_init(void) {
     say = vox("/cd/say.vox", &say_file);
 }
 void sound_banks(void) {
-    if(!on || drive) return;
-    drive = bank("/cd/drive.snd"); hud = bank("/cd/hud.snd");
+    if(!on || (drive && hud)) return;                       /* called twice: what the thread behind the logo could not read, lid open, main() reads now */
+    if(!drive) drive = bank("/cd/drive.snd");
+    if(!hud) hud = bank("/cd/hud.snd");
     printf("CT3DC: sound banks drive %d hud %d, sound RAM free %lu\n", !!drive, !!hud, (unsigned long)snd_mem_available());
 }
 static void stop_song(int s) {                              /* with the lock */
