@@ -3,7 +3,7 @@
 Xbox版『クレイジータクシー3 ハイローラー』のデータとプログラムを解析し、Dreamcastで動くように作り直しているプロジェクトです。元のXboxのプログラムをそのまま動かしているのではなく、動きや規則を読み取って、C言語と KallistiOS(Dreamcast用の開発環境)で書き直しています。
 
 - **最終更新**: 2026-12-23
-- **進み具合**: 全体で約94%(作業量からの目安)
+- **進み具合**: 全体で約95%(作業量からの目安)
 - **目標**: 全場面で60fps。Xbox版より速く動かす
 - **動かす機械**: GDEMU(SDカードからゲームを読む装置)を付けたDreamcast
 
@@ -50,6 +50,11 @@ Xbox版『クレイジータクシー3 ハイローラー』のデータとプ�
 - **保存**: 保存中にメモリーカードを差し替えられた時は書かない([OPTIONS](OPTIONS.md))
 - ルールと運転手を決めた後の待ち(A か START で飛ばせる)、リプレイの一覧の速い移動
 - GLITTER OASIS の歩道の明るさ
+
+6回目のイメージより後に直した物(次のイメージから入ります):
+
+- **客**: 古いデータが混ざり、運転手が団体客を見送る動きと団体客の持ち物の動き(671種)、よける歩行者の声(11種)が抜けていた。正しいデータに入れ替えた
+- **作り直し**: ISOからディスクに入れるデータ全部を、`tools/setup/all_data.sh` だけで作れるようにした([9章](#9-自分で作る))
 
 ## 目次
 1. [必要な物](#1-必要な物)
@@ -357,10 +362,12 @@ LとRを両方いっぱいに引いたまま、十字キーを押します。動
 - 自分で持っている Xbox版のISO
 - Windows と、WSL の Ubuntu 24.04
 - Git Bash
-- Python(`numpy`、`pillow`、`moderngl` を使う)
+- Python 3.12(`numpy`、`pillow`、`capstone`。検査の絵には `moderngl` も使う)
+- `gcc`(MSYS2 の ucrt64 で確認)と `ffmpeg`。どちらも Git Bash の PATH に入れる
+- 空き容量 約3GB(変換の作業用。イメージの分は別)
 - エミュレーターで確かめるなら Flycast v2.7(`emulator/flycast/` に置く)
 
-スクリプトの多くは、プロジェクトが `G:\Crazy Taxi 3` にある前提です。別の場所に置く場合は、`tools/setup/*.sh` の先頭にある `P=` などを直してください。
+ディスクを作るスクリプト(`tools/setup/*.sh`)は、プロジェクトが `G:\Crazy Taxi 3` にある前提です。別の場所に置く場合は、先頭にある `P=` などを直してください。データの変換(`all_data.sh`)は、どこに置いても動きます。
 
 ### 手順
 
@@ -374,60 +381,70 @@ LとRを両方いっぱいに引いたまま、十字キーを押します。動
 python tools/xiso.py <ISOのファイル名> extracted
 ```
 
-**3. データをDreamcast用に変換する**
-
-| 内容 | コマンド(`python tools/dc/` に続けて) |
-|---|---|
-| 街と車 | `convert_city.py all` |
-| 走行経路 | `make_path.py` |
-| 当たり判定 | `convert_col.py ac`(`lv` と `sa` も)、続けて `convert_col2.py` |
-| 見えない壁と復帰地点 | `convert_walls.py` |
-| 人物 | `convert_chars.py all` |
-| 歩行者の動き | `convert_chars.py subset build/data/chars/ped.mot --tags ped` |
-| 空と海 | `convert_scenery.py` |
-| 客と目的地 | `convert_game.py` |
-| 効果 | `convert_fx.py` |
-| 音 | `convert_audio.py all` |
-| 一般車 | `convert_traffic.py trf` と `convert_traffic.py pak` |
-| 歩行者と小物 | `convert_props.py all` |
-| 運転手の車12台 | `convert_cars.py` |
-| 画面の素材 | `convert_ui.py`、`convert_ui2.py` |
-| 動画 | `convert_movie.py` |
-| 客の体、動き、声 | `convert_pass.py`、`convert_voice.py` |
-
-次の物は、それぞれの文書に手順があります。
-
-- クレイジーX: [CRAZYX.md](CRAZYX.md) と [CRAZYX2.md](CRAZYX2.md)
-- リプレイ: [REPLAY.md](REPLAY.md)
-- 隠し車両: [CARS12.md](CARS12.md)
-- エンディング: [ENDING.md](ENDING.md)
-- 軽くした一般車: [SPEED.md](SPEED.md)
-
-後半の変換の一部は、リポジトリに入れていない `build/` の下のスクリプトを使います。そのため、**GitHubにある物だけでは、まだ全部のデータを作れません。**
-
-**4. ディスク用にまとめる(Git Bashで、約2分)**
+**3. データをDreamcast用に変換する(Git Bashで、`JOBS=4` で約40分)**
 
 ```
-bash tools/dc/make_packs.sh <Pythonの場所>
+PY=<Pythonの場所> JOBS=4 bash tools/setup/all_data.sh build
 ```
 
-**5. プログラムとイメージを作る(WSLで)**
+- ディスクに入れるデータを、正しい順に全部作ります。`JOBS` は同時に動かす数です。
+- `build` の中に `data`、`work_cx`、`work_movie`、`work_end`、`work_end2`、`work_dest`、`disc/dash.bin` ができます。`build_disc.sh` が読む場所です。
+- **これらが1つでもすでにあれば、何もせずに止まります。** 作り直して比べる時は、`build` の代わりに別のフォルダーを指定します。
+- 変換は、`src`、`tools`、`extracted` の写し(`work_data/tree`)の中で行います。元のファイルは変えません。`work_data` は後で消せます。
+- 失敗した時は、`work_data/log/` にある同じ名前の記録を見ます。直した後、`ONLY="名前 名前"` を付けると、その写しの中で指定した段階だけをやり直せます。写しの方のスクリプトを直してください。後に続く段階は自動ではやり直さないので、それも指定します。
+- 最後に、ディスクに必要なファイルがそろったかと、一緒に作ったヘッダーが `src` と同じかを確かめます。違うヘッダーがあれば知らせます。データとヘッダーは組なので、違うまま使うと素材の読み込みに失敗することがあります。
+
+`tools/dc/make_packs.sh` は使いません。原作の明かりが無い古い街を作り、`build/data/v2` を上書きします。
+
+**4. プログラムとイメージを作る(WSLで)**
 
 ```
 TAGS=gdi bash tools/setup/all_gdi.sh
 ```
 
-**6. GDEMU用に変換する**
+**5. GDEMU用に変換する**
 
 ```
-python tools/dc/make_gdemu.py
+python tools/dc/make_gdemu.py build/disc/gdi build/disc/gdemu/hand_out
+python tools/dc/make_boot.py gdi build/disc/gdemu/hand_out build/disc/sd/02
 ```
+
+できた `build/disc/sd/02` を、フォルダーごとSDカードへ入れます。2行目は省けません。実機は、市販のディスクと同じ並びにしないと起動しませんでした([BOOT.md](BOOT.md))。手順4と5は、`bash tools/setup/hand_out.sh build/disc/sd 02`(Git Bash)でまとめて実行できます。
 
 CD-R用は、WSLで `bash src/dc/game_images.sh` を実行し、続けて次を実行します。
 
 ```
 python tools/dc/make_cdi.py build/work_disc/ct3cd.iso build/disc/ct3cd/ct3cd.cdi
 ```
+
+作り直したデータは、447個のファイルすべてが今のディスクの物と一致することを確かめました(2026-12-23)。gcc や ffmpeg の版が違うと、動画などは一致しないことがあります。
+
+#### 何がどのスクリプトから作られるか
+
+全部 `all_data.sh` が呼びます。1つだけ作り直す時の参考です。順番と引数は `all_data.sh` の表にあります。
+
+| ディスクのファイル | スクリプト(`tools/`) | 先に要る物 |
+|---|---|---|
+| `ac.pak` `lv.pak` `sa.pak` | `look/convert_fix.py` → `look/pack_fix.sh`。AC は続けて `light2/halve_detail.py` | `.cam` |
+| `.cam` `.wal` `.trf` `.gam` | `dc/make_path.py`、`convert_walls.py`、`convert_traffic.py trf`、`convert_game.py` | |
+| `.cl2` | `dc/convert_col.py` → `convert_col2.py` | |
+| 街の `.sky` `.prp` | `dc/convert_scenery.py`、`convert_props.py` → `small_vq.py` | |
+| `.zon` | `dc/convert_zones.py` | 街の `.pak` |
+| `lv.lit` | `look/mall_light.py`(モールの明かりの有る街と無い街の差) | `lv.pak` |
+| `x??.cl2` `.wal` | `dc/convert_crazyx.py`(先の11面)、`dc/convert_cx2.py`(後の11面) | |
+| `x??.pak` `.sky` | `look/convert_fix.py`。`x1h` `x2b` `x2h` `x2i` は続けて `dc/thin_leaves.py` と `gpu/`([GPU.md](GPU.md) 6章) | 同じ面の `.col` |
+| `x??.prp` | `dc/convert_cxobj.py`。`x1h` は続けて `gpu/to_vq.py` | |
+| `car??.pak` | `dc/convert_cars.py`、`convert_cars12.py` → `small_vq.py` | |
+| `trafcar.pak` | `dc/convert_traffic.py pak` → `small_vq.py` → `convert_parts2.py` | |
+| `d??.pak` `peds.pak` `chars.map` `*.mot` | `dc/convert_chars.py`(人は続けて `small_vq.py`)、`convert_cars12.py`(`ride.mot`) | |
+| `pass/` | `dc/convert_passenger.py` → `convert_pass.py` → `convert_hold.py`、`convert_gesture.py --vox`、`convert_tour.py` | `.gam`、人、音 |
+| 音 | `dc/convert_audio.py` → `audio_check/check_conv.py voice` → `dc/convert_audio_fix.py` → `convert_sound2.py` | `say.vox` |
+| `note?` `roll` `stage` `say.vox` | `dc/convert_ending.py`(`say.vox` は続けて `convert_sound2.py`) | 音 |
+| `pause.pak` `map.pak` | `dc/window_ref.py` → `convert_window.py` | |
+| 画面の素材 | `dc/convert_ui.py`、`convert_ui2.py`、`convert_dest.py`、`convert_ja.py` | |
+| `.ctm` | `dc/convert_movie.py all --rate 600` | |
+| `.rpy` | `dc/convert_replay.py trace` → `gcc` → `convert_replay.py pack` | |
+| `fx.pak`、`pad.bin` | `dc/convert_fx.py`、`all_data.sh` の中(試験用の操作の記録。ゲームのデータではない) | |
 
 ### 試験用のイメージ
 

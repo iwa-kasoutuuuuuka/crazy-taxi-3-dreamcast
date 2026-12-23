@@ -93,8 +93,8 @@
 
 - `patch -p1` で当てる。17:04時点のソースに対して試し、kos-ccで警告なし。**`viewer.c` は作業中に3回変わった**。当たらなければ `mkviewer.py` で `viewer.c`・`drive.c`・`drive.h` を作り直す。
 - **`hud.snd` は新しい `drive.snd` と必ず一緒に使う。** 今の `drive.snd` のままではエンジン音が音声RAMに入らない。
-- 除去した25音は、ソースと `.prp` を検索して使用なしと判断したもの。今後 0x20011–1d、0x70003–04、0x90004、0xa001d、0xa0020–27 を使うなら `banks.py` の `UNUSED` から外す。
-- `convert_voice.py` を再実行すると44.1 kHz化した声は失われる。その後 `pvox.py` を実行する。
+- 除去した25音は、ソースと `.prp` を検索して使用なしと判断したもの。今後 0x20011–1d、0x70003–04、0x90004、0xa001d、0xa0020–27 を使うなら `tools/dc/convert_audio_fix.py` の `UNUSED` から外す。
+- `convert_voice.py` を再実行すると44.1 kHz化した声は失われる。その後 `tools/dc/convert_audio_fix.py` を実行する。
 - `sound.c` の曲の音量は、選曲担当の変更(200/255)を置き換える。
 
 ## 5. 未確認
