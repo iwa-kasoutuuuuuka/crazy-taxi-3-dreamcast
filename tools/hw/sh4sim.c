@@ -3,6 +3,8 @@
  * hardware or threads are replaced here ("hooks") and get an assumed cost. Description and sources: docs/HWMODEL.md.
  *
  * sh4sim ELF DATA_DIR OUT_PREFIX [frames=1200] [hz=60] [start=ac] [gpu=20] [dump=0] [case=mid|fast|slow|ideal] [seek=0.15] [rate=1e6] [from=0] [call=NAME ...]
+ *   real=1 the clock runs as on a console that waits for the screen: a picture whose processor (with 1.5 ms for what is not modelled) or graphics time is over 16.67 ms takes two or more
+ *          sixtieths (column us), and the game sees that.  Together with gpu=1
  *   hz     game clock: every frame lasts 1/hz s for the game, whatever it costs (hz=30: two physics steps per frame)
  *   gpu    every n-th frame goes through the PVR model;  dump: every n-th frame is written as .ta + .vram
  *   dumps  a list of frames to write (dumps=380,1237);  conf=1: PREFIX.conf.csv, lines that throw each other out of the operand cache
@@ -231,6 +233,7 @@ static u64 *fx_ex, *fx_in, *fx_calls, *fx_i, *fx_d, *fx_n;             /* per fu
 typedef struct { u32 k; u64 n, cyc; } edge; static edge ED[1 << 16];          /* caller, called: calls and time */
 static edge *edge_of(int a, int b) { u32 k = (u32)a << 16 | b, h = (k * 2654435761u) >> 16; if(!k) k = ~0u; while(ED[h].k && ED[h].k != k) h = (h + 1) & 65535; ED[h].k = k; return &ED[h]; }
 static u32 dumps[64]; static int ndumps;
+static int real;
 static int counting, frame_no, nframes = 1200, hz = 60, gpu_every = 20, dump_every, from_frame, warm = 60;
 static FILE *fcsv, *dcsv; static double frame_us, frame_t; static u64 f_cyc0, f_ins0, f_i0, f_d0, f_dw0, f_sq0, f_io, io_cyc, f_im0, f_dm0, f_draw0, wait_cyc; static double steps_seen;
 static u32 a_drive_step, a_main; static long nsteps; static u64 step_cyc, draw_at, draw_cyc, game_cyc;
@@ -357,7 +360,7 @@ static void h_vget(void) { u32 n = (A0 + 31) & ~31u, a = hget(&VH, n); cost(800)
 static void h_vput(void) { vtop -= hput(&VH, A0 - 0xa4000000u - ((8 << 20) - vlimit)); cost(800); }
 static void h_vfree(void) { RET(vlimit - vtop); cost(2000); }
 static void h_txr(void) { u32 d = A1 & 0x7fffff; if(d + A2 <= sizeof(vram)) memcpy(vram + d, H(A0), A2); cost(300 + A2 / 32 * 30.0); }  /* store queues: read 20 + write 9..10 per 32 bytes */
-static void h_scene(void) { in_scene = 1; tn = 0; cost(200); draw_at = cur; }
+static void h_scene(void) { in_scene = 1; tn = 0; cost(real ? 300200 : 200); draw_at = cur; }
 static void h_list(void) { cost(300); RET(0); }
 static void h_listend(void) { cost(400); RET(0); }
 static void h_drinit(void) { H32(A0) = 0; cost(60); }
@@ -381,7 +384,9 @@ static void h_finish(void) {
     }
     if(++frame_no >= nframes) finish("done");
     if(frame_no == from_frame + warm) { if(hp) memset(hp, 0, nsy * 8); memset(fx_ex, 0, nsy * 8); memset(fx_in, 0, nsy * 8); memset(fx_calls, 0, nsy * 8); memset(fx_i, 0, nsy * 8); memset(fx_d, 0, nsy * 8); memset(fx_n, 0, nsy * 8); memset(ED, 0, sizeof(ED)); }
-    double per = 1e6 / hz; frame_t += per; if(now() > frame_t + 2.5e5 || now() < frame_t - 2.5e5) frame_t = now(); else base_us += frame_t - now();
+    double per = 1e6 / hz;
+    if(real) { double w = total / 2e5 > gr.ms[1] ? total / 2e5 : gr.ms[1]; per = 1e6 / 60 * (w > 1e3 / 60 ? ceil(w * 0.06) : 1); }
+    frame_t += per; if(now() > frame_t + 2.5e5 || now() < frame_t - 2.5e5) frame_t = now(); else base_us += frame_t - now();
     f_cyc0 = cur; f_ins0 = n_ins; f_i0 = st_i; f_d0 = st_d; f_dw0 = st_dw; f_sq0 = st_sq; io_cyc = 0; f_im0 = n_im; f_dm0 = n_dm; nsteps = 0; step_cyc = 0;
     (void)game0;
 }
@@ -611,7 +616,7 @@ int main(int c, char **v) {
     if(c < 4) { printf("usage: see the top of sh4sim.c\n"); return 2; }
     elf_name = v[1]; data = v[2]; prefix = v[3]; const char *cs = "mid"; int test = 0;
     for(int i = 4; i < c; i++) { char *q = strchr(v[i], '='); if(!q) continue; *q++ = 0;
-        if(!strcmp(v[i], "frames")) nframes = atoi(q); else if(!strcmp(v[i], "hz")) hz = atoi(q); else if(!strcmp(v[i], "start")) snprintf(start_txt, 8, "%s", q); else if(!strcmp(v[i], "gpu")) gpu_every = atoi(q); else if(!strcmp(v[i], "dump")) dump_every = atoi(q);
+        if(!strcmp(v[i], "real")) real = atoi(q); else if(!strcmp(v[i], "frames")) nframes = atoi(q); else if(!strcmp(v[i], "hz")) hz = atoi(q); else if(!strcmp(v[i], "start")) snprintf(start_txt, 8, "%s", q); else if(!strcmp(v[i], "gpu")) gpu_every = atoi(q); else if(!strcmp(v[i], "dump")) dump_every = atoi(q);
         else if(!strcmp(v[i], "dumps")) { for(char *z = strtok(q, ","); z && ndumps < 64; z = strtok(NULL, ",")) dumps[ndumps++] = atoi(z); } else if(!strcmp(v[i], "case")) cs = q; else if(!strcmp(v[i], "seek")) seek_s = atof(q); else if(!strcmp(v[i], "rate")) rate_bs = atof(q); else if(!strcmp(v[i], "from")) from_frame = atoi(q); else if(!strcmp(v[i], "test")) test = 1; else if(!strcmp(v[i], "hot")) hotms = atof(q); else if(!strcmp(v[i], "conf")) conf = calloc((1 << 20) + 1, sizeof(*conf)); }
     if(!strcmp(cs, "fast")) { LAT = 14; OCC = 16; WB = 10; SQB = 8; UNC = 16; HK = 0.5; } if(!strcmp(cs, "slow")) { LAT = 30; OCC = 28; WB = 24; SQB = 13; UNC = 40; HK = 2; } if(!strcmp(cs, "ideal")) perfect = 1;
     if(getenv("B")) { pm_bypass = 1; pm_c.miss[1] = 31; }       /* second reading of the model: docs/GPU.md */

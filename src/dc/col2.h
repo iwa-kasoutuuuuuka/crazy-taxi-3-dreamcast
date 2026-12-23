@@ -14,7 +14,7 @@ typedef struct { C2Vec n; float d, rad; C2Vec v[4]; int32_t attr; int32_t nv; } 
 #endif
 
 #define COL2_HEAD 192
-#define COL2_SLOTS 8                /* decoded cells kept; a returned pointer stays valid until SLOTS-1 other cells have been asked for */
+#define COL2_SLOTS 32               /* decoded cells kept (3.6 KB each in lv, 7.2 KB in ac); a returned pointer stays valid until SLOTS-1 other cells have been asked for.  With 8, taxi, traffic and people pushed each other out in every step */
 #define COL2_MAX_SLOTS 32
 
 typedef struct { int32_t cell, nGround, nAll; uint32_t used; } Col2Slot;

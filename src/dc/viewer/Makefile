@@ -8,7 +8,7 @@ all: $(TARGET)
 include $(KOS_BASE)/Makefile.rules
 $(TARGET): $(OBJS)
 	kos-cc $(DIAG_WRAP) -Wl,--wrap=cdrom_read_toc,--wrap=fs_open,--wrap=fs_read,--wrap=cdrom_read_sectors_ex,--wrap=maple_dev_status,--wrap=maple_dma_irq_hnd,--wrap=cdrom_get_status,--wrap=cdrom_reinit -o $@ $^ -lm
-viewer.o: zones.c zones.h
+viewer.o: zones.c zones.h pvs.c pvs.h
 crash.o: crash.h
 readahead.o gdrom.o viewer.o: readahead.h
 disc.o viewer.o: disc.h crash.h

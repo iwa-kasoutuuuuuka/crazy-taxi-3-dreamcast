@@ -13,7 +13,7 @@ float cd_detail_far = 900.0f;                           /* viewer.c makes it sho
 #define MAX_STRIP 128                   /* near-plane path only; longer strips are cut into overlapping pieces */
 
 struct cd_hot cd_hot __attribute__((aligned(16384)));
-int cd_cull = 3;
+int cd_cull = 3, cd_hide;
 float cd_min_px = 0.5f;
 
 float cd_focal = 415.692f;
@@ -101,7 +101,7 @@ void cd_begin(const float e[3], const float f[3], const float r[3], const float 
         float x = e[0] - zones[i][0], z = e[2] - zones[i][1], d = x * x + z * z;
         if(d < best) { best = d; zone_bit = d < zones[i][2] * zones[i][2] && e[1] < zones[i][3] ? 1u << i : 0xFFFF; }
     }
-    cd_hot.h.zone = zone_bit;
+    cd_hot.h.zone = cd_hide ? 0 : zone_bit;
 }
 
 void cd_collect(const ctpk_dir_t *dir, int n, const void *(*chunk)(int)) {
@@ -513,7 +513,8 @@ CD_NEAR void cd_indexed(const ctpk_vertex_t *vb, const uint16_t *ix, int n, floa
 }
 
 /* ---------------------------------------------------------------- near-plane path */
-typedef struct { float X, Y, w, u, v; uint32_t c; } cv_t;
+typedef struct { float X, Y, w, u, v; uint32_t c, out; } cv_t;             /* out: on which sides of the picture the vertex lies outside, see slow_strips(); BEHIND = not in front of the near plane */
+#define BEHIND 16u
 
 static uint32_t mixc(uint32_t a, uint32_t b, float t) {
     uint32_t r = 0;
@@ -547,29 +548,40 @@ static void clip_tri(const cv_t *const in[3], float zk) {
     for(int i = 0; i < n; i++) put_cv(i == n - 1 ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX, &o[ord[n == 4][i]], zk);
 }
 
-static void piece(const cv_t *t, int n, int near, float zk, int cap) {
-    if(near == n) return;
+/* one strip.  A triangle with all corners outside of the same side is not in the picture (this also holds for corners behind the eye); the others in front of the near plane stay strips */
+static void piece(const cv_t *t, int n, uint32_t all, uint32_t any, float zk, int cap) {
+    if(all) return;
     if(cd_stat.sent + 4 * n > cap) { cd_stat.dropped++; return; }
-    if(!near) { for(int i = 0; i < n; i++) put_cv(i == n - 1 ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX, &t[i], zk); return; }
+    if(!(any & BEHIND)) { for(int i = 0; i < n; i++) put_cv(i == n - 1 ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX, &t[i], zk); return; }
     for(int i = 2; i < n; i++) {
-        const cv_t *a[3] = { &t[i - 2 + (i & 1)], &t[i - 1 - (i & 1)], &t[i] };
-        clip_tri(a, zk);
+        if(t[i - 2].out & t[i - 1].out & t[i].out) continue;
+        if((i & 1) || ((t[i - 2].out | t[i - 1].out | t[i].out) & BEHIND)) {
+            const cv_t *a[3] = { &t[i - 2 + (i & 1)], &t[i - 1 - (i & 1)], &t[i] };
+            clip_tri(a, zk);
+            continue;
+        }
+        int j = i;
+        while(j + 1 < n && !(t[j + 1].out & BEHIND) && !(t[j - 1].out & t[j].out & t[j + 1].out)) j++;
+        for(int k = i - 2; k <= j; k++) put_cv(k == j ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX, &t[k], zk);
+        i = j;
     }
 }
 
 static __attribute__((noinline)) void slow_strips(const ctpk2_vertex_t *p, int n, float us, float vs, float zk, int cap) {
     static cv_t t[MAX_STRIP];
-    int k = 0, near = 0;
+    int k = 0;
+    uint32_t all = ~0u, any = 0;
     cd_stat.slow += n;
     for(; n; n--, p++) {
         float x = p->x, y = p->y, z = p->z, w = 1.0f;
         mat_trans_nodiv(x, y, z, w);
         t[k].X = x; t[k].Y = y; t[k].w = w; t[k].u = p->u * us; t[k].v = p->v * vs; t[k].c = odd == 1 ? li_mul(p->argb) : p->argb;
-        near += !(w > NEAR_W); k++;
-        if(p->cmd & 0x1000) { piece(t, k, near, zk, cap); k = near = 0; }
+        uint32_t o = (x < 0.0f ? 1u : 0u) | (x > 640.0f * w ? 2u : 0u) | (y < 0.0f ? 4u : 0u) | (y > 480.0f * w ? 8u : 0u) | (w > NEAR_W ? 0u : BEHIND);
+        t[k].out = o; all &= o; any |= o; k++;
+        if(p->cmd & 0x1000) { piece(t, k, all, any, zk, cap); k = 0; all = ~0u; any = 0; }
         else if(k == MAX_STRIP) {                       /* an even number of vertices keeps the winding */
-            piece(t, k, near, zk, cap);
-            t[0] = t[k - 2]; t[1] = t[k - 1]; k = 2; near = !(t[0].w > NEAR_W) + !(t[1].w > NEAR_W);
+            piece(t, k, all, any, zk, cap);
+            t[0] = t[k - 2]; t[1] = t[k - 1]; k = 2; all = t[0].out & t[1].out; any = t[0].out | t[1].out;
         }
     }
 }

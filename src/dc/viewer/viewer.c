@@ -10,6 +10,7 @@
 #include <dc/biosfont.h>
 #include "citydraw.h"
 #include "zones.c"                                      /* which objects the original draws from where */
+#include "pvs.c"                                        /* which meshes can be seen from where, worked out beforehand */
 #include "ui.h"
 #include "drive_replay.h"
 #include "replay_card.h"
@@ -194,9 +195,10 @@ static void idle_pvr(void);
 static void *whole_file(const char *fn, size_t *size);
 static void unload_city(void) {
     while(io_chunk >= 0) thd_pass();
-    zones_free();
+    zones_free(); pvs_free();
     bigscreen_close();
     if(slot) for(uint32_t i = 0; i < hd.chunk_count; i++) free(slot[i].data);
+    cd_hide = 0;
     if(txaddr) for(uint32_t i = 0; i < hd.texture_count; i++) if(txaddr[i]) pvr_mem_free(txaddr[i]);
     free(colbuf); colbuf = NULL;
     free(slot); free(txaddr); free(dir); free(tex); free(path);
@@ -504,6 +506,15 @@ static int load_city(const char *name) {
         fs_close(c);
         printf("CT3DC: zones %s\n", zones_set(z, n, hd.chunk_count) ? "ok" : "not usable");
     }
+    sprintf(fn, "/cd/%s.pvs", name);
+    if((c = fs_open(fn, O_RDONLY)) != FILEHND_INVALID) {        /* not there, or no memory for it: everything is drawn */
+        size_t n = fs_total(c);
+        void *z = memalign(32, n + 32);
+        if(z && fs_read(c, z, n) != (ssize_t)n) { free(z); z = NULL; }
+        fs_close(c);
+        cd_hide = pvs_set(z, n, hd.chunk_count);
+        printf("CT3DC: hidden meshes %s\n", cd_hide ? "ok" : "not usable");
+    }
     if(cx_now >= 0) {                                   /* no route file: start point and direction of the stage */
         const CxStage *s = cx_stage(cx_now);
         float a = s->yaw * (6.283185f / 65536.0f);
@@ -592,7 +603,7 @@ static void fill(float dist, int tries) {               /* waits until everythin
 }
 
 /* ---------------------------------------------------------------- drawing */
-static const void *ready_chunk(int i) { return slot[i].state == 2 && zone_shows(i, dir[i].origin[1]) ? slot[i].data : NULL; }
+static const void *ready_chunk(int i) { return slot[i].state == 2 && zone_shows(i, dir[i].origin[1]) && pvs_chunk(i, slot[i].data) ? slot[i].data : NULL; }
 static void *chunk_data(int i) { return i < (int)hd.chunk_count && slot[i].state == 2 ? slot[i].data : NULL; }
 #include "cxlight.h"
 static int cxl_on;                                      /* 1-H */
@@ -1602,7 +1613,8 @@ static void watch_pvr(void) { for(int c = ASIC_EVT_PVR_ISP_OUTOFMEM; c <= ASIC_E
 #else
 static void watch_pvr(void) { }
 #endif
-static void wait_pvr(void) { uint64_t t = timer_us_gettime64(); for(int i = 0; i < 50 && pvr_wait_ready() < 0; i++) pvr_late++; diag_waited((uint32_t)(timer_us_gettime64() - t)); }    /* never start a scene on top of an unfinished one */
+static uint32_t waited_us;                              /* the last wait_pvr() */
+static void wait_pvr(void) { uint64_t t = timer_us_gettime64(); for(int i = 0; i < 50 && pvr_wait_ready() < 0; i++) pvr_late++; diag_waited(waited_us = (uint32_t)(timer_us_gettime64() - t)); }    /* never start a scene on top of an unfinished one */
 #ifndef _arch_dreamcast
 #define pvr_wait_render_done() ((void)0)                /* PC */
 #endif
@@ -1738,7 +1750,7 @@ static void ahead_poll(void) {                          /* once a frame: of the 
     free(d); fs_close(f);
 }
 static void ahead_round(int place, int car, int start) {     /* car = vehicle * 16 + driver, -1 = not known yet; start 0 = a replay, it begins somewhere else */
-    static const char *const part[] = { "%s.sky", "%s.cam", "%s.zon", "%s.wal", "%s.cl2", "%s.gam", "%s.trf", "%s.prp", "%s.ral", "rail%s.snd", "scr_%s.ctm", "%s.lit" };
+    static const char *const part[] = { "%s.sky", "%s.cam", "%s.zon", "%s.wal", "%s.cl2", "%s.gam", "%s.trf", "%s.prp", "%s.ral", "rail%s.snd", "scr_%s.ctm", "%s.lit", "%s.pvs" };
     static int again;                                   /* the last four of the common files stay in memory anyway */
     static const char *const common[] = { "trafcar.pak", "peds.pak", "chars.map", "man.mot", "ped.mot", "pw.mot" };
     char fn[40];
@@ -2618,6 +2630,8 @@ int main(void) {
     pvr_init_params_t pp = { { PVR_BINSIZE_32, PVR_BINSIZE_0, PVR_BINSIZE_16, PVR_BINSIZE_0, PVR_BINSIZE_16 }, VBUF_BYTES, 0, 0, 0, 2, 0 };     /* spare tile lists: 2 x 76800 bytes; the ball of 1-C in front of the camera wants 135296, all else below 63 KB */
     int ci = 0, frame = 0, mode, seg = 0, demo = 1, stuck = 0, resets = 0, steps = 0, posed = 0;
     float acc = 0, cam[2] = { 0, 1 }, far_from_route = 0;
+    int picture_steps = 0; uint32_t picture_step_us = 0;   /* steps in this picture and their time */
+    float work_ms = 10, step_ms = 2, thin = 0;                       /* what a picture with one step costs the processor, one step of it; how much is left out because of that, 0..1 */
     float t = 0, yaw = 0, roll = 0;
     int menus = 1, attract = 0, paused = 0;
     uint32_t let_go = 0;                                /* buttons still held from the pause menu: not for the car */
@@ -2896,10 +2910,24 @@ load_failed:
             if(rp) { acc += dt * 60.0f; dt = 0; fov = rfov; memcpy(tgt, rtgt, sizeof(tgt)); }
             acc += dt * 60.0f;
             cont_state_t each[16];
+            /* How many of the steps that are due.  All at once would be a trap: one late picture owes two steps, the second one makes the next picture late as well, and so on: 30 pictures a
+               second for as long as the street is busy, although a picture with one step would be in time (docs/SPEED.md).  So only as many as the time allows, the others wait until a
+               picture has room for them.  At most four wait, else the game would run slower than the clock; the picture that has to make up for them is late anyway, so it does
+               all that fits into its second sixtieth, and the next ones have a new chance */
             int nstep = !rp && !paused ? (int)acc : 0, got = 0, istep = 0;
+            if(nstep > 1) {
+                int fit = work_ms < 16.0f ? 1 + (int)((16.0f - work_ms) / (step_ms + 0.1f)) : 1, due = nstep;
+                if(fit > 3) fit = 3;
+                if(nstep > fit) nstep = fit;
+                if(due - nstep > 4) {
+                    fit = work_ms < 31.0f ? 1 + (int)((31.0f - work_ms) / (step_ms + 0.1f)) : 1;
+                    nstep = due < fit ? due : fit > due - 4 ? fit : due - 4;
+                }
+            }
             if(nstep > 16) nstep = 16;
+            picture_steps = nstep;
             if(nstep) got = pads_take(each, nstep); else if(rp || paused) pads_drop();
-            for(; !rp && acc >= 1.0f; acc -= 1.0f, istep++) {
+            for(; !rp && istep < nstep; acc -= 1.0f, istep++) {
                 const cont_state_t *q0 = istep < got ? &each[istep] : &in;
                 uint32_t b = q0->buttons;
                 if(istep < got) { held &= b; b &= ~held; }
@@ -2942,7 +2970,7 @@ load_failed:
                 if(istep + 1 < nstep) step_view(steps - posed);
             }
             drive_pose(p, r);
-            step_us += timer_us_gettime64() - s0;
+            { uint32_t u = (uint32_t)(timer_us_gettime64() - s0); step_us += u; picture_step_us = u; }
             if(rp) memcpy(r[0], tgt, sizeof(tgt)); else drive_camera(eye, r[0], &roll);
             if(have_pass && pcam_on) { memcpy(eye, pcam.v.eye, sizeof(eye)); memcpy(r[0], pcam.v.target, sizeof(r[0])); roll = pcam.v.roll * (6.2831853f / 65536.0f); }
             if(cx_now >= 0 && batcam.on) { memcpy(eye, batcam.eye, sizeof(eye)); memcpy(r[0], batcam.at, sizeof(r[0])); fov = batcam.fov; roll = 0; }
@@ -2985,6 +3013,9 @@ load_failed:
             pvr_get_stats(&st);
             if(st.rnd_last_time > 12000000u) cd_detail_far = cd_detail_far > 60.0f ? cd_detail_far - 60.0f : -1200.0f; else if(st.rnd_last_time < 10500000u && cd_detail_far < 900.0f) cd_detail_far += 4.0f * pic_steps;
         }
+        /* the processor.  A limit of 16.7 ms: from 15.2 on (smoothed, single slow pictures do not count) the far edge comes nearer, thin 0..1, to the 3000 that the vertex limit below
+           allows itself as well.  Only if that is not enough, thin 1..2, on to 2600.  Under 14 ms it goes back, 4 s for each: far slower than it came, so that nothing flickers */
+        if(work_ms > 15.2f) { if(thin < 1.0f || work_ms > 15.4f) thin = thin < 1.95f ? thin + 0.05f : 2.0f; } else if(work_ms < 14.0f && thin > 0) { thin -= pic_steps * (1.0f / 240.0f); if(thin < 0) thin = 0; }
         if(mode == 0 && !cx_own()) {                    /* how far to look. In the outer part of LV the original sees further than in town (0x2C100, docs/LOOK.md) */
             static float room = 6000.0f;                /* gets smaller while the vertex buffer is nearly full, so that nothing is left out */
             float want = hd.draw_distance;
@@ -2994,6 +3025,8 @@ load_failed:
             }
             if(sent > 29500) { room = (room < want ? room : want) - 150.0f; if(room < 3000.0f) room = 3000.0f; } else if(sent < 26500 && room < 6000.0f) room += 15.0f * pic_steps;
             far_dist = room < want ? room : want;
+            if(far_dist > 3000.0f) far_dist -= (far_dist - 3000.0f) * (thin < 1.0f ? thin : 1.0f);
+            if(thin > 1.0f && far_dist > 3000.0f - 400.0f * (thin - 1.0f)) far_dist = 3000.0f - 400.0f * (thin - 1.0f);
         }
         int pend = stream();
         if(!pend && ahead_left && !sound_low()) { ahead_left = 0; ra_drop(RA_CITY); }       /* read ahead, but not needed; the head of the first song is */
@@ -3006,6 +3039,7 @@ load_failed:
         uint64_t c0 = timer_us_gettime64();
         crash_stage("draw");
         zone_now = -1; if(mode) zone_bits = NULL; else zone_now = zones_at(eye);      /* the free camera sees everything */
+        pvs_at(mode ? NULL : eye);
         if(cxl_on && cx_now >= 0) cxl_frame(steps - posed);
         cd_begin(eye, fwd, rgt, upv, far_dist);
         cd_collect(dir, hd.chunk_count, ready_chunk);
@@ -3023,8 +3057,15 @@ load_failed:
         pvr_list_begin(PVR_LIST_TR_POLY); sent += scenery_draw(CTPK_LIST_TR, &dr, CAP_TR - sent); if(mode == 0) { draw_car(CTPK_LIST_TR); draw_cars(CTPK_LIST_TR); draw_rail(CTPK_LIST_TR); draw_people(CTPK_LIST_TR); draw_pass(CTPK_LIST_TR); } cd_draw_city(CTPK_LIST_TR, CAP_TR); if(mode == 0) sent += fx_draw(&dr, CAP_TR + 600 - sent); sent += li_under_draw(&dr); if(showing) sent += end_show_draw(&show, &dr, UI_TR) / 32; if(cx_now >= 0 && have_game && mode == 0 && end_loaded(END_STAGE)) sent += stage_over_draw() / 32; if(rp && !showing && mode == 0) { ui_begin(&dr, UI_TR); replay_text(!attract && steps - rp_step0 < 600); ui_end(); if(tape_loaded()) sent += tape_show() / 32; } if(have_game && mode == 0) { ui_begin(&dr, UI_TR); hud_draw(&hs); if(cx_now >= 0) stage_text(); sent += ui_end() / 32; } if(mode || (paused && !(rp && win_loaded(WIN_PAUSE))) || attract) note_draw(); if(paused && !mode) sent += pause_draw(&pz, &dr) / 32; pvr_list_finish();
         pvr_dr_finish();
         bigscreen_upload();
+        uint64_t e = timer_us_gettime64();
         pvr_scene_finish();
         cpu += timer_us_gettime64() - c0;
+        {
+          float b = (float)(uint32_t)(e - now - waited_us) * 0.001f;
+          if(picture_steps) step_ms += ((float)picture_step_us * 0.001f / picture_steps - step_ms) * 0.2f;
+          if(picture_steps > 1) b -= (float)picture_step_us * 0.001f * (picture_steps - 1) / picture_steps;     /* a picture that makes up for a late one says nothing about the place */
+          { static float was; float c = b < was ? b : was; was = b; work_ms += (c - work_ms) * (c > work_ms ? 0.4f : 0.1f); }        /* loading at a cut is one slow picture */
+          picture_steps = 0; picture_step_us = 0; }
         if(sent > worst) worst = sent;
         frame++;
         if(now - rep >= 1000000) {
@@ -3038,6 +3079,7 @@ load_failed:
                    (unsigned long)resident, pend, seg, failed_reads, (int)eye[0], (int)eye[1], (int)eye[2], resets, (int)fsqrt(far_from_route), drive_attr(), drive_grounded(), drive_hits(), (unsigned long)pvr_err, (unsigned long)pvr_late, sound_ms(), sound_holds(),
                    (unsigned long)(steps > step0 ? step_us / (steps - step0) : 0), drive_cars() ? (long)((const Traffic *)drive_cars())->count : 0L, ntpart, nthing, npeople);
             printf("STEP %s\n", drive_profile());
+            printf("WORK %d us with one step, step %d us, far edge %d\n", (int)(work_ms * 1000.0f), (int)(step_ms * 1000.0f), (int)far_dist);
 #ifdef _arch_dreamcast
             { static unsigned was; printf("PADS %u in %d pictures\n", pads_seen - was, n); was = pads_seen; }
 #endif

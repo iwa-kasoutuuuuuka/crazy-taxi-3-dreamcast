@@ -393,7 +393,7 @@ static void board_rank(const hud_state_t *s, float y, float up) {
     for(int i = 0; i < 2; i++) digit(QRANK[i], H.dig[15 + i], dy, WHITE);
     spr(ord[o], ox[o][0], ox[o][1] + dy, WHITE);
 }
-static void board_fare(const hud_state_t *s, float y, float up) {
+static void board_fare(float y, float up) {
     float dy = y - up;
     spr(S_B_FARE, X_B_FARE, Y_B_FARE + dy, WHITE); for(int i = 0; i < 7; i++) digit(QFARE[i], H.dig[8 + i], dy, WHITE);
 }
@@ -403,7 +403,7 @@ static void draw_boards(const hud_state_t *s) {
     float fu = s->money == 3 || s->money == 6 ? 26.1f * t : 0, ru = s->money == 10 ? 0 : 52.2f * t;
     int rank = rank_shown(s);
     if(rank && ru > 0) board_rank(s, y, ru);
-    if(s->fare_on && fu > 0) board_fare(s, y, fu);
+    if(s->fare_on && fu > 0) board_fare(y, fu);
     if(s->total >= 0) {
         float f = s->money == 5 ? fabsf(fcos(t * 6.2831853f)) : 1;     /* 客を乗せると縦の軸で1回転する */
         if(k < 1) intro(S_B_TOTAL, X_B_TOTAL, Y_B_TOTAL, k);
@@ -413,7 +413,7 @@ static void draw_boards(const hud_state_t *s) {
         }
     }
     if(rank && ru <= 0) board_rank(s, y, 0);
-    if(s->fare_on && fu <= 0) board_fare(s, y, 0);
+    if(s->fare_on && fu <= 0) board_fare(y, 0);
     if(s->gear >= 0) intro(s->gear ? S_G_D : S_G_R, s->gear ? X_G_D : X_G_R, s->gear ? Y_G_D : Y_G_R, k);
 }
 

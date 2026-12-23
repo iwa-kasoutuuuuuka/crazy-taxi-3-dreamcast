@@ -1,0 +1,10 @@
+/* pvs.h - what can be seen from each place of a city, worked out beforehand (tools/dc/convert_pvs.py): meshes that buildings hide are not drawn.  Description: docs/SPEED.md */
+#ifndef PVS_H
+#define PVS_H
+#include <stdint.h>
+#include <stddef.h>
+int  pvs_set(void *file, size_t size, uint32_t objects);       /* checks and keeps the file (memory of malloc, freed by pvs_free); 0 = not usable, everything is drawn */
+void pvs_free(void);
+int  pvs_at(const float eye[3]);                                /* once per picture, before the city is drawn; NULL or a place that was not worked out: -1, everything is drawn */
+int  pvs_chunk(int object, void *chunk);                        /* marks the hidden meshes of a chunk; 0 = all of it is hidden */
+#endif
