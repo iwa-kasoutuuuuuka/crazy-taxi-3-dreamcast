@@ -18,6 +18,7 @@
 #include "crash.h"
 #include "diag.h"
 #include "pads.h"
+#include "qr.h"
 
 #define WHITE  0xffff
 #define YELLOW 0xffe0
@@ -47,7 +48,7 @@ static int direct;                                      /* crashed: no interrupt
 static void keep_line(void) {
     part[npart] = 0; npart = 0;
     while(part[0] == ' ' && part[1] == ' ') memmove(part, part + 1, strlen(part));
-    if(!part[0] || !strncmp(part, "STEP ", 5) || !strncmp(part, "CRASH: ", 7) || (!strncmp(part, "CT3DC: ", 7) && strstr(part, "fps cpu"))) return;     /* these are on their own pages */
+    if(!part[0] || !strncmp(part, "STEP ", 5) || !strncmp(part, "CRASH: ", 7) || !strncmp(part, "QR: ", 4) || (!strncmp(part, "CT3DC: ", 7) && strstr(part, "fps cpu"))) return;     /* these are on their own pages */
     memcpy(line_text[nlines % LINES], part, LINE);
     line_sec[nlines++ % LINES] = (uint16_t)(now_us() / 1000000);
 }
@@ -404,6 +405,110 @@ static int log_rows(int first, int below, int n) {
     return total;
 }
 
+/* ---------------------------------------------------------------- the same numbers as QR codes (qr.c), so that nobody has to read them off a photo; tools/dc/read_qr.py makes tables of them */
+#define QR_VER  15                                      /* 77 squares + the white border = 85, 5 pixels each: 425 of the 432 rows that every TV shows; 412 letters */
+#define QR_PART 8                                       /* codes at most */
+static char qr_text[2048];                              /* whole lines */
+static int qr_len, qr_limit, qr_parts, qr_time;
+static uint16_t qr_from[QR_PART + 1];
+/* one line. A dot stays only between two digits and "@" and "://" go: a phone must not take any of it for an address. What does not fit is left out as a whole */
+static void qr_say(const char *fmt, ...) {
+    static char s[128];
+    va_list a;
+    va_start(a, fmt); vsnprintf(s, sizeof(s), fmt, a); va_end(a);
+    int n = strlen(s);
+    if(qr_len + n + 1 > qr_limit) return;
+    for(int i = 0; i < n; i++) {
+        char c = s[i];
+        if(c == '.' && !(i && s[i - 1] >= '0' && s[i - 1] <= '9' && s[i + 1] >= '0' && s[i + 1] <= '9')) c = '_';
+        if(c == '@' || (c == ':' && s[i + 1] == '/')) c = '_';
+        qr_text[qr_len++] = c < 32 || c > 126 ? '?' : c;
+    }
+    qr_text[qr_len++] = '\n';
+}
+static void qr_cut(void) {                              /* into parts of whole lines, each with a line in front of it: every photo is of use alone */
+    int room = qr_room(QR_VER) - 20, n = 0, from = 0;
+    while(from < qr_len && n < QR_PART) {
+        int e = qr_len;
+        if(e - from > room) for(e = from + room; e > from + 1 && qr_text[e - 1] != '\n'; e--) ;
+        qr_from[n++] = from; from = e;
+    }
+    qr_from[n] = from; qr_parts = n;
+}
+/* text straight into the picture on show, beside the code: 11 letters a line */
+static int qr_show(const char *text, int len, int max_ver, int pixels) {
+    int s = qr_make(text, len, max_ver), all = s + 8, x0 = 32, y0;
+    if(!s) return 0;
+    while(all * (pixels + 1) <= 432) pixels++;
+    y0 = 24 + (432 - all * pixels) / 2;
+    crash_box(x0, y0, all * pixels, all * pixels, WHITE);
+    for(int y = 0; y < s; y++) for(int x = 0; x < s; ) {
+        int e = x;
+        while(e < s && qr_dark(e, y)) e++;
+        if(e > x) crash_box(x0 + (x + 4) * pixels, y0 + (y + 4) * pixels, (e - x) * pixels, pixels, 0); else e++;
+        x = e;
+    }
+    return 1;
+}
+static void qr_side(int row, uint16_t color, const char *s) { crash_text(474, 24 + 24 * row, 1, color, s); }
+static void page_qr(int k) {
+    static char s[QR_VER * 32];
+    int n = snprintf(s, 24, "CT3 %d/%d T%d\n", k + 1, qr_parts, qr_time), m = qr_from[k + 1] - qr_from[k];
+    memcpy(s + n, qr_text + qr_from[k], m);
+    if(!qr_show(s, n + m - 1, QR_VER, 5)) qr_side(2, RED, "NO CODE");
+    snprintf(s, 24, "QR %d OF %d", k + 1, qr_parts); qr_side(0, YELLOW, s);
+    qr_side(2, WHITE, "ONE PHOTO"); qr_side(3, WHITE, "OF EACH"); qr_side(4, WHITE, "PLEASE");
+    qr_side(14, GREY, "LEFT/RIGHT"); qr_side(15, GREY, "   PAGE"); qr_side(16, GREY, "B: BACK");
+}
+/* the names of the numbers are in the line above them; read_qr.py knows both kinds of lines by the first word */
+static void qr_collect(void) {
+    qr_len = 0; qr_limit = sizeof(qr_text); qr_time = (int)(now_us() / 1000000);
+    qr_say("BUILD %s", build);
+    qr_say("KIND %s CABLE %s REGION %s", benched ? "BENCHMARK" : "RESULT", cable(), region());
+    qr_say("PLACE SEC FPS LOW SLOW%% CPU WAIT GPU GMAX MAX LOAD VTX VB DISC READ");
+    int ram = 0, vram = 0;
+    for(int i = 0; i < DIAG_PLACES; i++) {
+        const stat_t *a = &sums[i];
+        if(a->ram) { if(!ram || a->ram < ram) ram = a->ram; if(!vram || a->vram < vram) vram = a->vram; }
+        if(!a->secs) continue;
+        float n = a->frames;
+        qr_say("%s %d %.1f %.1f %.1f %.1f %.1f %.1f %.1f %d %d %d %d %d/%d %lu/%lu", place_name[i], a->secs, (double)(n * 1e6f / a->us), a->lowfps * 0.1, (double)(a->slow * 100.0f / n), (double)((a->us - a->wait) * 0.001f / n),
+            (double)(a->wait * 0.001f / n), (double)(a->gpu * 0.001f / n), a->gpumax * 0.001, a->maxframe / 1000, a->load_ms, a->verts, a->vbuf >> 10, disc_speed(&a->disc), (int)(a->disc.max / 1000), (unsigned long)a->load.bytes >> 10, (unsigned long)a->load.max / 1000);
+    }
+    int k, n, j;
+    disc_fit(&k, &n, &j);
+    qr_say("DRIVE KBS %d NEXT %.1f JUMP %.1f N %d", k, n * 0.1, j * 0.1, fit[0].n + fit[1].n);
+    if(seq_speed) qr_say("DISCTEST KBS %d SEEK %.1f MAX %.1f", seq_speed, seek_ms * 0.1, seek_max * 0.1);
+    qr_say("LOWEST RAM %d VRAM %d SOUND %lu", ram >> 10, vram >> 10, (unsigned long)snd_mem_available() >> 10);
+    qr_say("ERRORS PVR %d LATE %d DROP %d DISC %d BAD %d GAPS %d", cur.pvrerr, cur.late, cur.dropped, disc_errors, cur.failed, cur.held);
+    qr_say("MISSING %d %s", bad_files, bad_file);
+    qr_say("NOMEM %d SIZE %lu FOR %08lx", no_mem, (unsigned long)mem_size, (unsigned long)mem_from);
+    qr_say("SLOWEST PLACE FPS MAX CPU WAIT GPU X Y Z VTX CARS OBJ WANT DISC SEC");
+    for(int i = 0; i < nworst && i < 12; i++) {
+        const rec_t *r = &worst[i];
+        qr_say("%d %s %.1f %d %.1f %.1f %.1f %d %d %d %d %d %d %d %d %d", i + 1, place_name[r->s.place], (double)r->fps, r->maxframe / 1000, (double)r->cpu, (double)r->wait, (double)r->gpu, r->s.pos[0], r->s.pos[1], r->s.pos[2], r->s.verts, r->s.cars, r->s.people + r->s.things, r->s.pending, r->disc_ms, r->t);
+    }
+    for(int i = 0; i < nboot; i++) qr_say("BOOT %d %s", boot[i].ms, boot[i].name);
+    int bad = 0;
+    for(unsigned i = nlines; i > 0 && i + LINES > nlines && bad < 4; i--) { const char *s = line_text[(i - 1) % LINES]; if(strstr(s, "OUT OF MEM") || strstr(s, "NOT ON DISC") || strstr(s, "ERROR")) { qr_say("LOG %d %.80s", line_sec[(i - 1) % LINES], s); bad++; } }
+    qr_cut();
+    if(!quiet) for(int i = 0; i < qr_len; ) { char *e = memchr(qr_text + i, '\n', qr_len - i); printf("QR: %.*s\n", (int)(e - qr_text) - i, qr_text + i); i = (int)(e - qr_text) + 1; }
+}
+/* the crash: one code with what the photos 1 and 3 say. Whole numbers only (printf takes memory for others). The most important lines first, the rest as far as there is room */
+static void crash_qr(void) {
+    qr_len = 0; qr_limit = qr_room(QR_MAX_VER);
+    qr_say("CT3 STOP T%d", (int)(now_us() / 1000000));
+    qr_say("BUILD %s", build);
+    crash_tell(qr_say);
+    qr_say("NOMEM %d SIZE %lu FOR %08lx", no_mem, (unsigned long)mem_size, (unsigned long)mem_from);
+    qr_say("AT %.12s X %d Y %d Z %d SEG %d KMH %d", cur.name ? cur.name : "NOWHERE", cur.pos[0], cur.pos[1], cur.pos[2], cur.seg, cur.kmh);
+    qr_say("ERRORS PVR %d LATE %d DISC %d BAD %d", cur.pvrerr, cur.late, disc_errors, cur.failed);
+    if(bad_files) qr_say("MISSING %d %s", bad_files, bad_file);
+    qr_say("FILE %s", last_file);
+    if(nlines) qr_say("LOG %d %.60s", line_sec[(nlines - 1) % LINES], line_text[(nlines - 1) % LINES]);
+    qr_show(qr_text, qr_len - 1, QR_MAX_VER, 4);
+}
+
 /* ---------------------------------------------------------------- crash screen: crash.c shows the registers, then these, again and again */
 static void hold(int seconds) {                         /* without interrupts: count pictures of the TV */
     for(int i = 0; i < seconds * 60; i++) {
@@ -421,14 +526,14 @@ static int show_thread(kthread_t *t, void *u) {
 static void crash_pages(int step, const irq_context_t *c) {
     (void)c;
     if(!step) { direct = 1; log_write((const uint8_t *)"\n", 1, 1); return; }
-    crash_text(26, 20 + 24 * 18, 1, YELLOW, "PHOTO 1 OF 3   BUILD"); crash_text(26 + 21 * 12, 20 + 24 * 18, 1, YELLOW, build);
+    crash_text(26, 20 + 24 * 18, 1, YELLOW, "PHOTO 1 OF 4   BUILD"); crash_text(26 + 21 * 12, 20 + 24 * 18, 1, YELLOW, build);
     hold(8);
     page_clear(0);
-    put(0, YELLOW, "PHOTO 2 OF 3   LAST MESSAGES");
+    put(0, YELLOW, "PHOTO 2 OF 4   LAST MESSAGES");
     log_rows(1, 0, ROWS - 1);
     hold(8);
     page_clear(0);
-    put(0, YELLOW, "PHOTO 3 OF 3   BUILD %s", build);
+    put(0, YELLOW, "PHOTO 3 OF 4   BUILD %s", build);
     put(1, WHITE, "RUNNING FOR %d S, NOW %s", (int)(now_us() / 1000000), cur.name ? cur.name : "NOWHERE");
     put(2, WHITE, "POS %d %d %d SEG %d %dKM/H", cur.pos[0], cur.pos[1], cur.pos[2], cur.seg, cur.kmh);
     put(3, WHITE, "VTX %d WANTED %d CARS %d PEOPLE %d", cur.verts, cur.pending, cur.cars, cur.people);
@@ -440,6 +545,10 @@ static void crash_pages(int step, const irq_context_t *c) {
     put(9, GREY, "THREADS");
     thread_row = 10;
     thd_each(show_thread, NULL);
+    hold(8);
+    page_clear(0);
+    qr_side(0, YELLOW, "PHOTO"); qr_side(1, YELLOW, "4 OF 4"); qr_side(3, WHITE, "THE WHOLE"); qr_side(4, WHITE, "SQUARE,"); qr_side(5, WHITE, "SHARP,"); qr_side(6, WHITE, "PLEASE");
+    crash_qr();
     hold(8);
 }
 void diag_stop(const char *title, const char *detail) { crash_stop(title, detail); }
@@ -515,7 +624,7 @@ static void close_page(void) {
     skip = 1; t_frame = 0;
 }
 
-#define TOP_PAGES 5
+#define TOP_PAGES 5                                     /* without the codes, which come after the first page */
 static void pages(int only) {                           /* only: after the benchmark; the test images then go on turning the pages */
     int page = 0, was = -1, frames = 0;
     uint32_t old = ~0u;
@@ -524,16 +633,20 @@ static void pages(int only) {                           /* only: after the bench
         if(fr < sums[cur.place].ram) sums[cur.place].ram = fr;
         if(v < sums[cur.place].vram) sums[cur.place].vram = v;
     }
+    qr_collect();
     open_page();
     for(;;) {
         int logs = 1;
         { int rows = 0; for(unsigned i = nlines > LINES ? nlines - LINES : 0; i < nlines; i++) rows += strlen(line_text[i % LINES]) > LOGCOLS ? 2 : 1; logs = (rows + LOGROWS - 1) / LOGROWS; if(!logs) logs = 1; }
-        int count = TOP_PAGES + logs;
+        int count = TOP_PAGES + qr_parts + logs, p0 = page > qr_parts ? page - qr_parts : 0;      /* p0 = the page without the codes */
         if(page != was) {
             page_clear(0); was = page;
-            put(0, YELLOW, "%s %d/%d  %s", page == 0 ? (benched ? "BENCHMARK" : "RESULT") : page < 4 ? "SLOWEST" : page == 4 ? "BOOT" : "LOG", page + 1, count, build);
-            if(page == 0) page_result(); else if(page < 4) page_worst((page - 1) * 8); else if(page == 4) page_boot(); else log_rows(1, (page - TOP_PAGES) * LOGROWS, LOGROWS);
-            put(17, GREY, "PHOTO PLEASE.  LEFT/RIGHT: PAGE  B: BACK");
+            if(page && !p0) page_qr(page - 1);
+            else {
+                put(0, YELLOW, "%s %d/%d  %s", p0 == 0 ? (benched ? "BENCHMARK" : "RESULT") : p0 < 4 ? "SLOWEST" : p0 == 4 ? "BOOT" : "LOG", page + 1, count, build);
+                if(p0 == 0) page_result(); else if(p0 < 4) page_worst((p0 - 1) * 8); else if(p0 == 4) page_boot(); else log_rows(1, (p0 - TOP_PAGES) * LOGROWS, LOGROWS);
+                put(17, GREY, page ? "PHOTO PLEASE.  LEFT/RIGHT: PAGE  B: BACK" : "PHOTO PLEASE.  RIGHT: QR CODES  B: BACK");
+            }
         }
         pause16();
         cont_state_t s = pad_now();
@@ -679,6 +792,9 @@ void diag_ready(const diag_calls_t *c) {
     for(int i = 0; i < 100; i++) free_ram();
     uint64_t t5 = now_us(); ov_switch(1); for(int i = 0; i < 10; i++) { rec_t r = { .s = q, .fps = i * 1.7f, .cpu = i * 2.3f }; r.s.pos[0] = i * 777; r.s.verts = 1234 * i; ov_numbers(&r); ov_upload(); }
     printf("DIAG TIMING 600 letters: KallistiOS %d us, here %d us; frame %d ns, second %d ns, heap %d us, overlay text %d us\n", (int)(t1 - t0), (int)(t2 - t1), (int)(t3 - t2), (int)(t4 - t4a), (int)(t5 - t4) / 100, (int)(now_us() - t5) / 10);
+    uint64_t t6 = now_us(); qr_make(b, qr_room(QR_VER), QR_VER);
+    uint64_t t7 = now_us(); qr_show(b, qr_room(QR_VER), QR_VER, 5);
+    printf("DIAG TIMING QR code %d us, with the drawing %d us\n", (int)(t7 - t6), (int)(now_us() - t7));
     ov_switch(0); nworst = 0; skip = 1; t_frame = 0;
 #endif
 }
