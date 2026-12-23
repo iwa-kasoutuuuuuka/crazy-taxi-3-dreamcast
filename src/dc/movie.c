@@ -18,7 +18,7 @@ typedef struct { uint32_t size, flags, nraw, ndict; } pkt;      /* flags bit 0: 
 typedef struct { uint32_t at, n; } run;                         /* in groups of 16 bytes = 4 blocks = 8x8 texels */
 
 struct movie {
-    hdr h; file_t f; uint8_t *ring, *own; uint32_t size, total;         /* total = bytes to read, whole sectors */
+    hdr h; file_t f; uint8_t *ring, *own; void (*give)(void *p); uint32_t size, total;         /* total = bytes to read, whole sectors */
     volatile uint32_t wr, rd; volatile int err; int miss;                        /* wr: reading thread, rd: movie_frame */
     uint8_t *img; uint32_t imgsize, groups, nruns; run *runs; uint32_t dict[512]; int have, dirty;
     pvr_ptr_t tex[2]; int front; uint32_t *snd; int vol, sound, loop, started, shown;
@@ -86,7 +86,7 @@ movie_t *movie_open_mem(const void *data, uint32_t len) {
 
 static int get(file_t f, void *dst, uint32_t n) { return fs_read(f, dst, n) == (ssize_t)n ? 0 : -1; }
 
-movie_t *movie_open(const char *path, int vol) {
+static movie_t *open_with(const char *path, int vol, const movie_opts *o) {
     file_t f = fs_open(path, O_RDONLY);
     uint8_t *sec = memalign(32, 2048);
     movie_t *m = NULL;
@@ -96,9 +96,13 @@ movie_t *movie_open(const char *path, int vol) {
     free(sec);
     if(!m) { if(f != FILEHND_INVALID) fs_close(f); return NULL; }
     m->f = f; m->vol = vol; m->size = m->total < MOVIE_RING ? (m->total + CHUNK - 1) / CHUNK * CHUNK : MOVIE_RING;
-    /* in a city the largest free piece can be a little under 1 MB: a smaller ring then, not less than the start needs */
-    while(!(m->ring = m->own = memalign(32, m->size + ((m->h.maxp + 31) & ~31u))) && m->size >= m->h.pre + 7 * CHUNK && m->size > 640 * 1024) m->size -= 4 * CHUNK;
-    m->st.ram += m->size + m->h.maxp;
+    n = (m->h.maxp + 31) & ~31u;
+    if(o && o->take) {                                          /* the memory lies in pieces: a shorter way ahead is better than no film */
+        while(!(m->own = o->take(m->size + n)) && m->size > MOVIE_RING / 4) m->size -= m->size > MOVIE_RING / 2 ? MOVIE_RING / 4 : MOVIE_RING / 8;
+        if(m->own) m->give = o->give;
+    }
+    while(!m->own && !(m->own = memalign(32, m->size + n)) && m->size >= m->h.pre + 7 * CHUNK && m->size > 640 * 1024) m->size -= 4 * CHUNK;
+    m->ring = m->own; m->st.ram += m->size + m->h.maxp;
     if(m->h.al) {
         n = (m->h.al + 2047) & ~2047u; m->snd = memalign(32, n); m->st.ram += n;
         if(!m->snd || fs_seek(f, m->h.ao, SEEK_SET) != (off_t)m->h.ao || get(f, m->snd, n)) { free(m->snd); m->snd = NULL; m->h.al = 0; }    /* silent */
@@ -106,6 +110,7 @@ movie_t *movie_open(const char *path, int vol) {
     if(!m->own || fs_total(f) < (size_t)m->h.vo + m->total || fs_seek(f, m->h.vo, SEEK_SET) != (off_t)m->h.vo) { fail(m, "cannot start"); movie_close(m); return NULL; }
     return m;
 }
+movie_t *movie_open(const char *path, int vol) { return open_with(path, vol, NULL); }
 
 void movie_close(movie_t *m) {
     int i;
@@ -113,7 +118,8 @@ void movie_close(movie_t *m) {
     if(m->sound) aud_stream_close(STREAM);
     if(m->f != FILEHND_INVALID) fs_close(m->f);
     for(i = 0; i < 2; i++) if(m->tex[i]) pvr_mem_free(m->tex[i]);
-    free(m->own); free(m->snd); free(m->img); free(m->runs); free(m);
+    if(m->give) m->give(m->own); else free(m->own);
+    free(m->snd); free(m->img); free(m->runs); free(m);
 }
 
 /* ---- reading */
@@ -300,14 +306,14 @@ static void *read_thread(void *a) {
 }
 
 int movie_play(const char *path, const movie_opts *o) {
-    static const movie_opts none = { 0, 255, 0, 0, 0, 0, NULL, 0, 0, NULL };
+    static const movie_opts none = { 0, 255, 0, 0, 0, 0, NULL, 0, 0, NULL, NULL, NULL };
     reader r;
     kthread_t *th;
     uint32_t old = ~0u, now;
     int st = 0, res, stuck = 0, last = -1, cued = 0;
     if(!o) o = &none;
     memset(&r, 0, sizeof(r)); memset(&movie_last, 0, sizeof(movie_last));
-    if(!(r.m = movie_open(path, o->vol))) return MOVIE_FAILED;
+    if(!(r.m = open_with(path, o->vol, o))) return MOVIE_FAILED;
     sem_init(&r.sem, 0); playing = r.m;
     if(!(th = thd_create(false, read_thread, &r))) { playing = NULL; sem_destroy(&r.sem); movie_close(r.m); return MOVIE_FAILED; }
     for(res = MOVIE_END;;) {

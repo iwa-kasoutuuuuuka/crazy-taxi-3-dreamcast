@@ -28,6 +28,10 @@ int aud_stream_fill(int s) { (void)s; if(!srd || soff >= slen) return 0; uint32_
 void aud_update(void) { if(srd && !s0) s0 = now_us; }
 void aud_stream_close(int s) { (void)s; srd = NULL; s0 = 0; }
 static int froze; void aud_stream_freeze(int s, int on) { CK(s == 1); froze += on ? 1 : -1; }
+/* ---- memory in pieces: no piece larger than most */
+static size_t most; static int took, gave;
+static void *take(size_t n) { void *p = n > most ? NULL : memalign(32, n); took += p != NULL; return p; }
+static void give(void *p) { gave++; free(p); }
 /* ---- movie_play: real threads, the clock advances one screen frame per pvr_wait_ready */
 cont_state_t pad; static int tick_n, press; static void tick(void) { tick_n++; pad.buttons = tick_n < 20 || tick_n == press ? 8 : 0; }
 /* the lid is open for `open` s from the 60th picture of the screen on: reads fail from a little earlier on, the tick comes back when it is closed */
@@ -74,6 +78,9 @@ int main(int c, char **v) {
       tick_n = 0; o.skip = 0; o.frames = 40; press = 30; CK(movie_play("x", &o) == MOVIE_END && movie_last.shown + movie_last.dropped <= 42);
       for(int k = 0; k < 3; k++) { o.frames = 0; o.tick = lid; tick_n = 0; open_s = (double[]){ 0, 5, 300 }[k]; double a = now_us; CK(movie_play("x", &o) == MOVIE_END && movie_last.shown + movie_last.dropped == n && movie_last.dropped < 6 && !froze); printf("lid open %.0f s: %u shown, %u dropped, %.1f s in all\n", open_s, movie_last.shown, movie_last.dropped, (now_us - a) / 1e6); }
       for(int k = 1; k < 8; k++) { refuse = 0; o.tick = NULL; fail_at = k; int r = movie_play("x", NULL); CK(r == (k <= 4 ? MOVIE_END : MOVIE_FAILED)); fail_at = 0; refuse = 0; }     /* a piece that is read at the 5th try, and one that never is */
+      o.frames = 0; o.take = take; o.give = give; press = 0;
+      static const uint32_t ring[4][2] = { { 2048, 1024 }, { 900, 768 }, { 330, 256 }, { 0, 256 } };      /* KB: largest piece, ring that is made then; the last one with memalign */
+      for(int i = 0; i < 4; i++) { most = ring[i][0] * 1024; took = gave = 0; tick_n = 0; CK(movie_play("x", &o) == MOVIE_END && movie_last.shown + movie_last.dropped == n && took == (i < 3) && gave == took && movie_last.ram >= ring[i][1] * 1024 && movie_last.ram < ring[i][1] * 1024 + 262144); printf("ring %u KB: %u shown, %u late\n", ring[i][1], movie_last.shown, movie_last.late); }
       budget = file.n / 2; CK(movie_play("x", NULL) == MOVIE_FAILED); budget = ~(size_t)0; CK(!opens && !vram && !srd); CK(movie_play("x", NULL) == MOVIE_END); }
     /* damaged input: nothing may crash, hang or leak; the result is an ordinary error or a wrong picture */
     printf("damaged files, base %s\n", small); slurp(small); F good = file; int refused = 0, stopped = 0, played = 0; uint32_t vo; memcpy(&vo, good.d + 36, 4); file.d = NULL;

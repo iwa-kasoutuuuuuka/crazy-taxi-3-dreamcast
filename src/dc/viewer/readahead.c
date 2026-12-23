@@ -354,7 +354,7 @@ void *ra_claim(size_t n) {
             while(in_hall(b->mem) && b->mem < p + n && p < b->mem + b->k * SEC) {
                 if(b->state == LOADING) { cond_wait(&change, &lock); continue; }
                 uint8_t *q = room() < (size_t)b->k * SEC + 256 * 1024 ? NULL : __real_memalign(32, b->k * SEC);
-                if(q) { memcpy(q, b->mem, b->k * SEC); b->mem = q; } else clear(b);
+                if(q) { memcpy(q, b->mem, b->k * SEC); b->mem = q; } else { b->mem = NULL; b->state = QUEUED; stuck = 0; cond_broadcast(&change); }      /* no room now: it is read again when there is some. Nobody would ask for it a second time */
             }
         }
     }
