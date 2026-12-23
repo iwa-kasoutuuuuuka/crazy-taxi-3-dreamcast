@@ -10,6 +10,8 @@
 #include <dc/biosfont.h>
 #include "citydraw.h"
 #include "zones.c"                                      /* which objects the original draws from where */
+static void big_free(void *p);
+#define PVS_FREE big_free
 #include "pvs.c"                                        /* which meshes can be seen from where, worked out beforehand */
 #include "ui.h"
 #include "drive_replay.h"
@@ -113,7 +115,7 @@ static uint8_t **cchunk;
 static int ncar;
 static const ctpk_texture_t *cur_tex;
 static const pvr_ptr_t *cur_tx;
-static void *colbuf;
+static void *colbuf, *colcells;                          /* the collision file, and its decoded cells */
 
 static file_t fd = FILEHND_INVALID;
 static mutex_t io_lock = MUTEX_INITIALIZER;
@@ -152,8 +154,9 @@ static void do_sound(const drive_info_t *d, unsigned hit, int steps) {
 static void read_land(void);
 static void read_pass(void);
 static void read_voice(void);
+static void *rp_file;                                   /* further down */
 static volatile int late_go;                            /* what the player does not miss in the first seconds of a drive is read during the countdown, a piece at a time */
-static int late_work(void) { return bigscreen_more(0) || sound_voices_more(0); }
+static int late_work(void) { return bigscreen_more(0) || (!rp_file && sound_voices_more(0)); }      /* the replays on the disc need their memory and the drive for the next scenes, and nobody speaks there */
 static void *io_thread(void *p) {
     (void)p;
     for(;;) {
@@ -199,6 +202,8 @@ static void norm(float *a) { float k = frsqrt(dot(a, a)); a[0] *= k; a[1] *= k; 
 static void wait_pvr(void);
 static void idle_pvr(void);
 static void *whole_file(const char *fn, size_t *size);
+static void *big(size_t n);
+static void col_drop(void) { big_free(colbuf); free(colcells); colbuf = colcells = NULL; }
 static void unload_city(void) {
     while(io_chunk >= 0 || late_go) thd_pass();
     zones_free(); pvs_free();
@@ -206,7 +211,7 @@ static void unload_city(void) {
     if(slot) for(uint32_t i = 0; i < hd.chunk_count; i++) free(slot[i].data);
     cd_hide = 0;
     if(txaddr) for(uint32_t i = 0; i < hd.texture_count; i++) if(txaddr[i]) pvr_mem_free(txaddr[i]);
-    free(colbuf); colbuf = NULL;
+    col_drop();
     free(slot); free(txaddr); free(dir); free(tex); free(path);
     free(join_buf); free(by_pos); free(pos_of); join_buf = NULL; by_pos = pos_of = NULL;
     slot = NULL; txaddr = NULL; dir = NULL; tex = NULL; path = NULL; npath = 0; resident = 0;      /* npath of the last city with no path: start_car crashed when xx.cam did not open */
@@ -325,19 +330,23 @@ static int have_man, man_parts;
 static ct_part man_part[CT_NODES];
 static float man_t = 20.0f;
 
-static void *whole_file(const char *fn, size_t *size) {
+/* the large files of a place, 0.3 to 1.4 MB each: into the room that is kept for them (readahead.c) */
+static void *big(size_t n) { void *p = ra_claim(n); return p ? p : memalign(32, (n + 31) & ~(size_t)31); }
+static void big_free(void *p) { if(!ra_lend(p)) free(p); }
+static void *read_whole(const char *fn, size_t *size, int large) {
     file_t f = fs_open(fn, O_RDONLY);
     void *p = NULL;
     if(f == FILEHND_INVALID) return NULL;
     *size = fs_total(f);
-    if((p = memalign(32, (*size + 31) & ~(size_t)31))) {
+    if((p = large ? big(*size) : memalign(32, (*size + 31) & ~(size_t)31))) {
         int ok = 0;
         for(int k = 0; k < 3 && !ok; k++) ok = fs_seek(f, 0, SEEK_SET) == 0 && fs_read(f, p, *size) == (ssize_t)*size;
-        if(!ok) { free(p); p = NULL; }
+        if(!ok) { big_free(p); p = NULL; }
     }
     fs_close(f);
     return p;
 }
+static void *whole_file(const char *fn, size_t *size) { return read_whole(fn, size, 0); }
 
 static size_t chars_n;
 static const void *chars_map(void) {                    /* who is made of what: once for drivers, pedestrians and customers */
@@ -455,9 +464,9 @@ static void *wallbuf;
 static int load_collision(const char *name) {
     char fn[32];
     size_t nw = 0;
-    free(wallbuf);
+    big_free(wallbuf);
     sprintf(fn, "/cd/%s.wal", name); coming(fn, 0, 0);
-    wallbuf = whole_file(fn, &nw);
+    wallbuf = read_whole(fn, &nw, 1);
     if(!wallbuf || !drive_walls(wallbuf, nw)) { printf("CT3DC: no walls\n"); return 0; }      /* drive.c would go on with the freed walls of the last city */
     uint32_t head[DRIVE_HEAD / 4];
     int ok = 0;
@@ -466,10 +475,12 @@ static int load_collision(const char *name) {
     if(f == FILEHND_INVALID) return 0;
     size_t len = fs_total(f);
     if(fs_read(f, head, DRIVE_HEAD) == DRIVE_HEAD) {
-        size_t need = drive_need(head);
+        size_t need = drive_need(head), cells = drive_cache(head);
         fs_seek(f, 0, SEEK_SET);
-        if(need && (colbuf = memalign(32, need))) ok = fs_read(f, colbuf, len) == (ssize_t)len && drive_load(colbuf, need, len);
-        printf("CT3DC: collision %lu bytes, %s\n", (unsigned long)need, ok ? "ok" : colbuf ? "bad file" : "out of memory");
+        /* the file in the place that is kept for it, the decoded cells beside it: a single piece of 1.8 MB (ac) was not to be had after the two other cities, and the drive did not begin */
+        if(need && (colbuf = big(need - cells)) && (!cells || (colcells = memalign(32, cells)))) ok = fs_read(f, colbuf, len) == (ssize_t)len && drive_load_at(colbuf, need - cells, len, colcells, cells);
+        if(cells && !colcells) col_drop();
+        printf("CT3DC: collision %lu + %lu bytes, %s\n", (unsigned long)(need - cells), (unsigned long)cells, ok ? "ok" : colbuf ? "bad file" : "out of memory");
     }
     fs_close(f);
     return ok;
@@ -530,8 +541,8 @@ static int load_city(const char *name) {
     sprintf(fn, "/cd/%s.pvs", name); coming(fn, 0, 0);
     if((c = fs_open(fn, O_RDONLY)) != FILEHND_INVALID) {        /* not there, or no memory for it: everything is drawn */
         size_t n = fs_total(c);
-        void *z = memalign(32, n + 32);
-        if(z && fs_read(c, z, n) != (ssize_t)n) { free(z); z = NULL; }
+        void *z = big(n + 32);
+        if(z && fs_read(c, z, n) != (ssize_t)n) { big_free(z); z = NULL; }
         fs_close(c);
         cd_hide = pvs_set(z, n, hd.chunk_count);
         printf("CT3DC: hidden meshes %s\n", cd_hide ? "ok" : "not usable");
@@ -827,7 +838,7 @@ static GameOut go;
 static int night;
 static int lamps_off;                                   /* switched off by hand, 0x23850: only where they burn; the original's button is the right stick, here X without a customer (with one X shows the destination again, 0x5B180) */
 
-static void *trfbuf, *tcar;             /* xx.trf: lanes; trafcar.pak without its textures: all car models */
+static void *trfbuf, *tcar, *tcar_mem;  /* xx.trf: lanes; trafcar.pak without its textures: all car models (tcar = NULL: not read), and their memory, which stays */
 static size_t trflen;
 static int car_layer;                                   /* SMALL APPLE: 0 = streets, 1 and 2 = below (0x223590) */
 static int taxi_wet; static float wet_y;                 /* the taxi is under the surface of water; its height */
@@ -854,22 +865,23 @@ static void load_traffic(int city) {
     tex_file = "trafcar.pak"; coming(tex_file, 0, 0);
     if((fd = fs_open("/cd/trafcar.pak", O_RDONLY)) != FILEHND_INVALID) {
         if(read_at(0, &h, sizeof(h)) && h.magic == CTPK_MAGIC && h.version == CTPK2_VERSION && h.chunk_count < 224) {
-            uint32_t end = 0, use = !cx_own() && city < 2 ? h.chunk_count : h.reserved[0] ? h.reserved[0] : h.chunk_count;      /* the last parts only stand about in WEST COAST and GLITTER OASIS */
-            if(tcar && ntcar != (int)use) { free(tcar); tcar = NULL; free((void *)tdir); tdir = NULL; ntcar = 0; }
+            uint32_t end = 0, full = 0, use = !cx_own() && city < 2 ? h.chunk_count : h.reserved[0] ? h.reserved[0] : h.chunk_count;      /* the last parts only stand about in WEST COAST and GLITTER OASIS */
+            if(tcar && ntcar != (int)use) { tcar = NULL; free((void *)tdir); tdir = NULL; ntcar = 0; }
             free(ttex); free(ttx); free(ttcw);
             ttex = memalign(32, h.texture_count * sizeof(*ttex)); ttx = calloc(h.texture_count, sizeof(*ttx)); ttcw = calloc(h.texture_count, sizeof(*ttcw));
             ok = ttex && ttx && ttcw && read_at(h.texture_dir_offset, ttex, h.texture_count * sizeof(*ttex));
             if(!tcar) {
-                ctpk_dir_t *d = memalign(32, use * sizeof(*d));
-                ok = ok && d && read_at(h.chunk_dir_offset, d, use * sizeof(*d));
-                for(uint32_t i = 0; ok && i < use; i++) if(d[i].offset + d[i].size > end) end = d[i].offset + d[i].size;
-                ok = ok && (tcar = memalign(32, end - h.chunk_data_offset)) && read_at(h.chunk_data_offset, tcar, end - h.chunk_data_offset);
+                ctpk_dir_t *d = memalign(32, h.chunk_count * sizeof(*d));
+                ok = ok && d && read_at(h.chunk_dir_offset, d, h.chunk_count * sizeof(*d));
+                for(uint32_t i = 0; ok && i < h.chunk_count; i++) { if(d[i].offset + d[i].size > full) full = d[i].offset + d[i].size; if(i + 1 == use) end = full; }
+                if(ok && !tcar_mem) tcar_mem = memalign(32, full - h.chunk_data_offset);       /* for all of them, once: after SMALL APPLE there was no piece of 0.8 MB left, and no traffic */
+                ok = ok && (tcar = tcar_mem) && read_at(h.chunk_data_offset, tcar, end - h.chunk_data_offset);
                 for(uint32_t i = 0; ok && i < use; i++) d[i].offset -= h.chunk_data_offset;
                 tdir = d; ntcar = ok ? use : 0;
                 memset(tfind, 0, sizeof(tfind));
                 for(int i = 0; i < ntcar; i++) { uint32_t q = TFIND(d[i].id); while(tfind[q]) q = (q + 1) & 255; tfind[q] = i + 1; }
             }
-            if(!ok) { free(tcar); tcar = NULL; free((void *)tdir); tdir = NULL; ntcar = 0; }      /* nothing half read may stay for the next round */
+            if(!ok) { tcar = NULL; free((void *)tdir); tdir = NULL; ntcar = 0; }      /* nothing half read may stay for the next round */
             ttexn = h.texture_count; tex_mask = cx_falls() ? 7u : cx_own() ? 1u | 4u : 1u << city | (city < 2 ? 8u : 0u);      /* the trucks of 1-F are cars of SMALL APPLE */
             ok = ok && load_textures(&h, ttex, ttx);
             tex_mask = 0;
@@ -881,7 +893,7 @@ static void load_traffic(int city) {
     fd = keep; tex_file = NULL;
     if(!ok) {                                           /* nothing half read may stay for the next round */
         for(uint32_t i = 0; ttx && i < ttexn; i++) if(ttx[i]) pvr_mem_free(ttx[i]);
-        ttexn = 0; free(tcar); tcar = NULL; free((void *)tdir); tdir = NULL; ntcar = 0;
+        ttexn = 0; tcar = NULL; free((void *)tdir); tdir = NULL; ntcar = 0;
     }
     if(cx_own()) return;
     coming(fn[city], 0, 0);
@@ -1799,7 +1811,7 @@ static void drop_city(void) {                           /* everything that belon
     idle_pvr(); pvr_set_bg_color(0, 0, 0);
     while(land_ask >= 0) thd_pass();
     pass_close(); unload_city(); scenery_free(); drive_traffic(NULL, 0, 0); drive_people(NULL, 0, NULL); drop_pack(&prp); drop_pack(&pedpak); rail_drop(); nthing = npeople = 0;
-    free(wallbuf); wallbuf = NULL; free(gambuf); gambuf = NULL; have_game = 0;
+    big_free(wallbuf); wallbuf = NULL; free(gambuf); gambuf = NULL; have_game = 0;
     for(uint32_t i = 0; i < ttexn; i++) if(ttx[i]) pvr_mem_free(ttx[i]);
     ttexn = 0; free(trfbuf); trfbuf = NULL;
     for(int i = 0; i < UI_SETS; i++) ui_free(i);
@@ -2299,6 +2311,7 @@ static void record_stop(void) {
     rec.knock = krec.k; rec.knocks = (uint32_t)krec.n; if(krec.n) printf("RECORD %ld knocks, %ld dropped\n", (long)krec.n, (long)krec.lost);
     /* the city is often gone by now and cx_now is -1: what counts is what was recorded */
     if(erec_on) { if(!cxeWhen(erec.w, erec.n, CXE_END)) cxeAdd(&erec, rec.tick, CXE_END); rec.ev = erec.w; rec.evs = (uint32_t)erec.n; rec.evSeed = erec_seed; }
+    rec.keep = sky_kept.n ? sky_kept.k : NULL; rec.keepSize = sizeof(SkyKey); rec.keepCap = (uint32_t)sky_kept.cap; rec.keepHead = (uint32_t)sky_kept.head; rec.keeps = (uint32_t)sky_kept.n;      /* saved without its beginning: aircraft and boats go on from there */
     if(pins) { pinRecEnd(pins); rec.pin = (const uint16_t *)pins_mem; rec.pins = (uint32_t)pins->n; if(pins->n) printf("RECORD %ld points of pins, %ld dropped\n", (long)pins->n, (long)pins->lost); }
     rec.score = go.total; rec.user[0] = rcPack(vehicle(), play.driver, rec_stage, rec_night);
     { time_t t = time(NULL); struct tm d; if(localtime_r(&t, &d)) rec.user[1] = (uint32_t)((d.tm_year + 1900) * 10000 + (d.tm_mon + 1) * 100 + d.tm_mday); }
@@ -2846,7 +2859,7 @@ int main(void) {
     diag_boot("GRAPHICS"); pvr_init(&pp);
     crash_init(); diag_boot("THREADS");
     watch_pvr();
-    ra_init();
+    ra_init(); ui_room = big; ui_room_free = big_free;
     pvr_set_zclip(1e-9f);                               /* the sea reaches past w = 10000 */
     note_tex = pvr_mem_malloc(512 * 32 * 2);
     note_text("LOADING");
@@ -2903,7 +2916,7 @@ new_round:
 bench:
     if(diag_bench_on()) showing = 0;                    /* it may start in the middle of the ending */
     if(showing) { attract = demo = 0; ci = play.city; }
-    else if(menus && !diag_bench_on()) { sound_quiet(); drop_city(); note_frame("LOADING"); sound_scene(-1); ahead_always(); attract = !run_menu(); demo = attract || auto_menu; ci = play.city; crash_watchdog(60); }
+    else if(menus && !diag_bench_on()) { sound_quiet(); drop_city(); sound_voices_drop(); note_frame("LOADING"); sound_scene(-1); ahead_always(); attract = !run_menu(); demo = attract || auto_menu; ci = play.city; crash_watchdog(60); }
     if(diag_bench_on()) {                               /* diag.c says what is next; the round goes as with start.txt "ac", "lv", "sa", "x0" */
         int c, x;
         replay_close(); drop_city(); sound_quiet(); note_frame("BENCHMARK");
@@ -2929,6 +2942,8 @@ bench:
     int here = cx_now >= 0 ? DIAG_STAGE : ci;
     diag_load(1, here); crash_watchdog(60); crash_stage("car");
     if(rp && rp_file) ra_drop(RA_MENU);                 /* 2.5 MB for the scenes to come */
+    while(late_go) thd_pass();
+    sound_voices_drop();                                /* the lines are read again in the countdown (late_work) */
     ahead_load(!rp);
     load_ride(play.ride);
     have_car = load_car(vehicle());

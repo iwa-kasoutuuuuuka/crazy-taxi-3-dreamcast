@@ -81,12 +81,14 @@ int ui_load_mem(int set, const void *image, size_t size) {
     return 1;
 }
 
+void *(*ui_room)(size_t n); void (*ui_room_free)(void *p);
 int ui_load_file(int set, const char *fn) {
     file_t f = fs_open(fn, O_RDONLY); int ok = 0;
     if(f == FILEHND_INVALID) return 0;
-    size_t n = fs_total(f); void *b = n > 64 && n < (4u << 20) ? memalign(32, (n + 31) & ~(size_t)31) : NULL;
+    size_t n = fs_total(f); void *b = n > 64 && n < (4u << 20) ? ui_room ? ui_room(n) : memalign(32, (n + 31) & ~(size_t)31) : NULL;
     for(int k = 0; b && k < 3; k++) if(fs_seek(f, 0, SEEK_SET) == 0 && fs_read(f, b, n) == (ssize_t)n) { ok = ui_load_mem(set, b, n); break; }      /* a read error is often gone the next time */
-    free(b); fs_close(f);
+    if(b && ui_room) ui_room_free(b); else free(b);
+    fs_close(f);
     if(ok && set == UI_SET_MENU) ja_load(JA_MENU); else if(ok && set == UI_SET_HUD) ja_load(JA_HUD);
     return ok;
 }

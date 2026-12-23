@@ -11,12 +11,14 @@ static SkyPlay *sky; static void *sky_mem; static int sky_ok;      /* a replay o
 static void sky_drop(void) { free(sky); free(sky_mem); sky = NULL; sky_mem = NULL; sky_ok = 0; }
 static SkyKept sky_kept;                                /* of the last drive: how they were at the beginning of every block of the recording */
 static void *rp_card;                                   /* further down in viewer.c */
-/* Without a state of the recording (a file from the memory card) everything is done again from the first step of the drive: up to 1.4 s after half an hour. So it is called while the
+/* Without a state of the recording (an older file from the memory card) everything is done again from the first step of the drive: up to 1.4 s after half an hour. So it is called while the
  * loading picture is there; rail_step does it for a replay that begins without loading */
 static void sky_open(int city, uint32_t seed, void (*idle)(void)) {
     if(sky_ok || !rp || rp_file || !railpak.mem) return;
     sky_ok = -1;
-    if((sky = malloc(sizeof(*sky))) && (sky_mem = malloc(SKY_KEYS * sizeof(SkyKey))) && skyOpen(sky, city, rp->evs ? rp->evSeed : seed, rp->first, rp->evs ? rp->ev : NULL, (int)rp->evs, rp_card ? NULL : skyFrom(&sky_kept, rp->first), sky_mem, SKY_KEYS * sizeof(SkyKey), idle)) sky_ok = 1;
+    const SkyKey *from = !rp_card ? skyFrom(&sky_kept, rp->first) : rp->keeps && rp->keepSize == sizeof(SkyKey) ? rp->keep : NULL;
+    if(rp_card && from && ((uint32_t)from->step > rp->first + 1 || !skyKeyOk(from, city))) from = NULL;
+    if((sky = malloc(sizeof(*sky))) && (sky_mem = malloc(SKY_KEYS * sizeof(SkyKey))) && skyOpen(sky, city, rp->evs ? rp->evSeed : seed, rp->first, rp->evs ? rp->ev : NULL, (int)rp->evs, from, sky_mem, SKY_KEYS * sizeof(SkyKey), idle)) sky_ok = 1;
     else { sky_drop(); sky_ok = -1; }
 }
 static BoatSpray spray;

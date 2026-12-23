@@ -73,7 +73,13 @@ int main(int c, char **v) {
         printf("%s %u %u\n", F[i], S[i], L[i]);
     }
     pthread_t t[3]; for(int i = 0; i < 3; i++) pthread_create(&t[i], NULL, reader, (void *)(size_t)(sd * 10 + i));
+    struct { uint8_t *p, v; size_t n; } C[8] = { 0 }; int claims = 0, lent = 0;      /* pieces of the room for large files: nobody may write to them between ra_claim and ra_lend */
     for(int k = 0; k < 1500; k++) {
+        if(rand() % 6 == 0) {
+            int c = rand() % 8;
+            if(C[c].p) { for(size_t i = 0; i < C[c].n; i++) if(C[c].p[i] != (uint8_t)(C[c].v + i * 7)) { printf("claimed piece was written to\n"); fails++; break; } if(!ra_lend(C[c].p)) { printf("not taken back\n"); fails++; } C[c].p = NULL; lent++; }
+            else if((C[c].p = ra_claim(C[c].n = 1 + (size_t)rand() % (rand() % 2 ? 66000 : 1400000)))) { C[c].v = (uint8_t)++claims; for(size_t i = 0; i < C[c].n; i++) C[c].p[i] = (uint8_t)(C[c].v + i * 7); }
+        }
         if(k == 750 && sd == 3) spoil = 1;
         int f = rand() % 8; uint32_t o = rand() % 4 ? 0 : (uint32_t)rand() % (L[f] * 2048), n = rand() % 3 ? 0 : 1 + (uint32_t)rand() % 700000;
         ra_want(F[f], o, n, rand() % 9 ? 1 << rand() % 5 : RA_COMMON);
@@ -84,6 +90,9 @@ int main(int c, char **v) {
         if(rand() % 9 == 0) ra_hold(rand() % 3 == 0);
         thd_sleep(rand() % 300); if(k % 300 == 0) ra_print("test");
     }
+    if(ra_claim(64 << 20)) { printf("claimed too much\n"); fails++; }
+    if(!claims || !lent || ra_lend(&claims)) { printf("claims %d, lent %d\n", claims, lent); fails++; }
+    for(int c = 0; c < 8; c++) if(C[c].p) ra_lend(C[c].p);
     ra_hold(0); ra_hurry(1); ra_want("ac.wal", 0, 0, 2); quit = 1; for(int i = 0; i < 3; i++) pthread_join(t[i], NULL);
     if(limit < 1700 * 1024) { printf("fails %d (never room for the thread)\n", fails); return fails != 0; }
     ra_drop(127); ra_want("ac.wal", 0, 0, 2); for(int i = 0; !ra_ready("ac.wal", 0, 0); i++) { thd_sleep(1000); if(ra_lost() || !ra_busy()) ra_want("ac.wal", 0, 0, 2); /* one failed command: its block is dropped, whoever needs it asks again */ if(i > 5000) { printf("never ready\n"); return 1; } }

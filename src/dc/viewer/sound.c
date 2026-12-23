@@ -5,6 +5,7 @@
 #include "carsound.h"
 #include "stage_sound.h"
 #include "disc.h"
+#include "readahead.h"
 #include <math.h>
 /* below LOW ms the disc thread refills the whole buffer in one go: few seeks, about 0.2 round trips per second */
 #define LOW 2500
@@ -323,6 +324,8 @@ static aud_bank *vox(const char *fn, file_t *f) {       /* stays open: lines are
     return b;
 }
 static aud_bank *kept;
+static void *voice_room(size_t n) { void *p = ra_claim(n); return p ? p : ra_spare(n, 1536 * 1024); }       /* the streets of the city come first */
+static void voice_free(void *p) { if(!ra_lend(p)) free(p); }
 void sound_voices(const char *driver, aud_bank **pass, aud_bank **drv) {
     static file_t fp = FILEHND_INVALID, fdrv = FILEHND_INVALID;
     static aud_bank *bp, *bd;
@@ -331,7 +334,7 @@ void sound_voices(const char *driver, aud_bank **pass, aud_bank **drv) {
     if(on && !bp) {
         bp = vox("/cd/pass.vox", &fp);
         kept = bp;
-        printf("CT3DC: lines kept in RAM: %d bytes\n", aud_vox_keep(bp, 0x1010000, 0x103FFFF));     /* announcer and street: they are said at once or not at all. Once per start of the program */
+        printf("CT3DC: lines for RAM: %d bytes\n", aud_vox_keep(bp, 0x1010000, 0x103FFFF, voice_room, voice_free));     /* announcer and street: they are said at once or not at all. Read during the countdown of every drive */
     }
     if(on && driver != now) {
         if(bd) { aud_bank_free(bd); fs_close(fdrv); }
@@ -340,6 +343,7 @@ void sound_voices(const char *driver, aud_bank **pass, aud_bank **drv) {
     *pass = bp; *drv = bd;
 }
 int sound_voices_more(int go) { return on ? aud_vox_more(kept, go) : 0; }
+void sound_voices_drop(void) { if(on) aud_vox_drop(kept); }
 int sound_low(void) { return on && (first == 2 || song_want != NOTHING || say_want || long_want || load_want || speech_low() || low(0) || low(1) || song_over()); }
 int sound_ms(void) { return aud_stream_ms(SONG[cur]); }
 int sound_holds(void) { return (int)aud_underruns; }

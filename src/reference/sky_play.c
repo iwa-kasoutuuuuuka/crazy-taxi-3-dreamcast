@@ -18,6 +18,16 @@ const SkyKey *skyFrom(const SkyKept *r, uint32_t first) {
     int i; for (i = r->n - 1; i >= 0; i--) { const SkyKey *k = &r->k[(r->head + i) % r->cap]; if ((uint32_t)k->step <= first + 1) return k; }
     return NULL;
 }
+_Static_assert(sizeof(SkyKey) == 512 && sizeof(int32_t) == sizeof(float), "RPYK of the replay files: another shape needs another version there");
+static int real(const float *f, int n) { uint32_t u; while (n--) { memcpy(&u, f++, 4); if ((u & 0x7f800000u) == 0x7f800000u || !(f[-1] > -2e6f && f[-1] < 2e6f)) return 0; } return 1; }
+static int within(const int32_t *v, int n) { while (n--) { if (*v < -400000000 || *v > 400000000) return 0; v++; } return 1; }
+int skyKeyOk(const SkyKey *k, int city) {
+    Fly f; Boats b, z; if (city < 0 || city > 2 || k->step < 0 || k->step > 0x1000000 || k->plane < 0 || k->plane > 1) return 0;
+    memset(&f, 0, sizeof f); memcpy(&f, k->f, sizeof k->f); boatInit(&z, city); b = z; memcpy(&b, k->b, sizeof k->b);
+    return f.city == city && f.timer >= -1 && f.timer <= k->step && f.air.seg >= 0 && f.air.seg <= k->step && real(f.pos, 3) && real(f.vel, 3) && real(&f.lift, 1) && within(f.rot, 3) && within(f.rate, 2) && within(&f.rotor, 1)
+        && real(&f.air.t, 1) && real(f.air.key[0], 48) && real(f.air.last, 3) && real(f.air.dir, 3) && real(f.air.coef[0], 12) && within(f.air.pose, 3)
+        && b.city == city && b.first == z.first && b.n == z.n && real(b.moved[0], BOAT_PUSH * 2) && real(b.at, 3) && real(b.vel, 3) && real(&b.turn, 1) && real(&b.throttle, 1) && real(&b.screw, 1) && within(b.rot, 3) && within(&b.angle, 1) && b.timer >= 0 && b.timer <= k->step;
+}
 static void take(SkyPlay *p) {
     int i;
     if (p->keys >= p->cap) { for (i = 0; i < p->cap / 2; i++) p->key[i] = p->key[i * 2]; p->keys = p->cap / 2; p->every *= 2; }      /* 普通の記録(8分)では起きない。以後、戻した時に飛行機の道筋が少し変わりうる */

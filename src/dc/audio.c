@@ -30,7 +30,10 @@
 
 typedef struct { uint32_t id, off, bytes, n, ls, rate; int16_t cb; uint8_t loop, vol; uint32_t voices; } ent;   /* 32 bytes, as in the file */
 typedef struct { char magic[4]; uint32_t count, data, size, big, leak, pad[2]; } bankhdr;
-struct aud_bank { uint32_t ram, count, data; aud_read_fn rd; void *user; ent *e; uint8_t *keep; uint32_t k0, k1; volatile uint32_t got; int bad; };     /* keep: bytes k0..k1 of the data, in main RAM, got bytes of them so far */
+#define KPIECES  24
+#define KBYTES   65536
+typedef struct { uint32_t from, to, at, n; uint8_t *mem; } kpiece;       /* the lines from..to of the data: n bytes of the file from at on */
+struct aud_bank { uint32_t ram, count, data; aud_read_fn rd; void *user; ent *e; aud_room_fn get; aud_free_fn give; int pieces, bad; volatile int kept; kpiece k[KPIECES]; };     /* the first kept of the pieces are in main RAM */
 typedef struct { char magic[4]; uint32_t rate, ch, frames, loop, blk, vol, leak, pad; } strhdr;
 
 typedef struct { int ch, gen, on, own, loop, rate, base, vol, pan, slot, soft; uint32_t group, n, serial, freq; float left; uint64_t t, end; const aud_bank *b; } voice;
@@ -153,25 +156,49 @@ static const ent *find(const aud_bank *b, uint32_t id) {
     return lo < b->count && b->e[lo].id == id ? &b->e[lo] : NULL;
 }
 int aud_has(const aud_bank *b, uint32_t id) { return b && find(b, id); }
-static int kept(const aud_bank *b, const ent *e) { return b->keep && e->off >= b->k0 && e->off + ((e->bytes + 31) & ~31) <= b->k0 + b->got; }
-int aud_vox_kept(const aud_bank *b, uint32_t id) { const ent *e = b && b->keep ? find(b, id) : NULL; return e && kept(b, e); }
-int aud_vox_keep(aud_bank *b, uint32_t first, uint32_t last) {
-    uint32_t i, lo = 0xFFFFFFFF, hi = 0;
-    if(!b || b->ram || b->keep) return 0;
-    for(i = 0; i < b->count; i++) if(b->e[i].id >= first && b->e[i].id <= last) { uint32_t end = b->e[i].off + ((b->e[i].bytes + 31) & ~31); if(b->e[i].off < lo) lo = b->e[i].off; if(end > hi) hi = end; }
-    if(hi <= lo) return 0;
-    b->k0 = lo; b->k1 = hi; b->got = 0;
-    if(!(b->keep = memalign(32, hi - lo))) return 0;
-    return (int)(hi - lo);
+static void vstop(voice *v);
+/* a line in main RAM, NULL = it is not there */
+static const uint8_t *kept(const aud_bank *b, const ent *e) {
+    uint32_t n = (e->bytes + 31) & ~31;
+    for(int i = 0; i < b->kept; i++) { const kpiece *k = &b->k[i]; if(e->off >= k->from && e->off + n <= k->to) return k->mem + (b->data + e->off - k->at); }
+    return NULL;
+}
+int aud_vox_kept(const aud_bank *b, uint32_t id) { const ent *e = b && b->kept ? find(b, id) : NULL; return e && kept(b, e); }
+int aud_vox_keep(aud_bank *b, uint32_t first, uint32_t last, aud_room_fn get, aud_free_fn give) {
+    uint32_t i, from = 0, all = 0;
+    if(!b || b->ram || b->pieces) return 0;
+    b->get = get; b->give = give;
+    while(b->pieces < KPIECES) {              /* whole lines, whole sectors */
+        kpiece *k = &b->k[b->pieces];
+        uint32_t lo = 0xFFFFFFFF, to = 0, most;
+        for(i = 0; i < b->count; i++) if(b->e[i].id >= first && b->e[i].id <= last && b->e[i].off >= from && b->e[i].off < lo) lo = b->e[i].off;
+        if(lo == 0xFFFFFFFF) break;
+        k->at = (b->data + lo) & ~2047; most = k->at + KBYTES - b->data;
+        for(i = 0; i < b->count; i++) if(b->e[i].id >= first && b->e[i].id <= last && b->e[i].off >= lo) { uint32_t end = b->e[i].off + ((b->e[i].bytes + 31) & ~31); if(end <= most && end > to) to = end; }
+        if(!to) { from = lo + 1; continue; }                /* longer than a piece: stays on the disc */
+        k->from = lo; k->to = from = to; k->n = b->data + to - k->at; all += k->n; b->pieces++;
+    }
+    for(i = 0; i + 1 < (uint32_t)b->pieces; i++) b->k[i].n = (b->k[i].n + 2047) & ~2047;      /* not the last one, it may be the end of the file */
+    return (int)all;
 }
 int aud_vox_more(aud_bank *b, int go) {
-    if(!b || !b->keep || b->got == b->k1 - b->k0 || b->bad > 3) return 0;
+    if(!b || b->kept == b->pieces || b->bad > 3) return 0;
     if(!go) return 1;
-    uint32_t n = b->k1 - b->k0 - b->got, k = 65536 - ((b->data + b->k0 + b->got) & 2047);       /* from the second piece on whole sectors */
-    if(n > k) n = k;
-    if(b->rd(b->user, b->data + b->k0 + b->got, b->keep + b->got, n)) { b->bad++; return 1; }
-    b->bad = 0; __sync_synchronize(); b->got += n;          /* only now somebody may take lines from it */
+    kpiece *k = &b->k[b->kept];
+    if(!k->mem && !(k->mem = b->get(k->n))) { b->bad = 9; return 1; }
+    if(b->rd(b->user, k->at, k->mem, k->n)) { b->bad++; return 1; }
+    b->bad = 0; __sync_synchronize(); b->kept++;            /* only now somebody may take lines from it */
     return 1;
+}
+void aud_vox_drop(aud_bank *b) {
+    if(!b) return;
+    for(int i = 0; i < LINES; i++) if(VS[i].b == b && VS[i].rest) {      /* still on its way up */
+        for(int v = 0; v < VOICES; v++) if(V[v].on && V[v].slot == i) vstop(&V[v]);
+        for(int e = 0; e < ECHOES; e++) if(E[e].state && E[e].slot == i) { if(E[e].state == 2) chcmd(E[e].ch, AICA_CH_CMD_STOP, NULL); E[e].state = 0; }
+        VS[i].b = NULL; VS[i].rest = NULL; VS[i].size = 0;
+    }
+    b->kept = b->bad = 0;
+    for(int i = 0; i < b->pieces; i++) if(b->k[i].mem) { b->give(b->k[i].mem); b->k[i].mem = NULL; }
 }
 static int slot_of(const aud_bank *b, uint32_t id) {
     int i;
@@ -233,8 +260,8 @@ int aud_vox_load(aud_bank *b, uint32_t id) {
     irq = irq_disable(); s = place(n, cut, &ncut); irq_restore(irq);
     if(s < 0) return -1;
     for(i = 0; i < ncut; i++) chcmd(cut[i], AICA_CH_CMD_STOP, NULL);
-    if(kept(b, e)) {
-        const uint8_t *p = b->keep + (e->off - b->k0);
+    const uint8_t *p = kept(b, e);
+    if(p) {
         VS[s].up = n > PIECE ? PIECE : n; spu_memload_sq(vram + VS[s].at, (void *)p, VS[s].up); VS[s].rest = VS[s].up < n ? p : NULL; r = 0;
     }
     else r = to_ram(b->rd, b->user, b->data + e->off, vram + VS[s].at, n);
@@ -332,7 +359,8 @@ void aud_bank_free(aud_bank *b) {
     for(i = 0; i < ECHOES; i++) if(E[i].state && E[i].b == b) { if(E[i].state == 2) chcmd(E[i].ch, AICA_CH_CMD_STOP, NULL); E[i].state = 0; }
     for(i = 0; i < LINES; i++) if(VS[i].b == b) { VS[i].b = NULL; VS[i].rest = NULL; VS[i].size = 0; }
     if(b->ram) snd_mem_free(b->ram);
-    free(b->keep); free(b->e); free(b);
+    for(i = 0; i < b->pieces; i++) if(b->k[i].mem) b->give(b->k[i].mem);
+    free(b->e); free(b);
 }
 
 void aud_vox_wide(int on) {

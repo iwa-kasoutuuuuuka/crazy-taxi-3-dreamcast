@@ -15,12 +15,19 @@ int  ra_busy(void);                                           /* 1 = files are s
 void ra_drop(int tags);
 int  ra_give(void);                                             /* diag.c, when malloc fails: 1 = a block was given back, try again */
 int  ra_lost(void);                                             /* 1 = since the last call the list was given up after two errors in a row (lid open, bad disc) */
+void *ra_claim(size_t n);                                       /* a piece on 32 bytes of the place for the large files of a city; what was read ahead into it moves away. NULL: too large, or everything as without this file */
+int  ra_lend(void *p);                                          /* gives it back for reading ahead, 1 = p was one. Not free() */
+void *ra_spare(size_t n, size_t left);                          /* memalign(32, n), but gives nothing back for it: NULL if no piece is that large or less than left bytes would stay free */
 void ra_age(void);                                              /* SCENE becomes OLD: ra_want what is still needed, then ra_drop(RA_OLD) */
 void ra_hurry(int on);                                        /* 1 = somebody waits for the files: the readers wait for the thread, so the drive goes through the list in one sweep */
 void ra_hold(int on);                                         /* 1 = leave the drive alone (movies) */
 void ra_print(const char *when);
 #else                                                           /* PC */
+#include <malloc.h>
 #define ra_init() ((void)0)
+#define ra_spare(n, left) memalign(32, n)
+#define ra_claim(n) ((void)(n), NULL)
+#define ra_lend(p) ((void)(p), 0)
 static inline int ra_want(const char *n, uint32_t o, uint32_t l, int t) { (void)n; (void)o; (void)l; (void)t; return 0; }
 #define ra_ready(n, o, l) 0
 #define ra_busy() 0

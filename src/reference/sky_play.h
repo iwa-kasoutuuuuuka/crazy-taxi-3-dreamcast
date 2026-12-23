@@ -22,6 +22,7 @@ void skyRecord(CxEvents *e, uint32_t tick, const Fly *f, const Boats *b, int32_t
 typedef struct { SkyKey *k; int32_t cap, head, n; } SkyKept;            /* k: cap 個の場所。0 で初期化 */
 void skyKeep(SkyKept *r, uint32_t step, const Fly *f, const Boats *b);  /* step ステップを済ませた後の姿。一杯なら古い物を捨てる */
 const SkyKey *skyFrom(const SkyKept *r, uint32_t first);                /* 時刻 first から再生する時に使える一番新しい物。NULL = 無い */
+int  skyKeyOk(const SkyKey *k, int city);                               /* ファイル(replay_ref.c の RPYK)から来た物が使えるか。形を変える時は RPYK の版も替える */
 /* ev = NULL: 記録の無い古いファイル(距離から決める)。mem: 控え、SkyKey の並び。4バイト境界
  * from: skyFrom の物。NULL = 初めから first まで計算し直す(1分の分で実機約20〜65 ms の見込み)。idle: その間、512 ステップごとに呼ぶ。NULL でもよい */
 int  skyOpen(SkyPlay *p, int city, uint32_t seed, uint32_t first, const uint32_t *ev, int n, const SkyKey *from, void *mem, size_t bytes, void (*idle)(void));

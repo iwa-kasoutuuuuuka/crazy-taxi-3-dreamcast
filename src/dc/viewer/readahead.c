@@ -51,7 +51,27 @@ void *__real_memalign(size_t a, size_t n);
 #else
 #define __real_memalign memalign
 #endif
-static void clear(block_t *b) { free(b->mem); b->mem = NULL; b->state = FREE; stuck = 0; }
+/* The place of the three large files of a city (.pvs, .wal, .cl2, 0.3 to 1.4 MB each): as large as they are together where they are largest, 3.1 MB, and there for the whole run of the
+ * program. After two or three cities the free memory lay in so many pieces that none of them found room any more (docs/LOAD.md). What a smaller city leaves over is for the voices, and
+ * before a drive the files read ahead lie in it */
+#define CLAIMS 32
+static uint8_t *hall;
+static size_t hall_size;
+static struct { uint8_t *p; size_t n; } claimed[CLAIMS];
+static int in_hall(const uint8_t *p) { return p && p >= hall && p < hall + hall_size; }
+static uint8_t *hall_find(size_t n, int blocks) {       /* first fit; blocks = 0: what was read ahead does not count, it can move */
+    for(int k = -1; k < CLAIMS + (blocks ? BLOCKS : 0); k++) {
+        uint8_t *p = k < 0 ? hall : k < CLAIMS ? claimed[k].p + claimed[k].n : in_hall(B[k - CLAIMS].mem) ? B[k - CLAIMS].mem + B[k - CLAIMS].k * SEC : NULL;
+        if(!hall || (k >= 0 && k < CLAIMS && !claimed[k].p) || !p || n > (size_t)(hall + hall_size - p)) continue;
+        int ok = 1;
+        for(int i = 0; ok && i < CLAIMS; i++) if(claimed[i].p && claimed[i].p < p + n && p < claimed[i].p + claimed[i].n) ok = 0;
+        for(int i = 0; ok && blocks && i < BLOCKS; i++) if(in_hall(B[i].mem) && B[i].mem < p + n && p < B[i].mem + B[i].k * SEC) ok = 0;
+        if(ok) return p;
+    }
+    return NULL;
+}
+static void put(uint8_t *p) { if(!in_hall(p)) free(p); }
+static void clear(block_t *b) { put(b->mem); b->mem = NULL; b->state = FREE; stuck = 0; }
 static block_t *at(uint32_t sec) { for(int i = 0; i < BLOCKS; i++) if(B[i].state && sec - B[i].sec < B[i].n) return &B[i]; return NULL; }
 /* sectors from sec on that belong to no block, at most n */
 static uint32_t gap(uint32_t sec, uint32_t n) { for(int i = 0; i < BLOCKS; i++) if(B[i].state && B[i].sec > sec && B[i].sec - sec < n) n = B[i].sec - sec; return n; }
@@ -107,7 +127,7 @@ int __wrap_cdrom_read_sectors_ex(void *buf, int sector, int count, int mode) {
             if(b->zip && m == b->n && !((uintptr_t)o & 3)) { if(!unpack(b, o)) continue; from = NULL; }        /* all of it: straight to its place */
             else if(b->zip) {
                 uint8_t *raw = b->tag & ONCE ? __real_memalign(32, b->n * SEC) : NULL;
-                if(raw) { if(unpack(b, raw)) { free(b->mem); b->mem = raw; b->zip = 0; b->k = b->n; } else free(raw); continue; }
+                if(raw) { if(unpack(b, raw)) { put(b->mem); b->mem = raw; b->zip = 0; b->k = b->n; } else free(raw); continue; }
                 if(flat_sec != b->sec) {
                     if(flat_busy) { cond_wait(&change, &lock); continue; }
                     uint32_t s = b->sec;
@@ -155,7 +175,8 @@ static void *work(void *p) {
         if(!b || want) { cond_wait(&change, &lock); continue; }
         int wait = hold || (!hurry && b->tag != RA_SCENE && timer_ms_gettime64() - last_other < QUIET);
         if(!wait) locate(b);
-        if(!wait && (room() < (b->tag & (RA_DRIVER | RA_SCENE) ? ROOM * 2 / 3 : ROOM) + (size_t)b->k * SEC || !(b->mem = __real_memalign(32, b->k * SEC)))) {       /* go on when something has been given back */
+        if(!wait && b->tag & (RA_CITY | RA_COMMON | RA_DRIVER)) b->mem = hall_find(b->k * SEC, 1);
+        if(!wait && !b->mem && (room() < (b->tag & (RA_DRIVER | RA_SCENE) ? ROOM * 2 / 3 : ROOM) + (size_t)b->k * SEC || !(b->mem = __real_memalign(32, b->k * SEC)))) {       /* go on when something has been given back */
             if(!stuck) { stuck = 1; cond_broadcast(&change); }
             wait = 1;
         }
@@ -230,6 +251,14 @@ void ra_init(void) {
     B[0] = (block_t){ .sec = base + 16, .seq = seq++, .mem = h, .n = HEAD, .k = HEAD, .state = READY, .tag = RA_KEEP, .ent = -1 };       /* the file system mounts the disc out of this one, too */
     for(int i = 0; i < ncat; i++) if(cat[i].sec < base + 16 + B[0].n && cat[i].sec > base + 16) B[0].n = (uint8_t)(cat[i].sec - (base + 16));
     open_lz();
+    for(int i = 0; i < ncat; i++) {
+        static const char *const ext[3] = { ".cl2", ".pvs", ".wal" };
+        size_t l = strlen(cat[i].name), sum = 0;
+        if(l < 5 || strcmp(cat[i].name + l - 4, ext[0])) continue;
+        for(int k = 0; k < ncat; k++) for(int e = 0; e < 3; e++) if(strlen(cat[k].name) == l && !strncmp(cat[k].name, cat[i].name, l - 4) && !strcmp(cat[k].name + l - 4, ext[e])) sum += (cat[k].size + 95) & ~31u;
+        if(sum > hall_size) hall_size = sum;
+    }
+    if(!hall_size || !(hall = memalign(32, hall_size))) hall_size = 0;
     alive = 1;
     if(!thd_create(true, work, NULL)) alive = 0;
     printf("CT3DC: read ahead: %d files\n", ncat);
@@ -304,7 +333,7 @@ int ra_give(void) {
     block_t *b = NULL;
     if(!alive || irq_inside_int()) return 0;
     mutex_lock(&lock);
-    for(int i = 0; i < BLOCKS; i++) if(B[i].state == READY) {
+    for(int i = 0; i < BLOCKS; i++) if(B[i].state == READY && !in_hall(B[i].mem)) {
         int k = !(B[i].tag & (RA_KEEP | RA_MENU)), o = b && !(b->tag & (RA_KEEP | RA_MENU));
         if(!b || k > o || (k == o && B[i].mem > b->mem)) b = &B[i];
     }
@@ -312,6 +341,35 @@ int ra_give(void) {
     mutex_unlock(&lock);
     return b != NULL;
 }
+void *ra_claim(size_t n) {
+    int c = 0;
+    uint8_t *p = NULL;
+    n = (n + 31) & ~(size_t)31;
+    mutex_lock(&lock);
+    while(c < CLAIMS && claimed[c].p) c++;
+    if(n && c < CLAIMS && (p = hall_find(n, 0))) {
+        claimed[c].p = p; claimed[c].n = n;             /* from here on the thread puts nothing there */
+        for(int i = 0; i < BLOCKS; i++) {
+            block_t *b = &B[i];
+            while(in_hall(b->mem) && b->mem < p + n && p < b->mem + b->k * SEC) {
+                if(b->state == LOADING) { cond_wait(&change, &lock); continue; }
+                uint8_t *q = room() < (size_t)b->k * SEC + 256 * 1024 ? NULL : __real_memalign(32, b->k * SEC);
+                if(q) { memcpy(q, b->mem, b->k * SEC); b->mem = q; } else clear(b);
+            }
+        }
+    }
+    mutex_unlock(&lock);
+    return p;
+}
+int ra_lend(void *p) {
+    int r = 0;
+    if(!in_hall(p)) return 0;
+    mutex_lock(&lock);
+    for(int i = 0; i < CLAIMS; i++) if(claimed[i].p == p) { claimed[i].p = NULL; r = 1; }
+    stuck = 0; cond_broadcast(&change); mutex_unlock(&lock);
+    return r;
+}
+void *ra_spare(size_t n, size_t left) { return left && room() < n + left ? NULL : __real_memalign(32, n); }
 int ra_lost(void) { mutex_lock(&lock); int r = lost; lost = 0; mutex_unlock(&lock); return r; }
 void ra_age(void) { mutex_lock(&lock); for(int i = 0; i < BLOCKS; i++) if(B[i].tag == RA_SCENE) B[i].tag = RA_OLD; mutex_unlock(&lock); }
 static void set(int *flag, int on) { mutex_lock(&lock); *flag = on; cond_broadcast(&change); mutex_unlock(&lock); }

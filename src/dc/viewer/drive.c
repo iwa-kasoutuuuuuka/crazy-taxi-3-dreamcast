@@ -94,9 +94,13 @@ static World W; static Car C; static Tune T; static Pad old; static Vec3 safe; s
 #ifdef CT3_COL2
 static Col2 c2;
 size_t drive_need(const void *p) { size_t n = col2_file_size(p); return n ? ((n + 31) & ~(size_t)31) + col2_cache_size(p, COL2_SLOTS) : 0; }
+size_t drive_cache(const void *p) { return col2_file_size(p) ? col2_cache_size(p, COL2_SLOTS) : 0; }
 int drive_load(void *file, size_t cap, size_t len) {
     size_t n = (col2_file_size(file) + 31) & ~(size_t)31;
-    if (n == 0 || cap < drive_need(file) || !col2_open(&c2, file, len, (uint8_t *)file + n, cap - n)) return 0;
+    return n && cap >= drive_need(file) && drive_load_at(file, n, len, (uint8_t *)file + n, cap - n);
+}
+int drive_load_at(void *file, size_t cap, size_t len, void *cache, size_t cacheBytes) {
+    if (!col2_file_size(file) || cap < len || cacheBytes < drive_cache(file) || !col2_open(&c2, file, len, cache, cacheBytes)) return 0;
     W.x0 = c2.x0; W.z0 = c2.z0; W.nx = c2.nx; W.count = c2.count; W.size = c2.size; W.bounce = c2.bounce; W.c2 = &c2;
     return 1;
 }
@@ -104,6 +108,8 @@ int drive_load(void *file, size_t cap, size_t len) {
 typedef struct { char magic[4]; int32_t x0, z0, nx, cells, faces, idx; float size, bounce[27]; int32_t pad[5]; } Head;
 _Static_assert(sizeof(Head) == 160, "col header");
 size_t drive_need(const void *p) { const Head *h = p; return 160 + (size_t)h->cells * sizeof(Cell) + (size_t)h->idx * 4 + (size_t)h->faces * sizeof(Face); }
+size_t drive_cache(const void *p) { (void)p; return 0; }
+int drive_load_at(void *file, size_t cap, size_t len, void *cache, size_t cacheBytes) { (void)cache; (void)cacheBytes; return drive_load(file, cap, len); }
 int drive_load(void *file, size_t cap, size_t len) {
     Head *h = file; size_t need = 160 + (size_t)h->cells * 12 + (size_t)h->idx * 4 + (size_t)h->faces * 76; uint8_t *b = file; int i;
     if (memcmp(h->magic, "CTCL", 4) || len < need || cap < drive_need(file)) return 0;

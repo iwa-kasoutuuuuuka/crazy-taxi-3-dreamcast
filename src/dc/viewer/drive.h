@@ -12,7 +12,9 @@
 #endif
 /* Player car: original physics (src/reference/physics_ref.c) at 60 steps/s. */
 int  drive_load(void *file, size_t cap, size_t len);        /* file must have room for drive_need() bytes */
+int  drive_load_at(void *file, size_t cap, size_t len, void *cache, size_t cacheBytes);     /* the room for decoded cells somewhere else: two pieces find a place where one of 1.1 to 1.8 MB does not */
 size_t drive_need(const void *head);                        /* buffer size, from the first DRIVE_HEAD bytes; 0 = wrong file */
+size_t drive_cache(const void *head);                       /* how much of it is that room, 0 = it cannot be apart */
 int  drive_walls(const void *file, size_t len);              /* .wal file, stays in memory; 0 = wrong file */
 int  drive_hits(void);                                      /* steps with a wall or pole hit since the start */
 void drive_camera(float eye[3], float target[3], float *roll);  /* original chase camera (docs/CAMERA.md), 60 degrees vertical */
