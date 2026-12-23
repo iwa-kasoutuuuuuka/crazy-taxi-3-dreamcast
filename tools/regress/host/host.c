@@ -33,9 +33,11 @@ static void finish(int code);
 static void where(void) { void *p[14]; int n = backtrace(p, 14); fputs("  at", stdout); for(int i = 2; i < n - 3; i++) fprintf(stdout, " %lx", (long)p[i] - 1); fputc('\n', stdout); }
 #ifdef SOAK
 static double slow_max, fail_read, short_read, fail_open, fail_mem, fail_vram, dog; static char missing[256], fail_file[40]; static int fail_file_n, fail_nth = -1, fail_after = -1, io_failed, npad = 1, idle_pad; static const char *stage = "start";
-static uint32_t rd = 77; static double rnd1(void) { rd ^= rd << 13; rd ^= rd >> 17; rd ^= rd << 5; return (rd >> 1) / 2147483648.0; }
+static uint32_t rd = 77; static double rnd1(void) { rd ^= rd << 13; rd ^= rd >> 17; rd ^= rd << 5; return (rd >> 1) / 2147483648.0; } static void seed(double n) { rd = 77u ^ ((uint32_t)n * 2654435761u); if(!rd) rd = 77; }
 void host_watchdog(int n) { dog = n ? clk + n : 0; }
 void host_stage(const char *n) { stage = n; }
+#else
+static void seed(double n) { (void)n; }
 #endif
 static void check(const char *f, ...) { va_list a; va_start(a, f); if(checks++ < 40) { fprintf(stdout, "CHECK [%.2f] ", clk); vfprintf(stdout, f, a); fputc('\n', stdout); where(); } va_end(a); }
 
@@ -287,7 +289,7 @@ static void finish(int code) {
 static double kv(const char *s); static void in_read(const char *fn);
 static int set_machine(const char *s) {
     if(!strncmp(s, "seek=", 5)) seek_s = kv(s); else if(!strncmp(s, "rate=", 5)) rate = kv(s); else if(!strncmp(s, "ram=", 4)) ram_limit = (size_t)kv(s);
-    else if(!strncmp(s, "log=", 4)) ; else if(!strncmp(s, "seed=", 5)) { rd = 77u ^ ((uint32_t)kv(s) * 2654435761u); if(!rd) rd = 77; } else if(!strncmp(s, "dump=", 5)) dump = (int)kv(s); else if(!strncmp(s, "frames=", 7)) nframes = (int)kv(s);
+    else if(!strncmp(s, "log=", 4)) ; else if(!strncmp(s, "seed=", 5)) seed(kv(s)); else if(!strncmp(s, "dump=", 5)) dump = (int)kv(s); else if(!strncmp(s, "frames=", 7)) nframes = (int)kv(s);
     else if(!strncmp(s, "start=", 6)) start = s + 6;
     else if(!strncmp(s, "fps=", 4)) fps_n = kv(s); else if(!strncmp(s, "jitter=", 7)) jitter = kv(s) / 1000; else if(!strncmp(s, "steps=", 6)) step_max = (int)kv(s); else if(!strncmp(s, "rnd=", 4)) rnd_us = (int)(kv(s) * 1000); else if(!strncmp(s, "input=", 6)) in_read(s + 6);
     else if(!strncmp(s, "stepshots=", 10)) { for(const char *q = s + 9; q && nsshots < 256; q = strchr(q + 1, ',')) sshots[nsshots++] = atoi(q + 1); }

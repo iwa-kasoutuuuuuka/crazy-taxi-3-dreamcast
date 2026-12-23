@@ -90,9 +90,11 @@ def build(name, which, bk, nobj, a, far, tex_target):                 # merge_ra
         b = open(os.path.join(A.out, name + ".pak"), "rb").read(); assert struct.unpack_from("<I", b, 24)[0] == 0 and struct.unpack_from("<I", b, 12)[0] == len(b)
     finally: cc.init = old; del cc.open
     return os.path.join(A.out, name + ".pak")
-def flat(path, bk):
-    """cut-out textures that have one level on the Xbox (nets, fences) also get one level here: made-up small levels turn a net into a solid wall"""
-    import gxtx
+NET = {17: (5, 7, 10)}                                   # bank: steel lattices of 1-A and 1-K, get small levels made by net_mips.py.  Only in the .sky (towers down to the valley floor, up to 40 texels per pixel); the railings beside the ramp stay as they were
+GROUND = {17: (29,)}                                      # rock of the same stages: 256 x 256 in 16 bits does not fit into the texture cache of the chip, compressed it does (PSNR 31 dB)
+def flat(path, bk, far=False):
+    """cut-out textures that have one level on the Xbox (nets, fences) also get one level here: averaged small levels turn a net into a solid wall.  Those in NET get levels that let as much through as the full picture (far = .sky)"""
+    import gxtx, net_mips
     b = bytearray(open(path, "rb").read()); nc, co, nt, to, tdo, tds = struct.unpack_from("<6I", b, 16); art = open(os.path.join(ROOT, f"extracted/Media/bank{bk}.art"), "rb").read(); es = gxtx.offsets(art); pt = set(); out = bytearray(); n = 0
     for i in range(nc):
         o, = struct.unpack_from("<I", b, co + 64 * i + 32)
@@ -101,7 +103,9 @@ def flat(path, bk):
             if l == 1 and t != cc.NOTEX: pt.add(t)
     for i in range(nt):
         o, sz, tcw, r0, w, h, src, fmt, vq, mip, adj, r1 = cc.TEXREC.unpack_from(b, to + 32 * i); d = bytes(b[tdo + o:tdo + o + sz])
-        if i in pt and mip and gxtx.decode(art, es[src])[2] <= 1:
+        if i in pt and mip and far and src in NET.get(bk, ()): d = net_mips.encode(gxtx.decode(art, es[src])[0])[0]; tcw |= 0x40000000; vq = 1; adj = 3; assert (w, h) == net_mips.size(gxtx.decode(art, es[src])[0])
+        elif src in GROUND.get(bk, ()) and not vq and fmt == 1: d = net_mips.ground(d, w); tcw |= 0x40000000; vq = 1
+        elif i in pt and mip and gxtx.decode(art, es[src])[2] <= 1:
             k = w * h // 4 if vq else w * h * 2; d = (d[:2048] if vq else b"") + d[-k:]; tcw &= 0x7FFFFFFF; mip = 0; adj = 4; n += 1
         out += bytes(-len(out) % 32); cc.TEXREC.pack_into(b, to + 32 * i, len(out), len(d), tcw, r0, w, h, src, fmt, vq, mip, adj, r1); out += d
     assert len(out) <= tds; b[tdo:tdo + tds] = out + bytes(tds - len(out)); struct.pack_into("<I", b, 36, (len(out) + 31) // 32 * 32); open(path, "wb").write(b); print(os.path.basename(path), "cut-out textures without small levels:", n, "of", len(pt))
@@ -112,7 +116,7 @@ def skypack(name, a):
     if st in DOME: parts.append((build(name, "dome", 23, 1, a, FAR_SKY, 200000), [cs.BACK]))
     if objs: parts.append((build(name, "far", bk, len(objs), a, FAR_SKY, 300000), flags))
     if not parts: return 0                               # 2-F has neither
-    for k, (p, _) in enumerate(parts): flat(p, bk if objs and k == len(parts) - 1 else 23)
+    for k, (p, _) in enumerate(parts): flat(p, bk if objs and k == len(parts) - 1 else 23, True)
     if st in EXTRA: k = len(EXTRA[st][0]); parts.append((build(name, "extra", 23, k, a, FAR_SKY, 200000), [EXTRAF] * k))
     D, T, TD, CH, items = [], b"", b"", [], []; head = None
     for p, fl in parts:
