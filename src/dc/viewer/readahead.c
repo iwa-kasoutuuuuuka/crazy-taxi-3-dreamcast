@@ -11,7 +11,7 @@
 
 #define SEC    2048
 #define BLOCK  64                                       /* sectors: one command, 128 KB. Longer ones would keep music and voices waiting */
-#define HEAD   96                                       /* volume descriptors and directories, about 41 sectors now */
+#define HEAD   64                                       /* volume descriptors and directories, 55 sectors now; twice as many are read if the directory is longer */
 #define BLOCKS 224
 #define ROOM   (1536 * 1024)                            /* main RAM that is never used for reading ahead */
 #define QUIET  100                                      /* ms without anybody else at the drive before the thread begins on its own account */
@@ -174,13 +174,33 @@ static void *work(void *p) {
 }
 
 static uint32_t le32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
-static void open_lz(void) {
+/* the small files main() opens before the first picture lie side by side (tools/load/order.sh), the table of start.lz behind them: one command for all. On a disc in another order each is read by itself as before */
+static const block_t *boot_run(void) {
+    static const char *const fn[] = { "start.txt", "pad.bin", "pause.pak", "fx.pak", "start.lz" };
+    uint32_t lo = ~0u, hi = 0;
+    for(int i = 0; i < ncat; i++) for(int k = 0; k < 5; k++) if(!strcmp(cat[i].name, fn[k])) {
+        uint32_t n = (cat[i].size + SEC - 1) / SEC;
+        if(k == 4 && n > 16) n = 16;
+        if(cat[i].sec < lo) lo = cat[i].sec;
+        if(cat[i].sec + n > hi) hi = cat[i].sec + n;
+    }
+    if(hi <= lo || hi - lo > BLOCK || B[1].state) return NULL;
+    uint8_t *m = memalign(32, (hi - lo) * SEC);
+    if(!m) return NULL;
+    if(ra_drive(m, (int)lo, (int)(hi - lo), CDROM_READ_DMA) != ERR_OK) { free(m); return NULL; }
+    B[1] = (block_t){ .sec = lo, .seq = seq++, .left = bits(0, hi - lo), .mem = m, .n = (uint8_t)(hi - lo), .k = (uint8_t)(hi - lo), .state = READY, .tag = RA_OLD, .ent = -1 };       /* given back when the menus are asked for */
+    return &B[1];
+}
+static void open_lz(const block_t *run) {
     uint32_t *h, nf, ne, k;
     int c = 0;
     while(c < ncat && strcmp(cat[c].name, "start.lz")) c++;
     if(c == ncat || !(h = memalign(32, 16 * SEC))) return;
     /* the table is 9 sectors long */
-    if(ra_drive(h, (int)cat[c].sec, 16, CDROM_READ_DMA) != ERR_OK || h[0] != 0x315a5443 || (k = h[3]) > 16 || (nf = h[1]) > 1024 || (ne = h[2]) > 4096 || 16 + nf * 28 + ne * 8 > k * SEC || !(ents = malloc((ne + 1) * sizeof(*ents)))) { free(h); return; }
+    int ok = 1;
+    if(run && cat[c].sec >= run->sec && cat[c].sec + 16 <= run->sec + run->n) memcpy(h, run->mem + (cat[c].sec - run->sec) * SEC, 16 * SEC);
+    else ok = ra_drive(h, (int)cat[c].sec, 16, CDROM_READ_DMA) == ERR_OK;
+    if(!ok || h[0] != 0x315a5443 || (k = h[3]) > 16 || (nf = h[1]) > 1024 || (ne = h[2]) > 4096 || 16 + nf * 28 + ne * 8 > k * SEC || !(ents = malloc((ne + 1) * sizeof(*ents)))) { free(h); return; }
     const uint8_t *f = (const uint8_t *)(h + 4), *e = f + nf * 28;
     for(uint32_t i = 0; i < ne; i++, e += 8) {
         ent_t *q = &ents[nent];
@@ -202,11 +222,16 @@ void ra_init(void) {
     CDROM_TOC toc;
     uint32_t base;
     if(alive || (cdrom_read_toc(&toc, false) != ERR_OK && (cdrom_reinit() != ERR_OK || cdrom_read_toc(&toc, false) != ERR_OK)) || !(base = cdrom_locate_data_track(&toc))) return;
-    uint8_t *h = memalign(32, HEAD * SEC);
-    if(!h) return;
-    if(ra_drive(h, (int)(base + 16), HEAD, CDROM_READ_DMA) != ERR_OK || memcmp(h, "\1CD001", 6)) { free(h); return; }
-    uint32_t root = le32(h + 158), size = le32(h + 166), from = root + 150 - (base + 16);
-    if(from >= HEAD || size > (HEAD - from) * SEC) { free(h); printf("CT3DC: read ahead: the directory is too long\n"); return; }      /* everything as without this file */
+    uint8_t *h;
+    uint32_t root, size, from, len = HEAD;
+    for(;; len *= 2) {
+        if(!(h = memalign(32, len * SEC))) return;
+        if(ra_drive(h, (int)(base + 16), (int)len, CDROM_READ_DMA) != ERR_OK || memcmp(h, "\1CD001", 6)) { free(h); return; }
+        root = le32(h + 158); size = le32(h + 166); from = root + 150 - (base + 16);
+        if(len > HEAD || (from < len && size <= (len - from) * SEC)) break;
+        free(h);
+    }
+    if(from >= len || size > (len - from) * SEC) { free(h); printf("CT3DC: read ahead: the directory is too long\n"); return; }      /* everything as without this file */
     for(int pass = 0; pass < 2; pass++) {
         const uint8_t *d = h + from * SEC;
         int k = 0;
@@ -227,9 +252,9 @@ void ra_init(void) {
         ncat = k;
         if(!pass && !(cat = malloc((size_t)(k + 1) * sizeof(*cat)))) { ncat = 0; free(h); return; }
     }
-    B[0] = (block_t){ .sec = base + 16, .seq = seq++, .mem = h, .n = HEAD, .k = HEAD, .state = READY, .tag = RA_KEEP, .ent = -1 };       /* the file system mounts the disc out of this one, too */
+    B[0] = (block_t){ .sec = base + 16, .seq = seq++, .mem = h, .n = (uint8_t)len, .k = (uint8_t)len, .state = READY, .tag = RA_KEEP, .ent = -1 };       /* the file system mounts the disc out of this one, too */
     for(int i = 0; i < ncat; i++) if(cat[i].sec < base + 16 + B[0].n && cat[i].sec > base + 16) B[0].n = (uint8_t)(cat[i].sec - (base + 16));
-    open_lz();
+    open_lz(boot_run());
     alive = 1;
     if(!thd_create(true, work, NULL)) alive = 0;
     printf("CT3DC: read ahead: %d files\n", ncat);

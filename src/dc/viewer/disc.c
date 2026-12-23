@@ -23,13 +23,13 @@ static void (*show)(const char *), (*leave)(void);
 static int away(int status) { return status == CD_STATUS_OPEN || status == CD_STATUS_NO_DISC; }
 
 /* 0 = cannot be read */
-static uint32_t fingerprint(void) {
+static uint32_t fingerprint(int again) {
     static uint8_t sec[2048] __attribute__((aligned(32)));
     uint32_t h = 0;
     mutex_lock(&lock);
     for(int k = 0; k < 3 && !h; k++) {
         if(k) thd_sleep(50);
-        if(__real_cdrom_read_sectors_ex(sec, base + 16, 1, CDROM_READ_DMA) != ERR_OK) continue;
+        if((again ? __real_cdrom_read_sectors_ex(sec, base + 16, 1, CDROM_READ_DMA) : cdrom_read_sectors_ex(sec, base + 16, 1, CDROM_READ_DMA)) != ERR_OK) continue;       /* the first time readahead.c has it */
         h = 2166136261u;
         for(int i = 0; i < 2048; i++) h = (h ^ sec[i]) * 16777619u;
         if(!h) h = 1;
@@ -41,7 +41,7 @@ static uint32_t fingerprint(void) {
 void disc_init(void (*s)(const char *), void (*l)(void)) {
     CDROM_TOC toc;
     show = s; leave = l; main_thd = thd_get_current();
-    if(cdrom_read_toc(&toc, false) != ERR_OK || !(base = (int)cdrom_locate_data_track(&toc)) || !(id = fingerprint())) { printf("CT3DC: disc not watched\n"); return; }
+    if(cdrom_read_toc(&toc, false) != ERR_OK || !(base = (int)cdrom_locate_data_track(&toc)) || !(id = fingerprint(0))) { printf("CT3DC: disc not watched\n"); return; }
     armed = 1;
 }
 int disc_lost(void) { return lost; }
@@ -61,7 +61,7 @@ int __wrap_cdrom_get_status(int *status, int *type) {
 int __wrap_cdrom_reinit(void) {
     int r = __real_cdrom_reinit();
     if(!armed) return r;
-    if(r == ERR_OK) { uint32_t v = fingerprint(); if(!v || v == id) return r; }
+    if(r == ERR_OK) { uint32_t v = fingerprint(1); if(!v || v == id) return r; }
     else if(r != ERR_NO_DISC) return r;
     lost = 1;
     if(thd_get_current() != main_thd) return ERR_NO_DISC;
@@ -88,7 +88,7 @@ void disc_wait(void) {
         crash_watchdog(60);                     /* both calls wait for the command of another thread, up to 11 s */
         if((__real_cdrom_get_status(&st, NULL) >= 0 && (away(st) || st == CD_STATUS_BUSY))) continue;
         if(__real_cdrom_reinit() != ERR_OK) continue;
-        uint32_t v = fingerprint();
+        uint32_t v = fingerprint(1);
         if(!v) continue;
         if(v != id) { for(int i = 0; i < 180; i++) show("THIS IS ANOTHER DISC"); leave(); }
         seen = 0; lost = 0; printf("CT3DC: the disc is back\n");
