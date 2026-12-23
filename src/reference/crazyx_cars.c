@@ -17,7 +17,7 @@ static TfCar *carPut(Traffic *t, CxCars *w, int type, int wave, int line, TfVec 
     k = yaw + (flip ? q & 0x3ff : q & 0x83ff); c->flags |= TF_PARKED | TF_PLACED; c->reason = wave; c->brake = .01f;
     place(t, c, &k); c->flags |= TF_ALIVE; c->pos.y = c->groundY; c->hit.pos = c->pos;
 #ifndef TF_NO_TRAILER
-    if (type == 24) rushTrailer(t, c);
+    if (type == 24) trailer(t, c);
 #endif
     return c;
 }
@@ -73,9 +73,10 @@ static int placedCar(Traffic *t, CxCars *w, TfCar *c) {                         
 }
 void carsMove(Traffic *t, CxCars *w) {
     int k;
+    if (t->h) signals(t);
     for (k = 0; k < t->count; ) {
         TfCar *c = &t->car[t->order[k]]; int ok;
-        if (c->owner >= 0) ok = (t->car[c->owner].flags & TF_PLACED) && (t->car[c->owner].flags & TF_PARKED) ? rushTow(t, c) : t->h ? moveTrailer(t, c) : rushTow(t, c);
+        if (c->owner >= 0) ok = moveTrailer(t, c);
         else ok = (c->flags & TF_PLACED) && (c->flags & TF_PARKED) ? placedCar(t, w, c) : moveCar(t, c);
         if (ok) k++; else { c->flags &= ~TF_ALIVE; carFree(t, k); }
     }

@@ -533,11 +533,16 @@ static int floorMode; static uint8_t floorOn[4];
 #define FLOOR_THRU(i, a) ((a) == 25 && floorMode == 2 && floorOn[i] != 2)
 static int floorAll(void) { return river || (floorMode == 2 && floorOn[0] == 2 && floorOn[1] == 2 && floorOn[2] == 2 && floorOn[3] == 2); }
 
+/* 0x43390 へ渡る接触: 場所と火花の数。車体の点が地面や建物の面に触れた所(0x207C0, 0x20BE6)と、壁・柱・他車(hit_ref.c)。loud = 音と振動も出る */
+#define KNOCKS 8
+static struct { Vec3 p; int n; } knock[KNOCKS]; static int nKnock, knockLoud;
+static void knockAt(Vec3 p, int n) { if (nKnock < KNOCKS) { knock[nKnock].p = p; knock[nKnock++].n = n; } }
+
 /* ---------------------------------------------------------------- 車体の衝突・サスペンション・位置 0x1FBF0 */
 API void collideAndIntegrate(Car *c, const Tune *t, const World *wd) {
     Mtx prev = rotm(c->prevRot[0], c->prevRot[1], c->prevRot[2]), cur = rotm(c->rot[0], c->rot[1], c->rot[2]), next = cur;
     Vec3 p0[6], p1[6], move = {0,0,0}, nsum = {0,0,0}, gl; float up = 0, lift = 0, air = 0, best = 0, raise; int i, walls = 0, ceil = 0;
-    c->hitMask = 0; gl = rot(&cur, V(0, -.11f, 0));                    /* 重力 0x1BDF74。使うのはyだけ */
+    c->hitMask = 0; nKnock = knockLoud = 0; gl = rot(&cur, V(0, -.11f, 0));                    /* 重力 0x1BDF74。使うのはyだけ */
     prev.t = c->prevPos; next.t = add(c->pos, c->vel);
     for (i = 0; i < 4; i++) { p0[i] = xform(&prev, t->corner[i]); p1[i] = xform(&next, t->corner[i]); }
     for (i = 0; i < 2; i++) {   /* 左右の側面中央。車体座標で1上げる 0xA8E00(0,1,0) */
@@ -549,6 +554,7 @@ API void collideAndIntegrate(Car *c, const Tune *t, const World *wd) {
         if (s.mask & 1u << 25 && FLOOR_THRU(i & 3, 25)) { p = add(p0[i], d0); d = d0; s.mask = 0; }     /* 0x206BA、側面(印は0と1) 0x20ACA */
         else if (s.t0 < 0 && !(s.mask & BADMASK)) { uint32_t m = s.mask; p = p0[i]; d = d0; s = sweep(wd, &p, &d, 0); s.mask |= m; }
         c->hitMask |= s.mask;                                           /* 音 0x43390 */
+        if (s.mask & 0x3c57u && fabsf(c->speed) > .1f) knockAt(p, s.mask & 0x854u ? 4 : 7);     /* 属性 2,4,6,11 は4本、0,1,10,12,13 は7本 */
         if (s.mask & 1u << 22) { ceil = 1; up -= fabsf(c->vel.y) * (i < 4 ? .192f : .3f); }
         if (d0.y < 0 && d.y >= 0) up += fabsf(c->vel.y) * .0625f;
         e = unrot(&cur, sub(p1[i], p)); dd = dot(e, e);

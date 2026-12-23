@@ -53,9 +53,9 @@ static struct { const float (*p)[3]; int n; uint32_t frame; } dest[MAX_DEST];
 static struct { float pos[3], fx, fz, w, l; } blob[MAX_BLOB];
 static struct { float pos[3], size; } fire[12];
 static struct { float pos[3], a; } bub[96]; static int nbub;
-static int nfire, nring, ndest, nblob, npart, nspark, nskid, level = 1, started, clock60, dash_t, hop_t, puff_t[4], puff_n[4], prev_dash, prev_hop, prev_dive;
+static int nfire, nring, ndest, nblob, npart, nspark, nskid, level = 1, started, clock60, dash_t, hop_t, puff_t[4], puff_n[4], puff_a[4], prev_dash, prev_hop, prev_dive;
 static fx_car_t car;
-static float ground, last_vel[3];
+static float ground;
 static uint32_t seed = 1;
 int fx_pixels, fx_skipped, fx_live, fx_live_max;
 
@@ -133,8 +133,9 @@ static int smoke_tile(void) { return FX_T_SMOKE + ((int)(rnd() * 4.0f) & 3); }
 static void sparks(const float *p, const float *v, int count) {
     float len = sqrtf(sq(v));
     if(len * .5f < .04f) return;
+    int over = nspark + count - MAX_SPARK;                                /* the oldest make room */
+    if(over > 0) { memmove(spark, spark + over, (size_t)(nspark - over) * sizeof spark[0]); nspark -= over; }
     while(count-- > 0) {
-        if(nspark == MAX_SPARK) { memmove(spark, spark + 1, sizeof spark - sizeof spark[0]); nspark--; }
         spark_t *s = &spark[nspark++];
         for(int k = 0; k < 3; k++) { s->a[k] = s->b[k] = p[k]; s->v[k] = ((rnd() - .5f) * len + v[k] - v[k] / len) * 3.0f; }
         s->life = 30; s->odd = clock60 & 1;
@@ -286,14 +287,15 @@ void fx_step(const fx_car_t *c) {
     for(int i = 0; i < 4; i++) {
         const fx_wheel_t *w = &car.w[i];
         int a = w->attr;
-        /* tyre smoke (47900): the counter runs while the wheel slips, one puff per 6 steps */
-        int slip = a >= 0 && (w->slip > (i < 2 ? .6f : .4f) || (ad > 0x1000 && fabsf(sp) > 1.0f) || (is_soft(a) && fabsf(sp) > 1.0f));
-        puff_t[i] = slip ? puff_t[i] + 1 : 0;
-        if(puff_t[i] > 5) {
+        /* tyre smoke (47900): the counter runs while the wheel slips, one puff per 6 steps; at once after a jump or on new soft ground */
+        int slide = flat && ad > 0x1000 && v2 > 1.0f, slip = a >= 0 && (w->slip > (i < 2 ? .6f : .4f) || slide || (is_soft(a) && v2 > 1.0f));
+        if(a < 0 || (a != puff_a[i] && is_soft(a))) puff_t[i] = 100;
+        puff_a[i] = a; puff_t[i] += slip;
+        if(a >= 0 && puff_t[i] > 5) {
             puff_t[i] = 0;
             if(!is_water(a) && (L->front || i > 1 || is_soft(a)) && ++puff_n[i] % (level ? 1 : 2) == 0) {
                 float p[3] = { w->pos[0], w->pos[1] + 1.0f, w->pos[2] };  /* original: 2 below, with a depth offset */
-                emit(K_SMOKE, smoke_tile(), p, car.vel, (rnd() + 1.0f) * 1.0f, 30, is_soft(a) ? 0xcc994c : 0xffffff)->wheel = is_soft(a);
+                emit(K_SMOKE, smoke_tile(), p, car.vel, (rnd() + 1.0f) * (is_soft(a) ? 1.35f : slide ? 1.5f : 1.0f), 30, is_soft(a) ? 0xcc994c : 0xffffff)->wheel = is_soft(a);
             }
         }
         if(a < 0) continue;
@@ -347,17 +349,12 @@ void fx_step(const fx_car_t *c) {
         burst[1].sx = fsin((float)(car.yaw & 0xffff) * TURN); burst[1].cx = fcos((float)(car.yaw & 0xffff) * TURN);
     }
 
-    /* contact: the change of velocity tells the side; the original gives the point 5 above the ground at the wall (28cd7, 29438) */
-    if(car.hit && started && fabsf(sp) > .1f) {
-        float dx = car.vel[0] - last_vel[0], dz = car.vel[2] - last_vel[2], n = sqrtf(dx * dx + dz * dz), p[3];
-        if(n > .01f) { dx /= -n; dz /= -n; }
-        else { dx = car.rot[2][0]; dz = car.rot[2][2]; }
-        float lx = dx * car.rot[0][0] + dz * car.rot[0][2], lz = dx * car.rot[2][0] + dz * car.rot[2][2];
-        float l[3] = { lx > .3f ? 9.8f : lx < -.3f ? -9.8f : 0, 5.0f, lz > .3f ? 23.0f : lz < -.3f ? -29.0f : 0 };      /* body of car 0 */
-        body(l, p);
-        sparks(p, car.vel, L->sparks);
+    /* 43390, 269a7: where the car struck something; fewer than the original (L->sparks of 7), at most 24 per step */
+    if(started) for(int i = 0, left = 24; i < car.nhit && left > 0; i++) {
+        int n = (car.sparks[i] * L->sparks + 6) / 7;
+        if(n > left) n = left;
+        sparks(car.hit[i], car.vel, n); left -= n;
     }
-    memcpy(last_vel, car.vel, 12);
     prev_dash = car.dash; prev_hop = car.hop; prev_dive = dive; started = 1;
     fx_live = npart + nspark + nskid;
     if(fx_live > fx_live_max) fx_live_max = fx_live;

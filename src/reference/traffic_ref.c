@@ -2,8 +2,7 @@
  * 番地は元コード、定数は元コードの値。検証: tools/traf_check.py。説明: docs/TRAFFIC.md
  *
  * 1フレーム(0x246F0 から): 占有表の作成 0x19D70 → 出現 0x86DE0 → 衝突 0x272A0(hit_ref.c) → 車の更新 0x884C0(0x77820 / 0x78020)
- * 省いたもの: 音、すれ違いボーナス 0x75EF0、置かれた車(PEV) 0x86690、CRAZY X 用 0x76580、直線の列車など 0x4CEF0、0x75740。
- * 荷台(0x4BA90)は、連結点に引かれて付いて行くだけに簡略化してある。
+ * 別のファイル: 当たりとすれ違い 0x75EF0(drive.c)、置かれた車 0x86690 と CRAZY X 用 0x76580(crazyx_cars.c)、列車と路面電車 0x4CEF0(rail_ref.c)。0x75740 は2個目のパッドで車を動かす開発用で、省いた。
  */
 #include <math.h>
 #include <string.h>
@@ -35,6 +34,42 @@ static const uint8_t tfMix[3][10][16] = {       /* 0x1C659C */
     {{1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1},{2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2},{1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2},{1,1,1,1,1,1,2,2,2,2,7,7,7,7,7,7},{1,1,2,2,2,2,2,2,7,7,7,7,7,7,7,7},{15,15,15,15,8,8,8,8,8,8,8,8,8,8,8,8}},
     {{16,16,16,8,8,8,8,8,8,8,8,8,8,9,9,9},{16,16,16,8,8,8,8,8,8,8,8,9,9,4,4,4},{11,11,11,11,11,11,11,11,11,11,7,7,7,7,7,7},{10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10},{12,12,12,12,12,12,12,12,12,12,3,3,3,3,3,3},{10,10,10,10,10,10,10,10,10,10,10,10,3,3,3,3},{10,10,10,10,10,10,10,10,10,10,7,7,7,7,7,7}},
     {{15,15,15,15,8,8,8,8,8,8,8,8,9,9,9,9},{15,15,15,15,15,15,15,8,8,8,8,8,9,9,9,5},{15,15,15,15,15,15,15,8,8,8,8,8,9,9,9,6},{15,15,15,15,15,8,8,8,8,8,9,9,5,5,6,6},{15,15,15,15,15,15,8,8,8,8,8,8,9,9,5,5},{15,15,15,15,15,15,15,8,8,8,9,5,5,5,6,6},{15,15,15,15,15,15,8,8,8,8,8,8,8,8,9,9},{15,15,15,15,15,15,15,15,8,8,8,9,9,9,5,6},{15,15,15,15,15,15,15,15,8,8,8,9,9,9,6,6},{5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5}}};
+/* 0x1A6770: 信号のある交差点。{組の区切り(0 = 6,6,1,1  1 = 6,1,6,1), 線14}。0 は空き。AC の負の値(線 289 の点)は、線 289 が無いので省く */
+static const uint16_t tfCross[94][15] = {
+    {0,1,2,7,8,0,0,49,50,55,56,0,0,0,0},{0,5,6,11,12,0,0,84,83,78,77,0,0,0,0},{0,9,10,15,16,0,0,92,91,86,85,0,0,0,0},
+    {0,13,14,0,0,0,0,72,71,66,65,0,0,0,0},{0,68,67,19,20,0,0,61,62,0,0,0,0,0,0},{0,52,51,74,73,0,0,82,81,0,0,0,0,0,0},
+    {0,53,54,59,60,0,0,80,79,0,0,0,0,0,0},{0,76,75,70,69,0,0,90,89,0,0,0,0,0,0},{0,57,58,63,64,0,0,88,87,0,0,0,0,0,0},
+    {0,241,242,0,0,0,0,96,97,98,135,136,137,0,0},{0,93,94,95,102,103,104,143,144,0,0,0,0,0,0},{0,99,100,101,108,109,110,163,164,0,0,0,0,0,0},
+    {0,105,106,107,114,115,116,147,148,0,0,0,0,0,0},{0,111,112,113,120,121,122,23,24,0,0,0,0,0,0},{0,117,118,119,126,127,128,151,152,0,0,0,0,0,0},
+    {0,123,124,125,132,133,134,171,172,0,0,0,0,0,0},{0,129,130,131,138,139,140,155,156,0,0,0,0,0,0},{0,153,154,159,160,0,0,141,142,0,0,0,0,0,0},
+    {0,157,158,165,166,0,0,161,162,169,170,0,0,0,0},{0,145,146,167,168,0,0,149,150,0,0,0,0,0,0},{0,21,22,0,0,0,0,175,176,193,70,0,0,0,0},
+    {0,173,174,179,180,0,0,200,199,0,0,0,0,0,0},{0,177,178,183,184,0,0,204,203,0,0,0,0,0,0},{0,182,181,188,187,0,0,27,28,0,0,0,0,0,0},
+    {0,192,191,186,185,0,0,207,208,0,0,0,0,0,0},{0,190,189,196,195,0,0,211,212,0,0,0,0,0,0},{0,197,198,206,205,0,0,201,202,209,210,0,0,0,0},
+    {0,245,246,251,252,0,0,254,0,0,0,0,0,0,0},{0,249,250,35,36,0,0,253,0,0,0,0,0,0,0},{0,33,34,39,40,0,0,220,219,230,229,0,0,0,0},
+    {0,37,38,43,44,0,0,233,234,239,240,0,0,0,0},{0,41,42,47,48,0,0,221,222,227,228,0,0,0,0},{0,217,218,223,224,0,0,235,236,0,0,0,0,0,0},
+    {0,232,231,226,225,0,0,237,238,0,0,0,0,0,0},
+    {0,60,62,0,0,0,0,11,8,2,5,0,0,0,0},{0,10,7,3,6,0,0,13,14,0,0,0,0,0,0},{0,59,61,65,63,0,0,16,15,0,0,0,0,0,0},
+    {0,56,52,47,40,66,64,1,4,12,9,0,0,0,0},{1,57,53,48,35,31,26,38,78,75,72,91,89,86,67},{1,41,20,0,0,0,0,17,69,83,0,0,0,0,80},
+    {1,58,54,49,36,32,27,39,110,108,105,123,121,118,97},{1,43,22,0,0,0,0,18,100,114,0,0,0,0,111},{0,131,129,0,0,0,0,106,102,119,115,0,0,0,0},
+    {0,128,126,0,0,0,0,104,99,117,112,0,0,0,0},{0,145,141,139,0,0,0,120,116,0,0,0,0,0,0},{0,30,25,0,0,0,0,152,149,0,0,0,0,0,0},
+    {0,151,147,0,0,0,0,144,0,0,0,0,0,0,0},{0,148,150,0,0,0,0,156,0,0,0,0,0,0,0},{0,153,0,0,0,0,0,157,158,0,0,0,0,0,0},
+    {0,136,133,0,0,0,0,103,98,0,0,0,0,0,0},
+    {0,2,17,0,0,0,0,237,236,0,0,0,0,0,0},{0,93,105,0,0,0,0,154,155,0,0,0,0,0,0},{0,150,151,0,0,0,0,15,30,0,0,0,0,0,0},
+    {0,1,16,0,0,0,0,152,153,0,0,0,0,0,0},{0,92,104,0,0,0,0,164,165,160,161,0,0,0,0},{0,37,47,57,0,0,0,167,166,94,106,0,0,0,0},
+    {0,171,170,175,174,0,0,3,18,0,0,0,0,0,0},{0,120,129,138,36,46,56,178,179,172,173,0,0,0,0},{0,119,128,137,0,0,0,38,48,58,309,308,307,0,0},
+    {0,319,318,315,314,313,0,305,306,0,0,0,0,0,0},{0,35,45,55,0,0,0,40,50,60,122,131,140,0,0},{0,310,311,312,121,130,139,5,20,0,0,0,0,0,0},
+    {0,118,127,136,34,44,54,145,147,149,0,0,0,0,0},{0,117,126,135,0,0,0,182,183,184,0,0,0,0,0},{0,188,191,97,109,0,0,194,195,0,0,0,0,0,0},
+    {0,8,23,98,110,0,0,99,111,0,0,0,0,0,0},{0,9,24,0,0,0,0,193,192,0,0,0,0,0,0},{0,7,22,0,0,0,0,199,198,228,229,0,0,322,0},
+    {0,232,233,231,230,0,0,320,0,0,0,0,0,0,0},{0,203,202,96,108,0,0,10,25,100,112,0,0,321,0},{0,124,133,142,0,0,0,11,26,101,113,0,0,0,0},
+    {0,41,51,61,323,0,0,12,27,235,234,0,0,0,0},{0,125,134,143,42,52,62,200,201,6,21,0,0,0,0},{0,43,53,63,0,0,0,207,206,208,209,0,0,0,0},
+    {0,303,304,0,0,0,0,298,297,0,0,0,0,0,0},{0,302,301,0,0,0,0,296,295,271,272,0,0,0,0},{0,286,285,284,0,0,0,283,281,282,0,0,0,0,0},
+    {0,277,276,275,0,0,0,280,279,278,0,0,0,0,0},{0,250,251,270,269,268,0,258,259,274,273,0,0,0,0},{0,264,263,262,0,0,0,244,245,249,248,0,0,0,0},
+    {0,257,256,0,0,0,0,246,247,253,252,0,0,0,0},{0,215,214,0,0,0,0,216,217,0,0,0,0,0,0},{0,14,29,0,0,0,0,218,219,0,0,0,0,0,0},
+    {0,13,28,116,0,0,0,102,114,0,0,0,0,0,0},{0,159,158,157,156,0,0,103,115,0,0,0,0,0,0},{0,68,75,82,89,0,0,163,162,0,0,0,0,0,0},
+    {0,69,76,83,90,0,0,168,169,0,0,0,0,0,0},{0,70,77,84,91,0,0,316,317,0,0,0,0,0,0},{0,189,190,0,0,0,0,64,71,78,85,0,0,0,0},
+    {0,204,205,0,0,0,0,65,72,79,86,0,0,0,0},{0,287,288,289,290,0,0,242,243,267,266,265,0,0,0},{0,66,73,80,87,0,0,212,213,0,0,0,0,0,0},
+    {0,33,0,0,0,0,0,223,222,221,220,0,0,0,0},{0,238,239,0,0,0,0,67,74,81,88,0,0,0,0}};
+static const uint8_t tfCrossAt[4] = {0,34,50,94};
 static const TfVec tfNoPark[3] = {{14374.5f,-1200,11853},{-8133.81f,34.99261f,-8273.8975f},{3047,2,-5497}};     /* 0x1C6440 の先頭。元コードは先頭しか比べない */
 
 /* ---- 計算 */
@@ -138,6 +173,21 @@ static uint32_t occupied(const Traffic *t, int line, int i, int alt, int count) 
 void tfMark(Traffic *t, int line, int i) { if (line < t->lines) mark(t, line, i < 0 ? t->line[line].n + i : i); }
 uint32_t tfOccupied(const Traffic *t, int line, int i, int count) { return line < t->lines ? occupied(t, line, i, 0, count) : 0; }
 
+/* 0x81440 / 0x81530: 信号。車の更新より前に、赤の線の終わりから2番目の点を占有表へ記入する。車はそこを前の車と同じに見て止まる。
+ * 周期 781 ステップ、終わりの 179 は全部赤。街の全部の交差点が同時に変わる */
+static void signals(Traffic *t) {
+    const uint16_t *x = tfCross[tfCrossAt[t->city]], *end = tfCross[tfCrossAt[t->city + 1]]; int red;
+    if (!t->sigLeft) t->sigTurn++;                                  /* 0x8146C */
+    red = t->sigLeft > 0 && t->sigLeft < 180;
+    for (; x < end; x += 15) {
+        int at[5], n, j, k;                    /* 組の先頭 */
+        at[0] = 1; at[1] = 7; at[2] = x[0] ? 8 : 13; at[3] = 14; at[4] = 15;
+        n = (x[at[0]] != 0) + (x[at[1]] != 0) + (x[at[2]] != 0) + (x[at[3]] != 0);
+        for (j = 0; j < n; j++) if (red || j != t->sigTurn % n) for (k = at[j]; k < at[j + 1] && x[k]; k++) if (x[k] < t->lines) mark(t, x[k], t->line[x[k]].n - 2);
+    }
+    if (--t->sigLeft < 0) t->sigLeft = 780;
+}
+
 /* ---- 地面 */
 static int ground(Traffic *t, TfCar *c, TfVec p, float tol, float *y, TfVec *n) {
     TfVec a, b, d; int l, i; float q, w;
@@ -189,8 +239,10 @@ static void carReady(Traffic *t, TfCar *c) {
 static void trailer(Traffic *t, TfCar *c) {     /* 0x4CA40 */
     TfCar *a = carNew(t, 25 + (rnd(t) & 1), c->line, vadd(c->pos, vmul(c->o.fwd, -132.f)));
     if (!a) return;
-    a->owner = (int)(c - t->car); a->o = c->o; a->normal = c->normal; a->vel = c->vel; a->idx = c->idx; a->flags |= TF_TRAILER;
-    mark(t, a->line, a->idx);
+    a->owner = (int)(c - t->car); a->o = c->o; a->normal = c->normal; a->vel = c->vel; a->flags |= TF_TRAILER;
+    if (a->line) a->pos.y = pt(t, a->line, a->idx).y + 1.f; else { float y; TfVec n; if (ground(t, a, a->pos, 30.f, &y, &n) != -1) a->pos.y = y + 1.f; }
+    a->hit.pos = a->pos; a->hit.disp = a->vel;
+    if (a->line) { int l = a->line, i = a->idx + 1; mark(t, l, a->idx); if (i < t->line[l].n) mark(t, l, i); }
 }
 static void spawn(Traffic *t, int type, int line, TfVec pos) {     /* 0x77BF0 */
     TfCar *c = carNew(t, type, line, pos); int l = line, i; float s;
@@ -476,7 +528,7 @@ static int sway(int a, int add, int lim) {
 }
 static void settle(TfCar *c, TfVec dv) {       /* 0x17A60: 車体を地面の傾きへ寄せる。加減速による揺れ */
     TfVec n = toLocal(&c->o, c->normal); int p = (int)(atan2f(n.z, n.y) * -R2A), r = (int)(atan2f(n.x, n.y) * R2A);
-    dv = toLocal(&c->o, dv);
+    c->bob = (c->bob - 2.f*dv.y)*.85f; dv = toLocal(&c->o, dv);
     if (!(c->flags & TF_TUMBLE)) {
         if (c->contacts) { rotX(&c->o, angStep(p, 0, .35f)); rotZ(&c->o, angStep(r, 0, .35f)); }
         else if (p < 0x3000 || p > 0xd000) rotX(&c->o, 64);
@@ -527,16 +579,18 @@ static int moveCar(Traffic *t, TfCar *c) {     /* 0x77820、道端の車は 0x78
     c->hit.pos = c->pos; c->hit.disp = c->vel; c->o.near50 = 0;
     return 1;
 }
-static int moveTrailer(Traffic *t, TfCar *c) {     /* 0x4BA90 の簡略版。連結点は牽引車の後方32、荷台の長さ100 */
-    TfCar *a = &t->car[c->owner]; TfVec h, d; float y; TfVec n;
+static int moveTrailer(Traffic *t, TfCar *c) {     /* 0x4BA90: 連結点は牽引車の後方32、荷台の長さ100。当てられると横へ流れ、連結点に引き戻される */
+    TfCar *a = &t->car[c->owner]; TfVec h, d, from = c->pos, n; float y;
     if (!(a->flags & TF_ALIVE) || a->type != 24) return 0;
-    h = vadd(a->pos, vmul(a->o.fwd, -32.f)); d = c->pos; c->o.angVel = vv(0, 0, 0);
-    if (ground(t, c, d, 30.f, &y, &n) != -1) { d.y = y; c->normal = n; c->groundY = y; }
-    c->o.fwd = vnorm(vsub(h, d)); d = vsub(vsub(h, vmul(c->o.fwd, 100.f)), c->pos); c->vel = d; c->pos = vadd(c->pos, d);
-    { TfVec r = vnorm(vcross(c->normal, c->o.fwd)); c->o.up = vcross(c->o.fwd, r); }
-    c->speed = a->speed; c->wheel = a->wheel; c->flags = (c->flags & ~(TF_BRAKE | TF_BLINK1 | TF_BLINK2)) | (a->flags & (TF_BRAKE | TF_BLINK1 | TF_BLINK2));
-    c->line = a->line; c->idx = a->idx; track(t, 2, 0, &c->line, &c->idx, c->pos);
-    c->hit.pos = c->pos; c->hit.disp = c->vel; return 1;
+    h = vadd(a->pos, toWorld(&a->o, vv(0, a->bob, -32.f))); c->flags = a->flags; c->brake = a->brake;
+    c->pos = c->hit.pos; c->vel = c->hit.disp; c->vel.y -= .1143333f; c->pos = vadd(c->pos, c->vel);
+    if (ground(t, c, c->pos, 30.f, &y, &n) != -1) { c->normal = n; c->groundY = y; if (y > c->pos.y) { c->pos.y = y; bounce(c); } }
+    c->o.fwd = vnorm(vsub(h, c->pos)); c->o.up = vcross(c->o.fwd, vnorm(vcross(c->normal, c->o.fwd)));      /* 0x17E10 */
+    d = vsub(c->o.fwd, a->o.fwd); if (vdot(d, d) > 1.f) c->o.fwd = vnorm(vadd(vnorm(d), a->o.fwd));          /* 60度より折れない */
+    c->pos = vsub(h, vmul(c->o.fwd, 100.f)); d = vsub(c->pos, from); c->vel.x = d.x; c->vel.z = d.z;
+    grip(c); c->vel = vmul(c->vel, .9998f); if (c->line) track(t, 2, 0, &c->line, &c->idx, c->pos);
+    c->speed = vdot(c->vel, c->o.fwd); c->wheel = a->wheel;
+    c->hit.pos = c->pos; c->hit.disp = c->vel; c->o.angVel = vv(0, 0, 0); c->o.near50 = 0; return 1;
 }
 
 void tfShow(TfCar *c, int type, int color, int variant, uint32_t flags) {
@@ -561,7 +615,8 @@ int tfInit(Traffic *t, const void *trf, size_t len, TfGround ground, void *user,
     }
     t->h = h; t->line = l; t->pt = (const int16_t *)((const char *)trf + h->pointOff); t->city = h->city; t->lines = h->lines; t->occWords = (int)words;
     t->ground = ground; t->user = user; t->seed = seed; t->radius = 1300.f; t->maxCars = TF_MAX;
-    t->densMin = 3; t->dens = 3; t->densMax = 18; t->densPeriod = 900;      /* 既定の難易度3 */
+    t->densMin = 3; t->dens = 3; t->densMax = 18; t->densPeriod = 900; t->ridePeriod = 300;      /* 既定の難易度3 */
+    t->sigLeft = 780;
     for (i = 0; i < TF_MAX; i++) t->freeList[i] = (uint8_t)(TF_MAX - 1 - i);
     t->nFree = TF_MAX; return 1;
 }
@@ -574,13 +629,23 @@ void tfSpawn(Traffic *t, const float pos[3], const float vel[3], int yaw) {
         if (c->flags & TF_PARKED) continue;
         mark(t, l, i); if (c->type >= 17) { i--; norm(t, &l, &i, 0); mark(t, l, i); }
     }
-    if (++t->densStep > t->densPeriod) { t->densStep = 0; if (t->dens < t->densMax - 1) t->dens++; }       /* 0x86340 */
-    if (t->frame & 2) spawnAll(t);
+    if (!t->under) {                        /* 0x874FE, 0x8752E: 地下に居る間は、間隔も変わらず、車も出ない */
+        if (++t->densStep > t->densPeriod) { t->densStep = 0; if (t->dens < t->densMax - 1) t->dens++; }       /* 0x86340 */
+        if (t->riding) { if (++t->rideStep > t->ridePeriod) { t->rideStep = 0; t->rideAdd++; if (t->dens < t->densMax - 1) t->dens++; } }       /* 0x863F8: 客を乗せている間はもっと早く詰まり、降ろすと戻る */
+        else { t->dens -= t->rideAdd; if (t->dens < t->densMin) t->dens = t->densMin; t->rideAdd = t->rideStep = 0; }
+        if (t->frame & 2) spawnAll(t);
+    }
     t->frame++;
     t->player = vv(pos[0], pos[1], pos[2]); t->center = vv(pos[0] + 225.f*sinf(ang(yaw)), pos[1], pos[2] + 225.f*cosf(ang(yaw)));
 }
+void tfEase(Traffic *t, int n) {               /* 0x86300 */
+    if (t->densStep <= 0) return;
+    t->dens += n; if (t->dens > t->densMax - 1 || t->dens < t->densMin) t->dens = t->densMin;
+    t->densStep = -180;
+}
 void tfMove(Traffic *t) {
     int k;
+    signals(t);
     for (k = 0; k < t->count; ) {
         TfCar *c = &t->car[t->order[k]];
         if (c->owner >= 0 ? moveTrailer(t, c) : moveCar(t, c)) k++; else { c->flags &= ~TF_ALIVE; carFree(t, k); }
@@ -636,18 +701,19 @@ static TfPart *part(TfPart *p, uint32_t id, const TfOrient *o, TfVec at, int slo
     p->m[2][0] = o->fwd.x; p->m[2][1] = o->fwd.y; p->m[2][2] = o->fwd.z; p->m[3][0] = at.x; p->m[3][1] = at.y; p->m[3][2] = at.z; return p + 1;
 }
 int tfParts(const TfCar *c, int far, TfPart out[TF_PARTS]) {
-    TfPart *p = out; TfOrient b = c->o, w; const float *a = tfMesh[c->type].at; const uint32_t *id = tfMesh[c->type].wheel; int slot = tfColorSlot(c->type, c->color), s = (int)((float)c->steer*1.4f), k;
+    TfPart *p = out; TfOrient b = c->o, w; TfVec at0; const float *a = tfMesh[c->type].at; const uint32_t *id = tfMesh[c->type].wheel; int slot = tfColorSlot(c->type, c->color), s = (int)((float)c->steer*1.4f), k;
     if (!(c->flags & TF_TUMBLE)) {      /* 影は地面に沿わせる。元の 0x18050 / 0x18620 は未移植。長い車の normal は2つの平均で長さが1より短いので、描画用にそろえる */
         TfOrient g = c->o; TfVec up = vnorm(c->normal), r = vnorm(vcross(up, g.fwd)); g.up = up; g.fwd = vcross(r, up); p = part(p, tfMesh[c->type].shadow, &g, vv(c->pos.x, c->groundY + .2f, c->pos.z), 0);
     }
-    rotX(&b, c->swayPitch); rotZ(&b, c->swayRoll); p = part(p, far ? tfMesh[c->type].far : tfMesh[c->type].near, &b, c->pos, slot);
-    if (c->variant >= 0) p = part(p, tfMesh[c->type].var[c->variant], &b, c->pos, 0);
+    at0 = vadd(c->pos, vmul(b.up, c->bob));     /* 0x1944C */
+    rotX(&b, c->swayPitch); rotZ(&b, c->swayRoll); p = part(p, far ? tfMesh[c->type].far : tfMesh[c->type].near, &b, at0, slot);
+    if (c->variant >= 0) p = part(p, tfMesh[c->type].var[c->variant], &b, at0, 0);
     if (far) return (int)(p - out);     /* 遠い用のモデルには車輪が付いている */
     s = s < -0x2400 ? -0x2400 : s > 0x2400 ? 0x2400 : s;
     for (k = 0; k < 4; k++) if (id[k]) {
         TfVec at = k < 2 ? vv(k ? -a[0] : a[0], a[1], a[2]) : k == 2 ? vv(0, a[3], a[4]) : vv(0, a[5], a[6]);
         w = b; if (k < 2) rotY(&w, s);
-        rotX(&w, (int)(c->wheel*R2A)); p = part(p, id[k], &w, vadd(c->pos, toWorld(&b, at)), 0);
+        rotX(&w, (int)(c->wheel*R2A)); p = part(p, id[k], &w, vadd(at0, toWorld(&b, at)), 0);
     }
     return (int)(p - out);
 }

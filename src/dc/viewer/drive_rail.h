@@ -11,7 +11,7 @@ void drive_rail(const void *lines, size_t len) {
     haveRail = lines && (haveTraf == 1 || haveTraf == 4) && railInit(&rail, lines, len, &traf, trafGround, &W); if (haveRail) river = rail.city == 1;
     haveBoats = lines != NULL; if (haveBoats) boatInit(&boats, ((const RailHead *)lines)->city);
 }
-void drive_rail_layer(int l) { railLayer = l; }
+void drive_rail_layer(int l) { railLayer = l; traf.under = l == 2; }
 const void *drive_rails(void) { return haveRail ? &rail : NULL; }
 const void *drive_boats(void) { return haveBoats ? &boats : NULL; }
 static void boatWalls(void *u, float p[3], float r) { props.walls(u, (PrpVec *)(void *)p, r); }

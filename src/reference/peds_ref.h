@@ -21,7 +21,7 @@ typedef struct {                    /* 自車とカメラ。CAR+番地は physic
     float speed;                    /* +180 */
     int32_t rYaw, rRoll;            /* +1BC, +1BE */
     PrpVec cam; float camFwdX, camFwdZ;     /* カメラの位置と、向きの水平成分(長さ1) */
-    int32_t aboard;                 /* [2D3548]+20 乗っている客の数(推定)。居なければ0 */
+    int32_t aboard;                 /* [2D3548]+20 乗っている客の数。居なければ0 */
 } PedInput;
 
 typedef struct {

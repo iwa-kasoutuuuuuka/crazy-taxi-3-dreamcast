@@ -81,11 +81,12 @@ static int tyres(const drive_info_t *d) {
     int drift = roll < 0x800 && diff > 0x1000 && v2 > 1.0f;
     for(int i = 0; i < 4; i++) {
         int a = d->attr[i];
-        if(a != puff[i].attr || a < 0) { puff[i].attr = a; puff[i].n = 100; }
+        if(a < 0 || (a != puff[i].attr && soft(a))) puff[i].n = 100;
+        puff[i].attr = a;
         if(a < 0) continue;
         if(water(a)) { light |= fabsf(d->speed) > .2f; continue; }
         if(drift || d->slip[i >> 1] > (i < 2 ? .6f : .4f) || (soft(a) && v2 > 1.0f)) {
-            if(++puff[i].n > 5) { puff[i].n = 0; if(soft(a)) light = 1; else hard = 1; }
+            if(++puff[i].n > 5) { puff[i].n = 0; if(soft(a)) light = 1; else if(drift) hard = 1; }        /* 477ea: a wheel that only spins smokes, but does not shake */
         }
     }
     return hard ? 20000 : light ? 10000 : 0;
@@ -121,7 +122,7 @@ void rumble_step(const drive_info_t *d, unsigned touch, int placed) {
     if(d->dash == 2 && was_dash != 2) { start(S_DASH, 20000, 30); t = 0; tyre = 0; }        /* 1EF26, 1EEAA */
     was_hop = d->hop; was_dash = d->dash;
     /* 43390, 28CD7, 29438, 75F2D: as long as something rubs, 40 steps from 10000 to 0 and again */
-    rub = (d->hit & 0xc0000000u) || (touch & RUMBLE_SCRAPE) || (touch & 0x3c57u && fabsf(d->speed) > .1f);
+    rub = (d->knock & 0x80000000u) || (touch & RUMBLE_SCRAPE) || (touch & 0x3c57u && fabsf(d->speed) > .1f);
     if(!rub) slot[S_RUB].left = 0; else if(slot[S_RUB].left <= 0) start(S_RUB, 10000, 40);
 
     tyre += ((float)t - tyre) * (1.0f / 6.0f);              /* single steps, one of six: a motor only feels the mean */

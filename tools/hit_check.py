@@ -1,5 +1,5 @@
 """src/reference/hit_ref.c を元コード(phys_emu.py)と比較する。
-準備: gcc -std=c99 -O1 -shared -o build/ref/hit.dll src/reference/hit_ref.c -lm
+準備: gcc -std=c99 -O1 -shared -DREF_TEST -o build/ref/hit.dll src/reference/hit_ref.c -lm
 usage: hit_check.py DLL [件数=300]
   pairs    人工の状態: 物体2個を重なる距離へ乱数で置き、0x272A0 を1回動かす(壁データは無し)
   objects  人工の状態: 自車と他の物体2〜6個で同じことをする。1か所の違いが次の衝突へ広がるので、外れの数は pairs より多く出る
@@ -22,8 +22,14 @@ def setup(city, carid):
     E.boot(E.CITY[city]); E.S4(0x2ba380, carid); wire(E, city, carid); return E
 def wire(E, city, carid):
     for a in (0x28290, 0x258d0, 0x3b400): E.hooks.pop(a, None)
-    E.hooks[0x84d30] = E.hooks[0x43390] = lambda a: 0
+    def spark(a, n): KN.append((*struct.unpack_from("<3f", E.mem, a(1)), n)); return 0
+    E.hooks[0x84d30] = lambda a: spark(a, a(3)); E.hooks[0x43390] = lambda a: spark(a, 7) if a(4) & 1 else 0         # 0x43390 のビット1 = 火花7本と音と振動
     E.S4(0x220b50, IK); E.call(0x27190, carid); E.call(0x28290, E.CITY[city])
+KN = []
+def cmpknock(dll, st, cov, info):
+    p = (V3*8)(); m = (C.c_int*8)(); k = dll.knockGet(p, m); st.f("火花の回数", k, min(len(KN), 8), info, 0)
+    for i in range(min(k, len(KN))): st.f("火花の数", m[i], KN[i][3], info, 0); [st.f("火花の場所", getattr(p[i], q), KN[i][j], info, .6 if q != "y" else 1.5) for j, q in enumerate("xyz")]
+    cov["火花"] = cov.get("火花", 0) + len(KN); KN.clear()
 def ikenai(E, city):
     raw = open(os.path.join(E.ROOT, "extracted", "Media", "Collision", f"IKENAI_SP_{city}.bin"), "rb").read(); b = C.create_string_buffer(raw, len(raw))
     a = {"AC": 0x1322e8, "LV": 0x132328, "SA": 0x132368}[city]; q = struct.unpack_from("<7i", E.mem, a); f, = struct.unpack_from("<f", E.mem, a + 28)
@@ -81,11 +87,12 @@ def pairs(dll, city, N, seed):
         for i, t in enumerate((ta, tb)):
             r = i*rnd.uniform(8, 70 if tb < 11 or tb > 23 else 120); q = rnd.uniform(0, 6.2832); v = rnd.uniform(0, 14); w = rnd.uniform(0, 6.2832)
             hs.append(put(E, i, t, (1000 + r*math.sin(q), 20 + i*rnd.uniform(-6, 14), -500 + r*math.cos(q)), (v*math.sin(w), rnd.uniform(-1, 1), v*math.cos(w)), rnd.uniform(0, 6.2832), rnd.uniform(-.1, .1), rnd.uniform(-.1, .1), [rnd.uniform(-.02, .02) for _ in range(3)], 0))
-        ptr = (C.POINTER(Obj)*2)(*[C.pointer(h) for h in hs]); dll.hitFrame(None, ptr, 2); E.st.clear(); E.call(0x272a0); hit = E.L4(OBJ + 0x20)
+        ptr = (C.POINTER(Obj)*2)(*[C.pointer(h) for h in hs]); KN.clear(); dll.hitFrame(None, ptr, 2); E.st.clear(); E.call(0x272a0); hit = E.L4(OBJ + 0x20)
         # 角がすべて入ると「中心から角の平均への線」の長さが0になり、向きが丸め誤差だけで決まる。元コードでも値に意味が無いので別に数える
-        if any(math.hypot(*struct.unpack_from("<3f", E.mem, a + 0xc)) < 1e-3 for a in (0x21cd98, 0x21ddd4)): cov["丸めで決まる"] = cov.get("丸めで決まる", 0) + 1; continue
+        if any(math.hypot(*struct.unpack_from("<3f", E.mem, a + 0xc)) < 1e-3 for a in (0x21cd98, 0x21ddd4)): cov["丸めで決まる"] = cov.get("丸めで決まる", 0) + 1; dll.knockGet((V3*8)(), (C.c_int*8)()); continue
         k = ("自車" if ta == 0 else "他") + ("点と点" if ta > 23 else "箱と点" if tb > 23 else "箱と箱"); cov[k + "の衝突"] = cov.get(k + "の衝突", 0) + bool(hit); cov["対"] = cov.get("対", 0) + 1
         for i, h in enumerate(hs): cmpobj(E, st, h, (n, i, ta, tb))
+        cmpknock(dll, st, cov, (n, ta, tb))
     return st.d, cov
 def cells(k):
     """(格子番号, 壁の列, 柱の列)"""
@@ -105,7 +112,7 @@ def walls(dll, city, N, seed):
             w = struct.unpack_from("<8f", k.raw, rnd.choice(l)); s = rnd.uniform(-.05, 1.05)*w[7]; r = rnd.uniform(-12, 28); top, bot = w[5], w[6]; x = w[2] - w[1]*s + w[0]*r; z = w[3] + w[0]*s + w[1]*r; q = math.atan2(-w[0], -w[1])
         y = rnd.uniform(max(bot - 5, top - 60), top + 2) if rnd.random() < .5 else top - rnd.uniform(0, 5); q += rnd.uniform(-1.3, 1.3); v = rnd.uniform(0, 14); E.call(0x27190, carid)
         h = put(E, 0, t, (x, y, z), (v*math.sin(q), rnd.uniform(-1, 1), v*math.cos(q)), q + rnd.choice((0, 0, math.pi, rnd.uniform(-1, 1))), rnd.uniform(-.1, .1), rnd.uniform(-.1, .1), (0, rnd.uniform(-.02, .02), 0), 0)
-        d0 = h.disp.y; ptr = (C.POINTER(Obj)*1)(C.pointer(h)); dll.hitFrame(C.byref(k), ptr, 1); E.st.clear(); E.call(0x272a0); cmpobj(E, st, h, (n, 0, t, kind)); H = E.L4(OBJ + 0x20)
+        d0 = h.disp.y; ptr = (C.POINTER(Obj)*1)(C.pointer(h)); KN.clear(); dll.hitFrame(C.byref(k), ptr, 1); E.st.clear(); E.call(0x272a0); cmpobj(E, st, h, (n, 0, t, kind)); cmpknock(dll, st, cov, (n, t, kind)); H = E.L4(OBJ + 0x20)
         for q, v in (("壁", H >> 31), ("柱", H >> 30 & 1), ("挟まれ", E.LF(OBJ + 0x10) != d0), ("当たらず", not H)): cov[q] = cov.get(q, 0) + bool(v)
     return st.d, cov
 def cmpcar(E, P, st, b, info):

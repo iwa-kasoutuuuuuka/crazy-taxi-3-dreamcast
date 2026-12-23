@@ -18,7 +18,7 @@ typedef struct {
     int   dash, hop;            /* 3D4, 3E0 */
     int   yaw, roll, heading;   /* rot[1], rot[2], 110; 65536 = full turn */
     int   attr[4];              /* w[i].attr */
-    uint32_t hit;               /* 020 hitFlags of every step since the last call, ORed together (bit = object type, 30 pillar, 31 wall) */
+    uint32_t hit;               /* 020 drive_info_t.knock of every step since the last call, ORed together (bit = surface attribute, 31 wall or pillar that makes a noise) */
     int   roof;                 /* 1: something is above the car (0x2234E0 bit 0); 0 if unknown */
     int   water;                /* 1: the car is over open water (0x2234E0 bit 2, `water` in docs/FX.md) */
 } carsound_in;

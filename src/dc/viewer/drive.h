@@ -39,6 +39,7 @@ void drive_props_far(float make, float drop, float draw);   /* distances of the 
 int  drive_pin(void);                                       /* 2-F: number of a pin that fell in the last step, -1 = no more */
 int  drive_rush(uint32_t seed);                             /* oncoming cars of Crazy X 1-F instead of the city traffic; drive_traffic(NULL,0,0) ends it */
 void drive_traffic_level(const int v[4]);                   /* prog_traffic(): how the gaps between cars shrink with time */
+void drive_riders(int carry, int n);                        /* a customer is on the way (car +5C == 2); people in the car */
 const char *drive_profile(void);                            /* microseconds per step since the last call: car, groups, people, traffic, hits, moves, and cells unpacked */
 /* trams and trains (src/reference/rail_ref.c): table from a .ral file, stays in memory; after every drive_traffic, which ends them. In LV also the river */
 void drive_rail(const void *lines, size_t len);
@@ -59,8 +60,10 @@ typedef struct {
     float pos[3], vel[3], speed, rpm, accel, brake, slip[2], ground_y, contact[4][3], tread[4][2];   /* slip: front, rear axle; contact: under each wheel; tread: x, z where the tyres touched before this step */
     int state, heading, rot[3], yaw_rate, steer, gear, dash, dash_left, hop, grounded, has_ground, attr[4];
     unsigned hit;                                           /* this step: bit 31 wall, 30 pole, 1..23 vehicle types */
+    unsigned knock;                                         /* this step: bit n = the body touched ground or walls of attribute n, bit 31 = a wall or pole that makes a noise (0x43390) */
 } drive_info_t;
 void drive_info(drive_info_t *d);
+int  drive_knock(int i, float at[3]);                       /* i-th place where the car struck something in this step: number of sparks, 0 = no more */
 unsigned drive_touch(void);                                 /* this step: bit n = the body touched ground or walls of attribute n, bit 31 = another car rubs along the side (rumble.h) */
 void drive_hold(int on);                                    /* 1 = the car must stand still (customer getting in, time up), 2 = the same, but the engine answers the gas (countdown, state 3 of 0x23035) */
 int  drive_ground(float x, float y, float z, float *out);   /* ground at or near y; 0 = none */

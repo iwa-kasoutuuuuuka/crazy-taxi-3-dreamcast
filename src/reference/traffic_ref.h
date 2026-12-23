@@ -40,6 +40,7 @@ typedef struct {
     int32_t owner;                      /* 荷台: 引く車の番号 */
     float wheel;                        /* E8 車輪の回転(ラジアン) */
     int32_t horn;                       /* 120 次の警笛までのステップ */
+    float bob;                          /* 108 車体だけの上下の揺れ。荷台の連結点も一緒に動く */
 } TfCar;
 
 /* 地面: pos の高さ以下で最も高い面(tol まで上も可)。戻り値は属性、無ければ -1。*y と *n に書く */
@@ -57,6 +58,9 @@ typedef struct {
     uint32_t occ[TF_MAX_OCC], seg[2][TF_MAX_LINES][5];
     TfCar car[TF_MAX];
     int32_t honk; uint32_t hornSeed;    /* このステップで警笛を鳴らした車の番号 + 1(0 = なし)。乱数は車の動きと別 */
+    int32_t sigLeft, sigTurn;           /* 信号: 次に変わるまでのステップと、変わった回数 */
+    int32_t riding, under;              /* 呼ぶ側が入れる: 客を乗せている、地下(0x223590 == 2)に居る */
+    int32_t rideStep, ridePeriod, rideAdd;      /* 客を乗せている間の、間隔の短縮 2D1E34 2D1E50 2D1E5C */
 } Traffic;
 
 uint32_t tfHornSound(int type);          /* 警笛の番号 0x10200xx(表 0x1A3608)、0 = なし */
@@ -65,6 +69,7 @@ int  tfInit(Traffic *t, const void *trf, size_t len, TfGround ground, void *user
  *   tfSpawn(...);  hitFrame(...);  tfMove(t);      tfStep は間を空けずに両方を呼ぶだけ */
 void tfSpawn(Traffic *t, const float pos[3], const float vel[3], int yaw);
 void tfMove(Traffic *t);
+void tfEase(Traffic *t, int n);         /* 車に当たった時など、間隔の短縮を n だけ変える */
 void tfShow(TfCar *c, int type, int color, int variant, uint32_t flags);                 /* リプレイ: 記録から作る車。位置と向きは呼ぶ側が入れる。範囲外の値は直す */
 void tfStep(Traffic *t, const float pos[3], const float vel[3], int yaw);
 /* 車は t->car[t->order[0 .. t->count-1]] */

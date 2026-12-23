@@ -10,13 +10,14 @@ typedef struct {
     float slip;                     /* slip ratio of its axle (Car.slipF / slipR) */
 } fx_wheel_t;
 
+enum { FX_HITS = 4 };
 typedef struct {
     float pos[3], rot[3][3];        /* body as drawn: v_world = v * rot + pos (drive_pose) */
     float vel[3], speed;            /* movement per step; forward speed */
     int   heading, yaw, roll;       /* Car.heading, rot[1], rot[2] */
     int   dash, dash_left, hop;     /* Car.dash (2 dash, 4 drift), dashT = steps left, hop (4 = in the jump) */
     int   car;                      /* 0..14, for the exhaust pipes */
-    int   hit;                      /* touched a wall or an object in this step */
+    int   nhit, sparks[FX_HITS]; float hit[FX_HITS][3];     /* where the car struck something in this step, and how many sparks the original makes there (drive_knock) */
     int   lamps;                    /* 1 = head lamps on (night) */
     int   water; float water_y;     /* 1 = water here, height of its surface */
     int   has_ground; float ground_y;   /* ground under the car, used while it is in the air; 0 = keep the last known height */

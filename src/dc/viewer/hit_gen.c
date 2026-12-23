@@ -120,6 +120,8 @@ static float spinPart(int type, Vec3 n, Vec3 ra) { float s = dot(n, ra); return 
 
 typedef struct { float dist, touch, nearA, nearB, ratio; } Pair;   /* 21F7E4 21EC9C 21CDC4 21EC18 21F7E0(相手の重さの割合) */
 
+/* 火花の場所: 接触点 rel(物体の位置から)を車体の座標で高さ5にした点 */
+static void knockBody(const HitObj *h, Vec3 rel, int n) { Mtx m = hitMtx(h); Vec3 q = unrot(&m, rel); q.y = 5.f; knockAt(xform(&m, q), n); }
 /* 0x26430: 箱と箱 */
 static void boxBox(HitObj *a, HitObj *b, const Pair *p) {
     int ta = a->type, tb = b->type, r1, r2; Contact c1, c2;
@@ -136,7 +138,11 @@ static void boxBox(HitObj *a, HitObj *b, const Pair *p) {
         rel = dot(N, a->disp) - dot(N, b->disp);
         if (rel > 0) {
             float J = rel * (hitType[ta].rest + hitType[tb].rest), k; Vec3 imp = mul(N, J * p->ratio);
-            if (ta == 0) { b->push = p->ratio * J; b->o->lateral = dot(unit(a->disp), N); }
+            if (ta == 0) {
+                float l = dot(unit(a->disp), N); int n = (int)fabsf(p->ratio * J * 2.f); b->push = p->ratio * J; b->o->lateral = l;
+                if (l < .1f) n += (int)fabsf(l * 20.f) + 2;
+                if (n > 0) knockBody(a, ra, n * 4);              /* 0x268B9..0x269A7: 火花。強い当たりと、横をこすった時 */
+            }
             k = spinPart(ta, N, ra); a->disp = sub(a->disp, mul(imp, 1.f - k)); a->o->angVel = sub(a->o->angVel, mul(cross(ra, imp), hitType[ta].invMass * k));
             imp = mul(N, J * (1.f - p->ratio));
             k = spinPart(tb, N, rb); b->disp = add(b->disp, mul(imp, 1.f - k)); b->o->angVel = add(b->o->angVel, mul(cross(rb, imp), hitType[tb].invMass * k));
@@ -216,6 +222,11 @@ static int capsulePole(Vec3 F, Vec3 R, float capR, const IkPole *w, float *nx, f
     if (l < 0) { *depth = l + w->r + capR; *nx = -uz; *nz = ux; } else { *depth = w->r + capR - l; *nx = uz; *nz = -ux; }
     return *depth > 0;
 }
+/* 0x28CC5, 0x2941E: 自車だけ。下端の値のビット0が1の壁と柱だけ、火花と音と振動が出る。他は黙って止める */
+static void wallKnock(const HitObj *h, float bottom, float cx, float cz) {
+    uint32_t raw; memcpy(&raw, &bottom, 4);
+    if (h->type == 0 && raw & 1) { knockLoud = 1; knockBody(h, V(cx, 0, cz), 7); }
+}
 /* 0x28760: 戻り値 0x80000000=壁 0x40000000=柱 */
 API uint32_t hitWalls(const Ikenai *k, HitObj *h) {
     const HitType *t = &hitType[h->type]; const Box *bx = &hitBox[h->type]; float inv = 1.f / k->size, r = t->radius; uint32_t ret = 0;
@@ -243,7 +254,8 @@ API uint32_t hitWalls(const Ikenai *k, HitObj *h) {
         if (!capsulePole(xform(&m, bx->front), xform(&m, bx->rear), bx->capR, w, &nx, &nz, &dep)) continue;
         h->pos.x += nx * dep; h->pos.z += nz * dep;
         wallImpulse(h, w->x - h->pos.x + nx * w->r, w->z - h->pos.z + nz * w->r, nx, nz);
-        ret = 0x40000000u; break;                                                           /* 音 0x43390 */
+        wallKnock(h, w->bottom, w->x - h->pos.x + nx * w->r, w->z - h->pos.z + nz * w->r);
+        ret = 0x40000000u; break;
     }
     if (!n) return ret;
     m = hitMtx(h);
@@ -257,10 +269,14 @@ API uint32_t hitWalls(const Ikenai *k, HitObj *h) {
     if (!bw) return ret;
     h->pos.x -= bw->nx * best; h->pos.z -= bw->nz * best;
     wallImpulse(h, p[bc].x - h->pos.x, p[bc].z - h->pos.z, bw->nx, bw->nz);
+    wallKnock(h, bw->bottom, p[bc].x - h->pos.x, p[bc].z - h->pos.z);
     if (skip == 2) { h->disp.x *= .6f; h->disp.z *= .6f; h->disp.y += .5f; h->pos.y += 1.f; }   /* 印つきの壁2枚に裏から挟まれた時だけ */
-    return ret | 0x80000000u;                                                               /* 音 0x43390 */
+    return ret | 0x80000000u;
 }
 
+#ifdef REF_TEST
+API int knockGet(Vec3 *p, int *n) { int i, k = nKnock; for (i = 0; i < k; i++) { p[i] = knock[i].p; n[i] = knock[i].n; } nKnock = 0; return k; }      /* tools/hit_check.py */
+#endif
 /* 0x272A0: 全物体の衝突。obj は登録順。最初の種類0が自車 */
 static float distOf(const HitObj *a, const HitObj *b) { Vec3 d = sub(a->pos, b->pos); return sqrtf(dot(d, d)); }
 static void hitPair(HitObj *a, HitObj *b, float ratio, int player) {

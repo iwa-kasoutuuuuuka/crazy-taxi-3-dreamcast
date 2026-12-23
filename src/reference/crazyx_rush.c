@@ -9,12 +9,6 @@ int rushInit(Traffic *t, TfGround ground, void *user, uint32_t seed) {
     for (i = 0; i < TF_MAX; i++) t->freeList[i] = (uint8_t)(TF_MAX - 1 - i);
     t->nFree = TF_MAX; return 1;
 }
-#ifndef TF_NO_TRAILER
-static void rushTrailer(Traffic *t, TfCar *c) {        /* 0x4CA40 から線の処理を除いたもの */
-    TfCar *a = carNew(t, 25 + (rnd(t) & 1), 0, vadd(c->pos, vmul(c->o.fwd, -132.f))); if (!a) return;
-    a->owner = (int)(c - t->car); a->o = c->o; a->hit.o = &a->o; a->normal = c->normal; a->flags |= TF_TRAILER;
-}
-#endif
 void rushSpawn(Traffic *t, const float pos[3], int yaw) {      /* 0x86690: 起点ごとに1フレーム1台、鎖をたどって出す */
     uint32_t *at = t->seg[0][0]; int w;
     if (!t->frame) t->player = t->center = vv(pos[0], pos[1], pos[2]);
@@ -29,7 +23,7 @@ void rushSpawn(Traffic *t, const float pos[3], int yaw) {      /* 0x86690: 起�
         c = carNew(t, type, 0, vv(xrush[k].pos[0], xrush[k].pos[1], xrush[k].pos[2])); if (!c) continue;
         c->flags |= TF_PARKED; carReady(t, c); place(t, c, &y); c->hit.pos = c->pos;
 #ifndef TF_NO_TRAILER
-        if (type == 24) rushTrailer(t, c);
+        if (type == 24) trailer(t, c);
 #endif
     }
     t->frame++; t->player = vv(pos[0], pos[1], pos[2]); t->center = vv(pos[0] + 225.f*sinf(ang(yaw)), pos[1], pos[2] + 225.f*cosf(ang(yaw)));
@@ -79,16 +73,7 @@ static int rushCar(Traffic *t, TfCar *c, TfVec p, TfVec v, int on) {   /* 0x7782
     c->speed = vdot(c->vel, c->o.fwd); c->wheel += c->speed*.2f; if (c->wheel > 6.2831853f) c->wheel -= 6.2831853f; else if (c->wheel < 0) c->wheel += 6.2831853f;
     c->hit.pos = c->pos; c->hit.disp = c->vel; c->o.near50 = 0; return 1;
 }
-static int rushTow(Traffic *t, TfCar *c) {             /* moveTrailer から線の処理を除いたもの(簡略版) */
-    TfCar *a = &t->car[c->owner]; TfVec h, d, n, r; float y;
-    if (!(a->flags & TF_ALIVE) || a->type != 24) return 0;
-    h = vadd(a->pos, vmul(a->o.fwd, -32.f)); d = c->pos; c->o.angVel = vv(0, 0, 0);
-    if (ground(t, c, d, 30.f, &y, &n) != -1) { d.y = y; c->normal = n; c->groundY = y; }
-    c->o.fwd = vnorm(vsub(h, d)); d = vsub(vsub(h, vmul(c->o.fwd, 100.f)), c->pos); c->vel = d; c->pos = vadd(c->pos, d);
-    r = vnorm(vcross(c->normal, c->o.fwd)); c->o.up = vcross(c->o.fwd, r); c->speed = a->speed; c->wheel = a->wheel;
-    c->flags = (c->flags & ~TF_BRAKE) | (a->flags & TF_BRAKE); c->hit.pos = c->pos; c->hit.disp = c->vel; return 1;
-}
 void rushMove(Traffic *t, const float pos[3], const float vel[3], int on) {
     TfVec p = vv(pos[0], pos[1], pos[2]), v = vv(vel[0], vel[1], vel[2]); int k;
-    for (k = 0; k < t->count; ) { TfCar *c = &t->car[t->order[k]]; if (c->owner >= 0 ? rushTow(t, c) : rushCar(t, c, p, v, on)) k++; else { c->flags &= ~TF_ALIVE; carFree(t, k); } }
+    for (k = 0; k < t->count; ) { TfCar *c = &t->car[t->order[k]]; if (c->owner >= 0 ? moveTrailer(t, c) : rushCar(t, c, p, v, on)) k++; else { c->flags &= ~TF_ALIVE; carFree(t, k); } }
 }

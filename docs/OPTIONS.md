@@ -16,7 +16,7 @@
 2. 起動時に `prog_start()`。以後、**どの画面でも 1/60 秒ごとに `prog_step()`**。`PROG_EV_LOADED` が返ったら音量などを設定し直す。
 3. `menu_init(&m, prog_unlock_day(), prog_unlock_drivers())`。
 4. `MENU_EV_OPTIONS` / `MENU_EV_RECORDS` が返ったら、描画が終わるのを待って `opt_load_file()`、`opt_init(&o, OPT_OPTIONS または OPT_RECORDS)`。毎ステップ `opt_step()`、描画は 3 つのリストで `opt_draw(&o, &dr, UI_OP / UI_PT / UI_TR)`(`ui_begin` は使わない)。`OPT_EV_EXIT` で `opt_free()` してメニューへ、`OPT_EV_APPLY` で音量を合わせる。`UI_SET_MENU` は解放しても、残しておいてもよい。
-5. 営業の開始: `prog_game_cfg(&cfg, another_day, driver)`。交通は `prog_traffic(1, t)` の t[0] を `dens` と `densMin`、t[1] を `densMax`、t[2] を `densPeriod` へ(t[3] の用途は [未])。HUD の順位は `prog_top100()`。
+5. 営業の開始: `prog_game_cfg(&cfg, another_day, driver)`。交通は `prog_traffic(1, t)` の t[0] を `dens` と `densMin`、t[1] を `densMax`、t[2] を `densPeriod`、t[3] を `ridePeriod`(客を乗せている間に交通が増える周期、`0x863F8` [確])へ。HUD の順位は `prog_top100()`。
 6. 営業の終わり: `prog_arcade(city, prog_rule(minutes, another_day), total, driver, vehicle, &r)`。`result_t.ranking = r.top100`。保存は自動で始まる。
    クレイジーX は成功した時だけ `prog_crazy(stage, value, ...)`。時間のステージの value は **経過フレーム数**(`crazyx_ref.h` なら `elapsed`。10 進詰め済みの `record` ではない)。
 7. 保存中の注意は `opt_notice_draw()`(メニューと結果の画面。`ui_begin(dr, UI_TR)` と `ui_end` の間)か、`prog_notice()` の文を自分で描く。

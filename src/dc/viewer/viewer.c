@@ -1283,7 +1283,6 @@ static int roof_at(int city, const float p[3], int attr) {
 }
 static int noise_off;
 static void step_world(int placed) {
-    static int hits;
     drive_info_t d;
     fx_car_t f;
     drive_info(&d); memcpy(car_was, car_now.pos, sizeof(car_was));
@@ -1298,7 +1297,7 @@ static void step_world(int placed) {
     if(!rp) rumble_step(&d, drive_touch(), placed);
     int roof = roof_at(cx_own() ? 3 : cx_now >= 0 ? cx_stage(cx_now)->city : play.city, d.pos, ground_attr), under = water && d.pos[1] < water_y - 2;
     sound_place(roof, under);
-    car_now = d; car_hit |= d.hit; sound_step(&d, water); rail_step();
+    car_now = d; car_hit |= d.knock; sound_step(&d, water); rail_step();
     { float at[3], p[3], r[3][3]; unsigned q = drive_clash(at); if(q) { drive_pose(p, r); sound_at(q, at, p, r); } }
     { const float *at; unsigned q = drive_noise(&at); if(q && have_pass && !noise_off && (q < 0x1020005 || !car_layer)) vo_noise(&vo, q, at, sound_level()); }      /* silent in the replays on the disc (0x825E1); 0x77798: no horns below the streets */
     if(play.ride) {
@@ -1313,9 +1312,8 @@ static void step_world(int placed) {
     if(placed) fx_reset();
     memset(&f, 0, sizeof(f)); f.car = vehicle();
     drive_pose(f.pos, f.rot); memcpy(f.vel, d.vel, sizeof(f.vel)); f.speed = d.speed; f.heading = d.heading; f.yaw = d.rot[1]; f.roll = d.rot[2];
-    f.dash = d.dash; f.dash_left = d.dash_left; f.hop = d.hop; f.hit = drive_hits() != hits; f.lamps = night && !lamps_off; f.has_ground = d.has_ground; f.ground_y = d.ground_y; f.water = water; f.water_y = water_y;
+    f.dash = d.dash; f.dash_left = d.dash_left; f.hop = d.hop; f.nhit = 0; for(int q; !rp && f.nhit < FX_HITS && (q = drive_knock(f.nhit, f.hit[f.nhit])) > 0; ) f.sparks[f.nhit++] = q; f.lamps = night && !lamps_off; f.has_ground = d.has_ground; f.ground_y = d.ground_y; f.water = water; f.water_y = water_y;
     for(int i = 0; i < 4; i++) { memcpy(f.w[i].pos, d.contact[i], sizeof(f.w[i].pos)); f.w[i].attr = d.attr[i]; f.w[i].slip = d.slip[i >> 1]; }
-    hits = drive_hits();
     fx_step(&f);
     if(!have_game) return;
     GameIn in;
@@ -1341,6 +1339,7 @@ static void step_world(int placed) {
         if(cx.state != cs) printf("STAGE state %d -> %d why %d time %d\n", cs, cx.state, cx.why, cx.elapsed);
         if(have_pass) { if(cx_tour()) { game.cust = -1; game.slow = 0; game.clock_mode = cxg.clock_mode; } else cx_game(&cxg, &game); pass_step(&d, &in); done[0] = in.board_done; done[1] = in.alight_done; } }
     else { game_step(&game, &in, &go); if(have_pass) { pass_step(&d, &in); done[0] = in.board_done; done[1] = in.alight_done; } }
+    drive_riders(go.phase == GP_CARRY, go.aboard);
     if(play.minutes) { game.time_add = 0; go.time = game.time; }
     hud_events();
     hs.ranking = play.minutes || cx_now >= 0 ? 0 : prog_top100(play.city, play.another, go.total);

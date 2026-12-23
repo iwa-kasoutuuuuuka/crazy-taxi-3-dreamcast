@@ -182,7 +182,7 @@ void sound_place(int over, int under) { roof = over; if(on) aud_room(under ? 2 :
 static void car(carsound_in *c, const drive_info_t *d) {
     c->rpm = d->rpm; c->speed = d->speed; c->brake = d->brake; c->vel = sqrtf(d->vel[0] * d->vel[0] + d->vel[1] * d->vel[1] + d->vel[2] * d->vel[2]);
     c->slipF = d->slip[0]; c->slipR = d->slip[1]; c->state = d->state; c->gear = d->gear; c->dash = d->dash; c->hop = d->hop;
-    c->yaw = d->rot[1]; c->roll = d->rot[2]; c->heading = d->heading; c->hit = d->hit;
+    c->yaw = d->rot[1]; c->roll = d->rot[2]; c->heading = d->heading; c->hit = d->knock;
     memcpy(c->attr, d->attr, sizeof(c->attr)); c->roof = roof;
 }
 void sound_step(const drive_info_t *d, int water) {
