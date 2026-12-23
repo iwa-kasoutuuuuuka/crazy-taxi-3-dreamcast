@@ -1,7 +1,9 @@
 """Effect textures of Crazy Taxi 3 -> build/data/fx.pak (docs/FX.md).
-usage: convert_fx.py [--out build/data/fx.pak] [--png atlas.png]
+usage: convert_fx.py [--out build/data/fx.pak] [--png atlas.png] [--hop src/dc/fx_hop.h]
 File: 32-byte head {"CTFX", version, texture count, file size, 0...}, count * 32-byte entries {tcw, width, height, offset, bytes, 0,0,0},
-texture data (twiddled 16 bit, 32-byte aligned).  Texture 0: 128x128 ARGB4444 atlas of 4x4 tiles, order = FX_T_* in src/dc/fx.c; 1: 64x64 RGB565 lamp pool."""
+texture data (twiddled 16 bit, 32-byte aligned).  Texture 0: 128x128 ARGB4444 atlas of 4x4 tiles, order = FX_T_* in src/dc/fx.c; 1: 64x64 RGB565 lamp pool;
+2: 64x64 ARGB4444, 2x2 tiles: green fire and flash of a jump, wake, bubble.
+--hop: the models of the green fire (44ad0: bank25 11A..126 all wheels, 127..12D rear wheels, 12E..134 flash) as a table: flat rectangles, cut to the part of the picture that is not empty."""
 import argparse, os, struct, sys
 import numpy as np
 from PIL import Image
@@ -12,6 +14,29 @@ from pvr import pvr_twiddle, pack
 TILES = [47, 75, 76, 77, 34, 57, 60, 54, 32, 52, 71, 80, 73, 48, 50, None]
 EDGE = {14, 12}                                   # tiles that must reach their border (tyre mark, shock strip): no transparent rim
 RIPPLE, SKID = 11, 14
+TILES2 = [68, 69, 84, 82]; FIRE = (12, 5, 52, 52)  # x0 y0 x1 y1: the part of picture 68 that is not empty
+
+def hop_table(fn):
+    import gxmd
+    vbs, objs, _ = gxmd.parse(open(os.path.join(ROOT, "extracted", "Media", "bank25.mdl"), "rb").read()); O = {o["id"] >> 12: o for o in objs}; Q = []; at = [0]
+    for i in range(0x11A, 0x12E):
+        for m in O[i]["meshes"]:
+            vb = vbs[m["vb"]]; ix = np.unique(gxmd.tris(m)); p, uv, a = gxmd.field(vb, "pos")[ix].astype(float), gxmd.field(vb, "uv0")[ix].astype(float), gxmd.field(vb, "col")[ix, 3]
+            assert len(ix) == 4 and m["tex"] == [68] and len(set(a.tolist())) == 1
+            du, dv = p[0] - p[3], p[2] - p[3]                # corners: u right / left, v top / bottom
+            if np.linalg.norm(np.cross(du, dv)) < .5 or a[0] < 12: continue
+            assert np.abs(p[3] + du + dv - p[1]).max() < .05
+            u0, v0, su, sv = uv[3, 0], uv[3, 1], uv[0, 0] - uv[3, 0], uv[2, 1] - uv[3, 1]; f = lambda u, v: p[3] + du * (u / 64 - u0) / su + dv * (v / 64 - v0) / sv
+            A, B, C = f(FIRE[0], FIRE[1]), f(FIRE[2], FIRE[1]), f(FIRE[0], FIRE[3])
+            q = np.concatenate([(B + C) / 2 * 4, (B - A) / 2 * 8, (C - A) / 2 * 8]).round().astype(int); assert np.abs(q).max() < 128
+            Q.append(q.tolist() + [int(a[0])])
+        at.append(len(Q))
+    r = [float(np.abs(gxmd.field(vbs[O[i]["meshes"][0]["vb"]], "pos")[np.unique(gxmd.tris(O[i]["meshes"][0]))]).max()) for i in range(0x12E, 0x135)]
+    open(fn, "w", newline="\n").write("/* made by tools/dc/convert_fx.py --hop from bank25.mdl: the green fire of 44ad0 */\n"
+        "static const uint8_t HOP_AT[%d] = { %s };             /* first rectangle of each step: 13 for all wheels, 7 more for the rear ones */\n" % (len(at), ", ".join(map(str, at)))
+        + "static const float HOP_FLASH[7] = { %s };\n" % ", ".join("%.2ff" % x for x in r)
+        + "static const struct { int8_t c[3], u[3], v[3]; uint8_t a; } HOP[%d] = {   /* middle * 4, half sides * 8, opacity */\n" % len(Q)
+        + "".join("    " + " ".join("{{%d,%d,%d},{%d,%d,%d},{%d,%d,%d},%d}," % tuple(q) for q in Q[k:k + 4]) + "\n" for k in range(0, len(Q), 4)) + "};\n"); print(fn, len(Q), "rectangles")
 
 def shrink(im, w, h):                             # box filter on premultiplied colour, so transparent texels do not bleed
     f = im.astype(float); a = f[..., 3:] / 255; p = np.concatenate([f[..., :3] * a, f[..., 3:]], 2)
@@ -32,7 +57,8 @@ def twiddled(im, kind):
     h, w = im.shape[:2]; o = np.zeros(w * h, "<u2"); o[pvr_twiddle(w, h).ravel()] = pack(im, kind).ravel(); return o.tobytes()
 
 def main():
-    ap = argparse.ArgumentParser(); ap.add_argument("--out", default=os.path.join(ROOT, "build", "data", "fx.pak")); ap.add_argument("--png"); A = ap.parse_args()
+    ap = argparse.ArgumentParser(); ap.add_argument("--out", default=os.path.join(ROOT, "build", "data", "fx.pak")); ap.add_argument("--png"); ap.add_argument("--hop"); A = ap.parse_args()
+    if A.hop: hop_table(A.hop)
     d = open(os.path.join(ROOT, "extracted", "Media", "bank25.art"), "rb").read(); e = gxtx.offsets(d); atlas = np.zeros((128, 128, 4), np.uint8)
     for k, t in enumerate(TILES):
         src = None if t is None else gxtx.decode(d, e[t])[0]
@@ -43,10 +69,16 @@ def main():
         y, x = k // 4 * 32, k % 4 * 32; atlas[y:y + 32, x:x + 32] = im
     lamp = shrink(gxtx.decode(d, e[70])[0], 64, 64); lamp[..., 3] = 255
     lamp[[0, -1], :, :3] = 0; lamp[:, [0, -1], :3] = 0
-    tex = [(2 << 27, atlas, 4444), (1 << 27, lamp, 565)]; off = 32 + 32 * len(tex); ent = body = b""
+    two = np.zeros((64, 64, 4), np.uint8)
+    for k, t in enumerate(TILES2):
+        src = gxtx.decode(d, e[t])[0]
+        if t == 68: src = np.asarray(Image.fromarray(src[FIRE[1]:FIRE[3], FIRE[0]:FIRE[2]]).convert("RGBa").resize((64, 64), Image.BILINEAR).convert("RGBA"))
+        im = shrink(src, 32, 32); im[[0, -1], :, 3] = 0; im[:, [0, -1], 3] = 0
+        y, x = k // 2 * 32, k % 2 * 32; two[y:y + 32, x:x + 32] = im
+    tex = [(2 << 27, atlas, 4444), (1 << 27, lamp, 565), (2 << 27, two, 4444)]; off = 32 + 32 * len(tex); ent = body = b""
     for tcw, im, kind in tex:
         b = twiddled(im, kind); ent += struct.pack("<8I", tcw, im.shape[1], im.shape[0], off, len(b), 0, 0, 0); body += b; off += len(b)
     os.makedirs(os.path.dirname(os.path.abspath(A.out)), exist_ok=True)
     open(A.out, "wb").write(struct.pack("<4s7I", b"CTFX", 1, len(tex), off, 0, 0, 0, 0) + ent + body); print(A.out, off, "bytes, VRAM", len(body))
-    if A.png: Image.fromarray(atlas).save(A.png)
+    if A.png: Image.fromarray(np.concatenate([atlas, np.pad(two, ((0, 64), (0, 0), (0, 0)))], 1)).save(A.png)
 if __name__ == "__main__": main()

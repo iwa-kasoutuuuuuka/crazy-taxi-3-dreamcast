@@ -57,7 +57,7 @@ static int ref(const char *m, char *o, st *s, double *size) {
     return 1;
 }
 void test_ops(const char *dis) {
-    static const char *fn[] = { "_fast", "_fast.constprop.0", "_scan", "_scan_edge", "_scan_edge_c", "_pick", "_slow", "_slow_strips", "_clip_tri", "_draw_chunk", "_mesh_careful", "_header", "_cd_matrix", "_cd_indexed", "_cd_draw_chunk", "_transform", "_child", "_hitRow.constprop.0", "_sqrtf", "_fabsf", "_ct_mul" };
+    static const char *fn[] = { "_fast", "_fast.constprop.0", "_scan", "_scan_edge", "_scan_edge_c", "_pick", "_slow", "_slow_strips", "_clip_tri", "_draw_chunk", "_mesh_careful", "_header", "_header_own", "_cd_matrix", "_cd_indexed", "_cd_draw_chunk", "_transform", "_child", "_sqrtf", "_fabsf", "_floorf", "_ct_mul" };
     static struct { uint32_t a, e; } sp[32]; int ns = 0; FILE *f = fopen(dis, "r"); char l[400]; static char seen[20000][40]; int nseen = 0, kinds = 0; static char kind[200][12]; long cases = 0; static char l2[4000]; if(!f) { bad("instructions", "no disassembly"); return; }
     for(unsigned i = 0; i < sizeof(fn) / sizeof(*fn); i++) { uint32_t a = symb(fn[i], !strcmp(fn[i], "_transform") || !strcmp(fn[i], "_child") ? NULL : NEAREST_TO); if(a) { sp[ns].a = a; sp[ns++].e = a + sym_size(a); } }
     while(fgets(l, sizeof(l), f)) {

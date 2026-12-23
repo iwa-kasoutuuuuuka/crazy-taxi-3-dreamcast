@@ -1,0 +1,83 @@
+# OPTIONS, the row STAGES & CABS: with the original rules only 1-A to 1-L are on the map and there is no other vehicle, then all open again (docs/OPTIONS.md). Written by hand
+log MENU screen 0
+wait 1
+press START
+log MENU screen 1
+wait 0.6
+press DOWN
+wait 0.2
+press DOWN
+wait 0.2
+press DOWN
+wait 0.2
+press DOWN
+wait 0.2
+press DOWN
+wait 0.2
+press A
+log OPTIONS screen
+wait 0.5
+press UP
+wait 0.2
+press UP
+wait 0.6
+shot locks_open
+press RIGHT
+wait 0.6
+shot locks_rules
+press DOWN
+wait 0.2
+press A
+log OPTIONS left
+wait 2
+press UP
+wait 0.2
+press UP
+wait 0.2
+press A
+log MENU screen 5
+wait 0.8
+state rules
+shot locks_map
+press B
+log MENU screen 1
+wait 0.6
+press DOWN
+wait 0.2
+press DOWN
+wait 0.2
+press A
+log OPTIONS screen
+wait 0.5
+press UP
+wait 0.2
+press UP
+wait 0.2
+press LEFT
+wait 0.2
+press B
+log OPTIONS left
+press A
+log OPTIONS screen
+wait 0.5
+press UP
+wait 0.2
+press UP
+wait 0.6
+shot locks_undone
+press LEFT
+wait 0.2
+press DOWN
+wait 0.2
+press A
+log OPTIONS left
+wait 2
+press UP
+wait 0.2
+press UP
+wait 0.2
+press A
+log MENU screen 5
+wait 0.8
+state open
+shot locks_map2

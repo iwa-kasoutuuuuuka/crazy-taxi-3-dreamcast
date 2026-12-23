@@ -103,10 +103,10 @@ s.p('DOWN', 'A'); s('wait 0.3')                                                 
 for row in range(6): s.rep('RIGHT', 9); s.rep('LEFT', 3); s.p('DOWN')
 s.p('A'); s('wait 0.3'); s.p('B'); out(s)
 opt(s); s.rep('RIGHT', 3); s.p('UP', 'A'); out(s)
-opt(s); s.rep('UP', 2); s.p('A'); s('wait 1')                                                # save & load
+opt(s); s.rep('UP', 3); s.p('A'); s('wait 1')                                                # save & load
 s.p('DOWN', 'A'); s('wait 2'); s.p('DOWN', 'A'); s('wait 1'); s.p('RIGHT', 'A'); s('wait 2'); s.p('LEFT', 'RIGHT', 'B', 'B'); s('title', 'wait 1')
 for i, x in enumerate(['card0=unplug', 'card0=plug', 'card2=plug', 'card0=free0', 'card0=wrerr2', 'card0=wrerr9', 'card0=ok', 'card0=garble', 'card0=empty', 'card0=rderr', 'card0=ok', 'card0=pull', 'card0=plug', 'card3=plug']):
-    s('set ' + x); opt(s); s.p('DOWN', 'RIGHT' if i % 2 else 'LEFT'); s.rep('UP', 3); s('wait 1'); s.p('A'); s('wait 1'); s.p('RIGHT', 'DOWN', 'A'); s('wait 1.5'); s.p('RIGHT', 'A'); s('wait 1.5'); s.p('DOWN', 'A'); s('wait 1.5'); s.p('RIGHT', 'A'); s('wait 1.5'); s.p('B', 'B'); s('wait 0.3'); s.p('B'); s('wait 0.3', 'title', 'wait 1')
+    s('set ' + x); opt(s); s.p('DOWN', 'RIGHT' if i % 2 else 'LEFT'); s.rep('UP', 4); s('wait 1'); s.p('A'); s('wait 1'); s.p('RIGHT', 'DOWN', 'A'); s('wait 1.5'); s.p('RIGHT', 'A'); s('wait 1.5'); s.p('DOWN', 'A'); s('wait 1.5'); s.p('RIGHT', 'A'); s('wait 1.5'); s.p('B', 'B'); s('wait 0.3'); s.p('B'); s('wait 0.3', 'title', 'wait 1')
 opt(s, 6)
 for row in range(4): s.rep('RIGHT', 14); s.rep('LEFT', 7); s.p('DOWN')
 s.p('A'); out(s)
@@ -249,7 +249,7 @@ def look(s, w, c=1):
     s('set demo=1'); s.stage(9, 2); s('log ROUND', 'log GAME phase', 'wait 3', 'title', 'wait 1')
 s = S('p3_set'); boot(s); look(s, 'before')
 opt(s); s.rep('RIGHT', 3); s.p('DOWN'); s.rep('RIGHT', 4); s.p('DOWN'); s.rep('RIGHT', 4); s.p('DOWN'); s.p('LEFT'); s('shot options'); s.p('DOWN', 'A'); s('wait .4'); s.p('RIGHT'); s('shot control'); s.p('DOWN', 'A'); s('wait .4')
-s.p('DOWN', 'A'); s('wait .4'); s.rep('RIGHT', 1); s.p('DOWN'); s.rep('RIGHT', 2); s.p('DOWN'); s.rep('RIGHT', 3); s.p('DOWN'); s.rep('LEFT', 8); s.p('DOWN'); s.rep('LEFT', 2); s.p('DOWN'); s.rep('LEFT', 4); s('shot sound'); s.p('DOWN', 'A'); s('wait .4'); s.p('DOWN', 'DOWN', 'A'); s('log OPTIONS left', 'log CARD', 'wait 1', 'title', 'wait 1')
+s.p('DOWN', 'A'); s('wait .4'); s.rep('RIGHT', 1); s.p('DOWN'); s.rep('RIGHT', 2); s.p('DOWN'); s.rep('RIGHT', 3); s.p('DOWN'); s.rep('LEFT', 8); s.p('DOWN'); s.rep('LEFT', 2); s.p('DOWN'); s.rep('LEFT', 4); s('shot sound'); s.p('DOWN', 'A'); s('wait .4'); s.p('DOWN', 'DOWN', 'DOWN', 'A'); s('log OPTIONS left', 'log CARD', 'wait 1', 'title', 'wait 1')
 look(s, 'after'); look(s, 'after0', 0); look(s, 'after2', 2); s('set demo=1'); s.save()
 s = S('p3_again'); boot(s); look(s, 'again'); look(s, 'again0', 0); look(s, 'again2', 2); opt(s); s('shot again_opt'); s.p('B'); s('title'); s.save()
 s = S('p3_undo'); boot(s); opt(s); s.rep('RIGHT', 3); s.p('B'); s('log OPTIONS left', 'title', 'wait 1'); look(s, 'undone'); s.save()

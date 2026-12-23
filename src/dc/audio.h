@@ -3,6 +3,7 @@
    Threads: aud_*_load/open/fill read the disc (I/O thread). Everything else never reads (game thread). */
 #ifndef CT3_AUDIO_H
 #define CT3_AUDIO_H
+#include <stddef.h>
 #include <stdint.h>
 
 /* Reads len bytes at file offset off into dst (32-byte aligned). 0 = ok. len is at most AUD_READ_MAX. */
@@ -23,8 +24,11 @@ aud_bank *aud_vox_open(aud_read_fn rd, void *user);    /* .vox: only the table; 
 int  aud_vox_load(aud_bank *b, uint32_t id);           /* I/O thread. Loads one line into sound RAM, over the one not used for the longest time; 0 = ready for aud_play */
 int  aud_vox_there(const aud_bank *b, uint32_t id);    /* 1 = such a line is in sound RAM; asking counts as use */
 void aud_vox_wide(int on);      /* 1 = lines may also use the ring of AUD_CHEER, 156 KB instead of 96: the normal state. 0 = before a stage with a crowd; stops the lines in there */
-int  aud_vox_keep(aud_bank *b, uint32_t first, uint32_t last);     /* room in main RAM for the lines first..last of a .vox. Returns the bytes used, 0 = none */
-int  aud_vox_more(aud_bank *b, int go);     /* disc thread: 1 = reads up to 64 KB of them; 0 = is there more to read? A line counts as kept as soon as it is there */
+typedef void *(*aud_room_fn)(size_t n);     /* memory on 32 bytes, NULL = none to spare */
+typedef void (*aud_free_fn)(void *p);
+int  aud_vox_keep(aud_bank *b, uint32_t first, uint32_t last, aud_room_fn get, aud_free_fn give);    /* the lines first..last of a .vox shall come to main RAM, in pieces of up to 64 KB: one of 1.1 MB does not exist any more while a city is loaded. Returns the bytes needed, 0 = none */
+int  aud_vox_more(aud_bank *b, int go);     /* disc thread: 1 = reads the next piece; 0 = is there more to read? A line counts as kept as soon as it is there. No memory: the rest stays on the disc until aud_vox_drop */
+void aud_vox_drop(aud_bank *b);             /* game thread, while the disc thread uses no lines: gives the pieces back; aud_vox_more reads them again */
 int  aud_vox_kept(const aud_bank *b, uint32_t id);     /* 1 = such a line: aud_vox_load needs no disc, any thread may call it */
 void aud_bank_free(aud_bank *b);
 

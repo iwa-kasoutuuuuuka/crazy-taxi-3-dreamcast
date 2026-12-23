@@ -3,7 +3,7 @@
 #include "save_ref.h"
 
 /* 既定値 0x12A778 (0x14450 が写す)。攻略順の表 0x5F390、段階 0x5F5A0、比較の向き 0x1A2828+8。 */
-static const SaveOpt DEF = { 4, 3, 3, { 0, 1, 2 }, 7, 4, 6, 0, 1 };
+static const SaveOpt DEF = { 4, 3, 3, { 0, 1, 2 }, 7, 4, 6, 0, 1, 0 };
 
 static uint32_t crc32(uint32_t c, const uint8_t *p, size_t n) {
     c = ~c;
@@ -17,7 +17,7 @@ static uint32_t sum(const uint8_t *b) { return crc32(crc32(0, b, 12), b + SAVE_H
 
 static int opt_ok(const SaveOpt *o) {
     return o->time_setting <= 8 && o->time_difficulty <= 8 && o->traffic_difficulty <= 8 && o->bgm[0] <= 3 && o->bgm[1] <= 3 && o->bgm[2] <= 3
-        && o->vol_music <= 8 && o->vol_se <= 8 && o->vol_voice <= 8 && o->vibration <= 1;
+        && o->vol_music <= 8 && o->vol_se <= 8 && o->vol_voice <= 8 && o->vibration <= 1 && o->locks <= 1;
 }
 static int empty(const SaveRec *r) { return r->cabbie == SAVE_EMPTY; }
 /* 日付を 16bit に。年は 2000..2127 */
@@ -60,8 +60,8 @@ size_t save_encode(const SaveData *d, uint8_t *buf, size_t cap) {
     memcpy(p, "CT3S", 4); p += 4; put(&p, SAVE_VER, 2); put(&p, SAVE_SIZE, 2); put(&p, d->serial, 4); put(&p, 0, 4);
     put(&p, o->time_setting, 1); put(&p, o->time_difficulty, 1); put(&p, o->traffic_difficulty, 1);
     for(int i = 0; i < 3; i++) put(&p, o->bgm[i], 1);
-    put(&p, o->vol_music, 1); put(&p, o->vol_se, 1); put(&p, o->vol_voice, 1); put(&p, o->pad_layout, 1); put(&p, o->vibration, 1);
-    put(&p, 0, 4); put(&p, 0, 1);                                                 /* 予備 5B */
+    put(&p, o->vol_music, 1); put(&p, o->vol_se, 1); put(&p, o->vol_voice, 1); put(&p, o->pad_layout, 1); put(&p, o->vibration, 1); put(&p, o->locks, 1);
+    put(&p, 0, 4);                                                                /* 予備 4B */
     for(int c = 0; c < SAVE_CITIES; c++) for(int m = 0; m < SAVE_RULES; m++) for(int r = 0; r < SAVE_RANKS; r++) if(!rec_put(&p, &d->arcade[c][m][r], 4)) return 0;
     for(int s = 0; s < SAVE_STAGES; s++) for(int r = 0; r < SAVE_RANKS; r++) if(!rec_put(&p, &d->crazy[s][r], 3)) return 0;
     p = buf + 12; put(&p, sum(buf), 4);
@@ -84,8 +84,8 @@ SaveErr save_decode(SaveData *out, const uint8_t *buf, size_t len) {
     if(crc != sum(buf)) return SAVE_CRC;
     o->time_setting = get(&p, 1); o->time_difficulty = get(&p, 1); o->traffic_difficulty = get(&p, 1);
     for(int i = 0; i < 3; i++) o->bgm[i] = get(&p, 1);
-    o->vol_music = get(&p, 1); o->vol_se = get(&p, 1); o->vol_voice = get(&p, 1); o->pad_layout = get(&p, 1); o->vibration = get(&p, 1);
-    p += 5;
+    o->vol_music = get(&p, 1); o->vol_se = get(&p, 1); o->vol_voice = get(&p, 1); o->pad_layout = get(&p, 1); o->vibration = get(&p, 1); o->locks = get(&p, 1) == 1;                        /* 知らない値は 0 とみなす: 記録は捨てない */
+    p += 4;
     if(!opt_ok(o)) return SAVE_RANGE;
     for(int c = 0; c < SAVE_CITIES; c++) for(int m = 0; m < SAVE_RULES; m++) for(int r = 0; r < SAVE_RANKS; r++) if(!rec_get(&p, &d->arcade[c][m][r], 4)) return SAVE_RANGE;
     for(int s = 0; s < SAVE_STAGES; s++) for(int r = 0; r < SAVE_RANKS; r++) if(!rec_get(&p, &d->crazy[s][r], 3)) return SAVE_RANGE;

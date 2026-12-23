@@ -64,6 +64,10 @@ static const char *cause(uint32_t c) {
 }
 
 static int row, quiet;
+static const char *first_title = "", *first_detail = "";              /* the first failure, for crash_tell() */
+static irq_context_t first;
+static int first_regs;
+static uint32_t first_calls[8];
 static void line(uint16_t color, const char *fmt, ...) {
     static char s[128];
     va_list a;
@@ -97,28 +101,35 @@ static void registers(const char *title, const char *detail, const irq_context_t
         }
         line(Y, "CALLED FROM (SOME MAY BE STALE)");
         while(n < 8) found[n++] = 0;
+        if(!quiet) for(n = 0; n < 8; n++) first_calls[n] = found[n];        /* later rounds find what the pages left on the stack */
         line(W, "%08lx %08lx %08lx %08lx", found[0], found[1], found[2], found[3]);
         line(W, "%08lx %08lx %08lx %08lx", found[4], found[5], found[6], found[7]);
     }
 }
 /* interrupts are off here; never returns. A second failure on the way (other pages) goes back to the first one and stays there */
 static void __noreturn show(const char *title, const char *detail, const irq_context_t *c) {
-    static const char *t, *d;
-    static irq_context_t first;
-    static int have;
     irq_disable();
     if(!shown++) {
-        t = title; d = detail; have = c != NULL;
+        first_title = title; first_detail = detail; first_regs = c != NULL;
         if(c) first = *c;
         if(crash_more) crash_more(0, c);
         do {
-            registers(t, d, have ? &first : NULL);
+            registers(first_title, first_detail, first_regs ? &first : NULL);
             quiet = 1;
             if(crash_more) crash_more(1, c);
         } while(crash_more);
     }
-    else if(quiet) registers(t, d, have ? &first : NULL);
+    else if(quiet) registers(first_title, first_detail, first_regs ? &first : NULL);
     for(;;) ;
+}
+void crash_tell(void (*say)(const char *fmt, ...)) {
+    const uint32_t *k = first_calls;
+    say("WHY %.40s", first_title);
+    if(*first_detail) say("INFO %.90s", first_detail);
+    say("STAGE %.24s", stage); say("BEFORE %.24s", before);
+    if(first_regs) say("PC %08lx PR %08lx SR %08lx", first.pc, first.pr, first.sr);
+    say("CALLS %08lx %08lx %08lx %08lx %08lx %08lx %08lx %08lx", k[0], k[1], k[2], k[3], k[4], k[5], k[6], k[7]);
+    if(first_regs) for(int i = 0; i < 16; i += 8) { const uint32_t *r = &first.r[i]; say("R%d %08lx %08lx %08lx %08lx %08lx %08lx %08lx %08lx", i, r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7]); }
 }
 void crash_stop(const char *title, const char *detail) { show(title, detail, irq_inside_int() ? irq_get_context() : NULL); }
 

@@ -197,13 +197,13 @@ wsl: python3 "tools/hw/summary.py" ~/dc/hw/o mid60 ac lv sa x0
     SEED=5 bash tools/hw/asm_test/run.sh     # 別の乱数
     bash tools/hw/asm_test/break.sh          # 検査の検査。命令を1つずつ nop に変え、気づくかを数える。約20分
 
-- **対象**: `citydraw.c` の `cd_matrix` `fast` `scan` `scan_edge` `pick` `slow` `cd_indexed` `cd_draw_chunk`、当たり判定の `hitNext`(`hitRow` ごと)、人の `child`、景色の `transform`、`sqrtf` `fabsf`。`light.c` にアセンブラはない。
+- **対象**: `citydraw.c` の `cd_matrix` `fast` `scan` `scan_edge` `pick` `slow` `cd_indexed` `cd_draw_chunk`、人の `child`、景色の `transform`、`sqrtf` `fabsf` `floorf`。当たり判定の `hitNext` は無くなった([SPEED](SPEED.md))。`light.c` にアセンブラはない。
 - **入力**: 乱数、0〜2個と奇数個、4の倍数だけの番地、切り取り面の上、とても大きい数、非正規化数、-0、配列の終わり、3都市と車の本物のデータ。
 - **一緒に調べる物**: 残す決まりのレジスター、FPSCR、GBR、スタック、書いてよい場所、番地の境界。配列の後ろのごみを変えて2回動かし、結果が同じことも見る。
 - `cd_matrix` は呼ぶたびに FPSCR.FR を入れ替える(わざと)。どちらの向きでも動くことを確かめている。
 - **許す差**: 一番大きい項の 1.2e-6 倍。`FIPR` `FTRV` `FSRRA` `FSCA` にわざと誤差(2^-22、後の2つは 2^-21)を入れる回は 4e-6 倍。実機の誤差の大きさは仮定。判定がこの幅の中で分かれた物は「borderline」に数える。誤差を入れる回の切り口の頂点は、C版の行列に同じ大きさの誤差を入れた時の動きの8倍まで許す。
 - モデルの命令は、objdump の文字から計算する別の実装と比べる(`ops.c`)。どちらも自作なので、同じ思い違いは見つからない。
-- 配列の後ろを4〜8バイト読む所がある(`fast` `scan` `scan_edge` `hitNext`)。値は使わない。
+- 配列の後ろを4〜8バイト読む所がある(`fast` `scan` `scan_edge`)。値は使わない。
 - 個数0の `scan` `fast` は終わらない。今のデータ(全パック)にはない。
 
 ### `scan_edge` に渡す行列

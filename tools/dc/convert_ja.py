@@ -71,7 +71,7 @@ CARD = [                                      # replay_menu.c の英文 (書式)
     ("%s, %d BLOCKS ON MEMORY CARD %s", ["%s   %d", "P48", "   ", "@CARD", " %s"]), ("THE REPLAY HAS BEEN SAVED.", ["@SAVED"]), ("THE REPLAY WAS NOT SAVED.", ["P19:0:53", "P10"]), ("THE REPLAY HAS BEEN ERASED.", ["@ERASED"]), ("PLEASE ERASE IT WITH THE FILE MANAGER OF THE CONSOLE.", ["@FILER"]),
     ("AND %d MORE", ["@MORE", " %d", "@HON"]), ("PLEASE WAIT.", ["@WAIT"]), ("STOPPING...", ["@STOPPING"]), ("B: STOP", ["@STOP"]), ("DO NOT REMOVE THE CARD OR TURN THE POWER OFF.", ["@KEEPIN"]),
 ]
-NOTE = [("CONTROLLER REMOVED", "P25"), ("NO DISC", "@NODISC"), ("THIS IS ANOTHER DISC", "@OTHER"), ("DISC READ ERROR", "P23")]      # viewer.c の note_text。英文の始まりで引く
+NOTE = [("CONTROLLER REMOVED", "P25"), ("NO DISC", "@NODISC"), ("THIS IS ANOTHER DISC", "@OTHER"), ("DISC READ ERROR", "P23"), ("DEMONSTRATION", "@N_DEMO"), ("LOADING", "@N_LOADING"), ("X: VIEW CHECK", "@N_VIEW")]      # viewer.c の note_text。英文の始まりで引く
 def stencil(sp, H_):                           # 白い所の濃さ 0..255。元の絵の黒い縁は落とす
     if sp[0] == "@": m = OWNPIC[sp[1:]]
     else:
@@ -80,6 +80,10 @@ def stencil(sp, H_):                           # 白い所の濃さ 0..255。元
         if c: m = m[:, int(c[0]):int(c[1])]
     m = m[:H_]; m = np.pad(m, ((0, H_ - m.shape[0]), (0, 0))); xs = np.nonzero(m.max(0) > 40)[0]; return m[:, xs.min():xs.max() + 2]
 OWNPIC = ja_own.load()
+# 元に日本語が無い独自の文のうち、文字の絵として持つ物 (ja.c の ja_text)。名前は ja_own.py と同じ。黒い縁を付けて元の絵に合わせる。PLAIN は縁なし = 黒で塗って、紙の上の英語の値に合わせる
+OWN_MENU = ["S_NOCARD", "S_WAIT", "S_HERE", "S_ANOTHER", "S_NONE", "S_NEWER", "S_OVER", "S_LOAD", "S_LOSE", "S_REPLACE", "S_AUTO", "S_AUTOOFF", "S_SAVED", "S_LOADED", "O_ALL", "O_RULES", "X_TAXI", "X_BIKE", "X_BABY", "X_HORSE"]; OWN_HUD = ["R_KEYS", "R_TAPE"]; PLAIN = ("O_ALL", "O_RULES")
+def own(nm, low):                              # -> (絵, 元の絵の中での上端)
+    m = np.pad(stencil("@" + nm, CARD_H), 1); f = np.repeat(m[..., None], 4, 2); return (f if nm in PLAIN else outline(f)), low - 1
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument("out"); ap.add_argument("--png"); A = ap.parse_args(); os.makedirs(A.out, exist_ok=True); start(); mem[0x2ba39c] = 5; mem[0x2168cb] = 0
     draw = lambda f, *a, ecx: (st.clear(), flush(), call(f, *a, ecx=ecx), flush()[0])[3]
@@ -110,6 +114,12 @@ def main():
     add("menu", "SAVING", cat(game, (f9, 0, CUT9[0]), (f9, CUT9[1], f9.shape[1])))
     add("menu", "SAVEFAIL", cat(game, full(10))); add("menu", "LOADFAIL", cat(game, full(14)))
     for nm, i in (("NOSAVE", 12), ("FULL", 20), ("DAMAGED", 16), ("CANSAVE", 26), ("SAVERUN", 27), ("WATCHRUN", 28), ("TOMENU", 29), ("DELSAVE", 34), ("DELETEQ", 35), ("WATCH", 36), ("DELETE", 37), ("TOMENUQ", 38), ("YES", 43), ("NO", 44), ("RPFULL", 21), ("RPFAIL", 39)): add("menu", nm, P(i))
+    line = up_("pfont", 47); line = line[..., :3].mean(2) * line[..., 3] / 255; line = int(np.nonzero(line[:20].max(1) > 90)[0].max()) - 15      # stencil() と同じ、文字の下のそろえ方
+    for s, L in (("menu", OWN_MENU), ("hud", OWN_HUD)):
+        for nm in L:
+            f, y = own(nm, line)
+            if s == "hud": f[int(np.nonzero(f[..., 3].max(1) > 8)[0][0]) + 16:] = 0      # 2文を32行に入れる (落ちるのは縁の下端だけ)。街の中のVRAMなので小さく
+            add(s, nm, f, base=(0, -y))
     mem[0x2168cb] = 0; g = lambda i: pm(up_("gmcSprites", i))        # 警告は元の置き場所からの差で持つ
     for nm, i in (("W_PICKUP", 20), ("W_WRONG", 22), ("W_EXIT", 18), ("W_BRAKE", 24)): f = g(i); a = f[:60, :, 3].sum(1); y = int(np.convolve(a, np.ones(32), "valid").argmax()); f[:y] = 0; f[y+32:] = 0; add("hud", nm, f, th=40)      # 32行 (影の1〜2行は切る): 512x64 に入れる
     # ---- リプレイの保存の画面 (メニューの間だけ)
@@ -126,7 +136,8 @@ def main():
     # ---- 書き出し
     H = ["/* build/work_small の convert_ja.py が作る。手で直さない。ja.c 用 */", "typedef struct { uint8_t set, tex; uint16_t x, y, w, h; int16_t dx, dy; } ja_pic_t;"]; N = {}; rows = []; files = {}
     for si, (s, W, Hs) in enumerate((("menu", 1024, (256, 128)), ("hud", 512, (64,)), ("card", 1024, (256,)), ("load", 1024, (64,)))):
-        L = atlas(PIC[s], W, Hs); tex = []; print(s, [(n, f.shape[:2], dx, dy) for n, f, dx, dy in PIC[s]] if s == "hud" else "")
+        mine = OWN_MENU + OWN_HUD; L = atlas([p for p in PIC[s] if p[0] not in mine], W, Hs); L += atlas([p for p in PIC[s] if p[0] in mine], W, (128,)) if s in ("menu", "hud") else []; tex = []      # 独自の文は別の絵にまとめる: 元の文の絵を変えない (VQ)
+        print(s, [(n, f.shape[:2], dx, dy) for n, f, dx, dy in PIC[s]] if s == "hud" else "")
         for t, (V, ps, used) in enumerate(L):
             hh = V.shape[0]
             while hh // 2 >= used and hh > 8: hh //= 2

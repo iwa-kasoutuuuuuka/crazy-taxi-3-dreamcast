@@ -29,6 +29,7 @@ int  fx_load_mem(const void *image, size_t size);       /* 32-byte aligned image
 void fx_free(void);                                     /* after pvr_wait_ready() */
 void fx_cloud(const float at[3]);                       /* a guest of 3-B, S-S appears: smoke in the car, at = place seen from the car (0x99070) */
 void fx_reset(void);                                    /* new game, car put back on the road */
+void fx_gpu(float ms);                                  /* what the last picture cost the graphics chip: a jump burns smaller where little is left */
 void fx_quality(int q);                                 /* 0 low, 1 normal (default), 2 particle counts of the original */
 
 void fx_step(const fx_car_t *c);                        /* once per physics step */

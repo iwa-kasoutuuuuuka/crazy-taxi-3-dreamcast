@@ -53,6 +53,16 @@ def check_look(name, log, c):
         b = at(log[log.find(f"say row {r}"):] if f"say row {r}" in log else log[re.search(rf"SAY \[[\d.]+\] row {r}", log).start():])[:r + 4]
         day = lv >= 3 and r == 4; expect(name, f"row {r} leads to", 3 if any(x[0] == 3 for x in b) else 6 if any(x[0] == 6 for x in b) else None, 3 if day else 6)
         if day: expect(name, "ANOTHER DAY", any(x[5] == 1 and x[0] == 3 for x in b), True)
+# OPTIONS, the row STAGES & CABS: all open and back. Every record and the step of the unlocking stay, also over a new start
+def switch(n, c):
+    go = "log MENU screen 1\nwait 0.6\n" + "press DOWN\nwait 0.2\n" * 5 + "press A\nlog OPTIONS screen\nwait 0.5\npress UP\nwait 0.2\npress UP\nwait 0.2\npress %s\nwait 0.2\nshot switch\npress DOWN\nwait 0.2\npress A\nlog OPTIONS left\nwait 3\n" + "press UP\nwait 0.2\n" * 2 + "press A\nlog MENU screen 5\nwait 1\nstate %s\n"
+    top = TOP.replace("log MENU screen 1\nwait 1\n", "")
+    def is_open(name, s):
+        if not s: return fail(name, "no state")
+        for k, v in dict(open=ALL, reach=ALL, rides=1, map=1, cleared=c, level=want_level(c), dirty=0).items(): expect(name, k, s[k], v)
+    a = run(n + "_open", top + go % ("LEFT", "map")); is_open(n + "_open", state(a, "map"))
+    a = run(n + "_back", top + "log MENU screen 1\nwait 0.6\n" + "press DOWN\nwait 0.2\n" * 3 + "press A\nlog MENU screen 5\nwait 1\nstate start\npress B\n" + go.replace("press DOWN\nwait 0.2\n" * 5, "press DOWN\nwait 0.2\n" * 2, 1) % ("RIGHT", "map")); is_open(n + "_back", state(a, "start")); check(n + "_back", state(a, "map"), c)
+    expect(n, "saved", state(a, "map") and state(a, "map")["dirty"], 0); print(f"{n}: all open and back to {bin(want_open(c)).count('1')} stages, level {want_level(c)}", flush=True)
 def step(i, s, c):
     n = f"{i:02d}_{NAME[s]}"; ride = i % 5 == 4 and want_level(c) >= 2; v = VALUE.get(s, 1200 + 10 * s)
     log = run(n, look(rows_of(c)) + play(s, v, ride, s in (11, 21)))      # START there must not stop anything: the notice would be lost
@@ -79,7 +89,8 @@ s0 = state(log, "map"); OK = s0["state"] if s0 else 1
 city("city0_low", c, 0, 0, 0, 90000, False); city("city0_high", c, 0, 1, 0, 2500000, True); city("city0_3min", c, 1, 2, 0, 2500000, False)
 for i, s in enumerate(ORDER):
     c = step(i, s, c)
-    if s == 11: city("city1", c, 0, 0, 1, 2500000, True)            # level 1: X must not change the car
+    if i == 5: switch("switch0", c)
+    if s == 11: city("city1", c, 0, 0, 1, 2500000, True); switch("switch1", c)            # level 1: X must not change the car
     if s == 21: city("city2", c, 0, 0, 2, 2500000, True)
     if s == 22: city("city3_day", c, 4, 3, 0, 2500000, True)
     if s == 24: city("city4_all", c, 4, 5, 3, 2500000, True)

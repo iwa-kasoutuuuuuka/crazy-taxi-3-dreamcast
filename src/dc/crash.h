@@ -25,4 +25,5 @@ void crash_stop(const char *title, const char *detail) __attribute__((noreturn))
 /* more pages: called with 0 before the first picture, then with 1 after every showing of the registers; interrupts are off */
 struct irq_context;
 extern void (*crash_more)(int step, const struct irq_context *c);
+void crash_tell(void (*say)(const char *fmt, ...));     /* the first page once more, line by line, short: for the QR code of diag.c. After the first showing */
 #endif

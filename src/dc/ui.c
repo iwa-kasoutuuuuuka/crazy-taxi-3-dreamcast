@@ -81,12 +81,14 @@ int ui_load_mem(int set, const void *image, size_t size) {
     return 1;
 }
 
+void *(*ui_room)(size_t n); void (*ui_room_free)(void *p);
 int ui_load_file(int set, const char *fn) {
     file_t f = fs_open(fn, O_RDONLY); int ok = 0;
     if(f == FILEHND_INVALID) return 0;
-    size_t n = fs_total(f); void *b = n > 64 && n < (4u << 20) ? memalign(32, (n + 31) & ~(size_t)31) : NULL;
+    size_t n = fs_total(f); void *b = n > 64 && n < (4u << 20) ? ui_room ? ui_room(n) : memalign(32, (n + 31) & ~(size_t)31) : NULL;
     for(int k = 0; b && k < 3; k++) if(fs_seek(f, 0, SEEK_SET) == 0 && fs_read(f, b, n) == (ssize_t)n) { ok = ui_load_mem(set, b, n); break; }      /* a read error is often gone the next time */
-    free(b); fs_close(f);
+    if(b && ui_room) ui_room_free(b); else free(b);
+    fs_close(f);
     if(ok && set == UI_SET_MENU) ja_load(JA_MENU); else if(ok && set == UI_SET_HUD) ja_load(JA_HUD);
     return ok;
 }
@@ -837,7 +839,7 @@ static void driver_screen(const menu_t *m) {
     for(int i = 0; i < 6; i++) spr(cs[d] + i, floorf(m->car_x) + car[i][0], car[i][1], WHITE);
     if(cur_list == UI_OP && drp) { sent += fig_draw(d, zq, drp); last[0] = last[1] = last[2] = 0; }       /* 0x7E7B0。元も絵 (0xAC0F0) の後、文字の前 */
     zq += FIG_DEPTH;
-    if(m->rides) { static const char *const v[4] = { "X:  TAXI", "X:  RICKSHAW", "X:  BABY CARRIAGE", "X:  HORSE CARRIAGE" }; for(int i = 0; i < 5; i++) text_i(F_4, 606 + (i < 4 ? (i & 1 ? 2.f : -2.f) : 0), 440 + (i < 4 ? (i & 2 ? 2.f : -2.f) : 0), UI_RIGHT, .9f, 0, i < 4 ? WHITE : BLACK, i < 4 ? WHITE : BLACK, v[m->ride & 3]); }      /* 白い縁: 車の影の上でも読める */
+    if(m->rides) { static const char *const v[4] = { "X:  TAXI", "X:  RICKSHAW", "X:  BABY CARRIAGE", "X:  HORSE CARRIAGE" }; if(!ja_text(v[m->ride & 3], 606, 438, UI_RIGHT, WHITE, ui_put)) for(int i = 0; i < 5; i++) text_i(F_4, 606 + (i < 4 ? (i & 1 ? 2.f : -2.f) : 0), 440 + (i < 4 ? (i & 2 ? 2.f : -2.f) : 0), UI_RIGHT, .9f, 0, i < 4 ? WHITE : BLACK, i < 4 ? WHITE : BLACK, v[m->ride & 3]); }      /* 白い縁: 車の影の上でも読める */
     if(!ja_help_kind(all12(m) ? 1 : 3, help_tile, ui_put)) help(HELP);
 }
 /* クレイジーX の一覧。元は図の上で選ぶ画面 (0x6F0A0 付近)。ここでは7行の窓にして、下に元の RULE と ADVICE を元の位置で出す */

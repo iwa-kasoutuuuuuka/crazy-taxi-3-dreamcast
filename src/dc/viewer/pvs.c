@@ -5,6 +5,9 @@
 #include <string.h>
 #include "ctpack2.h"
 #include "pvs.h"
+#ifndef PVS_FREE                                        /* viewer.c: the file lies in the room for the large files */
+#define PVS_FREE free
+#endif
 typedef struct { char magic[4]; uint32_t objects, size, levels, bits, bytes; float cell; int32_t x0, z0, nx, nz; } pvs_head_t;
 typedef struct { int16_t lo, hi; uint32_t list; } pvs_level_t;
 static pvs_head_t *pf;
@@ -15,14 +18,14 @@ static const uint8_t *v_bits, *v_lists;
 static uint16_t *v_now;                                           /* per chunk: 0 = hidden, 1 = everything, else pattern + 1 */
 static int v_last;
 
-void pvs_free(void) { free(pf); free(v_now); pf = NULL; v_now = NULL; v_last = -1; }
+void pvs_free(void) { PVS_FREE(pf); free(v_now); pf = NULL; v_now = NULL; v_last = -1; }
 
 int pvs_set(void *file, size_t size, uint32_t objects) {
     pvs_free();
     if(!file) return 0;
     pvs_head_t *h = file;
     if(size < sizeof(*h) || memcmp(h->magic, "CTVS", 4) || h->objects != objects || h->size != size || h->nx < 1 || h->nz < 1 || h->nx > 1024 || h->nz > 1024 || h->levels > 65000 || h->bits > size || h->bytes > size ||
-       size != sizeof(*h) + (((size_t)h->nx * h->nz * 2 + 3) & ~(size_t)3) + h->levels * sizeof(pvs_level_t) + (objects + 1) * 4 + h->bits + h->bytes || !(v_now = malloc(objects * 2))) { free(file); return 0; }
+       size != sizeof(*h) + (((size_t)h->nx * h->nz * 2 + 3) & ~(size_t)3) + h->levels * sizeof(pvs_level_t) + (objects + 1) * 4 + h->bits + h->bytes || !(v_now = malloc(objects * 2))) { PVS_FREE(file); return 0; }
     v_grid = (const uint16_t *)(h + 1); v_level = (const pvs_level_t *)((const uint8_t *)v_grid + (((size_t)h->nx * h->nz * 2 + 3) & ~(size_t)3)); v_first = (const uint32_t *)(v_level + h->levels);
     v_bits = (const uint8_t *)(v_first + objects + 1); v_lists = v_bits + h->bits;
     for(uint32_t i = 0; i < objects; i++) v_now[i] = 1;

@@ -25,7 +25,7 @@ int drive_walls(const void *file, size_t len) {
 }
 static Traffic traf; static int haveTraf, haveRail, scrape, passed; static float passSpeed; static int32_t passState[TF_MAX], passSerial[TF_MAX];
 static int trafGround(void *u, const TfVec *p, float tol, float *y, TfVec *n) {
-    int a = groundAt(u, V(p->x, p->y, p->z), tol, y); if (a != -1) memcpy(n, &groundN, 12); return a;
+    int a = groundAt(u, V(p->x, p->y, p->z), tol, y); if (a != -1) { n->x = groundN.x; n->y = groundN.y; n->z = groundN.z; } return a;
 }
 static World W; static Car C;             /* defined below */
 static CxCars placed; static int fallClock;
@@ -48,13 +48,12 @@ const char *drive_profile(void) {
 }
 /* Most people stand still and ask for the same place every step, all over the neighbourhood: remembering the answers avoids unpacking collision cells again and again. */
 #define ASKED 512
-static struct { PrpVec p; float tol, y; PrpVec n; int32_t a, full; } asked[ASKED];
+static struct { union { PrpVec p; uint32_t b[3]; }; float tol, y; PrpVec n; int32_t a, full; } asked[ASKED];
 static int propGround(void *u, const PrpVec *p, float tol, float *y, PrpVec *n) {
-    uint32_t b[2]; memcpy(b, &p->x, 4); memcpy(b + 1, &p->z, 4); b[0] = (b[0] * 2654435761u ^ b[1] * 2246822519u) >> 23;
-    __typeof__(&asked[0]) e = &asked[b[0]];
-    askN += !e->full || memcmp(&e->p, p, 12) || e->tol != tol;
-    if (!e->full || memcmp(&e->p, p, 12) || e->tol != tol) { e->p = *p; e->tol = tol; e->full = 1; e->a = trafGround(u, (const TfVec *)p, tol, &e->y, (TfVec *)&e->n); }
-    if (e->a != -1) { *y = e->y; *n = e->n; }
+    union { float f[3]; uint32_t b[3]; } k = { { p->x, p->y, p->z } };
+    __typeof__(&asked[0]) e = &asked[(k.b[0] * 2654435761u ^ k.b[2] * 2246822519u) >> 23];
+    if (!e->full || e->b[0] != k.b[0] || e->b[1] != k.b[1] || e->b[2] != k.b[2] || e->tol != tol) { askN++; e->b[0] = k.b[0]; e->b[1] = k.b[1]; e->b[2] = k.b[2]; e->tol = tol; e->full = 1; e->a = trafGround(u, (const TfVec *)p, tol, &e->y, (TfVec *)&e->n); }
+    if (e->a != -1) { *y = e->y; n->x = e->n.x; n->y = e->n.y; n->z = e->n.z; }
     return e->a;
 }
 static void pedIn(void) {
@@ -94,9 +93,13 @@ static World W; static Car C; static Tune T; static Pad old; static Vec3 safe; s
 #ifdef CT3_COL2
 static Col2 c2;
 size_t drive_need(const void *p) { size_t n = col2_file_size(p); return n ? ((n + 31) & ~(size_t)31) + col2_cache_size(p, COL2_SLOTS) : 0; }
+size_t drive_cache(const void *p) { return col2_file_size(p) ? col2_cache_size(p, COL2_SLOTS) : 0; }
 int drive_load(void *file, size_t cap, size_t len) {
     size_t n = (col2_file_size(file) + 31) & ~(size_t)31;
-    if (n == 0 || cap < drive_need(file) || !col2_open(&c2, file, len, (uint8_t *)file + n, cap - n)) return 0;
+    return n && cap >= drive_need(file) && drive_load_at(file, n, len, (uint8_t *)file + n, cap - n);
+}
+int drive_load_at(void *file, size_t cap, size_t len, void *cache, size_t cacheBytes) {
+    if (!col2_file_size(file) || cap < len || cacheBytes < drive_cache(file) || !col2_open(&c2, file, len, cache, cacheBytes)) return 0;
     W.x0 = c2.x0; W.z0 = c2.z0; W.nx = c2.nx; W.count = c2.count; W.size = c2.size; W.bounce = c2.bounce; W.c2 = &c2;
     return 1;
 }
@@ -104,6 +107,8 @@ int drive_load(void *file, size_t cap, size_t len) {
 typedef struct { char magic[4]; int32_t x0, z0, nx, cells, faces, idx; float size, bounce[27]; int32_t pad[5]; } Head;
 _Static_assert(sizeof(Head) == 160, "col header");
 size_t drive_need(const void *p) { const Head *h = p; return 160 + (size_t)h->cells * sizeof(Cell) + (size_t)h->idx * 4 + (size_t)h->faces * sizeof(Face); }
+size_t drive_cache(const void *p) { (void)p; return 0; }
+int drive_load_at(void *file, size_t cap, size_t len, void *cache, size_t cacheBytes) { (void)cache; (void)cacheBytes; return drive_load(file, cap, len); }
 int drive_load(void *file, size_t cap, size_t len) {
     Head *h = file; size_t need = 160 + (size_t)h->cells * 12 + (size_t)h->idx * 4 + (size_t)h->faces * 76; uint8_t *b = file; int i;
     if (memcmp(h->magic, "CTCL", 4) || len < need || cap < drive_need(file)) return 0;

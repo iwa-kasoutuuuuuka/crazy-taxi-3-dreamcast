@@ -180,10 +180,11 @@ static void signals(Traffic *t) {
     if (!t->sigLeft) t->sigTurn++;                                  /* 0x8146C */
     red = t->sigLeft > 0 && t->sigLeft < 180;
     for (; x < end; x += 15) {
-        int at[5], n, j, k;                    /* 組の先頭 */
+        int at[5], n, j, k, go;                    /* 組の先頭 */
         at[0] = 1; at[1] = 7; at[2] = x[0] ? 8 : 13; at[3] = 14; at[4] = 15;
         n = (x[at[0]] != 0) + (x[at[1]] != 0) + (x[at[2]] != 0) + (x[at[3]] != 0);
-        for (j = 0; j < n; j++) if (red || j != t->sigTurn % n) for (k = at[j]; k < at[j + 1] && x[k]; k++) if (x[k] < t->lines) mark(t, x[k], t->line[x[k]].n - 2);
+        go = red || !n ? -1 : t->sigTurn % n;       /* 青の組 */
+        for (j = 0; j < n; j++) if (j != go) for (k = at[j]; k < at[j + 1] && x[k]; k++) if (x[k] < t->lines) mark(t, x[k], t->line[x[k]].n - 2);
     }
     if (--t->sigLeft < 0) t->sigLeft = 780;
 }

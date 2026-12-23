@@ -62,14 +62,15 @@ int32_t prog_pack_time(int frames);                               /* 0x695E0: �
 int  prog_rule(int minutes, int another_day);                     /* menu_t の答え -> SAVE_* */
 int32_t prog_date(void);                                          /* YYYYMMDD。時計が 2000..2127 年でなければ 0 */
 
-/* ---- 開放。CT3_UNLOCK_ALL = 1 (今の既定): 全ステージと乗り物 12-14 を始めから選べる。0: 元の条件 (docs/MODES.md) */
+/* ---- 開放。設定 SaveOpt.locks (OPTIONS の STAGES & CABS): 0 全ステージと乗り物 12-14 を始めから選べる、1 元の条件 (docs/MODES.md)。
+ * 記録と段階 (prog_level) はどちらでも同じに進み、切り替えても変わらない。CT3_UNLOCK_ALL はセーブが無い時の値: 1 (既定) なら locks = 0 */
 #ifndef CT3_UNLOCK_ALL
 #define CT3_UNLOCK_ALL 1
 #endif
-uint32_t prog_open_stages(void);                                  /* 選べるステージ。ビット 0..24。CT3_UNLOCK_ALL に従う */
+uint32_t prog_open_stages(void);                                  /* 選べるステージ。ビット 0..24。locks に従う */
 uint32_t prog_cleared_stages(void);
-int  prog_free_rides(void);                                       /* 乗り物 12-14 を選べる。CT3_UNLOCK_ALL に従う */
-int  prog_dest_map(void);                                         /* 街の規則の画面に MAP (目的地の一覧) を出す。段階 1。CT3_UNLOCK_ALL に従う */
+int  prog_free_rides(void);                                       /* 乗り物 12-14 を選べる。locks に従う */
+int  prog_dest_map(void);                                         /* 街の規則の画面に MAP (目的地の一覧) を出す。段階 1。locks に従う */
 int  prog_level(void);                                            /* 0..4 */
 int  prog_unlock_dest_list(void);                                 /* 段階 1 */
 int  prog_unlock_vehicles(void);                                  /* 段階 2 */

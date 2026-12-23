@@ -1,12 +1,18 @@
 TARGET = viewer.elf
-OBJS = viewer.o fastmath.o water.o ui.o ja.o crash.o diag.o citydraw.o light.o drive.o chars.o ride.o scenery.o audio.o carsound.o sound.o stage_sound.o bigscreen.o rumble.o fx.o game_ref.o crazyx_cars.o crazyx_ref.o crazyx_obj.o crazyx_play.o replay_ref.o replay_act.o passenger.o voice.o driver_ref.o pass_cam.o passenger_ref.o passenger_voice.o prp_ground.o gdrom.o disc.o pads.o peds_ref.o props_ref.o movie.o options.o ending.o window.o tape.o dest.o figure.o progress.o replay_card.o replay_menu.o save.o save_ref.o rail_ref.o fly_ref.o boat_ref.o sky_play.o
+OBJS = viewer.o fastmath.o water.o ui.o ja.o crash.o diag.o qr.o citydraw.o light.o drive.o chars.o ride.o scenery.o audio.o carsound.o sound.o stage_sound.o bigscreen.o rumble.o fx.o game_ref.o crazyx_cars.o crazyx_ref.o crazyx_obj.o crazyx_play.o replay_ref.o replay_act.o passenger.o voice.o driver_ref.o pass_cam.o passenger_ref.o passenger_voice.o prp_ground.o gdrom.o disc.o pads.o peds_ref.o props_ref.o movie.o options.o ending.o window.o tape.o dest.o figure.o progress.o replay_card.o replay_menu.o save.o save_ref.o rail_ref.o fly_ref.o boat_ref.o sky_play.o
 KOS_CFLAGS += -O3 -ffast-math -Wall -Wextra -std=gnu11 -DCT3_COL2
 # src/dc/diag.c looks over the shoulder of these
 DIAG_WRAP = $(foreach f,fs_iso9660_init vmu_fs_init maple_wait_scan malloc calloc memalign arch_panic arch_abort arch_exit_handler,-Wl,--wrap=$(f))
 OBJS += readahead.o
 all: $(TARGET)
 include $(KOS_BASE)/Makefile.rules
-$(TARGET): $(OBJS)
+# The linker script of KallistiOS takes the sections file by file, so the functions marked CD_NEAR (citydraw.h) would lie in three places and push each other out of the
+# instruction cache whenever a file before them grows (up to 0.3 ms in the model). Joined first, they are one piece: those of the city, then those of the models
+NEAR = citydraw.o viewer.o chars.o
+near.o: $(NEAR)
+	echo 'SECTIONS { .text.hot.draw : { *(.text.hot.draw) } }' > near.ld
+	$(KOS_LD) -m shlelf -r -T near.ld -o $@ $(NEAR)
+$(TARGET): near.o $(filter-out $(NEAR),$(OBJS))
 	kos-cc $(DIAG_WRAP) -Wl,--wrap=cdrom_read_toc,--wrap=fs_open,--wrap=fs_read,--wrap=cdrom_read_sectors_ex,--wrap=maple_dev_status,--wrap=maple_dma_irq_hnd,--wrap=cdrom_get_status,--wrap=cdrom_reinit -o $@ $^ -lm
 # KallistiOS compiles with -fno-builtin: fabsf was a call, 3,000 times in a picture, and so was every memcpy of 12 bytes. Only what draws: the arithmetic of the car must not be regrouped (fastmath.c)
 viewer.o citydraw.o scenery.o light.o chars.o ride.o fx.o: KOS_CFLAGS += -Dfabsf=__builtin_fabsf -Dmemcpy=__builtin_memcpy
@@ -16,6 +22,8 @@ readahead.o gdrom.o viewer.o: readahead.h
 disc.o viewer.o: disc.h crash.h
 pads.o viewer.o: pads.h
 diag.o viewer.o gdrom.o: diag.h crash.h
+diag.o qr.o: qr.h
+qr.o: KOS_CFLAGS += -Os
 bigscreen.o viewer.o: bigscreen.h
 rumble.o viewer.o: rumble.h drive.h
 viewer.o water.o: water.h

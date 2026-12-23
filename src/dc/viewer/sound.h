@@ -44,6 +44,7 @@ static inline int sound_say(unsigned id) { (void)id; return 0; }
 #define sound_horn(id, p, e, r, q) ((void)(p), (void)(e), (void)(r))
 #define sound_loop(k, id, at, ear, r, q) ((void)(id), (void)(at), (void)(ear), (void)(r))
 #define sound_voices_more(go) 0
+#define sound_voices_drop() ((void)0)
 #define sound_song() ((void)0)
 #define sound_traffic_there() 0
 #define sound_voices(f, p, d) ((void)(f), *(p) = *(d) = NULL)
@@ -93,6 +94,7 @@ void sound_loop(int k, unsigned id, const float pos[3], const float ear[3], floa
 void sound_bank(const char *fn);    /* one more effect bank for sound_play (menus only: needs the room of the engine sounds); NULL = drop it */
 struct aud_bank;
 void sound_voices(const char *driver, struct aud_bank **pass, struct aud_bank **drv);     /* opens pass.vox once and the driver's archive; NULL = not on the disc. The disc thread must not be loading a line */
+void sound_voices_drop(void);       /* their memory back: between two drives, the disc thread must not be loading any */
 int  sound_voices_more(int go);     /* the lines of pass.vox that are kept in RAM: 1 = the disc thread reads 64 KB of them, 0 = asks if there is more to read. Until then they come from the disc one by one */
 void sound_song(void);              /* the first song sound_city chose may now be read by the disc thread. sound_go does it, too */
 int  sound_traffic_there(void);

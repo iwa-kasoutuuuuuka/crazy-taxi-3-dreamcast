@@ -72,6 +72,7 @@ typedef struct {
     const uint32_t *ev; uint32_t evs, evSeed;      /* 一緒に保存する出来事(crazyx_play.h の CxEvents)と、物の乱数の種。evs = 0: なし。rpyRecInit の後に入れる */
     const uint16_t *pin; uint32_t pins;            /* 2-F のピンの点(PinKey)。pins = 0: なし */
     const RpyKnock *knock; uint32_t knocks;        /* 触れた所(RpsRec の中身)。knocks = 0: なし */
+    const void *keep; uint32_t keepSize, keepCap, keepHead, keeps;      /* 区画の始まりの控えの輪(sky_play.h の SkyKept)。1個 keepSize バイト、初めの4バイトは済んだステップの数。初めが切れた記録を保存する時、残った所より前の一番新しい物を1つだけ書く。keeps = 0: なし */
     const RpaRec *acts;                 /* 一緒に保存するほかの車(rpaRecEnd 済み)。NULL = なし */
 } RpyRec;
 int  rpyRecInit(RpyRec *r, void *mem, size_t bytes, int mode);         /* mem は4バイト境界。使える区画の数。0=小さすぎる */
@@ -95,6 +96,7 @@ typedef struct {
     const uint32_t *ev; uint32_t evs, evSeed;       /* 出来事の記録。evs = 0: 記録されていない。中身は cxeOk で調べる */
     const uint16_t *pin; uint32_t pins;             /* ピンの点。中身は pinOpen で調べる */
     const RpyKnock *knock; uint32_t knocks;         /* 触れた所。rpsFind へ渡す */
+    const void *keep; uint32_t keepSize, keepCap, keepHead, keeps;      /* 控え。ファイルなら1個だけ。keeps = 0: 無い(初めから残っている物と、古いファイル)。中身は skyKeyOk で調べる */
 } RpyPlay;
 enum { RPY_CUT = 1, RPY_ATEND = 2, RPY_ATSTART = 4 };
 int  rpyOpen(RpyPlay *p, const void *file, size_t len);                /* 1=成功。file は再生中も残す。4バイト境界 */

@@ -15,7 +15,7 @@ int prpGroundCol2(void *user, const PrpVec *p, float tol, float *yOut, PrpVec *n
     Col2 *c = (Col2 *)user; int i, k = 0, ng, na, below = 0, best = 0, cur, prev; float yb = -3.402823466e38f, lo = 3.402823466e38f, y, ys[80]; const COL2_FACE *fs[80], *f;
     i = (int)floorf(p->x / c->size) - c->x0 + c->nx * ((int)floorf(p->z / c->size) - c->z0); if (i < 0 || i >= c->count || !(f = col2_cell(c, i, &ng, &na))) return -1;
     for (i = 0; i < ng && k < 80; i++) {
-        if (f[i].attr == 13 || !faceY(&f[i], p, &y)) continue;
+        if (!faceY(&f[i], p, &y) || f[i].attr == 13) continue;
         if (y > yb && y <= p->y) { yb = y; below = k; }             /* p より下で一番高い面 */
         if (y < lo) { lo = y; best = k; }                           /* 無ければ一番低い面 */
         ys[k] = y; fs[k++] = &f[i];

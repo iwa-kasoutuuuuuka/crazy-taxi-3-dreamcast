@@ -171,5 +171,16 @@ REPLAY は先に小さなメニュー(`MENU_REPLAY`)、CRAZY DRIVIN' の設定�
 | Unable to read | ゲームを読み込めません。 | pfont 40 + 14 |
 | Free blocks N | 空きブロック数 N | pfont 47 |
 
-元に日本語が無く、英語のまま残した独自の文: No memory card、No saved game、This game is saved here、Another saved game、Save of a newer version、OVERWRITE THE SAVED GAME?、LOAD THE SAVED GAME?、その下の説明 2 種、AUTOSAVE、The game has been saved. / loaded.、There is no saved game.、Please wait.、DEMONSTRATION、X: TAXI など、リプレイのカメラの案内。
+元に日本語が無い独自の文も、日本語の本体では日本語で出す(2026-12-23)。文は `tools/dc/ja_own.py`(BIZ UDPGothic Bold)、絵は `convert_ja.py` が元の文の絵と同じ縁を付けて `ja_menu.pak` と `ja_hud.pak` に入れる。英文との対応は `ja.c` の `T[]`、下の1行の知らせは `convert_ja.py` の `NOTE`。
+
+| 所 | 日本語にした独自の文 |
+|---|---|
+| SAVE & LOAD | カードの状態5種、上書きと読み込みの確認と説明、自動保存、保存と読み込みの後の知らせ、お待ちください |
+| OPTIONS | STAGES & CABS の値(始めから全部 / 元の条件)。行の名前は元と同じく英語 |
+| 運転手の画面 | X: タクシー / 自転車 / ベビーカー / 馬車 |
+| リプレイ、CRAZY DRIVIN' | 操作の案内 |
+| 下の1行 | 読み込み中、デモンストレーション、視点の確認 |
+
+英語のまま: 一時停止の窓の絵が読めない時だけ出る `PAUSE  START:RETURN ...`、クレイジーXの数字の表示(PINS、STRIKE、n of m)と結果の理由(TIME UP など)、診断の画面。
+`ja_*.pak` と `src/dc/ja_data.h` は組。片方だけ新しいと番号(`JA_DATA_ID`)が合わず、英語で出る。`ja_load.pak` は `start.lz` の中にも入っているので、ディスクは `tools/setup/build_disc.sh` で作り直す(古い `start.lz` のままだと、読み込み中の助言が出ない)。
 元が日本語版でも英語の物: 一時停止の窓と確認 (0x738E0 に言語の分岐が無い)、Try again?、目的地の名前、規則と項目の行。

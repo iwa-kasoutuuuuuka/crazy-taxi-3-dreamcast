@@ -8,6 +8,7 @@
 
 /* ---- 素材。pak ごとに読み込み、解放する。解放と差し替えは描画中のフレームが終わってから (pvr_wait_ready の後、リストの外) */
 enum { UI_SET_HUD, UI_SET_OVER, UI_SET_MENU, UI_SET_TITLE, UI_SET_SELECT, UI_SET_RESULT, UI_SETS };
+extern void *(*ui_room)(size_t n); extern void (*ui_room_free)(void *p);     /* where ui_load_file puts a file while it unpacks it, on 32 bytes: select.pak is 1.1 MB. NULL = memalign, free */
 int  ui_load_file(int set, const char *fn);                       /* 1=成功。0 なら何も残らない */
 int  ui_load_mem(int set, const void *image, size_t size);        /* 32バイト境界。読み込み後は捨ててよい */
 void ui_free(int set);

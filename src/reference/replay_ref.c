@@ -176,19 +176,31 @@ static const uint8_t *railPiece(const RpyRec *r, const Rails *o, size_t off, siz
 }
 /* 出来事の節とピンの節: 後ろに、見出し16バイトと中身。どの節が無くてもよい。前の版の読み手は余りとして読み飛ばす
  * {"RPYO", u32 版 = 1, u32 語の数, u32 乱数の種}、4バイトの語   {"RPYP", u32 版 = 1, u32 点の数, u32 0}、14バイトの点、4バイト境界までの0
- * {"RPYS", u32 版 = 1, u32 数, u32 0}、8バイトの RpyKnock(時刻の順) */
+ * {"RPYS", u32 版 = 1, u32 数, u32 0}、8バイトの RpyKnock(時刻の順)
+ * {"RPYK", u32 版 = 1, u32 バイト数, u32 0}、控え1つ(sky_play.h の SkyKey)。初めの区画が捨てられた記録だけ */
 #define RPO_MAGIC 0x4F595052u
 #define RPN_MAGIC 0x50595052u
 #define RPS_MAGIC 0x53595052u
+#define RPK_MAGIC 0x4B595052u
+#define RPK_MAX 4096
 #define RPO_MAX 768
 #define RPN_MAX 1600
-typedef struct { uint32_t h[3][4], zero; struct { const uint8_t *p; size_t n; } part[7]; size_t size; } Tail;
+#define TAIL 9
+typedef struct { uint32_t h[4][4], zero; struct { const uint8_t *p; size_t n; } part[TAIL]; size_t size; } Tail;
+/* 初めの標本までに済んでいる、一番新しい控え */
+static const uint8_t *keepOf(const RpyRec *r) {
+    uint32_t i, first; if (!r->keep || !r->count || !r->keeps || r->keeps > r->keepCap || r->keepSize < 4 || r->keepSize > RPK_MAX || r->keepSize & 3) return NULL;
+    first = ((const RpyBlock *)(const void *)blockAt(r->mem, r->cap, r->head, 0))->tick; if (!first) return NULL;
+    for (i = r->keeps; i-- > 0; ) { const uint8_t *k = (const uint8_t *)r->keep + (size_t)((r->keepHead + i) % r->keepCap) * r->keepSize; uint32_t step; memcpy(&step, k, 4); if (step <= first + 1) return k; }
+    return NULL;
+}
 static size_t tail(const RpyRec *r, Tail *t) {
     int e = r->ev && r->count && r->evs && r->evs <= RPO_MAX, p = r->pin && r->count && r->pins && r->pins <= RPN_MAX, i; memset(t, 0, sizeof *t);
     if (e) { t->h[0][0] = RPO_MAGIC; t->h[0][1] = 1; t->h[0][2] = r->evs; t->h[0][3] = r->evSeed; t->part[0].p = (const uint8_t *)t->h[0]; t->part[0].n = 16; t->part[1].p = (const uint8_t *)r->ev; t->part[1].n = (size_t)r->evs * 4; }
     if (p) { t->h[1][0] = RPN_MAGIC; t->h[1][1] = 1; t->h[1][2] = r->pins; t->part[2].p = (const uint8_t *)t->h[1]; t->part[2].n = 16; t->part[3].p = (const uint8_t *)r->pin; t->part[3].n = (size_t)r->pins * 14; t->part[4].p = (const uint8_t *)&t->zero; t->part[4].n = r->pins & 1 ? 2 : 0; }
     if (r->knock && r->count && r->knocks && r->knocks <= RPS_MAX) { t->h[2][0] = RPS_MAGIC; t->h[2][1] = 1; t->h[2][2] = r->knocks; t->part[5].p = (const uint8_t *)t->h[2]; t->part[5].n = 16; t->part[6].p = (const uint8_t *)r->knock; t->part[6].n = (size_t)r->knocks * sizeof(RpyKnock); }
-    for (i = 0; i < 7; i++) t->size += t->part[i].n;
+    { const uint8_t *k = keepOf(r); if (k) { t->h[3][0] = RPK_MAGIC; t->h[3][1] = 1; t->h[3][2] = r->keepSize; t->part[7].p = (const uint8_t *)t->h[3]; t->part[7].n = 16; t->part[8].p = k; t->part[8].n = r->keepSize; } }
+    for (i = 0; i < TAIL; i++) t->size += t->part[i].n;
     return t->size;
 }
 int rpyRecFit(RpyRec *d, const RpyRec *r, size_t bytes) {
@@ -216,7 +228,7 @@ size_t rpySaveRead(const RpyRec *r, size_t off, void *buf, size_t n) {
         c = crcRun(0xffffffffu, (const uint8_t *)&h, RPY_HEAD); for (i = 0; i < r->count; i++) c = crcRun(c, blockAt(r->mem, r->cap, r->head, i), RPY_BLOCK);
         if (na) { c = crcRun(c, (const uint8_t *)ah, RPA_HEAD); for (i = 0; i < na; i++) c = crcRun(c, rpaBlock(r->acts->mem, r->acts->cap, r->acts->head, skip + i), RPA_BLOCK); }
         { size_t q, l; const uint8_t *b; for (q = 0; q < nr; q += l) { b = railPiece(r, &rl, q, &l); c = crcRun(c, b, l); } }
-        for (i = 0; i < 7; i++) c = crcRun(c, tl.part[i].p, tl.part[i].n);
+        for (i = 0; i < TAIL; i++) c = crcRun(c, tl.part[i].p, tl.part[i].n);
         h.crc = ~c; memcpy(o, (const uint8_t *)&h + off, k); done = k;
     }
     while (done < n) {
@@ -289,7 +301,8 @@ int rpyOpen(RpyPlay *p, const void *file, size_t len) {
         const uint32_t *a = (const uint32_t *)(const void *)(f + need);
         if (len - need >= 20 && a[0] == RPO_MAGIC && a[1] == 1 && a[2] && a[2] <= RPO_MAX && (len - need - 16) / 4 >= a[2]) { p->ev = a + 4; p->evs = a[2]; p->evSeed = a[3]; need += 16 + (size_t)a[2] * 4; a += 4 + a[2]; }
         if (len - need >= 20 && a[0] == RPN_MAGIC && a[1] == 1 && a[2] && a[2] <= RPN_MAX && (len - need - 16) / 14 >= a[2]) { p->pin = (const uint16_t *)(const void *)(a + 4); p->pins = a[2]; { size_t q = 16 + (((size_t)a[2] * 14 + 3) & ~(size_t)3); if (q > len - need) q = len - need; need += q; a = (const uint32_t *)(const void *)(f + need); } }
-        if (len - need >= 24 && a[0] == RPS_MAGIC && a[1] == 1 && a[2] && a[2] <= RPS_MAX && (len - need - 16) / sizeof(RpyKnock) >= a[2]) { p->knock = (const RpyKnock *)(const void *)(a + 4); p->knocks = a[2]; }
+        if (len - need >= 24 && a[0] == RPS_MAGIC && a[1] == 1 && a[2] && a[2] <= RPS_MAX && (len - need - 16) / sizeof(RpyKnock) >= a[2]) { p->knock = (const RpyKnock *)(const void *)(a + 4); p->knocks = a[2]; need += 16 + (size_t)a[2] * sizeof(RpyKnock); a += 4 + a[2] * 2; }
+        if (len - need >= 20 && a[0] == RPK_MAGIC && a[1] == 1 && a[2] && a[2] <= RPK_MAX && !(a[2] & 3) && len - need - 16 >= a[2]) { p->keep = a + 4; p->keepSize = a[2]; p->keepCap = p->keeps = 1; }
     }
     p->mem = f + RPY_HEAD; p->cap = p->count = h->blocks; p->step = h->step; p->city = h->city; p->mode = h->mode; p->score = h->score; memcpy(p->user, h->user, sizeof p->user);
     if (start(p)) return 1;
@@ -298,7 +311,7 @@ int rpyOpen(RpyPlay *p, const void *file, size_t len) {
 int rpyOpenRec(RpyPlay *p, const RpyRec *r) {
     memset(p, 0, sizeof *p); if (!r->mem || !r->count) return 0;
     p->mem = r->mem; p->cap = r->cap; p->head = r->head; p->count = r->count; p->step = r->step; p->city = r->city; p->mode = r->gameMode; p->score = r->score; memcpy(p->user, r->user, sizeof p->user);
-    { Tail t; tail(r, &t); if (t.part[1].n) { p->ev = r->ev; p->evs = r->evs; p->evSeed = r->evSeed; } if (t.part[3].n) { p->pin = r->pin; p->pins = r->pins; } if (t.part[6].n) { p->knock = r->knock; p->knocks = r->knocks; } }
+    { Tail t; tail(r, &t); if (t.part[1].n) { p->ev = r->ev; p->evs = r->evs; p->evSeed = r->evSeed; } if (t.part[3].n) { p->pin = r->pin; p->pins = r->pins; } if (t.part[6].n) { p->knock = r->knock; p->knocks = r->knocks; } if (t.part[8].n) { p->keep = r->keep; p->keepSize = r->keepSize; p->keepCap = r->keepCap; p->keepHead = r->keepHead; p->keeps = r->keeps; } }
     if (r->acts && r->acts->mem && r->acts->count) { p->act = r->acts->mem; p->actCap = r->acts->cap; p->actHead = r->acts->head; p->acts = r->acts->count;
         { const RptRec *t = r->acts->rail; if (t && t->k && t->count) { p->rail = t->k; p->railCap = t->cap; p->railHead = t->head; p->rails = t->count; p->railLen[0] = t->len[0]; p->railLen[1] = t->len[1]; } } }
     return start(p);
@@ -413,7 +426,7 @@ int rpyAdvance(RpyPlay *p, float ticks, RpyCar *c) {
 int rpyRecCopy(RpyRec *d, RpyPlay *p, int ticks) {
     RpyCar c; int r;
     if (!p->count) return 1;
-    if (!d->have) { d->city = p->city; d->gameMode = p->mode; d->score = p->score; memcpy(d->user, p->user, sizeof d->user); d->ev = p->ev; d->evs = p->evs; d->evSeed = p->evSeed; d->pin = p->pin; d->pins = p->pins; d->knock = p->knock; d->knocks = p->knocks; rpySeek(p, (float)p->first, &c); rpyRecTick(d, &c, 1); }
+    if (!d->have) { d->city = p->city; d->gameMode = p->mode; d->score = p->score; memcpy(d->user, p->user, sizeof d->user); d->ev = p->ev; d->evs = p->evs; d->evSeed = p->evSeed; d->pin = p->pin; d->pins = p->pins; d->knock = p->knock; d->knocks = p->knocks; d->keep = p->keep; d->keepSize = p->keepSize; d->keepCap = p->keepCap; d->keepHead = p->keepHead; d->keeps = p->keeps; rpySeek(p, (float)p->first, &c); rpyRecTick(d, &c, 1); }
     while (ticks-- > 0) {
         if (!(p->tick < (float)p->end)) { rpyRecEnd(d); return 1; }
         r = rpyAdvance(p, 1.f, &c); rpyRecTick(d, &c, r & RPY_CUT);
