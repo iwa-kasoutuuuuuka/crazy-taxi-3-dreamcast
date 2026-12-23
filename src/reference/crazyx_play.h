@@ -22,7 +22,7 @@ uint32_t cxeWhen(const uint32_t *w, int n, int id);     /* 初めの時刻+1。�
 
 #define CXP_HITS 160
 #define CXP_KEYS 512
-#define CXP_EVERY 32
+#define CXP_EVERY 16
 typedef struct { int32_t step; uint8_t id, have; float pos[3], vel[3]; } CxpHit;    /* have: 車の位置が分かっている */
 typedef struct {
     int32_t stage, first, at, known, end;               /* first: 記録の最初のステップ。at: 済んだ数。known: ここまでの当たりは hit にある。end: 走行の最後(0=分からない) */

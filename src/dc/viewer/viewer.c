@@ -1292,10 +1292,11 @@ static void pass_car(PgCar *c, const drive_info_t *d) {
     if(pas_ask == 2) { pas_ask = 0; pasLoaded(&pas, pas_got); }
 }
 static int pass_seated;
+/* jump: 1 = another place, 2 = the replay runs backwards */
 static void pass_replay(const drive_info_t *d, const int32_t aux[4], int jump) {       /* in a replay, after its step */
     PgCar c;
     PasRide r;
-    int a = aux[2], n = (a & 1023) - 1, w = aux[3] - 1, v = game.cfg.variant & 1, cust = 0, ndest = 0;
+    int a = aux[2], n = (a & 1023) - 1, w = aux[3] - 1, v = game.cfg.variant & 1, cust = 0, ndest = 0, quiet;
     if(!have_pass) return;
     if(cx_tour() && !rp_file) {
         replay_state = 0; pass_seated = 0;
@@ -1323,10 +1324,17 @@ static void pass_replay(const drive_info_t *d, const int32_t aux[4], int jump) {
     }
     pass_seated = r.state == 2 || r.state == 4; replay_state = r.state;
     pass_car(&c, d); c.playing = 1;
-    pasReplay(&pas, &c, &r, jump);
+    /* The customers only run forwards.  Backwards they are put there anew, already seated, which costs hundreds of their steps: only when others are there or they do something else, not in
+     * every picture.  In between they sit, breathe and look around as ever */
+    { static int was[6]; const int back = jump == 2, now[6] = { r.type, r.type ? r.idx : r.wait_idx, r.state == 1 ? 2 : r.state, r.party, r.alive << 2 | r.cur, r.wait_type };
+      if(back && !memcmp(was, now, sizeof(was))) jump = 0;
+      memcpy(was, now, sizeof(was));
+      pasReplay(&pas, &c, &r, jump);
+      if(back) memset(pas.w.pend, 0, sizeof(pas.w.pend));                       /* silent */
+      quiet = back; }
     if(jump) { drInit(&dg, man_frames, NULL); dg.voices = 1; }
     drStep(&dg, &pas.w, drive_steer(), !drive_reverse(), eye);              /* the driver's gestures come from the same events */
-    if(!rp_file && !jump) { vo_events(&vo, &pas.w); for(int i = 0; i < pas.w.nev; i++) if(pas.w.ev[i].op == PG_EV_SOUND) sound_play(pas.w.ev[i].id); }
+    if(!rp_file && !jump && !quiet) { vo_events(&vo, &pas.w); for(int i = 0; i < pas.w.nev; i++) if(pas.w.ev[i].op == PG_EV_SOUND) sound_play(pas.w.ev[i].id); }
 }
 static void pass_frame(int steps) {                     /* once per picture */
     float p[3], r[3][3];
@@ -2072,10 +2080,11 @@ static int rec_ok, rec_night;                           /* there is something to
 static void *rp_card;                                   /* the file of a replay from the memory card */
 /* 1-B in a replay. The original computes everything again, so the ball comes and is hit again; the camera of the ball asks for the view of that moment: from behind (0) = from
  * beside the home base (0x65117), on the car (1) = from the car (0x65066), the others stay (0x65060). A button for a view ends it. Our replay has the car only: the ball is computed
- * here from its places. The hit is looked for once; from then on the flight does not depend on the car, and running backwards goes on from a key every 64 steps */
+ * here from its places. The hit is looked for once; from then on the flight does not depend on the car, and running backwards goes on from a key every 16 steps */
 typedef struct { int left, why, value; float dist; CxObj o; } bat_key_t;
-#define BAT_KEYS 52                                     /* 55 s; the stage has 50 */
-static struct { int at, launch, hit, told, nkey, cam, view; CxCar car; bat_key_t wait, key[BAT_KEYS]; float pos[3], vel[3]; } bat;     /* at = steps done, hit = its step (0: not yet), car = how it was hit, cam: 1 home base, 2 from the car */
+#define BAT_STEP 16
+#define BAT_KEYS 208                                    /* 55 s; the stage has 50 */
+static struct { int at, launch, hit, told, nkey, cam, view; CxCar car; bat_key_t wait, *key; float pos[3], vel[3]; } bat;     /* at = steps done, hit = its step (0: not yet), car = how it was hit, cam: 1 home base, 2 from the car */
 static void bat_take(bat_key_t *k) { const CxObj *o = cxo_bat(&cxobj); k->left = cxobj.left; k->why = cxobj.why; k->value = cxobj.value; k->dist = cxobj.dist; if(o) k->o = *o; }
 static void bat_put(const bat_key_t *k) { cxobj.left = k->left; cxobj.why = k->why; cxobj.value = k->value; cxobj.dist = k->dist; cxobj.n = 1; cxobj.o[0] = k->o; }       /* without the smoke */
 static void bat_off(void) { bat.cam = 0; batcam.on = 0; }
@@ -2083,7 +2092,8 @@ static void bat_open(void) {                            /* the steps up to the l
     static const GameCfg cfg;
     static GameOut o;
     GameIn in; CxOut x;
-    memset(&bat, 0, sizeof(bat)); batcam.on = 0; memset(&in, 0, sizeof(in));
+    free(bat.key); memset(&bat, 0, sizeof(bat)); batcam.on = 0; memset(&in, 0, sizeof(in));
+    bat.key = malloc(BAT_KEYS * sizeof(*bat.key));      /* without it everything is done again from the launch */
     bat.car.pos[1] = 1e6f;
     cx_init(&cxg, cx_now, &cfg); cx_bind(&cxg, &cxobj, &cx_world, NULL, 1);
     for(int n = 1; n < 1000; n++) {
@@ -2110,7 +2120,7 @@ static void bat_step(const RpyCar *c) {                 /* after drive_replay_st
     if(n < bat.at) {
         int k = n - 1 - bat.launch;
         if(k < 0 || !bat.nkey) { bat_put(&bat.wait); bat.at = n <= bat.launch ? n - 1 : bat.launch - 1; }
-        else { k >>= 6; if(k >= bat.nkey) k = bat.nkey - 1; bat_put(&bat.key[k]); bat.at = bat.launch + 64 * k; }
+        else { k /= BAT_STEP; if(k >= bat.nkey) k = bat.nkey - 1; bat_put(&bat.key[k]); bat.at = bat.launch + BAT_STEP * k; }
         if(n < bat.hit) { if(bat.cam == 2) rpyCamView(&rcam, bat.view, 0); bat_off(); }
     }
     from = bat.at;
@@ -2121,9 +2131,9 @@ static void bat_step(const RpyCar *c) {                 /* after drive_replay_st
         else if(!bat.hit && k > was) { float t = (float)(k - from) / (float)(n - from); for(int i = 0; i < 3; i++) { q.pos[i] = bat.pos[i] + (c->pos[i] - bat.pos[i]) * t; q.vel[i] = bat.vel[i] + (c->vel[i] - bat.vel[i]) * t; } }
         else if(k != bat.hit) q.pos[1] = 1e6f;
         if(k == bat.launch) cxo_launch(&cxobj);
-        cxo_step(&cxobj, &q, 1, 1);
+        cxobj.nodraw = k < n; cxo_step(&cxobj, &q, 1, 1); cxobj.nodraw = 0;
         if(!bat.hit && cxobj.left == 2) { bat.hit = k; bat.car = q; }
-        if(k >= bat.launch && !((k - bat.launch) & 63) && (k - bat.launch) >> 6 == bat.nkey && bat.nkey < BAT_KEYS) bat_take(&bat.key[bat.nkey++]);
+        if(bat.key && k == bat.launch + BAT_STEP * bat.nkey && bat.nkey < BAT_KEYS) bat_take(&bat.key[bat.nkey++]);
         for(int i = 0; k > was && i < cxobj.nsound && o.nsound < (int)(sizeof(o.sound) / sizeof(o.sound[0])); i++) o.sound[o.nsound++] = cxobj.sound[i];
         cxobj.nsound = cxobj.nfx = 0;
         if(k == bat.hit && was < k) { bat.view = rcam.view; bat.cam = rcam.view == RPC_CHASE ? 1 : rcam.view == RPC_FRONT || rcam.view == RPC_BACK ? 2 : 0; }
@@ -2134,7 +2144,7 @@ static void bat_step(const RpyCar *c) {                 /* after drive_replay_st
     stage_sound_step(&cxg, &x, &o);
 }
 /* the other stages with things: 1-C 1-E 1-G 1-H 1-K 2-A. The things go through the same steps again */
-#define THING_BYTES (192 * 1024)                        /* their places every 32 steps, for running backwards */
+#define THING_BYTES (512 * 1024)                        /* their places every 16 steps, for running backwards */
 static CxPlay *things;
 static void *things_mem;
 static int things_ok;                                   /* 0 = not yet, -1 = not in this replay */
@@ -2145,8 +2155,9 @@ static void things_step(const RpyCar *c) {              /* after drive_replay_st
     if(!things_ok) {
         things_ok = -1;
         if(!cxg.ob || cx_rule(CXR_BAT) || !(things = malloc(sizeof(*things)))) return;
-        things_mem = malloc(THING_BYTES);
-        if(things_mem && cxpOpen(things, &cxobj, cx_stage(cx_now)->stage, &cx_world, rp->evs ? rp->evSeed : cx_seed, rp->first, rp->ev, (int)rp->evs, things_mem, THING_BYTES)) things_ok = 1;
+        size_t room = THING_BYTES;
+        while(!(things_mem = malloc(room)) && room > 64 * 1024) room /= 2;
+        if(things_mem && cxpOpen(things, &cxobj, cx_stage(cx_now)->stage, &cx_world, rp->evs ? rp->evSeed : cx_seed, rp->first, rp->ev, (int)rp->evs, things_mem, room)) things_ok = 1;
     }
     if(things_ok < 0) return;
     cxpGo(things, &cxobj, (uint32_t)(rp->tick + 0.5f), c->pos, c->vel);
@@ -2168,7 +2179,7 @@ static const struct { const char *name, *file; int city; } REPLAY[15] = {
     { "GLITTER OASIS ENDING 2", "end_lv_1", 1 }, { "GLITTER OASIS ENDING 3", "end_lv_2", 1 }, { "GLITTER OASIS ENDING 4", "end_lv_3", 1 },
     { "SMALL APPLE ENDING 2", "end_sa_1", 2 }, { "SMALL APPLE ENDING 3", "end_sa_2", 2 }, { "SMALL APPLE ENDING 4", "end_sa_3", 2 } };     /* 2..4: vehicles 12..14 */
 
-static void replay_close(void) { tape_close(); things_drop(); sky_drop(); free(pin_play); pin_play = NULL; free(ap); ap = NULL; free(rtp); rtp = NULL; free(rp); free(rp_file); free(rp_card); rp = NULL; rp_file = rp_card = NULL; cd_view_angle(60.0f); }
+static void replay_close(void) { tape_close(); things_drop(); free(bat.key); bat.key = NULL; bat.nkey = bat.launch = 0; sky_drop(); free(pin_play); pin_play = NULL; free(ap); ap = NULL; free(rtp); rtp = NULL; free(rp); free(rp_file); free(rp_card); rp = NULL; rp_file = rp_card = NULL; cd_view_angle(60.0f); }
 static int rec_driver, rp_rider, rp_stage, rp_night;    /* who rode vehicle 12..14 in the last drive; the same, stage and time of day of the replay that runs */
 static void replay_who(int car) {                       /* 0..11 = taxi and its driver, 12..14 = vehicle; its rider in the bundled replays: 0x1A2B84[city * 4 + (car & 3)] */
     static const uint8_t rider[3][3] = { { 8, 9, 10 }, { 0, 1, 2 }, { 4, 5, 6 } };
@@ -2766,6 +2777,24 @@ static void choose_50hz(void) {
 static void choose_50hz(void) { }
 #endif
 
+/* How many of the steps that are due.  All at once would be a trap: one late picture owes two steps, the second one makes the next picture late as well, and so on: 30 pictures a
+   second for as long as the street is busy, although a picture with one step would be in time (docs/SPEED.md).  So only as many as the time allows, the others wait until a
+   picture has room for them.  At most four wait, else the game would run slower than the clock; the picture that has to make up for them is late anyway, so it does
+   all that fits into its second sixtieth, and the next ones have a new chance */
+static int steps_now(int due, float work_ms, float step_ms) {
+    int n = due;
+    if(n > 1) {
+        int fit = work_ms < 16.0f ? 1 + (int)((16.0f - work_ms) / (step_ms + 0.1f)) : 1;
+        if(fit > 3) fit = 3;
+        if(n > fit) n = fit;
+        if(due - n > 4) {
+            fit = work_ms < 31.0f ? 1 + (int)((31.0f - work_ms) / (step_ms + 0.1f)) : 1;
+            n = due < fit ? due : fit > due - 4 ? fit : due - 4;
+        }
+    }
+    return n;
+}
+
 /* ---------------------------------------------------------------- main */
 int main(void) {
     static const char *city[3] = { "ac", "lv", "sa" };
@@ -3039,7 +3068,7 @@ load_failed:
             if(self_replay == 99 && !rp && steps >= (cx_now >= 0 ? 740 : 1200)) { record_stop(); replay_open(-1); have_replay_game = have_game && (cx_now < 0 || cx_fares()); have_game = 0; memset(&cx, 0, sizeof(cx)); rp_step0 = steps; }
             static float rfov = 60.0f, rtgt[3];
             uint64_t s0 = timer_us_gettime64();
-            for(; rp && acc + dt * 60.0f >= 1.0f; acc -= 1.0f) {
+            for(int left = rp && !paused ? steps_now((int)(acc + dt * 60.0f), work_ms, step_ms) : 0; rp && left > 0; left--, acc -= 1.0f, picture_steps++) {
                 RpyCar c;
                 int k = rpyAdvance(rp, rp_first || (showing && show.frame < (int)rp->first) ? 0.0f : attract || showing ? 1.0f : in.joyx > 60 ? 4.0f : in.joyx < -60 ? -2.0f : 1.0f, &c);
                 if(rp_first) { k |= RPY_CUT; film_n = film_now = 0; film_t = -1; }
@@ -3051,7 +3080,7 @@ load_failed:
                 if(cx_rule(CXR_BAT)) bat_step(&c); else if(cx_own()) { drive_replay_pins(pin_play, rp->tick); things_step(&c); fires_step(); }
                 drive_replay_camera(&rcam, &c, rp, eye, rtgt, &roll, &rfov);
                 noise_off = rp_number >= 0; step_world((k & RPY_CUT) != 0); noise_off = 0;
-                pass_replay(&car_now, c.aux, (k & RPY_CUT) || rp->tick < rp_was); rp_was = rp->tick;
+                pass_replay(&car_now, c.aux, k & RPY_CUT ? 1 : rp->tick < rp_was ? 2 : 0); rp_was = rp->tick;
                 world_sounds();
                 steps++;
                 if(rp_number < 0) { if(cx_now < 0 && steps - rp_step0 == 88) sound_say(0x101007E); tape_play(c.aux, rp->tick < rp_back); rp_back = rp->tick; }      /* 0x8566A */
@@ -3067,22 +3096,9 @@ load_failed:
             if(rp) { acc += dt * 60.0f; dt = 0; fov = rfov; memcpy(tgt, rtgt, sizeof(tgt)); }
             acc += dt * 60.0f;
             cont_state_t each[16];
-            /* How many of the steps that are due.  All at once would be a trap: one late picture owes two steps, the second one makes the next picture late as well, and so on: 30 pictures a
-               second for as long as the street is busy, although a picture with one step would be in time (docs/SPEED.md).  So only as many as the time allows, the others wait until a
-               picture has room for them.  At most four wait, else the game would run slower than the clock; the picture that has to make up for them is late anyway, so it does
-               all that fits into its second sixtieth, and the next ones have a new chance */
-            int nstep = !rp && !paused ? (int)acc : 0, got = 0, istep = 0;
-            if(nstep > 1) {
-                int fit = work_ms < 16.0f ? 1 + (int)((16.0f - work_ms) / (step_ms + 0.1f)) : 1, due = nstep;
-                if(fit > 3) fit = 3;
-                if(nstep > fit) nstep = fit;
-                if(due - nstep > 4) {
-                    fit = work_ms < 31.0f ? 1 + (int)((31.0f - work_ms) / (step_ms + 0.1f)) : 1;
-                    nstep = due < fit ? due : fit > due - 4 ? fit : due - 4;
-                }
-            }
+            int nstep = !rp && !paused ? steps_now((int)acc, work_ms, step_ms) : 0, got = 0, istep = 0;
             if(nstep > 16) nstep = 16;
-            picture_steps = nstep;
+            if(!rp) picture_steps = nstep;
             if(nstep) got = pads_take(each, nstep); else if(rp || paused) pads_drop();
             for(; !rp && istep < nstep; acc -= 1.0f, istep++) {
                 const cont_state_t *q0 = istep < got ? &each[istep] : &in;

@@ -97,7 +97,7 @@ void cxpGo(CxPlay *p, CxObjs *b, uint32_t tick, const float pos[3], const float 
     while (p->at < n) {
         float q[3], v[3], t = p->at >= was ? (float)(p->at + 1 - from) / (float)(n - from) : 1.f;     /* 早送り: 間の車は直線で */
         for (i = 0; i < 3; i++) { q[i] = was ? p->pos[i] + (pos[i] - p->pos[i]) * t : pos[i]; v[i] = was ? p->vel[i] + (vel[i] - p->vel[i]) * t : vel[i]; }
-        one(p, b, q, v);
+        b->nodraw = p->at < n - 1; one(p, b, q, v); b->nodraw = 0;
         if (p->at > was) for (i = 0; i < b->nsound && p->nsound < CXO_SND; i++) p->sound[p->nsound++] = b->sound[i];
     }
     memcpy(p->pos, pos, 12); memcpy(p->vel, vel, 12);

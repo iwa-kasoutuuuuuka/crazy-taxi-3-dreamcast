@@ -29,6 +29,8 @@ class Pack:
         s.P=np.concatenate(P); s.T=np.concatenate(TR); s.VM=np.concatenate(CL); s.two=np.array(two); s.zb=np.array(zb); s.lst=np.array(lst); s.mc=np.array(mc); s.tsp=np.array(tsp,"u8"); s.msph=np.array(msph); s.mk=np.array(mk); s.csph=np.concatenate(csph); s.cn=np.concatenate(cn); s.cv=np.concatenate(cv).astype(int); s.nm,s.nc=nm,nc; s.mfirst=np.array(s.mfirst)
         s.cm=np.repeat(np.arange(nm),s.mk[:,1]) if (np.diff(s.mk[:,0])>0).all() else None
         s.mv=np.bincount(s.VM[:,0],minlength=nm)
+def far_at(c,pk,e):                                             # how far the game draws from here (viewer.c: in GLITTER OASIS it depends on the place)
+    d=np.hypot(e[0]+165,e[2]+3015); return pk.far if c!='lv' else 4000. if d<5000 else d-1000 if d<7000 else 6000.
 class Zones:
     def __init__(s,fn):
         b=open(fn,"rb").read(); _,z,o,w=struct.unpack_from("<4s3I",b); a=16+32*z; s.q=np.frombuffer(b,"<f4",8*z,16).reshape(z,4,2).astype(float); s.g=struct.unpack_from("<4f",b,a); c=struct.unpack_from("<101I",b,a+16); L=np.frombuffer(b,"<i2",c[100],a+420); s.cells=[]
@@ -123,7 +125,7 @@ def gains(z,pk,zo,c,F=415.692):
     C=z["cell"]; S=float(z["S"]); first=np.r_[0,np.nonzero(np.diff(pk.cm))[0]+1]; W=np.zeros((len(C),2)); mx,my=np.hypot(320,F),np.hypot(240,F); R=pk.msph[:,3]; det=(pk.tsp>>np.uint64(26))==18
     fs=[frame(0,(np.sin(a),-.12,np.cos(a))) for a in np.arange(8)*np.pi/4]
     for q,(i,k,lo,hi) in enumerate(C):
-        eye=np.array([(i+.5)*S,min(hi-5,lo+30),(k+.5)*S]); zi=zo.at(eye[0],eye[2]); al=zo.bits[zi][pk.mc] if zi>=0 else np.ones(pk.nm,bool); d=np.hypot(eye[0]+165,eye[2]+3015); far=pk.far if c!='lv' else 4000. if d<5000 else d-1000 if d<7000 else 6000.
+        eye=np.array([(i+.5)*S,min(hi-5,lo+30),(k+.5)*S]); zi=zo.at(eye[0],eye[2]); al=zo.bits[zi][pk.mc] if zi>=0 else np.ones(pk.nm,bool); far=far_at(c,pk,eye)
         vm=np.logical_or.reduceat(np.unpackbits(z["bits"][q],bitorder="little")[:pk.nc].astype(bool),first) if "bits" in z else np.ones(pk.nm,bool); D=pk.msph[:,:3]-eye; al=np.nonzero(al&(np.linalg.norm(D,axis=1)-R<far*1.2))[0]; D=D[al]; r_=R[al]; lim=np.where(det[al],min(900.,far),far); mv=pk.mv[al]*.62; v=vm[al]
         for f,r,u in fs:
             w=D@f; o=(np.abs(D@r)*F<=w*320+r_*mx)&(np.abs(D@u)*F<=w*240+r_*my)&(r_*F>=.5*w)&(w+r_>=4)&(w-r_<=lim); a=mv[o].sum(); b=mv[o&v].sum()
@@ -243,7 +245,7 @@ def check(c,fn,n):
         if l is None: tot+=1; continue
         z=zo.at(e[0],e[2])
         if z<0: continue
-        a=rng.uniform(0,6.283); fw=(np.sin(a),rng.uniform(-.3,.05),np.cos(a)); d=np.hypot(e[0]+165,e[2]+3015); far=4000. if d<5000 else d-1000 if d<7000 else 6000.
+        a=rng.uniform(0,6.283); fw=(np.sin(a),rng.uniform(-.3,.05),np.cos(a)); far=far_at(c,pk,e)
         al=zo.bits[z][pk.mc]; m=v.meshes(l); A=cam.pic(e,fw,al,far); B=cam.pic(e,fw,al&m,far); x=(A!=B); done+=1; bad.append((x.sum(),done,e.round(),np.round(fw,2),np.unique(A[x],return_counts=True) if x.any() else None)); hid.append(1-(al&m).sum()/al.sum())
     b=np.array([q[0] for q in bad]); print(f"{n} views ({tot} more outside the lists): same picture {100*(b==0).mean():.1f}%, over 20 pixels {100*(b>20).mean():.2f}%, over 100 {100*(b>100).mean():.2f}%, over 1000 {100*(b>1000).mean():.2f}%, mean {b.mean():.2f}, max {b.max()} of 307200")
     for q in sorted(bad,key=lambda q:-q[0])[:6]:

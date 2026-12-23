@@ -1,4 +1,5 @@
 /* city.c - src/dc/render_opt/citydraw.c: the C branch, compiled here, against the assembly in the console program */
+#define CD_AS_CONSOLE 1
 #include "../../../src/dc/render_opt/citydraw.c"
 #include "asm.h"
 uint8_t host_sq[32]; float (*host_m)[4]; static float hm[4][4];

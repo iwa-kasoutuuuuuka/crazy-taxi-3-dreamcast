@@ -269,7 +269,14 @@ static PasGroup *stand(Pas *p, int idx, int type, int n, const float pos[3], int
     pgPlace(&p->w, &q->g, type, n < 1 ? 1 : n > PG_PARTY ? PG_PARTY : n, pos, 1); for (i = 0; i < PG_PARTY; i++) q->fig[i] = figOf(p, q->g.p[i].type, i);
     q->idx = idx; q->slot = 0; q->use = (uint8_t)use; q->want = 0; q->dist = 0; q->seen = 1; return q;
 }
-static void quick(Pas *p, PasGroup *q) { int i; for (i = 0; i < 1200 && !q->g.done; i++) { pgStep(&p->w, &q->g); p->w.nev = 0; } memset(p->w.pend, 0, sizeof p->w.pend); }      /* to the end of the movement, without a sound */
+/* to the end of the movement, without a sound.  Whoever is still on the way to the car is put beside it at once: the steps of the walk look for the ground and cost the most, and nobody sees them */
+static void quick(Pas *p, PasGroup *q) {
+    int i, k; for (i = 0; i < 1200 && !q->g.done; i++) {
+        if (q->g.state == 3) { q->g.timer = 0; for (k = 0; k < q->g.count; k++) if (q->g.p[q->g.who[k]].sub == 1) q->g.p[q->g.who[k]].delay = 0; }
+        pgStep(&p->w, &q->g); p->w.nev = 0;
+    }
+    memset(p->w.pend, 0, sizeof p->w.pend);
+}
 void pasReplay(Pas *p, const PgCar *car, const PasRide *r, int jump) {
     PgWorld *w = &p->w; PasGroup *q = p->cur; int i, st = r->type ? r->state : 0;
     p->frame++; if (p->hold) p->hold--; pgFrame(w, car);

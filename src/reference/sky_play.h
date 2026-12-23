@@ -7,8 +7,8 @@
 #include "crazyx_play.h"
 #include "fly_ref.h"
 #include "boat_ref.h"
-#define SKY_EVERY 160
-#define SKY_KEYS 256
+#define SKY_EVERY 80
+#define SKY_KEYS 512
 #define SKY_EVENTS 224
 typedef struct { int32_t step, plane; uint32_t frame, seed; uint8_t f[offsetof(Fly, rail)], b[offsetof(Boats, hit)]; } SkyKey;
 typedef struct {

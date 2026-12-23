@@ -550,6 +550,9 @@ static void clip_tri(const cv_t *const in[3], float zk) {
 
 /* one strip.  A triangle with all corners outside of the same side is not in the picture (this also holds for corners behind the eye); the others in front of the near plane stay strips */
 static void piece(const cv_t *t, int n, uint32_t all, uint32_t any, float zk, int cap) {
+#ifdef CD_AS_CONSOLE                                     /* asm_test: slow() of the console gives a strip that is wholly in front to fast(), which does not look at the sides */
+    if(!(any & BEHIND) && !odd) all = 0;
+#endif
     if(all) return;
     if(cd_stat.sent + 4 * n > cap) { cd_stat.dropped++; return; }
     if(!(any & BEHIND)) { for(int i = 0; i < n; i++) put_cv(i == n - 1 ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX, &t[i], zk); return; }

@@ -20,7 +20,7 @@ for c in C: step("city_" + c, "path", 4, f"look/convert_fix.py {c} {K} --jobs {J
 step("lv_dark", "path", 4, f"mkdir -p {K}/dark", f"CT3_SKIP_ZONE=lv:14 \"$PY\" tools/look/convert_fix.py lv {K}/dark --jobs {J}", f"bash tools/look/pack_fix.sh \"$PY\" {K}/dark lv")
 step("lv_lit", "lv_dark city_lv", 1, f"look/mall_light.py {D}/v2/lv.pak {K}/lv_full.pak {K}/dark/lv.pak {D}/lv.lit")
 step("zones", "city_ac city_lv city_sa", 1, f"dc/convert_zones.py {D}")
-step("hidden", "zones col_lv", 1, f"dc/convert_pvs.py lv {D}/lv.pvs")      # needs a graphics card; without the file everything is drawn
+for c in C: step("hidden_" + c, "zones col_" + c, 1, f"dc/convert_pvs.py {c} {D}/{c}.pvs")      # needs a graphics card, 15 to 55 minutes each; without the file everything is drawn
 step("cx_ground", "", 1, "dc/convert_crazyx.py all --only col,wal"); step("cx2_ground", "", 1, "dc/convert_cx2.py all --only col,wal"); step("cx_things", "", 1, "dc/convert_cxobj.py")
 for c in CX: step(c, "cx2_ground" if c in NEW else "cx_ground", 1, f"look/convert_fix.py {c} {K}/cx --jobs 1 {'--no-layers' if c == 'x2h' else ''}")      # 2-H: with the layers the clouds take too long to draw
 step("cx_light", " ".join(CX) + " cx_things", 4, f"mkdir -p {K}/t", f"cp {K}/cx/x??.pak {K}/cx/x??.sky build/work_cx/", f"cp build/work_cx/x1h.prp {K}/t/", f"dc/thin_leaves.py {K}/cx/x2i.pak {K}/t/x2i.pak",      # docs/GPU.md 6

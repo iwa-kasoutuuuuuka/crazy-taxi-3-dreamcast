@@ -14,8 +14,8 @@ typedef struct { C2Vec n; float d, rad; C2Vec v[4]; int32_t attr; int32_t nv; } 
 #endif
 
 #define COL2_HEAD 192
-#define COL2_SLOTS 32               /* decoded cells kept (3.6 KB each in lv, 7.2 KB in ac); a returned pointer stays valid until SLOTS-1 other cells have been asked for.  With 8, taxi, traffic and people pushed each other out in every step */
-#define COL2_MAX_SLOTS 32
+#define COL2_SLOTS 64               /* decoded cells kept (3.6 KB each in lv, 7.2 KB in ac); a returned pointer stays valid until SLOTS-1 other cells have been asked for.  With 8, taxi, traffic and people pushed each other out in every step, with 32 still in the busiest streets */
+#define COL2_MAX_SLOTS 64
 
 typedef struct { int32_t cell, nGround, nAll; uint32_t used; } Col2Slot;
 typedef struct {
@@ -26,6 +26,7 @@ typedef struct {
     const int32_t *base; const uint16_t *vert, *face; const uint32_t *plane;
     COL2_FACE *cache; int32_t slots, last; uint32_t clock;
     Col2Slot slot[COL2_MAX_SLOTS];
+    uint8_t hint[256];                                          /* cell & 255 -> slot in which such a cell was last: spares the search */
     uint32_t hits, decodes, decodedFaces;                       /* statistics */
 } Col2;
 

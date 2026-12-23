@@ -25,7 +25,7 @@ static void ry(Mat m, int a) { turn(m, 2, 0, a); }        /* 121e0 */
 static void rz(Mat m, int a) { turn(m, 0, 1, a); }        /* 14ed0 */
 static void size3(Mat m, float x, float y, float z) { int i; for (i = 0; i < 3; i++) { m[0][i] *= x; m[1][i] *= y; m[2][i] *= z; } }
 static CxDraw *put(CxObjs *b, uint32_t model, Mat m, int alpha) {
-    CxDraw *d; if (b->ndraw >= CXO_DRAW) return 0;
+    CxDraw *d; if (b->nodraw || b->ndraw >= CXO_DRAW) return 0;
     d = &b->draw[b->ndraw++]; memset(d, 0, sizeof *d); d->model = model; memcpy(d->m, m, sizeof d->m); d->rgb[0] = d->rgb[1] = d->rgb[2] = 1.f; d->alpha = (uint8_t)alpha; return d;
 }
 static void tint(CxDraw *d, float r, float g, float b) { if (d) { d->rgb[0] = r; d->rgb[1] = g; d->rgb[2] = b; } }

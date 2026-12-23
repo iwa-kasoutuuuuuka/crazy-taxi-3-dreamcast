@@ -71,7 +71,8 @@ void col2_face(const Col2 *c, uint32_t id, COL2_FACE *f) {
 const COL2_FACE *col2_cell(Col2 *c, int idx, int *nGround, int *nAll) {
     Col2Slot *s = &c->slot[c->last]; COL2_FACE *out; const uint8_t *p; uint32_t w, below, id = 0; int i, n, g;
     if (idx < 0 || idx >= c->count) return NULL;
-    if (s->cell != idx) {
+    if (s->cell != idx && (s = &c->slot[c->hint[idx & 255]])->cell == idx) c->last = (int32_t)(s - c->slot);
+    else if (s->cell != idx) {
         Col2Slot *old = c->slot;
         for (i = 0; i < c->slots; i++) {
             s = &c->slot[i]; if (s->cell == idx) break;
@@ -92,7 +93,7 @@ const COL2_FACE *col2_cell(Col2 *c, int idx, int *nGround, int *nAll) {
             }
             s->cell = idx; s->nGround = g; s->nAll = n; c->decodes++; c->decodedFaces += (uint32_t)n;
         }
-        c->last = (int32_t)(s - c->slot);
+        c->last = (int32_t)(s - c->slot); c->hint[idx & 255] = (uint8_t)c->last;
     }
     s->used = ++c->clock; c->hits++;
     *nGround = s->nGround; *nAll = s->nAll; return c->cache + (s - c->slot) * c->maxCell;

@@ -41,6 +41,7 @@ typedef struct {
     uint8_t on[4]; float push[4][2];         /* on=2: 動く床。車輪ごとの x, z のずれ */
     /* 記録と再生(crazyx_play.c)。told=0: ふつうの判定。このステップで当たった物を hit に書く。told=1: 判定せず、hit にある物だけを当てる。番号は cxo_id */
     int logs, told, nhit; uint8_t hit[CXO_HIT];
+    int nodraw;                              /* 1 = draw は要らない(再生が控えから進め直す途中のステップ) */
 } CxObjs;
 
 void cxo_init(CxObjs *b, int stage, const CxWorld *w, uint32_t seed);
