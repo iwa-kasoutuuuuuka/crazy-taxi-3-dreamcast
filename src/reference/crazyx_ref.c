@@ -16,8 +16,8 @@ int cx_init(CxGame *g, int i, const GameCfg *cfg) {
     memset(g, 0, sizeof *g); g->s = s; if (cfg) g->cfg = *cfg; else game_cfg_default(&g->cfg);
     g->counter = 170; g->time = s->time; g->cust = -1;                               /* 57800 */
     g->air_cnt = 40; g->air_lv = g->drift_lv = 1; g->drift_cnt = 20;
-    g->group = -1; g->left = s->rule == CXR_PINS ? 70 : 0; for (i = 0; i < 6; i++) g->sector[i] = -1;
-    for (i = 0; i < 7; i++) g->gcount[i] = -1;
+    g->group = -1; g->left = g->leftSeen = s->rule == CXR_PINS ? 70 : 0; for (i = 0; i < 6; i++) g->sector[i] = -1;
+    for (i = 0; i < CX_LANES; i++) g->gcount[i] = -1;
     return 0;
 }
 
@@ -183,11 +183,15 @@ static void tour(CxGame *g, const GameIn *in, GameOut *o) {                     
     if (g->clock_mode == 1) g->elapsed++;
 }
 void cx_pin(CxGame *g, int i) { if (g->s->rule == CXR_PINS && i >= 0 && i < 70 && !g->pin[i]) { g->pin[i] = 1; g->left--; } }     /* 80d40 */
-static int fallen(const CxGame *g, int k) { int i, n = 0; for (i = 10*k; i < 10*k + 10; i++) n += g->pin[i] != 0; return n; }
+static int fallen(const CxGame *g, int k) { int i, n = 0; for (i = 10*k; i < 10*k + 10 && i < 70; i++) n += g->pin[i] != 0; return n; }
 static void pins(CxGame *g, GameOut *o) {                                             /* 63a40 2-F: 10本ずつ7列。最後の1本から30フレーム後に本数が決まり、150フレームまで出す */
     int i, k; g->strike = 0;
     for (i = 69; i >= 0 && g->pin[i] != 1; i--) {}
-    if (i >= 0) { k = i / 10; if (g->group >= 0 && g->group != k) g->gcount[g->group] = fallen(g, g->group); g->group = k; g->gtimer = 150; }
+    if (i >= 0) {
+        k = i / 10;
+        if (g->group >= 0 && g->group != k) { g->gcount[g->group] = fallen(g, g->group); k = g->group < CX_LANES - 1 ? g->group + 1 : g->group; }      /* 63a97: 数える輪が esi を使うので、倒れた列ではなく前の列+1 になる */
+        g->group = k; g->gtimer = 150;
+    }
     for (i = 0; i < 70; i++) if (g->pin[i]) g->pin[i] = 2;                            /* 80e02 */
     if ((k = g->group) < 0) return;
     if (--g->gtimer <= 0) { g->group = -1; return; }
@@ -197,6 +201,7 @@ static void pins(CxGame *g, GameOut *o) {                                       
 }
 static void judge(CxGame *g, const GameIn *in, const CxCar *c, GameOut *o) {
     const CxStage *s = g->s; CxObjs *b = g->ob;
+    g->floor = g->state == CX_RUN && (s->rule == CXR_OBJ_FARE || s->rule == CXR_BELT) ? 2 : 0;      /* 21cc0c: 67f80 633a9。走行中だけ書く */
     if (s->rule == CXR_PINS && g->state != CX_READY) pins(g, o);
     switch (g->state) {
     case CX_READY: g->state = CX_RUN; g->elapsed = 0; g->hold = s->rule == CXR_TOUR || s->rule == CXR_FREE; if (b) cxo_begin(b); break;
@@ -212,7 +217,7 @@ static void judge(CxGame *g, const GameIn *in, const CxCar *c, GameOut *o) {
             if (b && b->left == 3) clear(g); else if (b && b->left == -1) { fail(g, b->why); g->drive = 0; } else if (g->time <= 0) { fail(g, 1); g->drive = 0; }
             return;
         case CXR_OBJ: case CXR_PINS:                                                 /* 68f60 68860 68be0 63e05: 全部壊したら成功。車は止めない */
-            if (s->rule == CXR_PINS ? g->left <= 0 : b && b->left <= 0) clear(g);
+            if (s->rule == CXR_PINS ? g->leftSeen <= 0 : b && b->left <= 0) clear(g);
             else if (g->time <= 0) { fail(g, 1); g->drive = 0; } else if (g->clock_mode == 1) g->elapsed++;
             return;
         case CXR_LOGS: if (b && --b->spawn < 0) { static const int16_t T[10] = {270,320,50,320,320,100,300,280,350,280}; cxo_log(b, -16000.f, b->spawn_i & 3); b->spawn_i = (b->spawn_i + 1) % 10; b->spawn = T[b->spawn_i]; } break;      /* 69230 */
@@ -236,7 +241,8 @@ static void step(CxGame *g, const GameIn *in, const CxCar *c, GameOut *o, CxOut 
     clocks(g, o);
     if (g->phase == 1) stunts(g, in, o);
     customers(g, in, o); if (g->cust >= 0) riding(g, in, o);
-    judge(g, in, c, o); if (g->phase == 0) g->drive = 0;                                /* 69f10 */
+    judge(g, in, c, o); g->leftSeen = g->left;      /* 63eb4: 残りは判定の後に数え直すので、成功は1フレーム後 */
+    if (g->phase == 0) g->drive = 0;                                /* 69f10 */
     o->phase = g->state >= CX_FAIL ? GP_OVER : g->phase == 0 ? GP_COUNTDOWN : g->cust < 0 ? GP_CRUISE : g->cstate == 1 ? GP_BOARDING : g->cstate == 2 ? GP_CARRY : GP_ALIGHT;
     o->can_drive = g->drive; o->aboard = g->cust >= 0 && g->cstate < 4; o->cust = g->cust; if (g->cust >= 0) o->cust_type = xcust[g->s->cust0 + g->cust].type;
     o->time = g->time; o->ride = g->ride; o->countdown = g->phase == 0 ? g->counter : 0; o->combo = g->combo; o->rank = 10; o->served = o->fares = g->count;
@@ -253,7 +259,7 @@ static void step(CxGame *g, const GameIn *in, const CxCar *c, GameOut *o, CxOut 
         if ((n = s->rule == CXR_OBJ ? s->stage == 2 ? 10 : s->stage == 4 ? 15 : 9 : s->rule == CXR_PINS ? 70 : 0)) x->value = x->left = g->left, x->need = x->goal = n;
         if (s->rule == CXR_TOUR || s->rule == CXR_FREE) x->need = x->goal = s->goal, x->value = x->left = s->goal - g->value;
         for (k = 0; k < 6; k++) x->sector[k] = g->sector[k], x->sector_goal[k] = xsector[k];
-        memcpy(x->on, g->on, sizeof x->on); memcpy(x->push, g->push, sizeof x->push);
+        x->floor = g->floor; memcpy(x->on, g->on, sizeof x->on); memcpy(x->push, g->push, sizeof x->push);
         x->clock = g->state != CX_RUN ? 0 : g->clock_mode == 1 ? 1 : 2;
         x->group = s->rule == CXR_PINS && g->group >= 0 && g->shown[g->group] ? g->group : -1; x->down = 0; if (x->group >= 0) for (k = 0; k < 10; k++) x->down |= (g->pin[10*x->group + k] != 0) << k;
     }

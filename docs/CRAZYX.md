@@ -121,7 +121,7 @@ SH-4 のコード: `crazyx_ref.o` 13.8 KB、`crazyx_rush.o` 30.4 KB(`traffic_ref
 |---|---|---|---|
 | 1-A CRAZY JUMP | 跳んだ距離の計測、記録は「長い方が上」 | 0.8 | 小 |
 | 1-H CRAZY RING | 輪の通過判定、時間切れまで続く | 1.1 | 小 |
-| 2-C CRAZY FLOOR | 床の色替え(テクスチャか頂点色の切替)、毎フレーム `0x21CC0C=2` の意味 | 1.3 | 小〜中 |
+| 2-C CRAZY FLOOR | 床の色替え(テクスチャか頂点色の切替)、毎フレーム `0x21CC0C=2`(意味は [CRAZYX2.md](CRAZYX2.md) 8 章) | 1.3 | 小〜中 |
 | 3-A CRAZY ATTACK | AC の街、通過点 6(`0x66400`)、置かれた車 33 | 1.9 | 小〜中 |
 | 3-B CRAZY TOUR | LV の街、目的地 40 を順に、置かれた車 36 | 1.9 | 小〜中 |
 | S-S CRAZY SPECIAL | SA の街、目的地 35 を自由な順に、置かれた車 6 | 2.0 | 小〜中 |
@@ -136,3 +136,6 @@ SH-4 のコード: `crazyx_ref.o` 13.8 KB、`crazyx_rush.o` 30.4 KB(`traffic_ref
 
 順番の案: 1-A・1-H → 3-A・3-B・S-S(モデルの変換が要らない)→ 2-C → 1-D・1-G・1-E → 1-C(球の衝突を作れば 2-F・1-K・1-B に使える)→ 2-A → 1-B。
 3 章の置かれた車は `PEV_MN` の表(`0x86690`)で、`rushSpawn` に似た仕組みが要る。
+
+## 検査用イメージの番号
+`x0`〜`xo` は表 `crazyx_tab.h` の順で、ステージの順ではない: `x0` 1-F、`x1` 1-I、`x2` 1-J、`x3` 1-L、`x4` 2-B、`x5` 2-D、`x6` 2-E、`x7` 2-G、`x8` 2-H、`x9` 2-I、`xa` 2-J、`xb` 1-A、`xc` 1-B、`xd` 1-C、`xe` 1-D、`xf` 1-E、`xg` 1-G、`xh` 1-H、`xi` 1-K、`xj` 2-A、`xk` 2-C、`xl` 2-F、`xm`〜`xo` 3-A、3-B、S-S。

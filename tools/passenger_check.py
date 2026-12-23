@@ -14,7 +14,7 @@ Group = S("Group", ("p", Person*4), ("who", u8*4), ("count first state next resu
 Car = S("Car", ("m", F*12), ("pos foot", F*3), ("yaw", I), ("speed", F), ("hit", U), ("ride slow", I), ("reverse playing driver_talks pass_talks", u8))
 Event = S("Event", ("op slot seat special", u8), ("id id2", U), ("at", P)); Pend = S("Pend", ("id", U), ("delay", I), ("at", P), ("seat is3d", u8))
 RF = C.CFUNCTYPE(C.c_int, P, C.POINTER(F), C.POINTER(F))
-World = S("World", ("city driver", I), ("rng", U), ("ground", GF), ("ray", RF), ("user", P), ("seat", F*18), ("car", Car), ("q dv dd", F*3), ("path", F*105), ("started scare", I), ("hit", U), ("aboard", P), ("pend", Pend*4), ("special", I), ("ev", Event*48), ("nev lost", I))
+World = S("World", ("ride city driver", I), ("rng", U), ("ground", GF), ("ray", RF), ("user", P), ("seat", F*18), ("car", Car), ("q dv dd", F*3), ("path", F*105), ("started scare", I), ("hit", U), ("aboard", P), ("pend", Pend*4), ("special", I), ("ev", Event*48), ("nev lost", I))
 SEAT = [0, -9.978, -1.138]; SX = [0, -5, 5, -4, -3, 3]
 OP = "STOP WAIT DELAY DRIVER PASS PASS3D WORLD SOUND BOARD TIP FAREWELL LATE NUDGE ALONE PROP".split()
 STUB, Q, PG, DESC = 0x11D0900, 0x11D2000, 0x11D1000, 0x11D1100

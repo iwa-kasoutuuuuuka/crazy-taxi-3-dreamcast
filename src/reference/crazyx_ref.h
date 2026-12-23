@@ -40,12 +40,14 @@ typedef struct {
     int hold;                     /* 3-B・S-S: 1=次の目的地の合図、2=着いた後で停止中 */
     int dens;                     /* このフレームに 0x86300 へ渡す数。0 でなければ drive_traffic_ease(dens) */
     int slow;                     /* 1=丸太に当たった。drive_slow() を呼ぶ */
-    uint8_t on[4]; float push[4][2]; /* on=2: 動く床。車輪ごとの x, z のずれ。毎フレーム drive_floor(on, push) を呼ぶ */
+    uint8_t on[4]; float push[4][2]; /* on=2: 動く床。車輪ごとの x, z のずれ。毎フレーム drive_floor(floor, on, push) を呼ぶ */
+    int floor;                    /* 0x21CC0C。2 = 属性25の面は on=2 の車輪だけに有る(2-A は足場の外で落ちる)。0 = ただの地面 */
     int strike;                   /* 2-F: このフレームに列を全部倒した=2、一部=1 */
     int group, down;              /* 2-F: 画面に出す列 0..6 (-1=なし)、倒れたピンのビット */
     int clock;                    /* 1-D: drive_fall_clock() に渡す。0=走行中でない 1=時計が動いている 2=止まっている */
 } CxOut;
 
+enum { CX_LANES = 10 };                /* 2-F: ピンは7列。元の表は10個ずつ (63e13) */
 typedef struct {
     const CxStage *s; GameCfg cfg;
     int phase, counter, clock_mode, time, drive;                /* 2bb310 2bb314 2bb320 2bb32c 21c878 */
@@ -59,8 +61,8 @@ typedef struct {
     CxObjs *ob; const GameData *gd;                             /* cx_bind で渡す */
     int left, value, hold, timer, cur, dens, strike;            /* 2c287c 2c2878 2c287c 2c29bc 2c2860 */
     int sector[6]; uint8_t done[40]; int nline;                 /* 2c2880 2c2908/2c2930 */
-    uint8_t pin[70], shown[7]; int group, gtimer, gcount[7];    /* 2c95c8 2c28a8 2c2830 2c29c4 2c2838 */
-    uint8_t on[4]; float push[4][2];
+    uint8_t pin[70], shown[CX_LANES]; int group, gtimer, gcount[CX_LANES], leftSeen;    /* 2c95c8 2c28a8 2c2830 2c29c4 2c2838 */
+    uint8_t on[4]; float push[4][2]; int floor;
 } CxGame;
 
 void cx_game(const CxGame *g, Game *v);                         /* 専用コースの客を pasStep に渡すための Game (使われる欄だけ) */

@@ -3,11 +3,11 @@ usage: hold_check.py DLL ac|lv|sa [RIDES=6] [SEED=1] [TYPE] [-v]     TYPE = å…¨ã
 import sys, os
 d = os.path.dirname(os.path.abspath(__file__))
 while not os.path.isdir(os.path.join(d, "extracted")): d = os.path.dirname(d)
-sys.path[:0] = [os.path.join(d, "tools")]; f = os.path.join(d, "tools", "passenger_check.py"); s = open(f, encoding="utf-8").read()
+sys.path[:0] = [os.path.join(d, "tools")]; f = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "passenger_check.py"); s = open(f, encoding="utf-8").read()
 typ = int(sys.argv[5]) if len(sys.argv) > 5 and sys.argv[5].isdigit() else 0
 def sub(a, b):
     global s; assert s.count(a) == 1, (s.count(a), a); s = s.replace(a, b)
-sub('NUDGE ALONE".split()', 'NUDGE ALONE PROP".split()')
+if 'ALONE PROP"' not in s: sub('NUDGE ALONE".split()', 'NUDGE ALONE PROP".split()')
 sub("    pool = [0x11D8000]\n", """    live = []; new0 = H[0x88720]
     def new(a):
         if a(2) != 0x975c0: return new0(a)
@@ -34,4 +34,4 @@ sub("lib.pgStep(C.byref(w), C.byref(g)); drain(); ev = []\n", """lib.pgStep(C.by
 sub('if n == "BOARD" or', 'if n == "PROP" or n == "BOARD" or')
 sub("; types.add((ty, n))", "; ty = FORCE or ty; types.add((ty, n))")
 s = s.replace("def main():", "CNT = {}\ndef main():", 1)
-assert s.rstrip().endswith('\nmain()'); s = s.rstrip()[:-6]; g = {"__name__": "x", "__file__": f, "FORCE": typ}; exec(compile(s, f, "exec"), g); g["main"](); print("things started:", {hex(k): v for k, v in g["CNT"].items()})
+assert s.rstrip().endswith('\nmain()'); s = s.rstrip()[:-6]; g = {"__name__": "x", "__file__": os.path.join(d, "tools", "passenger_check.py"), "FORCE": typ}; exec(compile(s, f, "exec"), g); g["main"](); print("things started:", {hex(k): v for k, v in g["CNT"].items()})

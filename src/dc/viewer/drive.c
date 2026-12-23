@@ -30,7 +30,7 @@ static int trafGround(void *u, const TfVec *p, float tol, float *y, TfVec *n) {
 static World W; static Car C;             /* defined below */
 static CxCars placed; static int fallClock;
 static uint8_t pinDown[70], pinNew[70]; static int nPin;      /* 2-F */
-static uint8_t floorOn[4]; static float floorPush[4][2];
+static int floorMode; static uint8_t floorOn[4]; static float floorPush[4][2];
 static Props props; static Peds peds; static PedInput pin; static int havePeople, nSay; static uint32_t say[PROP_EVENTS + 1];
 _Static_assert(sizeof(PropHit) == sizeof(HitObj) && offsetof(PropHit, cls) == offsetof(HitObj, type) && sizeof(PropOrient) == sizeof(Orient), "prop hit object");
 #ifdef CT3_HOST
@@ -124,7 +124,7 @@ void drive_traffic_ease(int n) {                             /* 0x86300 */
     traf.dens += n; if (traf.dens >= traf.densMax) traf.dens = traf.densMax - 1; if (traf.dens < traf.densMin) traf.dens = traf.densMin; traf.densStep = -180;
 }
 void drive_slow(void) { C.axleF *= .2f; C.axleR *= .2f; C.speed *= .2f; setVelFromHeading(&C); }      /* 0x66e53 */
-void drive_floor(const uint8_t on[4], const float push[4][2]) { memcpy(floorOn, on, sizeof floorOn); memcpy(floorPush, push, sizeof floorPush); }
+void drive_floor(int mode, const uint8_t on[4], const float push[4][2]) { floorMode = mode; memcpy(floorOn, on, sizeof floorOn); memcpy(floorPush, push, sizeof floorPush); }
 int drive_ground_n(void *u, const float p[3], float tol, float *y, float n[3]) { TfVec v = { p[0], p[1], p[2] }, m; (void)u; if (trafGround(&W, &v, tol, y, &m) == -1) return 0; if (n) memcpy(n, &m, 12); return 1; }
 unsigned drive_sweep(void *u, float p[3], float d[3], float radius) { Vec3 a = V(p[0], p[1], p[2]), b = V(d[0], d[1], d[2]); Sweep s = sweep(&W, &a, &b, radius); (void)u; memcpy(p, &a, 12); memcpy(d, &b, 12); return s.mask; }
 void drive_props_far(float make, float drop, float draw) { props.make2 = make * make; props.drop = drop; props.draw = draw; }
@@ -144,7 +144,7 @@ int drive_traffic(const void *trf, size_t len, uint32_t seed) { haveRail = river
 static void place(Vec3 p, int32_t yaw) {
 #ifdef CT3_HIT
     if (havePeople) propsReset(&props);
-    memset(pinDown, 0, sizeof pinDown); nPin = 0; memset(floorOn, 0, sizeof floorOn);
+    memset(pinDown, 0, sizeof pinDown); nPin = 0; floorMode = 0; memset(floorOn, 0, sizeof floorOn);
 #endif
     int id = T.id; float y;
     carInit(&C, &T, id);
@@ -193,6 +193,15 @@ static void others(int watch) {
       } if (!watch) { hitToCar(&o, &C); if (o.hit & 0xc0000000u) hits++; } }
 }
 #endif
+/* 0x1A380 (12: 0x1AD80): where the tyres touch, +-1 beside the wheel. The original computes it while it draws the car, before the car moves: the platforms of 2-A see the place of the step before */
+static float tread[4][2];
+static void treads(void) {
+    Mtx m = rotm(C.rot[0], C.rot[1], C.rot[2]); m.t = C.pos;
+    for (int i = 0; i < 4; i++) {
+        float s = i & 1 ? -1.f : 1.f, a = i < 2 && T.id != 13 ? (float)C.w[i].steer * 9.58738e-5f : 0;
+        Vec3 v = xform(&m, V((T.id == 12 && i < 2 ? 0 : T.wheel[i].x) + s * cosf(a), .67f - C.w[i].sus, T.wheel[i].z - s * sinf(a))); tread[i][0] = v.x; tread[i][1] = v.z;
+    }
+}
 static float gas[3];                                         /* the pedal in the last steps */
 int drive_step(int steer, int accel, int brake, int d, int r, int hop) {
     Pad p; int bad;
@@ -202,7 +211,7 @@ int drive_step(int steer, int accel, int brake, int d, int r, int hop) {
     if (!camHold) camApply(&cam);
 #endif
     profT = timer_us_gettime64(); profN++;
-    bad = carFrame(&C, &T, &W, &p); LAP(P_CAR);
+    treads(); bad = carFrame(&C, &T, &W, &p); LAP(P_CAR);
     /* Ours: gas and gear pressed "at once" are a dash too if the gas was up to 3 steps earlier. The controller answers in 3 of 4 vertical blanks, so their order is chance */
     if ((p.dPress || p.rPress) && (C.dash == 1 || C.dash == 3)) for (int i = 0; i < 3; i++) if (gas[i] < C.accelAtShift) C.accelAtShift = gas[i];
     gas[2] = gas[1]; gas[1] = gas[0]; gas[0] = C.accel;
@@ -246,7 +255,7 @@ void drive_info(drive_info_t *d) {
     d->speed = C.speed; d->rpm = C.rpm; d->accel = C.accel; d->brake = C.brake; d->state = C.state; d->slip[0] = C.slipF; d->slip[1] = C.slipR; d->heading = C.heading; d->yaw_rate = C.rYaw; d->steer = C.steer;
     d->gear = C.gear; d->dash = C.dash; d->dash_left = C.dashT; d->hop = C.hop; d->grounded = C.grounded; d->hit = C.hitFlags; m.t = C.pos;
     d->has_ground = !C.grounded && groundAt(&W, C.pos, 5.f, &d->ground_y) != -1;
-    for (i = 0; i < 4; i++) { Vec3 v = xform(&m, V(T.wheel[i].x, -.7f - C.w[i].sus, T.wheel[i].z)); memcpy(d->contact[i], &v, 12); d->attr[i] = C.w[i].attr; }
+    for (i = 0; i < 4; i++) { Vec3 v = xform(&m, V(T.wheel[i].x, -.7f - C.w[i].sus, T.wheel[i].z)); memcpy(d->contact[i], &v, 12); d->attr[i] = C.w[i].attr; memcpy(d->tread[i], tread[i], 8); }
 }
 unsigned drive_touch(void) { return (C.hitMask & 0x7fffffffu) | (unsigned)scrape << 31; }
 float drive_kmh(void) { return fabsf(C.speed) * 17.28f; }

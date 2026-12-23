@@ -6,7 +6,7 @@
  * 単位: 1フレーム = 1/60秒、約10単位 = 1m、角度 0x10000 = 1周、質量 = 重量/9.8。
  * 座標: +Y上、前方 = (sin yaw, 0, cos yaw)、車体座標 +X側の車輪が偶数番。行ベクトル v*M。
  * 省いた処理: 音 0x11090/0x43390、振動 0x9FC80、描画 0x1A380系、他車・物・IKENAI_SP の壁との衝突 0x272A0 とその反映 0x22A10、
- *   復帰地点検索 0x3B400、動く床(car_3EC, 属性25)。該当箇所に番地を書いた。
+ *   復帰地点検索 0x3B400。動く床で車を運ぶ所(0x23DA4)は drive.c の側。該当箇所に番地を書いた。
  *   これらを使う場面では元コードと一致しない。
  */
 #include <math.h>
@@ -21,7 +21,7 @@
 #endif
 
 typedef struct { float x, y, z; } Vec3;
-static int river;       /* 1 = LV: 属性25は流れる水で、地面として扱う(car_3EC = 2 を毎フレーム書く 0x238A2)。drive_rail.h */
+static int river;       /* 1 = LV: 属性25は流れる水で、地面として扱う(car_3EC と4輪の印に毎フレーム2を書く 0x23876)。drive_rail.h */
 typedef struct { float m[3][3]; Vec3 t; } Mtx;
 
 /* 車輪 0x84バイト。並び: 0=前+X 1=前-X 2=後+X 3=後-X */
@@ -526,6 +526,13 @@ API void orientation(Car *c) {
     }
 }
 
+/* ---------------------------------------------------------------- 動く床(属性25)
+ * 0x21CC0C (car_3EC): 0=属性25はただの地面 / 2=車輪ごとの印 0x21CC10 (car_3F0) が2の車輪だけに有る地面。印の無い車輪は通り抜ける。
+ * 2-A は足場の上の車輪だけに印を付け(0x6303C)、2-C は4輪全部に付ける(0x63705)。どちらも毎フレーム書き、車の処理が使った後に消す(0x23E38) */
+static int floorMode; static uint8_t floorOn[4];
+#define FLOOR_THRU(i, a) ((a) == 25 && floorMode == 2 && floorOn[i] != 2)
+static int floorAll(void) { return river || (floorMode == 2 && floorOn[0] == 2 && floorOn[1] == 2 && floorOn[2] == 2 && floorOn[3] == 2); }
+
 /* ---------------------------------------------------------------- 車体の衝突・サスペンション・位置 0x1FBF0 */
 API void collideAndIntegrate(Car *c, const Tune *t, const World *wd) {
     Mtx prev = rotm(c->prevRot[0], c->prevRot[1], c->prevRot[2]), cur = rotm(c->rot[0], c->rot[1], c->rot[2]), next = cur;
@@ -539,8 +546,8 @@ API void collideAndIntegrate(Car *c, const Tune *t, const World *wd) {
     }
     for (i = 0; i < 6; i++) {
         Vec3 d = sub(p1[i], p0[i]), d0 = d, p = p0[i], e; float dd; Sweep s = sweep(wd, &p, &d, 3.f);
-        /* 動く床(属性25)の例外 0x206BA は省略 */
-        if (s.t0 < 0 && !(s.mask & BADMASK)) { uint32_t m = s.mask; p = p0[i]; d = d0; s = sweep(wd, &p, &d, 0); s.mask |= m; }
+        if (s.mask & 1u << 25 && FLOOR_THRU(i & 3, 25)) { p = add(p0[i], d0); d = d0; s.mask = 0; }     /* 0x206BA、側面(印は0と1) 0x20ACA */
+        else if (s.t0 < 0 && !(s.mask & BADMASK)) { uint32_t m = s.mask; p = p0[i]; d = d0; s = sweep(wd, &p, &d, 0); s.mask |= m; }
         c->hitMask |= s.mask;                                           /* 音 0x43390 */
         if (s.mask & 1u << 22) { ceil = 1; up -= fabsf(c->vel.y) * (i < 4 ? .192f : .3f); }
         if (d0.y < 0 && d.y >= 0) up += fabsf(c->vel.y) * .0625f;
@@ -562,7 +569,7 @@ API void collideAndIntegrate(Car *c, const Tune *t, const World *wd) {
       } }
     for (i = 0; i < 4; i++) {
         Wheel *w = &c->w[i]; float h = raise + c->radius + w->sus, tt = 1.f; int a = cast(wd, w->hub, rot(&cur, V(0, -(h + .5f), 0)), 0, &tt);
-        if (a == -1) { w->gap = 0; w->attr = -1; }
+        if (a == -1 || FLOOR_THRU(i, a)) { w->gap = 0; w->attr = -1; }     /* 0x211D4 */
         else if (BAD(a)) {
             /* 0x211C5-0x2122E: 属性2だけ sus を直し、4と6は最初の分岐で同じ処理へ合流する */
             w->gap = 0; w->sus += (h + .5f) * tt - h; w->attr = -1;
@@ -614,7 +621,9 @@ API int recover(Car *c, Tune *t, const World *wd) {
         Vec3 w = t->wheel[i], lo = xform(&m, V(w.x, c->radius - c->w[i].sus - .7f, w.z)); int roof;
         roof = cast(wd, xform(&m, V(w.x, 0, w.z)), V(0, 20.f, 0), 10.f, &tt) == 22; roofs += roof;
         upP[i] = xform(&m, V(w.x, 3.f, w.z));
-        if (groundAt(wd, lo, 20.f, &y) == -1) { none++; continue; }
+        a = groundAt(wd, lo, 20.f, &y);
+        if (a == -1) { none++; continue; }
+        if (FLOOR_THRU(i, a)) continue;     /* 0x21DE3 */
         if (y > lo.y && !roof) {
             float s = y - lo.y; deep++;
             if (push < s) {
@@ -635,7 +644,7 @@ API int recover(Car *c, Tune *t, const World *wd) {
             b = cast(wd, B, sub(A, B), 0, &tb);
             if (b == 22) { c->rPitch = (int16_t)(c->rPitch + (int)(roofs > 0 ? (1.f - tb)*64.f + 64.f : (1.f - tb)*32.f + 32.f)); c->vel.y += (1.75f - tb)*.11f; }
             else {      /* 前後の車輪の間に地面が出ている = 腹つかえ */
-                int fa = a != -1 && (a != 25 || river), fb = b != -1 && (b != 25 || river); float s;
+                int fa = a != -1 && (a != 25 || floorAll()), fb = b != -1 && (b != 25 || floorAll()); float s;
                 if (fa || fb) {
                     if (fa && (!fb || !(ta < tb))) {
                         float r = fb ? tb : ta;     /* 0x2220D は tb、0x22269 は ta */
@@ -672,9 +681,9 @@ static void flipHeading(Car *c) {   /* 車体と進行方向が90度を超えて
 static int32_t hitStuck;
 static void hitApply(Car *c, int32_t *stuck);
 static void afterFall(Car *c);
-static uint8_t floorOn[4]; static float floorPush[4][2];     /* drive_floor() */
+static float floorPush[4][2];     /* drive_floor() */
 static void riverMove(Car *c);  /* drive_rail.h */
-static void floorMove(Car *c) { riverMove(c); for (int i = 0; i < 4; i++) { if (floorOn[i] == 2 && c->w[i].attr == 25) { c->pos.x += floorPush[i][0]; c->pos.z += floorPush[i][1]; } floorOn[i] = 0; } }
+static void floorMove(Car *c) { riverMove(c); if (floorMode != 2) return; for (int i = 0; i < 4; i++) { if (floorOn[i] == 2 && c->w[i].attr == 25) { c->pos.x += floorPush[i][0]; c->pos.z += floorPush[i][1]; } floorOn[i] = 0; } floorMode = 0; }
 API int carFrame(Car *c, Tune *t, const World *w, const Pad *p) {
     int respawn = recover(c, t, w);
     if (respawn) afterFall(c);

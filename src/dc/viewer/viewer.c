@@ -1324,13 +1324,13 @@ static void step_world(int placed) {
     if(cx_now >= 0) { if(placed) cx_fell(&cxg);
         CxCar cc;
         memcpy(cc.pos, d.pos, 12); memcpy(cc.vel, d.vel, 12); cc.hit = d.hit;
-        for(int i = 0; i < 4; i++) { cc.wheel[i][0] = d.contact[i][0]; cc.wheel[i][1] = d.contact[i][2]; cc.attr[i] = d.attr[i]; }
+        for(int i = 0; i < 4; i++) { cc.wheel[i][0] = d.tread[i][0]; cc.wheel[i][1] = d.tread[i][1]; cc.attr[i] = d.attr[i]; }
         for(int q; (q = drive_pin()) >= 0; ) cx_pin(&cxg, q);
         int cs = cx.state; cx_step2(&cxg, &in, &cc, &go, &cx);
         stage_sound_step(&cxg, &cx, &go);
         if(cx.dens) drive_traffic_ease(cx.dens);
         if(cx.slow) drive_slow();
-        drive_floor(cx.on, (const float (*)[2])cx.push); drive_fall_clock(cx.clock);
+        drive_floor(cx.floor, cx.on, (const float (*)[2])cx.push); drive_fall_clock(cx.clock);
         if(cx.state != cs) printf("STAGE state %d -> %d why %d time %d\n", cs, cx.state, cx.why, cx.elapsed);
         if(have_pass) { if(cx_tour()) { game.cust = -1; game.slow = 0; game.clock_mode = cxg.clock_mode; } else cx_game(&cxg, &game); pass_step(&d, &in); done[0] = in.board_done; done[1] = in.alight_done; } }
     else { game_step(&game, &in, &go); if(have_pass) { pass_step(&d, &in); done[0] = in.board_done; done[1] = in.alight_done; } }

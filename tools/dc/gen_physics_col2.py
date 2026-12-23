@@ -11,10 +11,10 @@ HOOK = [("int respawn = recover(c, t, w);", "int respawn = recover(c, t, w);\n  
         ("    /* 0x22A10: 他車・物との衝突結果(hitFlags, colPos, disp)の反映。未移植 */", "    hitApply(c, &hitStuck);     /* 0x22A10 */"),
         ("API int carFrame(", "static int32_t hitStuck;\nstatic void hitApply(Car *c, int32_t *stuck);\nstatic void afterFall(Car *c);\nAPI int carFrame(")]
 # LV's river and the moving floors (docs/RAIL.md): drive_rail.h and drive_floor() of drive.c
-FLOOR = [("typedef struct { float x, y, z; } Vec3;\n", "typedef struct { float x, y, z; } Vec3;\nstatic int river;       /* 1 = LV: 属性25は流れる水で、地面として扱う(car_3EC = 2 を毎フレーム書く 0x238A2)。drive_rail.h */\n"),
-         ("int fa = a != -1 && a != 25, fb = b != -1 && b != 25;", "int fa = a != -1 && (a != 25 || river), fb = b != -1 && (b != 25 || river);"),
-         ("static void afterFall(Car *c);\nAPI int carFrame(", "static void afterFall(Car *c);\nstatic uint8_t floorOn[4]; static float floorPush[4][2];     /* drive_floor() */\nstatic void riverMove(Car *c);  /* drive_rail.h */\n"
-          "static void floorMove(Car *c) { riverMove(c); for (int i = 0; i < 4; i++) { if (floorOn[i] == 2 && c->w[i].attr == 25) { c->pos.x += floorPush[i][0]; c->pos.z += floorPush[i][1]; } floorOn[i] = 0; } }\nAPI int carFrame("),
+FLOOR = [("typedef struct { float x, y, z; } Vec3;\n", "typedef struct { float x, y, z; } Vec3;\nstatic int river;       /* 1 = LV: 属性25は流れる水で、地面として扱う(car_3EC と4輪の印に毎フレーム2を書く 0x23876)。drive_rail.h */\n"),
+         ("return floorMode == 2 && floorOn[0]", "return river || (floorMode == 2 && floorOn[0]"), ("floorOn[3] == 2; }", "floorOn[3] == 2); }"),
+         ("static void afterFall(Car *c);\nAPI int carFrame(", "static void afterFall(Car *c);\nstatic float floorPush[4][2];     /* drive_floor() */\nstatic void riverMove(Car *c);  /* drive_rail.h */\n"
+          "static void floorMove(Car *c) { riverMove(c); if (floorMode != 2) return; for (int i = 0; i < 4; i++) { if (floorOn[i] == 2 && c->w[i].attr == 25) { c->pos.x += floorPush[i][0]; c->pos.z += floorPush[i][1]; } floorOn[i] = 0; } floorMode = 0; }\nAPI int carFrame("),
          ("    c->colPos = c->pos;             /* この後に動く床の移動量(car_3EC)が入る */\n", "    c->colPos = c->pos;\n    floorMove(c);                   /* 動く床の移動量(car_3EC) 0x23df3 */\n")]
 WALL = [('#include "physics_ref.c"\n', ""), ("API void hitApply(", "static void hitApply("),
         ("typedef struct { int32_t minx, minz, nx, count; float size; const uint8_t *file; } Ikenai;\n", ""),

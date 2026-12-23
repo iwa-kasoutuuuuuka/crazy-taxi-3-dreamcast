@@ -32,7 +32,7 @@ void drive_fall_clock(int c);                               /* CxOut.clock, ever
 int  drive_placed(int city);
 void drive_traffic_ease(int n);                             /* CxOut.dens */
 void drive_slow(void);                                      /* CxOut.slow: hit by a log */
-void drive_floor(const uint8_t on[4], const float push[4][2]);      /* CxOut.on, .push: moving floors, used by the next step */
+void drive_floor(int mode, const uint8_t on[4], const float push[4][2]);      /* CxOut.floor, .on, .push: moving floors, used by the next step */
 int  drive_ground_n(void *unused, const float p[3], float tol, float *y, float n[3]);    /* these two are the CxWorld of cx_bind */
 unsigned drive_sweep(void *unused, float p[3], float d[3], float radius);
 void drive_props_far(float make, float drop, float draw);   /* distances of the street furniture until the next drive_people */
@@ -56,7 +56,7 @@ void drive_ride(ride_in *in);                                /* vehicles 12..14:
 void drive_wheel(int i, float pos[3], float rot[3][3]);     /* wheel centre in world space */
 /* everything effects, rules and sounds want to know about the car after a step */
 typedef struct {
-    float pos[3], vel[3], speed, rpm, accel, brake, slip[2], ground_y, contact[4][3];   /* slip: front, rear axle; contact: under each wheel */
+    float pos[3], vel[3], speed, rpm, accel, brake, slip[2], ground_y, contact[4][3], tread[4][2];   /* slip: front, rear axle; contact: under each wheel; tread: x, z where the tyres touched before this step */
     int state, heading, rot[3], yaw_rate, steer, gear, dash, dash_left, hop, grounded, has_ground, attr[4];
     unsigned hit;                                           /* this step: bit 31 wall, 30 pole, 1..23 vehicle types */
 } drive_info_t;
