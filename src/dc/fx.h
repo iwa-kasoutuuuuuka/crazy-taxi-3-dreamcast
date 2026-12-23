@@ -41,6 +41,8 @@ void fx_begin(const matrix_t view, const float eye[3], const float right[3], con
  * the original takes the ground there when it is within 10 of pos (585e0) and keeps it, so look them up once.  Must stay valid until fx_draw. */
 void fx_ring(const float pos[3], float radius, uint32_t argb, const float *height);
 void fx_dest(const float (*poly)[3], int n, uint32_t frame);                    /* destination outline; poly must stay valid until fx_draw */
+/* 587d0: the arrow over the destination.  tri: ui_arrow_model(); pos = its middle, dir = unit vector it points along, roll in radians */
+void fx_arrow(const float (*tri)[4][3], int n, const float pos[3], const float dir[3], float roll, float scale, const float rgb[3]);
 void fx_fire(const float pos[3], float size);                                   /* 333a0: a burning fire, foot at pos, 5 * size wide, 7.2 * size high */
 void fx_bubble(const float pos[3], float alpha);                                 /* 35f40: a bubble behind a screw of the cruising ship, 1 across */
 void fx_shadow(const float pos[3], float fx, float fz, float half_w, float half_l);  /* flat shadow, (fx, fz) = unit forward direction */

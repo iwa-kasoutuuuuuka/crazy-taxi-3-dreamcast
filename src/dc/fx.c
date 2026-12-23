@@ -53,6 +53,7 @@ static struct { const float (*p)[3]; int n; uint32_t frame; } dest[MAX_DEST];
 static struct { float pos[3], fx, fz, w, l; } blob[MAX_BLOB];
 static struct { float pos[3], size; } fire[12];
 static struct { float pos[3], a; } bub[96]; static int nbub;
+static struct { const float (*tri)[4][3]; int n; float pos[3], m[3][3], scale, rgb[3]; } arrow;
 static int nfire, nring, ndest, nblob, npart, nspark, nskid, level = 1, started, clock60, dash_t, hop_t, puff_t[4], puff_n[4], puff_a[4], prev_dash, prev_hop, prev_dive;
 static fx_car_t car;
 static float ground;
@@ -371,7 +372,7 @@ enum { H_ALPHA = 1, H_ADD, H_FLAT, H_FLATADD, H_FLATRING, H_FLATONE, H_LAMP };
 
 void fx_begin(const matrix_t view, const float e[3], const float r[3], const float u[3]) {
     memcpy(vm, view, sizeof vm); memcpy(eye, e, 12); memcpy(rgt, r, 12); memcpy(upv, u, 12);
-    nfire = nring = ndest = nblob = nbub = 0;
+    nfire = nring = ndest = nblob = nbub = arrow.n = 0;
 }
 
 void fx_ring(const float p[3], float r, uint32_t c, const float *h) {
@@ -380,6 +381,17 @@ void fx_ring(const float p[3], float r, uint32_t c, const float *h) {
 
 void fx_dest(const float (*p)[3], int n, uint32_t frame) {
     if(ndest < MAX_DEST && p && n > 1) { dest[ndest].p = p; dest[ndest].n = n > MAX_POLY ? MAX_POLY : n; dest[ndest++].frame = frame; }
+}
+
+void fx_arrow(const float (*tri)[4][3], int n, const float pos[3], const float d[3], float roll, float scale, const float rgb[3]) {
+    float u[3] = { d[1], 0, 0 }, v[3], l, c = fcos(roll), s = fsin(roll);         /* the model points along -z */
+    u[0] = d[2]; u[2] = -d[0];
+    l = fsqrt(u[0] * u[0] + u[2] * u[2]);
+    if(l < .001f) { u[0] = l = 1; u[2] = 0; }
+    u[0] /= l; u[2] /= l;
+    v[0] = d[1] * u[2]; v[1] = d[2] * u[0] - d[0] * u[2]; v[2] = -d[1] * u[0];
+    for(int i = 0; i < 3; i++) { arrow.m[0][i] = u[i] * c + v[i] * s; arrow.m[1][i] = v[i] * c - u[i] * s; arrow.m[2][i] = -d[i]; }
+    memcpy(arrow.pos, pos, 12); memcpy(arrow.rgb, rgb, 12); arrow.tri = tri; arrow.n = n; arrow.scale = scale;
 }
 
 void fx_shadow(const float p[3], float fx, float fz, float w, float l) {
@@ -636,6 +648,27 @@ static void draw_dest(int i) {                                            /* 582
     }
 }
 
+static void draw_arrow(void) {
+    for(int i = 0; i < arrow.n; i++) {
+        const float (*q)[3] = arrow.tri[i];
+        float n[3], p[3], l = 0;
+        sv_t s[3];
+        int j;
+        for(int k = 0; k < 3; k++) n[k] = q[3][0] * arrow.m[0][k] + q[3][1] * arrow.m[1][k] + q[3][2] * arrow.m[2][k];
+        for(j = 0; j < 3; j++) {
+            for(int k = 0; k < 3; k++) p[k] = arrow.pos[k] + arrow.scale * (q[j][0] * arrow.m[0][k] + q[j][1] * arrow.m[1][k] + q[j][2] * arrow.m[2][k]);
+            project(p, &s[j]);
+            if(s[j].w < 5) break;
+            s[j].w = 1 / s[j].w; s[j].X *= s[j].w; s[j].Y *= s[j].w; s[j].u = s[j].v = 0;
+        }
+        if(j < 3 || (p[0] - eye[0]) * n[0] + (p[1] - eye[1]) * n[1] + (p[2] - eye[2]) * n[2] >= 0) continue;
+        l = n[0] * (.3f * rgt[0] + .8f * upv[0]) + n[1] * (.3f * rgt[1] + .8f * upv[1]) + n[2] * (.3f * rgt[2] + .8f * upv[2]);
+        l = .45f + .55f * (l > 0 ? l : 0);
+        s[0].c = s[1].c = s[2].c = 0xff000000u | (uint32_t)(arrow.rgb[0] * l * 255) << 16 | (uint32_t)(arrow.rgb[1] * l * 255) << 8 | (uint32_t)(arrow.rgb[2] * l * 255);
+        polygon(H_FLAT, s, 3, 1);
+    }
+}
+
 void fx_fire(const float p[3], float size) {
     if(nfire < (int)(sizeof fire / sizeof fire[0])) { memcpy(fire[nfire].pos, p, 12); fire[nfire++].size = size; }
 }
@@ -703,6 +736,7 @@ int fx_draw(pvr_dr_state_t *d, int max_verts) {
     for(int i = 0; i < nbub; i++) draw_bubble(i);
     for(int i = 0; i < nring; i++) draw_ring(i);
     for(int i = 0; i < ndest; i++) draw_dest(i);
+    draw_arrow();
     if(vram[0]) for(int i = 0; i < 2; i++) if(cloud[i].a > 0) draw_cloud(i);
     for(int i = 0; i < nspark; i++) {                                     /* 84760: 2.8 pixels, ends drawn 30 % longer, no blending */
         const spark_t *s = &spark[i];

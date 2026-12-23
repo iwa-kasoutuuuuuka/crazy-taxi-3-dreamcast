@@ -208,10 +208,11 @@ static void tip(Game *g, GameOut *o, int kind, int level) {
     if (level == 0 || g->left <= 0) return;
     c = game_tip(g->combo, level); o->tip_now = c; o->tip_combo = g->combo; o->tip_kind = kind; o->tip_level = level;
     SND(o, g->left == 1 ? 0x40009 : 0x4000a);
-    for (k = 0; k < g->left; k++) {                                                  /* コインが飛んでから加算 (24〜27フレーム) [推] */
-        g->rnd = g->rnd * 214013u + 2531011u;
+    for (k = 0; k < g->left; k++) {                                                  /* コインが上がって落ち始めた所で加算: 25〜40フレーム [確] 0x53550, 0x554ab */
+        float v = 12.0f + (float)((g->rnd = g->rnd * 214013u + 2531011u) >> 16 & 0x7fff) * 4.57778e-5f, y = 240.0f + 8.0f * (float)k; int t = 1;
+        while (!(v < 0 && y > 100.0f)) v -= 0.5f, y -= v, t++;
         for (i = 0; i < G_MAXTIP && g->fly[i].t; i++) {}
-        if (i < G_MAXTIP) { g->fly[i].t = 24 + (int)(g->rnd >> 16 & 3); g->fly[i].cents = c; } else g->pend_tip += c;
+        if (i < G_MAXTIP) { g->fly[i].t = t; g->fly[i].cents = c; } else g->pend_tip += c;
     }
 }
 static void stunts(Game *g, const GameIn *in, GameOut *o) {                          /* 47900 後半 [確] */
@@ -262,8 +263,10 @@ static void money(Game *g, GameOut *o) {
 /* ================= 運賃 ================= */
 static void fare_start(Game *g, GameOut *o, const GCust *c) {                        /* 57900 */
     float D = c->D[g->tslot]; int t = game_fare_time(D, g->cfg.difficulty, g->elapsed), k;
-    game_limits(g->n, &g->cap, &g->slow, &g->fast); k = g->time + g->time_add; if (g->cap > k) g->cap = k;
-    g->ride = t + g->cap; g->time_add += t; g->pend_fare += game_fare_cents(D); g->carrying = 1; g->ride_run = 1; g->started++;
+    game_limits(g->n, &g->cap, &g->slow, &g->fast); k = g->time + g->time_add;
+    if (g->cfg.work) { g->ride = t + g->cap; if (g->ride > k) g->ride = g->cap = k < 600 ? 600 : k; g->time_add = 0; }   /* 57a2e [確]: 時計は増えず、客の時間は残り時間 (最低10秒) まで */
+    else { if (g->cap > k) g->cap = k; g->ride = t + g->cap; g->time_add += t; }
+    g->pend_fare += game_fare_cents(D); g->carrying = 1; g->ride_run = 1; g->started++;
     cp3(g->seg, c->pos); g->seg_acc = 0; g->seg_ride = g->ride;                      /* 57b80 */
     if (g->mstate == 4) { g->mstate = 5; g->mtimer = 1; SND(o, 0x3000d); } else g->mqueue = 5;   /* 51590 */
 }
@@ -274,9 +277,9 @@ static int fare_part(Game *g, const GCust *c, const float *dst) {               
 }
 static int fare_end(Game *g, GameOut *o) {                                           /* 57ac0 */
     int r = game_rating(g->ride, g->slow, g->fast);
-    if (r) g->time_add += r == 1 ? 120 : 300;
+    if (r && !g->cfg.work) g->time_add += r == 1 ? 120 : 300;                        /* 57aed */
     g->bonus = g->ride * 10; g->carrying = 0; g->ride = 0; g->fares_flag = 1; g->done++; g->finished++; g->hint_wait = 900; g->hint_show = 0;
-    if (r) SND(o, 0x1010063);                                                        /* 53b1d */
+    if (r && !g->cfg.work) SND(o, 0x1010063);                                                        /* 53b1d */
     SND(o, 0x30017); g->end_snd = 31;                                                /* 53aec: 最後の1人だけ */
     g->mstate = 9; g->mtimer = 1; SND(o, 0x3000f); return r;                         /* 515e0 */
 }
@@ -298,8 +301,9 @@ static void clocks(Game *g, GameOut *o) {
     g->elapsed++;
     if (g->clock_mode == 1 && g->time > 0) g->time--;
     if (g->time <= 0) { g->phase = 2; g->counter = 150; g->clock_mode = 3; SND(o, 0x1010067); return; }
-    if (g->hint_show > 0) g->hint_show--;                                            /* 「客を拾え」(最初の運賃まで) */
-    else if (g->started <= 1 && !g->carrying && g->cust < 0 && --g->hint_wait <= 0) { g->hint_wait = 600; g->hint_show = 180; SND(o, 0x1010065); }
+    if (g->started > 1 || g->carrying) {}                                            /* 57660 [確]: 「客を拾え」は2人目を乗せるまで。客を乗せている間は数えず、出さない */
+    else if (g->hint_show > 0) g->hint_show--;
+    else if (--g->hint_wait <= 0) { g->hint_wait = 600; g->hint_show = 180; SND(o, 0x1010065); }
     if (g->clock_mode == 1 && g->time < 600) {                                       /* 残り10秒からの秒読み 51fae */
         int p = g->time >= 360 ? 60 : g->time >= 180 ? 30 : 10; if (g->time == 599) SND(o, 0x1010066); if (g->time % p == p - 1) SND(o, 0x30004);
     }
@@ -378,7 +382,7 @@ static void riding(Game *g, const GameIn *in, GameOut *o, const GCust *c) {
                     else { g->ride_run = 0; o->rating = fare_part(g, c, t->c); }
                     g->alive[g->cur] = 0; g->last_rating = o->rating; g->cstate = 4; g->anim = g->cfg.alight_frames < 60 ? 60 : g->cfg.alight_frames; g->wrong = 0; k = g->cfg.driver; SND(o, k < 12 ? 5 : k == 12 ? 0x30000 : k == 13 ? 0x30005 : S[o->rating]);
                 }
-            } else if (d > t->r + 120.0f && g->ride <= 0) { if (g->time > 0) { SND(o, 0x30017); g->end_snd = 31; } g->cstate = 3; g->combo = 0; g->anim = g->cfg.flee_frames; o->rating = -2; }   /* 時間切れ: 客が逃げる */
+            } else if (d > t->r + 120.0f && g->ride <= 0) { if (g->time > 0) { SND(o, 0x30017); g->end_snd = 31; } g->cstate = 3; g->combo = 0; g->anim = g->cfg.flee_frames; o->rating = -2; }   /* 5a14d: BAD の絵は時計が残っている時だけ (viewer) */   /* 時間切れ: 客が逃げる */
             return;
         }
     }
@@ -407,7 +411,7 @@ void game_step(Game *g, const GameIn *in, GameOut *o) {
     o->can_drive = g->phase == 1 && !(g->boarding && (g->cust < 0 || g->cstate == 1)) && g->cstate != 4;
     o->aboard = g->left; o->cust = g->cust; if (g->cust >= 0) o->cust_type = C[g->cust].type;
     o->time = g->time; o->ride = g->ride; o->countdown = g->phase == 0 ? g->counter : 0;
-    o->fare = g->shown; o->tip = g->pend_tip; o->total = g->total; o->combo = g->combo; o->money_state = g->mstate;
-    if (g->hint_show > 0 && !o->hint) o->hint = 1;
+    o->fare = g->shown; o->tip = g->pend_tip; o->total = g->total; o->combo = g->combo; o->money_state = g->mstate; o->money_count = g->mstate >= 9 ? g->mcount - 1 : 0; o->money_timer = g->mtimer;
+    if (g->hint_show > 0 && !g->carrying && g->phase == 1 && !o->hint) o->hint = 1;
     o->rank = game_rank(g->total); o->served = g->served; o->fares = g->finished;
 }

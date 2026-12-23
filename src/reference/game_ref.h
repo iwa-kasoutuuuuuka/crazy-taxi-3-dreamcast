@@ -51,13 +51,13 @@ typedef struct {
     int tip_kind, tip_level;      /* tip_now の技 0 すり抜け 1 ジャンプ 2 ドリフト (0x553C0 の第1引数)、段階 (コインの色) */
     int combo, tip_now, tip_combo;/* このフレームに発生したチップ(1人分)とその時のコンボ */
     int rating;                   /* このフレームに出た評価。-1=なし、-2=時間切れで逃げられた */
-    int money_state;              /* HUD運賃機械の状態 (2bb208) */
+    int money_state, money_count; float money_timer;   /* HUD運賃機械の状態 (2bb208)、9と10で数える数 (2bb210)、板の動き (2bb158) */
     int hint;                     /* 1=客を拾え 2=逆走 (表示中) */
     int rank, served, fares;      /* rank: 0..10 (10=免許なし)、運んだ人数、完了した運賃の数 */
     int nsound; uint32_t sound[G_MAXSND];  /* 0x11090 に渡る効果音番号。0x01xxxxxx は音声 (0x82330) */
 } GameOut;
 
-typedef struct { int variant, difficulty, time_index, ext_anim, driver; uint32_t seed; int board_frames, alight_frames, flee_frames; } GameCfg;
+typedef struct { int variant, difficulty, time_index, ext_anim, driver, work;   /* work=1: 3/5/10分営業 */ uint32_t seed; int board_frames, alight_frames, flee_frames; } GameCfg;
 
 typedef struct {
     GameData d; GameCfg cfg; uint32_t rnd;

@@ -16,13 +16,13 @@ int main(void) { setvbuf(stdout, NULL, _IOLBF, 0);
     for(int i = 0; i < 6; i++) { snprintf(b, 128, "data/%s.pak", P[i]); if(!ui_load_file(i, b)) { printf("load %s failed\n", b); return 1; } }
     int fd = fs_open("data/land_ac.bin", 0); fs_read(fd, land, sizeof(land)); fs_close(fd); int D[4] = { 4, 20, 29, 15 }; for(int i = 0; i < 4; i++) hud_landmark(i, D[i], land + D[i] * UI_LAND_SIZE);
     base(); run(130); out("rank");
-    s.fare_on = 1; s.fare = 555555; s.ranking = 1; run(40); out("drop"); s.ranking = 12; s.fare = 9999999; s.total = 99999999; run(60); out("dropmax");
+    s.fare_on = 1; s.money = 9; s.money_t = 0; s.fare = 555555; s.ranking = 1; run(40); out("drop"); s.money = 10; s.money_count = 40; s.ranking = 12; s.fare = 9999999; s.total = 99999999; run(60); out("dropmax");
     base(); s.gear = 0; s.total = 1234567; run(100); s.rating = HUD_RATE_SPEEDY; run(1); run(9); out("rate2_10"); run(23); out("rate2_33"); run(27); out("rate2_60");
     s.rating = HUD_RATE_NORMAL; run(60); out("rate1"); s.rating = HUD_RATE_SLOW; run(60); out("rate0"); s.rating = HUD_RATE_BAD; run(60); out("rateb");
     base(); run(100); s.tip = 150; s.combo = 3; s.tip_kind = 1; run(25); out("tip"); s.tip = 2475; s.combo = 99; s.tip_kind = 0; run(20); out("tip99");
     base(); run(100); s.city = 0; s.ndest = 1; s.dest[0] = 4; s.dist[0] = 12345; s.arrow_on = 1; s.arrow_yaw = 0x2000; s.arrow_scale = 4.79f; s.cust_on = 1; s.cust_time = 1500; s.cust_fast = 900; s.cust_slow = 600; run(40); out("land1");
-    s.chosen = 1; run(60); s.cust_time = 7000; out("landb"); s.chosen = 0; s.cust_time = 500; s.arrow_scale = 0; s.arrow_yaw = 0x8000; s.dist[0] = 400; run(100); out("late");
-    base(); run(100); s.ndest = 4; for(int i = 0; i < 4; i++) { s.dest[i] = D[i]; s.dist[i] = 300.0f * i + .8f; } run(40); out("land4");
+    s.reached = 4; s.chosen = 1; run(60); s.cust_time = 7000; out("landb"); s.chosen = 0; s.cust_time = 500; s.arrow_scale = 0; s.arrow_yaw = 0x8000; s.dist[0] = 400; run(100); out("late");
+    base(); run(100); s.ndest = s.party = 4; for(int i = 0; i < 4; i++) { s.dest[i] = D[i]; s.dist[i] = 300.0f * i + .8f; } run(40); out("land4");
     base(); s.time = 540; run(5); out("low5"); run(100); out("low"); s.time = 60 * 123; run(1); out("t123"); s.clock_mode = 1; s.time = 45 * 60 + 13; run(1); out("mode1");
     const char *w[5] = { "", "w1", "w2", "w3", "w4" }; for(int i = 1; i < 5; i++) { base(); run(100); s.warn = i; run(2); out(w[i]); }
     base(); s.msg = HUD_MSG_GO; run(10); out("go10"); run(20); out("go30"); base(); s.time = 0; run(100); s.msg = HUD_MSG_TIMEUP; run(20); out("up20"); run(60); out("timeup"); s.msg = HUD_MSG_GAMEOVER; run(60); out("gameover"); s.msg = HUD_MSG_CLASS; s.cls = 1; run(8); out("cls8"); run(30); out("cls"); 
@@ -31,7 +31,7 @@ int main(void) { setvbuf(stdout, NULL, _IOLBF, 0);
     float fl[] = { 0, -1, 1e30f, -1e30f, 0.0f / 1.0f, NAN, INFINITY, -INFINITY, 199, 200, 1800, 9999.9f, 10000 };
     for(int i = 0; i < 40000; i++) {
         if(i % 700 == 0) hud_reset();
-        s.time = lim[rnd_() % L]; s.clock_mode = rnd_() & 1; s.total = lim[rnd_() % L]; s.fare = lim[rnd_() % L]; s.fare_on = rnd_() % 9 > 1; s.ranking = rnd_() % 5 ? lim[rnd_() % L] : rnd_() % 130; s.tip = rnd_() % 20 ? 0 : lim[rnd_() % L]; s.combo = lim[rnd_() % L]; s.tip_kind = rnd_() % 7 - 2; s.rating = rnd_() % 60 ? -1 : lim[rnd_() % L]; if(rnd_() % 100 == 0) s.rating = rnd_() % 5 - 2;
+        s.time = lim[rnd_() % L]; s.clock_mode = rnd_() & 1; s.total = lim[rnd_() % L]; s.fare = lim[rnd_() % L]; s.fare_on = rnd_() % 9 > 1; s.money = rnd_() % 14 - 1; s.money_count = lim[rnd_() % L]; s.money_t = fl[rnd_() % 13]; s.clock_run = rnd_() & 1; s.board = rnd_() % 20 == 0; s.party = rnd_() % 7 - 1; s.reached = rnd_() % 45 - 2; s.ranking = rnd_() % 5 ? lim[rnd_() % L] : rnd_() % 130; s.tip = rnd_() % 20 ? 0 : lim[rnd_() % L]; s.combo = lim[rnd_() % L]; s.tip_kind = rnd_() % 7 - 2; s.rating = rnd_() % 60 ? -1 : lim[rnd_() % L]; if(rnd_() % 100 == 0) s.rating = rnd_() % 5 - 2;
         s.cust_on = rnd_() & 1; s.cust_time = lim[rnd_() % L]; s.cust_x = fl[rnd_() % 13]; s.cust_y = fl[rnd_() % 13]; s.arrow_on = 1; s.arrow_yaw = lim[rnd_() % L]; s.arrow_scale = fl[rnd_() % 13]; for(int k = 0; k < 3; k++) s.arrow_rgb[k] = rnd_() % 3 / 2.0f;
         s.city = rnd_() % 30 ? s.city : rnd_() % 5 - 1; if(rnd_() % 30 == 0) { s.ndest = rnd_() % 7 - 1; for(int k = 0; k < 4; k++) s.dest[k] = rnd_() % 45 - 2; } for(int k = 0; k < 4; k++) s.dist[k] = fl[rnd_() % 13]; s.chosen = rnd_() % 40 ? s.chosen : rnd_() & 1;
         s.gear = rnd_() % 3 - 1; s.speed = lim[rnd_() % L]; if(rnd_() % 50 == 0) { s.warn = rnd_() % 7 - 1; s.msg = rnd_() % 7 - 1; s.cls = lim[rnd_() % L]; }

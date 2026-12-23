@@ -1083,7 +1083,7 @@ static CxOut cx;
 static GameData cxgd;                                   /* 3-A 3-B S-S: destinations of the city */
 static struct { int city, driver, minutes, quick, another, place, ride; } play;     /* place = driver's place in the menu, another = ANOTHER DAY; driver = original number; minutes: 0 = normal rules, 3/5/10 = WORK; quick: short round for tests */
 static hud_state_t hs;
-static int fare_left, msg_left;
+static int msg_left;
 static void hud_events(void);
 
 /* ---------------------------------------------------------------- customers: figures, getting in and out, voices (docs/PASSENGER.md) */
@@ -1322,12 +1322,12 @@ static void step_world(int placed) {
     memset(&in, 0, sizeof(in));
     memcpy(in.pos, d.pos, sizeof(in.pos)); in.speed = d.speed; in.velocity = fsqrt(dot(d.vel, d.vel)); in.yaw = d.rot[1]; in.heading = d.heading; in.roll = d.rot[2]; in.yaw_rate = d.yaw_rate;
     for(int i = 0; i < 4; i++) in.wheels_air += d.attr[i] < 0;
+    in.other_layer = car_layer != 0;                        /* 0x223590 */
     in.on_ground = d.grounded; in.air_contact = (d.hit & 0x80fffffe) != 0;
     { float v; int q = drive_passed(&v); in.crash = q < 0; in.near_miss = q > 0 ? v : 0; }
     static uint8_t done[2];
     int was = go.phase;
     if(have_pass) { in.board_done = done[0]; in.alight_done = done[1]; }
-    if(play.minutes && game.time_add) game.time_add = 0;                /* WORK FOR n MIN: no extra time */
     if(cx_now >= 0) { if(placed) cx_fell(&cxg);
         CxCar cc;
         memcpy(cc.pos, d.pos, 12); memcpy(cc.vel, d.vel, 12); cc.hit = d.hit;
@@ -1342,47 +1342,79 @@ static void step_world(int placed) {
         if(have_pass) { if(cx_tour()) { game.cust = -1; game.slow = 0; game.clock_mode = cxg.clock_mode; } else cx_game(&cxg, &game); pass_step(&d, &in); done[0] = in.board_done; done[1] = in.alight_done; } }
     else { game_step(&game, &in, &go); if(have_pass) { pass_step(&d, &in); done[0] = in.board_done; done[1] = in.alight_done; } }
     drive_riders(go.phase == GP_CARRY, go.aboard);
-    if(play.minutes) { game.time_add = 0; go.time = game.time; }
+    if(play.minutes || cx_now >= 0) hs.ranking = 0; else if(go.money_state >= 9) hs.ranking = prog_top100(play.city, play.another, go.total);      /* 0x559b7: worked out while the fare is paid */
     hud_events(); tape_rec_step(&in, &d);
-    hs.ranking = play.minutes || cx_now >= 0 ? 0 : prog_top100(play.city, play.another, go.total);
     if(cx_now < 0 && go.phase == GP_CARRY && go.ride % 60 == 1 && go.ride > 60 && go.ride <= game.slow && go.time >= 600) sound_play(0x30016);       /* 0x98290: the customer's seconds */
     drive_hold(go.phase == GP_COUNTDOWN && cx_now < 0 ? 2 : !go.can_drive);        /* 0x23035: the engine can be revved before GO, in Crazy X not (0x69F2E) */
     if(was == GP_COUNTDOWN && go.phase != GP_COUNTDOWN) sound_go();     /* 0x57509 */
     if(go.phase == GP_RESULT && was != GP_RESULT) sound_music(-1);      /* 0x57734 */
-    if(have_pass) for(int i = 0; i < go.nsound; i++) if(go.sound[i] == 0x1010065) drEmpty(&dg);        /* PICK UP A CUSTOMER: he looks around */
-    for(int i = 0; i < go.nsound; i++) if(go.sound[i] >> 24 != 3 && !(play.minutes && go.sound[i] == 0x1010063) && !(have_pass && go.sound[i] - 0x1010064u < 4 && vo_game(&vo, go.sound[i])) && !sound_say(go.sound[i]) && (!have_pass || !vo_game(&vo, go.sound[i]))) sound_play(go.sound[i]);       /* 0x64..67: pass.vox keeps them in RAM, say.vox has them for stages without customers */
+    if(have_pass && cx_now < 0 && go.hint == 1 && game.hint_show == 75) drEmpty(&dg);        /* PICK UP A CUSTOMER, 105 steps after the line: he looks around (0x576a4) */
+    for(int i = 0; i < go.nsound; i++) if(go.sound[i] >> 24 != 3 && !(have_pass && go.sound[i] - 0x1010064u < 4 && vo_game(&vo, go.sound[i])) && !sound_say(go.sound[i]) && (!have_pass || !vo_game(&vo, go.sound[i]))) sound_play(go.sound[i]);       /* 0x64..67: pass.vox keeps them in RAM, say.vox has them for stages without customers */
     world_sounds();
     if(go.phase != was) printf("GAME phase %d -> %d time %d cust %d dest %d total %d served %d\n", was, go.phase, go.time / 60, go.cust, go.dest, go.total, go.served);
 }
 
+/* 0x587D0: nearer than 1200 to the destination a second arrow flies there from the camera, in 40 steps, and turns above it pointing down until it is reached */
+static struct { int on, roll; float t, scale, at[3]; } goal_arrow;
+static void goal_step(void) {
+    if(go.arrow_mode == GA_NONE || go.phase == GP_BOARDING) { if(go.phase != GP_ALIGHT) goal_arrow.scale = 0; return; }
+    if(!(goal_arrow.scale > 0) || memcmp(goal_arrow.at, go.dest_pos, 12)) { memset(&goal_arrow, 0, sizeof(goal_arrow)); goal_arrow.scale = 100; memcpy(goal_arrow.at, go.dest_pos, 12); }
+    if((goal_arrow.scale += 25) > 600) goal_arrow.scale = 600;
+    if(!goal_arrow.on && (go.inside || go.dest_dist < 1200)) goal_arrow.on = 1;
+    if(goal_arrow.on && goal_arrow.t < 1) goal_arrow.t += .025f; else if(goal_arrow.on) goal_arrow.roll += 0x200;
+}
+static void goal_draw(void) {
+    float p[3], d[3], t = goal_arrow.t, u = 1 - t, l;
+    int n;
+    const float (*m)[4][3] = ui_arrow_model(&n);
+    if(!goal_arrow.on || go.arrow_mode == GA_NONE) return;
+    for(int i = 0; i < 3; i++) p[i] = u * u * u * (eye[i] + 20 * upv[i] + 70 * fwd[i]) + 3 * u * u * t * (eye[i] + 100 * upv[i] + 870 * fwd[i]) + (3 * u * t * t + t * t * t) * (goal_arrow.at[i] + (i == 1 ? 100 : 0));
+    if(t >= 1) { l = go.dest_dist * .1f + 200; p[1] += (1 - fcos((float)((goal_arrow.roll & 0x3fff) * 4) * (6.2831853f / 65536.0f))) * l * .1f; }
+    for(int i = 0; i < 3; i++) d[i] = goal_arrow.at[i] - p[i];
+    l = fsqrt(dot(d, d));
+    if(l < 1) return;
+    for(int i = 0; i < 3; i++) d[i] /= l;
+    fx_arrow(m, n, p, d, (float)(goal_arrow.roll & 0xffff) * (6.2831853f / 65536.0f), goal_arrow.scale, go.arrow_rgb);
+}
+
 /* events of one rules step for the screen */
 static void hud_events(void) {
-    static int phase, dest;
-    hs.time = go.time; hs.clock_mode = play.minutes != 0; hs.total = go.total; hs.fare = go.fare;
-    if(go.phase == GP_CARRY || go.phase == GP_BOARDING) fare_left = 120; else if(fare_left > 0) fare_left--;
-    hs.fare_on = fare_left > 0;
-    hs.tip = go.tip_now; hs.combo = go.tip_combo; hs.tip_kind = go.tip_now > 0 ? go.tip_kind : -1; hs.tip_level = go.tip_level; hs.tip_count = cx_now >= 0 ? 0 : go.aboard; hs.rating = go.rating;
+    static int phase, dest, leave;
+    hs.time = go.time; hs.clock_mode = play.minutes != 0; hs.clock_run = (cx_now >= 0 ? cxg.clock_mode : game.clock_mode) == 1; hs.total = go.total; hs.fare = go.fare;
+    hs.money = go.money_state; hs.money_count = go.money_count; hs.money_t = go.money_timer; hs.fare_on = go.money_state == 2 || go.money_state == 3 || go.money_state >= 6;
+    hs.tip = go.tip_now; hs.combo = go.tip_combo; hs.tip_kind = go.tip_now > 0 ? go.tip_kind : -1; hs.tip_level = go.tip_level; hs.tip_count = cx_now >= 0 ? 0 : go.aboard; hs.rating = (go.rating == HUD_RATE_BAD && go.time <= 0) || (cx_now < 0 && go.rating >= 0 && game.left > 0) ? HUD_RATE_NONE : go.rating;      /* 0x5A14D; of a group only the last one is rated on the screen (0x59FC7, 0x57B61) */
     hs.cust_on = go.phase == GP_CARRY; hs.cust_time = go.ride; hs.cust_fast = game.fast; hs.cust_slow = game.slow;
     hs.arrow_on = go.arrow_mode == GA_ARROW; hs.arrow_scale = go.arrow_scale; memcpy(hs.arrow_rgb, go.arrow_rgb, sizeof(hs.arrow_rgb));
-    hs.city = play.city; hs.ndest = go.phase == GP_CARRY && go.dest >= 0; hs.dest[0] = go.dest; hs.dist[0] = go.dest_dist;
+    hs.city = play.city; hs.ndest = go.phase == GP_CARRY && go.dest >= 0; hs.dest[0] = go.dest; hs.dist[0] = go.dest_dist; hs.party = 1; hs.board = 0;
+    leave = go.phase == GP_ALIGHT ? leave + 1 : 0;
+    if(cx_now < 0) {                                        /* 0x5b180: everybody who is still aboard, the present destination first */
+        hs.ndest = 0; hs.party = game.party; hs.board = go.phase == GP_BOARDING;
+        if(go.phase >= GP_BOARDING && go.phase <= GP_ALIGHT) for(int j = 0; j < game.party; j++) {
+            int k = (game.cur + j) % game.party;
+            const GDest *t = game.d.dest + game.cdest[k];
+            if(!game.alive[k]) continue;
+            hs.dest[hs.ndest] = t->id; hs.dist[hs.ndest++] = fsqrt((t->c[0] - car_now.pos[0]) * (t->c[0] - car_now.pos[0]) + (t->c[2] - car_now.pos[2]) * (t->c[2] - car_now.pos[2]));
+        }
+    }
     if(cx_rule(CXR_TOUR)) { hs.city = cx_stage(cx_now)->city; hs.ndest = go.dest >= 0 && cx.state == CX_RUN && cx.hold != 2; }      /* 3-B 0x66450 has the photo; S-S 0x66860 has none, only the name of a place that was reached */
     if(cx_rule(CXR_FREE)) hs.city = cx_stage(cx_now)->city;
-    if(hs.ndest) dest = go.dest;
-    if((hs.chosen = cx_tour() ? cx.hold == 2 : go.phase == GP_ALIGHT)) hs.dest[0] = cx_rule(CXR_FREE) ? go.dest : dest;      /* 0x5A039, 0x666FD, 0x66B59 */
-    hs.gear = drive_gear() != 0; /* 0x52AB7: at once, also while the car still rolls the other way */ hs.speed = -1; hs.warn = go.hint; hs.cls = go.rank;
+    if(go.phase == GP_CARRY || (cx_now >= 0 && hs.ndest)) dest = go.dest;
+    if((hs.chosen = cx_tour() ? cx.hold == 2 : leave > 0 && leave <= 60)) hs.reached = cx_rule(CXR_FREE) ? go.dest : dest;      /* 0x5A039, 0x5A298, 0x666FD, 0x66B59 */
+    hs.gear = drive_gear() != 0; /* 0x52AB7: at once, also while the car still rolls the other way */ hs.speed = -1; hs.warn = go.arrow_mode == GA_STOP ? HUD_WARN_BRAKE : go.arrow_mode == GA_OTHER_LAYER ? HUD_WARN_EXIT : go.hint;      /* 0x59a01, 0x59624 */ hs.cls = go.rank;
+    goal_step();
     if(phase == GP_COUNTDOWN && go.phase != GP_COUNTDOWN) msg_left = 60;
     hs.msg = go.phase == GP_OVER || go.phase == GP_RESULT ? HUD_MSG_TIMEUP : msg_left > 0 ? HUD_MSG_GO : HUD_MSG_NONE;      /* 0x576F0: the result follows TIME UP, the word for the class (0x54CC0) belongs to replays and Crazy X */
     if(go.phase == GP_COUNTDOWN && go.countdown > 0) hs.msg = cx_now >= 0 ? (go.countdown <= 80 ? HUD_MSG_READY : HUD_MSG_NONE) : go.countdown <= 14 ? HUD_MSG_WE : go.countdown <= 40 ? HUD_MSG_HERE : HUD_MSG_NONE;      /* 0x52B00 */
     if(msg_left > 0) msg_left--;
     phase = go.phase;
-    if(cx_now >= 0) { hs.total = -1; hs.fare_on = 0; if(!cx_tour()) hs.ndest = hs.chosen = 0; if(go.phase == GP_OVER && (cx.why != 1 || end_loaded(END_STAGE))) hs.msg = HUD_MSG_NONE; }
+    if(cx_now >= 0) { hs.total = -1; hs.money = hs.fare_on = 0; hs.warn = go.hint; if(!cx_tour()) hs.ndest = hs.chosen = 0; if(go.phase == GP_OVER && (cx.why != 1 || end_loaded(END_STAGE))) hs.msg = HUD_MSG_NONE; }
     hud_step(&hs);
 }
 
 /* once a frame, outside the lists: camera dependent values, picture of the destination */
 static uint8_t land_buf[UI_LAND_SIZE] __attribute__((aligned(32)));
 static volatile int land_ask = -1, land_got = -1;       /* destination number: to be read by the disc thread / lying in land_buf */
-static int land_shown = -1, over_asked;                 /* over_asked: one try a round */
+static int land_has[4] = { -1, -1, -1, -1 }, over_asked;        /* what the four places of ui.c hold.  over_asked: one try a round */
 static float head_car[3];                               /* the car when pas.head was posed, in the last picture */
 static void hud_cust(int steps) {                       /* steps since then: the head is carried along up to one step ago, where it is at 60 pictures a second */
     float d[3], f, go_on[3];
@@ -1413,9 +1445,15 @@ static void hud_view(int steps) {
     float h = atan2f(fwd[0], fwd[2]) * (65536.0f / 6.2831853f);
     hs.arrow_yaw = (go.arrow_yaw - (int)h) & 0xffff;
     hud_cust(steps); memcpy(head_car, car_now.pos, sizeof(head_car));
-    if(hs.ndest && land_shown != hs.dest[0] && land_ask < 0) {
-        if(land_got == hs.dest[0]) { hud_landmark(0, land_got, land_buf); land_shown = land_got; }
-        else { land_ask = hs.dest[0]; sem_signal(&io_sem); }
+    static int idle;
+    idle = pas_ask || io_chunk >= 0 || go.phase == GP_ALIGHT ? 0 : idle + 1;     /* the other photos of a group never go before the people and the city */
+    for(int i = 0; i < hs.ndest && land_ask < 0 && (!i || idle > 20); i++) {
+        int at = 0;
+        while(at < 4 && land_has[at] != hs.dest[i]) at++;
+        if(at < 4) continue;
+        if(land_got != hs.dest[i]) { land_ask = hs.dest[i]; sem_signal(&io_sem); break; }
+        for(at = 0; at < 3; at++) { int used = 0; for(int j = 0; j < hs.ndest; j++) used |= land_has[at] == hs.dest[j]; if(!used) break; }       /* a place that is not needed now */
+        hud_landmark(at, land_got, land_buf); land_has[at] = land_got;
     }
     if(go.phase != GP_OVER && go.time > 0 && go.time < 900 && go.time % 60 == 0 && !ui_loaded(UI_SET_OVER)) ra_want("over.pak", 0, 0, RA_MENU);     /* nothing to do if the menu has left it in RAM; else the last second would wait for the disc */
     if(go.phase == GP_OVER && (cx_now < 0 || cx.why == 1) && !ui_loaded(UI_SET_OVER) && !over_asked++) { static int said; if(!ui_load_file(UI_SET_OVER, "/cd/over.pak") && !said++) printf("CT3DC: no room for over.pak, VRAM free %lu\n", (unsigned long)pvr_mem_available()); }
@@ -1461,7 +1499,15 @@ static void mark_game(uint32_t t60) {
         }
         fx_ring(n->pos, n->radius, n->color, h[s]);
     }
-    if(go.dest_poly && ((go.phase >= GP_BOARDING && go.phase <= GP_ALIGHT) || (cx_now >= 0 && cx.state == CX_RUN && cx_stage(cx_now)->rule >= CXR_CHECK))) fx_dest(go.dest_poly, go.dest_verts, t60);
+    goal_draw();
+    if(cx_now < 0) {
+        if(go.phase == GP_CARRY) for(int k = 0; k < game.party; k++) if(game.alive[k]) {       /* 59730..5988f: the outline of every place of the group nearer than 2000 */
+            const GDest *t = game.d.dest + game.cdest[k];
+            float x = t->c[0] - car_now.pos[0], z = t->c[2] - car_now.pos[2];
+            if(x * x + z * z < 4e6f) fx_dest(game.d.vert + t->vfirst, t->nv, t60);
+        }
+    }
+    else if(go.dest_poly && ((go.phase >= GP_BOARDING && go.phase <= GP_ALIGHT) || (cx_now >= 0 && cx.state == CX_RUN && cx_stage(cx_now)->rule >= CXR_CHECK))) fx_dest(go.dest_poly, go.dest_verts, t60);
 }
 
 /* self-running demo of the rules: 1 = steer towards *tx, *tz at most at *lim km/h, 0 = no opinion */
@@ -1497,7 +1543,7 @@ static void start_game(int seg, float *cam) {
     start_car(seg, cam);
     GameCfg cfg;
     int lv[4];
-    prog_game_cfg(&cfg, play.another, play.driver); prog_traffic(1, lv); drive_traffic_level(lv);
+    prog_game_cfg(&cfg, play.another, play.driver); cfg.work = play.minutes != 0; prog_traffic(1, lv); drive_traffic_level(lv);
     if((cx_now < 0 || cx_tour() || (cx_own() && cx_stage(cx_now)->ncust > 0)) && have_game && pass_open()) cfg.ext_anim = 1;
     memset(&cx, 0, sizeof(cx));
     if(cx_now >= 0) {
@@ -1512,7 +1558,7 @@ static void start_game(int seg, float *cam) {
     memset(&go, 0, sizeof(go));
     if(play.minutes) game.time = play.minutes * 3600;
     if(play.quick) game.time = 12 * 60;
-    hud_reset(); fare_left = msg_left = 0; memset(&hs, 0, sizeof(hs)); hs.gear = 1; hs.speed = -1; hs.tip_kind = -1; hs.rating = HUD_RATE_NONE; land_got = land_shown = -1;
+    hud_reset(); msg_left = 0; memset(&hs, 0, sizeof(hs)); hs.gear = 1; hs.speed = -1; hs.tip_kind = -1; hs.rating = HUD_RATE_NONE; land_got = -1; for(int i = 0; i < 4; i++) land_has[i] = -1;
     pvr_wait_ready(); ui_free(UI_SET_OVER); over_asked = 0;
     pads_drop();
 }
@@ -2181,7 +2227,7 @@ static void menu_land(menu_t *m) {                      /* the picture of the pl
     const int d = dest_number(m->city, m->cursor);
     if(land_ask >= 0 || m->photo == DEST_PHOTO(m->city, d)) return;
     if(play.city == m->city && land_got == d) { idle_pvr(); if(hud_landmark(0, DEST_PHOTO(m->city, d), land_buf)) m->photo = DEST_PHOTO(m->city, d); }
-    else { play.city = m->city; land_shown = -1; land_ask = d; sem_signal(&io_sem); }
+    else { play.city = m->city; land_has[0] = -1; land_ask = d; sem_signal(&io_sem); }
 }
 static int cheer;                                       /* ride.snd is loaded */
 static void cheer_off(void) { if(cheer) { cheer = 0; sound_cheer(0); } }

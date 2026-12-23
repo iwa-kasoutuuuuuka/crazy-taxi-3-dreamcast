@@ -34,9 +34,11 @@ enum { HUD_RATE_NONE = -1, HUD_RATE_BAD = -2, HUD_RATE_SLOW = 0, HUD_RATE_NORMAL
 enum { HUD_MSG_NONE, HUD_MSG_HERE, HUD_MSG_WE, HUD_MSG_READY, HUD_MSG_GO, HUD_MSG_TIMEUP, HUD_MSG_GAMEOVER, HUD_MSG_CLASS };                  /* TIMEUP 以降は UI_SET_OVER が要る */
 typedef struct {
     int   time;                     /* 残りフレーム。999秒で頭打ち、負は0 */
-    int   clock_mode;               /* 0 = 秒 (通常)、1 = 秒"1/100 (3/5/10分営業など) */
+    int   clock_mode;               /* 0 = 秒 (通常)、1 = 分:秒"1/100 (3/5/10分営業) */
+    int   clock_run;                /* 1 = 時計が進んでいる (2bb320 == 1)。残り10秒未満の数字はその間だけ点滅する (0x51d51) */
     int   total;                    /* 合計。0..99,999,999。負 = 出さない */
-    int   fare_on, fare;            /* 運賃機械を出すか、運賃。0..9,999,999 */
+    int   money, money_count; float money_t;    /* GameOut.money_state, money_count, money_timer。RANKING は 2,9,10 の時だけ出る (0x562d1) */
+    int   fare_on, fare;            /* 運賃機械を出すか (状態 2,3,6..10、0x55f8f)、運賃。0..9,999,999 */
     int   ranking;                  /* 0 = 出さない、1..99 */
     int   tip, combo, tip_kind;     /* このステップに発生したチップ(0=なし)、その時のコンボ、0 すり抜け 1 ジャンプ 2 ドリフト 3 Finish -1 言葉なし */
     int   tip_level, tip_count;     /* 技の段階 (コインの色: 1 銅 2 銀 3以上 金)、乗っている人数 (コインの数。Crazy X は 0 = 言葉だけ、0x55407) */
@@ -49,9 +51,10 @@ typedef struct {
     int   arrow_on, arrow_yaw;      /* 矢印。カメラから見た向き = 目標の向き - カメラの向き (0 = 奥) */
     float arrow_scale;              /* 0 = 自動 (遠い時 2.8、1800 未満は 3.8 +- 1 で脈打つ)。GameOut.arrow_scale を渡せる */
     float arrow_rgb[3];             /* 0..1。3つとも0なら距離から決める */
-    int   city, ndest, dest[4];     /* 0 AC 1 LV 2 SA。候補 0..4 件と目的地番号 */
+    int   city, ndest, dest[4];     /* 0 AC 1 LV 2 SA。まだ降りていない客の行き先 0..4 件 (先頭 = 今の行き先)。乗車中と降車中も入れておく */
+    int   party, board;             /* 乗った時の人数 (2 以上は小さい写真の一覧)、1 = 乗車中 (写真を出したまま) */
     float dist[4];                  /* 目的地までの距離(ワールド単位、約10で1m) */
-    int   chosen;                   /* 1 = dest[0] に着いた: 走り出すまで大きな名前を出す (0x5B92D) */
+    int   chosen, reached;          /* 1 = reached に着いた: 写真が隠れてから大きな名前を出す (0x5B92D)。街では降り始めて60ステップ (0x5a298) */
     int   dest_key;                 /* 目的地の写真をもう一度出すボタンを押している (0x5b180、元は X) */
     int   gear;                     /* 1 = D、0 = R、-1 = 出さない */
     int   speed;                    /* km/h。0以上で右下に数字を出す。元のアーケードHUDには無いので普段は -1 */
@@ -61,6 +64,7 @@ void hud_reset(void);                                             /* 営業開�
 void hud_step(const hud_state_t *s);                              /* 1/60秒ごとに1回。出来事 (tip, rating, chosen) はここで受け取る */
 void hud_message(int msg, int frame);                             /* HUD_MSG_* だけを描く。ui_begin(dr, UI_TR) の後。hud_reset() までほかの HUD には使わない */
 void hud_draw(const hud_state_t *s);                              /* 描画フレームごとに1回。ui_begin(dr, UI_TR) の後 */
+const float (*ui_arrow_model(int *n))[4][3];                      /* 物体164: 三角形ごとに3点と向き */
 uint32_t hud_arrow_color(float dist, float rgb[3]);               /* 元の距離と色の表 */
 /* 目的地の写真。land_{ac,lv,sa}.bin の 目的地番号*UI_LAND_SIZE から UI_LAND_SIZE バイト (CDの3セクター)。slot 0..3 は hud_state_t.dest の並び */
 #define UI_LAND_SIZE 6144
