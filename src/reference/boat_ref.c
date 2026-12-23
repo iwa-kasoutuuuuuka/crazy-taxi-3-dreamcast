@@ -91,12 +91,15 @@ static TfHit *slot(Boats *b, int who, int type, const float at[3], float m[3][3]
     memcpy(&h->pos, at, 12); memcpy(&o->fwd, m[2], 12); memcpy(&o->up, m[1], 12); h->o = o; h->type = type; return h;
 }
 int boatHits(Boats *b, const float car[3], TfHit **list) {      /* 元は near の間ずっと全部を登録したまま。遠い物は当たらないので出さない */
-    int k; float m[3][3], p[3]; b->hits = 0;
+    int k; float m[3][3], p[3], x = car[0] - b->was[0], z = car[2] - b->was[1];
+    if (b->held >= 120) { if (flat2(b->at, car[0], car[2]) > 4e4f) b->held = 0; }
+    else if (b->hits && b->who[b->hits - 1] < 0 && b->hit[b->hits - 1].hit & 1 && x*x + z*z < 1.f) b->held++; else b->held = 0;
+    b->was[0] = car[0]; b->was[1] = car[2]; b->hits = 0;
     if (b->near) for (k = b->first; k < b->first + b->n && b->hits < BOAT_HITS; k++) {
         place(b, k, p); if (flat2(p, car[0], car[2]) > 4e4f || fabsf(p[1] - car[1]) > 200.f) continue;
         sway(b, k, m); list[b->hits] = slot(b, k, HIT[boat[k].type], p, m);
     }
-    if (b->city && b->hits < BOAT_HITS && flat2(b->at, car[0], car[2]) < 1.6e5f) { memcpy(p, b->at, 12); p[1] -= 30.f; pose(m, b->rot[0], b->rot[1], b->rot[2]); list[b->hits] = slot(b, -1, 23, p, m); }
+    if (b->city && b->held < 120 && b->hits < BOAT_HITS && flat2(b->at, car[0], car[2]) < 1.6e5f) { memcpy(p, b->at, 12); p[1] -= 30.f; pose(m, b->rot[0], b->rot[1], b->rot[2]); list[b->hits] = slot(b, -1, 23, p, m); }
     return b->hits;
 }
 void boatMoved(Boats *b, TfGround ground, void *user, BoatWalls walls, void *wallUser) {        /* 0x32273 */

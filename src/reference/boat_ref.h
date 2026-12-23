@@ -15,6 +15,7 @@ typedef struct {
     float moved[BOAT_PUSH][2];                          /* 押せる船の今の x, z。種類0-4の順 */
     float at[3], vel[3], turn, throttle, screw; int32_t rot[3], angle, timer, horn;      /* 周遊船。horn: このステップで汽笛を鳴らす */
     TfHit hit[BOAT_HITS]; TfOrient o[BOAT_HITS]; int16_t who[BOAT_HITS]; int32_t hits;
+    float was[2]; int32_t held;
 } Boats;
 
 void boatInit(Boats *b, int city);

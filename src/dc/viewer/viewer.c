@@ -1924,7 +1924,7 @@ static void bat_step(const RpyCar *c) {                 /* after drive_replay_st
     while(bat.at < n) {
         CxCar q = bat.car;
         int k = ++bat.at;
-        if(!bat.hit) { float t = (float)(k - from) / (float)(n - from); for(int i = 0; i < 3; i++) { q.pos[i] = bat.pos[i] + (c->pos[i] - bat.pos[i]) * t; q.vel[i] = bat.vel[i] + (c->vel[i] - bat.vel[i]) * t; } }
+        if(!bat.hit && k > was) { float t = (float)(k - from) / (float)(n - from); for(int i = 0; i < 3; i++) { q.pos[i] = bat.pos[i] + (c->pos[i] - bat.pos[i]) * t; q.vel[i] = bat.vel[i] + (c->vel[i] - bat.vel[i]) * t; } }
         else if(k != bat.hit) q.pos[1] = 1e6f;
         if(k == bat.launch) cxo_launch(&cxobj);
         cxo_step(&cxobj, &q, 1, 1);
