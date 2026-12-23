@@ -176,16 +176,18 @@ uint32_t tfOccupied(const Traffic *t, int line, int i, int count) { return line 
 /* 0x81440 / 0x81530: 信号。車の更新より前に、赤の線の終わりから2番目の点を占有表へ記入する。車はそこを前の車と同じに見て止まる。
  * 周期 781 ステップ、終わりの 179 は全部赤。街の全部の交差点が同時に変わる */
 static void signals(Traffic *t) {
-    const uint16_t *x = tfCross[tfCrossAt[t->city]], *end = tfCross[tfCrossAt[t->city + 1]]; int red;
+    const uint16_t *x = tfCross[tfCrossAt[t->city]], *end = tfCross[tfCrossAt[t->city + 1]]; int red, key, m;
     if (!t->sigLeft) t->sigTurn++;                                  /* 0x8146C */
     red = t->sigLeft > 0 && t->sigLeft < 180;
-    for (; x < end; x += 15) {
+    key = red ? 1 : t->sigTurn + 2;
+    if (key != t->sigKey) for (t->sigKey = key, t->nSig = 0; x < end; x += 15) {        /* 変わった時だけ、赤の点を並べ直す */
         int at[5], n, j, k, go;                    /* 組の先頭 */
         at[0] = 1; at[1] = 7; at[2] = x[0] ? 8 : 13; at[3] = 14; at[4] = 15;
         n = (x[at[0]] != 0) + (x[at[1]] != 0) + (x[at[2]] != 0) + (x[at[3]] != 0);
         go = red || !n ? -1 : t->sigTurn % n;       /* 青の組 */
-        for (j = 0; j < n; j++) if (j != go) for (k = at[j]; k < at[j + 1] && x[k]; k++) if (x[k] < t->lines) mark(t, x[k], t->line[x[k]].n - 2);
+        for (j = 0; j < n; j++) if (j != go) for (k = at[j]; k < at[j + 1] && x[k]; k++) if (x[k] < t->lines && t->nSig < TF_MAX_SIG) t->sig[t->nSig++] = (uint16_t)(t->line[x[k]].occ*32 + t->line[x[k]].n - 2);
     }
+    for (m = 0; m < t->nSig; m++) t->occ[t->sig[m] >> 5] |= 1u << (t->sig[m] & 31);
     if (--t->sigLeft < 0) t->sigLeft = 780;
 }
 
@@ -292,21 +294,29 @@ static int trySpawn(Traffic *t, int mode, int line, int i, int gap, int *step, i
     return 1;
 }
 static void spawnAll(Traffic *t) {     /* 0x86DE0: 点15個ごとの区間が半径に入った所へ車を置く */
-    uint32_t (*now)[5], (*was)[5]; float r2 = t->radius*t->radius; int line, k;
+    uint32_t (*now)[5], (*was)[5]; float r2 = t->radius*t->radius, trip; int line, k, nIn = 0, m; uint16_t in[TF_MAX_LINES];
     t->parity ^= 1; now = t->seg[t->parity]; was = t->seg[t->parity ^ 1];
+    /* 遠い線は、center が届くまで動いたかだけを見る。そこまでは now も was も0のまま。3つの差の和は、動いた長さより短くならない(足したのは丸めの分) */
+    trip = t->trip + (fabsf(t->center.x - t->trackAt.x) + fabsf(t->center.y - t->trackAt.y) + fabsf(t->center.z - t->trackAt.z))*1.01f + .01f; t->trackAt = t->center;
+    if (!(trip < 60000.f)) { trip = 0; for (line = 1; line < t->lines; line++) t->awake[line] = 0; }
+    t->trip = trip;
     for (line = 1; line < t->lines; line++) {
+        if (trip < t->awake[line]) continue;
         const TfLine *l = &t->line[line]; const int16_t *p = t->pt + 3*l->first; uint32_t *b = now[line]; float rr = t->radius + l->radius + 1.f, s = l->scale, x, y, z;
         b[0] = b[1] = b[2] = b[3] = b[4] = 0;
         x = l->org[0] - t->center.x; y = l->org[1] - t->center.y; z = l->org[2] - t->center.z;
-        if (x*x + y*y + z*z > rr*rr) continue;      /* 元コードに無い早期判定。結果は同じ */
+        if (x*x + y*y + z*z > rr*rr) {              /* 元コードに無い早期判定。結果は同じ */
+            if (!(was[line][0] | was[line][1] | was[line][2] | was[line][3] | was[line][4])) t->awake[line] = trip + sqrtf(x*x + y*y + z*z) - rr - 2.f;
+            continue;
+        }
         if (l->n < 150 && dist2(t, line, 0, t->center) > r2*50.f) continue;
         for (k = 0; k*15 < l->n && k < 160; k++, p += 45) {
             float dx = x + p[0]*s, dy = y + p[1]*s, dz = z + p[2]*s; if (dx*dx + dy*dy + dz*dz < r2) b[k >> 5] |= 1u << (k & 31);
         }
+        if (b[0] | b[1] | b[2] | b[3] | b[4]) in[nIn++] = (uint16_t)line;
     }
-    for (line = 1; line < t->lines; line++) {
-        const TfLine *l = &t->line[line]; int n = l->n, gap, base, i, step, left, side, pl, pb;
-        if (!(now[line][0] | now[line][1] | now[line][2] | now[line][3] | now[line][4])) continue;
+    for (m = 0; m < nIn; m++) {
+        const TfLine *l = &t->line[line = in[m]]; int n = l->n, gap, base, i, step, left, side, pl, pb;
         gap = tfDens[l->flags >> 8 & 15]*(t->city == 1 ? 6 : 2); if (gap > 8) { gap -= t->dens; if (gap < 8) gap = 8; }
         if (l->flags & 0x1000) gap <<= 1;
         for (k = base = 0; base < n && k < 160; k++, base += 15) {

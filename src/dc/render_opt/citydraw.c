@@ -104,6 +104,25 @@ void cd_begin(const float e[3], const float f[3], const float r[3], const float 
     cd_hot.h.zone = cd_hide ? 0 : zone_bit;
 }
 
+static float group[MAX_CHUNKS / 8][4]; static const ctpk_dir_t *group_dir; static int group_n;       /* centre, radius */
+void cd_groups(const ctpk_dir_t *dir, int n) {
+    group_dir = n <= MAX_CHUNKS ? dir : NULL; group_n = n;
+    for(int i = 0; i < n && group_dir; i += 8) {
+        float *g = group[i / 8]; int e = i + 8 < n ? i + 8 : n;
+        for(int c = 0; c < 3; c++) {
+            float lo = 1e30f, hi = -1e30f;
+            for(int j = i; j < e; j++) { float a = dir[j].origin[c], r = dir[j].radius; if(a - r < lo) lo = a - r; if(a + r > hi) hi = a + r; }
+            g[c] = (lo + hi) * 0.5f;
+        }
+        g[3] = 0;
+        for(int j = i; j < e; j++) {
+            float x = dir[j].origin[0] - g[0], y = dir[j].origin[1] - g[1], z = dir[j].origin[2] - g[2], d = sqrtf(x * x + y * y + z * z) + dir[j].radius;
+            if(d > g[3]) g[3] = d;
+        }
+        g[3] = g[3] * 1.0001f + 1.0f;                   /* so that no chunk that would be found on its own is missed */
+    }
+}
+
 void cd_collect(const ctpk_dir_t *dir, int n, const void *(*chunk)(int)) {
     static uint32_t key[MAX_CHUNKS];
     int k = 0;
@@ -116,6 +135,12 @@ void cd_collect(const ctpk_dir_t *dir, int n, const void *(*chunk)(int)) {
     mat_load(&m);
     for(int i = 0; i < n; i++) {
         const ctpk_dir_t *d = &dir[i];
+        if(!(i & 7) && dir == group_dir && n == group_n) {
+            const float *g = group[i >> 3], r = g[3];
+            float x = g[0] - eye[0], y = g[1] - eye[1], z = g[2] - eye[2], w = 1.0f;
+            mat_trans_nodiv(x, y, z, w);
+            if(w < NEAR_W - r || w - r > far_dist || FABS(x) - w * cx > r || FABS(y) - w * cy > r) { i += 7; continue; }
+        }
         PREF(d + 2);
         float v[3] = { d->origin[0] - eye[0], d->origin[1] - eye[1], d->origin[2] - eye[2] }, r = d->radius;
         float x = v[0], y = v[1], z = v[2], w = 1.0f;
@@ -1143,6 +1168,9 @@ CD_NEAR static void draw_chunk(const ctpk2_chunk_t *c, int list, const float e[3
     const ctpk2_mesh_t *m = (const ctpk2_mesh_t *)(c + 1);
     const job_t j = { (const ctpk2_cluster_t *)((const uint8_t *)c + c->cluster_offset), (const ctpk2_vertex_t *)((const uint8_t *)c + c->vertex_offset), e, s, list, cap };
     int left = list == 0 ? c->op_count : list == 1 ? c->pt_count : c->tr_count;
+    const uint32_t special = CTPK2_HUE | CTPK2_SUM | (li_on ? CTPK2_LIT : 0);        /* flags of the meshes that go through header() */
+    const uint32_t pcw = 0x808C0002u + (uint32_t)(list ? 6 - 2 * list : 0) * 0x1000000u, isp1 = (6u << 29 | 1u << 23) + ((uint32_t)cd_cull << 27);
+    const int own = own_tcw != NULL;
     m += list == 0 ? 0 : list == 1 ? c->op_count : c->op_count + c->pt_count;
     cd_stat.meshes += left;
     while(left) {
@@ -1159,6 +1187,22 @@ CD_NEAR static void draw_chunk(const ctpk2_chunk_t *c, int list, const float e[3
                 int nv = nverts;
                 if(end == runs) continue;
                 if(__builtin_expect(!nears && cd_stat.sent + nv + 9 <= cap, 1)) {
+                    uint32_t f = q->flags;
+                    if(__builtin_expect(!own && !(f & special), 1)) {           /* nearly every mesh of the city: header() written out, what stays the same for all of them is worked out above */
+                        uint32_t t = f & CTPK2_TEXTURED, isp = isp1 + (t << 24), tsp = q->tsp, tcw = q->tcw;
+                        if(__builtin_expect(f & CTPK2_TWO_SIDED, 0)) isp &= ~(3u << 27);
+                        if(last_hdr[2] != tcw || last_hdr[1] != tsp || last_hdr[0] != isp || last_hdr[3]) {
+                            uint32_t *h = (uint32_t *)pvr_dr_target(cd_dr);
+                            last_hdr[0] = isp; last_hdr[1] = tsp; last_hdr[2] = tcw; last_hdr[3] = 0;
+                            h[0] = pcw + (t << 2); h[1] = isp; h[2] = li_tsp(tsp); h[3] = tcw; h[4] = h[5] = h[6] = h[7] = 0;
+                            pvr_dr_commit(h);
+                            cd_stat.sent++; cd_stat.headers++;
+                        }
+                        end->v = v; end->n = 0;
+                        cd_stat.sent += nv; cd_stat.tris += (int)(((uint32_t)nv * q->tri_ratio) >> 16);
+                        fast(runs, nv, pow2f(q->u_exp), pow2f(q->v_exp), q->z_bias ? 1.0f + (int)q->z_bias * 0.0004f : 1.0f);
+                        continue;
+                    }
                     header(list, q);
                     if(__builtin_expect(!odd, 1)) {
                         end->v = v; end->n = 0;
@@ -1174,6 +1218,8 @@ CD_NEAR static void draw_chunk(const ctpk2_chunk_t *c, int list, const float e[3
 }
 
 CD_NEAR void cd_draw_chunk(const void *chunk, int list, const float rot[3][3], const float pos[3], float scale, int cap) {
+    const ctpk2_chunk_t *c = chunk;
+    if(!(list == 0 ? c->op_count : list == 1 ? c->pt_count : c->tr_count)) { last_hdr[0] = 0; return; }
     float o[3] = { eye[0] - pos[0], eye[1] - pos[1], eye[2] - pos[2] }, k = 1.0f / scale, e[3] = { dot3(o, rot[0]) * k, dot3(o, rot[1]) * k, dot3(o, rot[2]) * k };
     cd_matrix(rot, pos, scale);
     last_hdr[0] = 0;

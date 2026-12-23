@@ -206,13 +206,15 @@ static int hitFace(Vec3 p, Vec3 d, float radius, float len, const Face *f, Hit *
     }
     h->f = f; h->dn = dn; h->t = t; return 1;
 }
+/* (int)floorf(x) without the call: ground and wall searches ask for it some 200 times in a step */
+static inline int floorInt(float x) { int i = (int)x; return (float)i > x ? i - 1 : i; }
 /* 0x2A0E0 + 0x29AA0: 格子を最大15個たどって最も近い面 */
 static int nearest(const World *w, Vec3 p, Vec3 d, float radius, Hit *h) {
     float len = sqrtf(dot(d, d)), tmax = h->t, tx, tz, bx, bz; int found = 0, n, i;
     int cx, cz, ex, ez, sx, sz, row, col;
     if (len == 0) return 0;
-    cx = (int)floorf(p.x / w->size); cz = (int)floorf(p.z / w->size);
-    ex = (int)floorf((p.x + d.x) / w->size); ez = (int)floorf((p.z + d.z) / w->size);
+    cx = floorInt(p.x / w->size); cz = floorInt(p.z / w->size);
+    ex = floorInt((p.x + d.x) / w->size); ez = floorInt((p.z + d.z) / w->size);
     sx = ex > cx ? 1 : ex < cx ? -1 : 0; sz = ez > cz ? 1 : ez < cz ? -1 : 0;
     bx = (float)(cx + (sx > 0)) * w->size; bz = (float)(cz + (sz > 0)) * w->size;
     tx = sx ? (bx - p.x) / d.x : 3.402823466e38f; tz = sz ? (bz - p.z) / d.z : 3.402823466e38f;
@@ -269,7 +271,7 @@ static int faceY(const Face *f, Vec3 p, float *y) {
 static Vec3 groundN;     /* normal of the face groundAt() returned last */
 API int groundAt(const World *w, Vec3 p, float tol, float *yOut) {
     static int gi[160];
-    int idx = (int)floorf(p.x / w->size) - w->x0 + w->nx * ((int)floorf(p.z / w->size) - w->z0), i, n = 0, below = 0, best = -1, cur;
+    int idx = floorInt(p.x / w->size) - w->x0 + w->nx * (floorInt(p.z / w->size) - w->z0), i, n = 0, below = 0, best = -1, cur;
     float yb = -3.402823466e38f, lo = 3.402823466e38f, y, ys[160]; int at[160], ng, na; const Face *fc;
     if (idx < 0 || idx >= w->count || !(fc = col2_cell(w->c2, idx, &ng, &na))) return -1;
     for (i = 0; i < ng && n < 160; i++) {
@@ -281,6 +283,7 @@ API int groundAt(const World *w, Vec3 p, float tol, float *yOut) {
         ys[n] = y; gi[n] = i; at[n++] = f->attr;
     }
     if (!n) return -1;
+    if (n == 1) { *yOut = ys[0]; groundN = fc[gi[0]].n; return at[0]; }     /* the usual case: nothing above it to step up to */
     if (yb < lo) cur = best; else { lo = p.y; cur = below; }
     for (;;) {
         int prev = cur;

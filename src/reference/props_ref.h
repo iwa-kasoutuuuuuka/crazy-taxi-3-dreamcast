@@ -42,6 +42,7 @@ int  propsInit(Props *p, const void *table, size_t len, PrpGround ground, void *
 void propsRemake(Props *p, Prop *q);                                /* q を、作った時の姿に戻す(リプレイ用) */
 void propsReset(Props *p);                                          /* 全部消して最初から */
 void propsGroups(Props *p, const PrpVec *car);                      /* 0x7FBA0: 車の更新の後、hitFrame の前 */
+int  propsSlots(const Props *p);                                 /* 組の枠のうち、使っている物の終わり */
 int  propsHitList(Props *p, PropHit **out, int max);                /* hitFrame へ足す物の一覧 */
 void propsStep(Props *p, const PrpVec *car);                        /* hitFrame の後。0x7F9C0 と破片 0x7FE90 */
 int  propsVisible(const Props *p, const PrpVec *cam, PropDraw *out, int max);

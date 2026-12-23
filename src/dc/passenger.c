@@ -45,6 +45,21 @@ static uint32_t gap(const Pas *p, int field, uint32_t n, uint32_t size) {
 static int idle(const Pas *p, const PasModel *m) { return m->state != 1 && (!m->state || p->frame - m->used > KEEP); }
 static PasModel *oldest(Pas *p) { PasModel *r = NULL; int i; for (i = 0; i < PAS_MODELS; i++) { PasModel *m = &p->model[i]; if (m->state == 2 && idle(p, m) && (!r || m->used < r->used)) r = m; } return r; }
 
+/* a model to its place, in the middle of a drive: whole cache lines, and those of the target are not read from memory first (movca.l), which was half of 1 ms */
+static void linesTo(void *to, const void *from, uint32_t n) {
+#ifdef __sh__
+    if (!(((uintptr_t)to | (uintptr_t)from | n) & 31)) {
+        typedef uint32_t __attribute__((may_alias)) W; W *d = to; const W *s = from;
+        for (; n; n -= 32, s += 8, d += 8) {
+            uint32_t b = s[1], c = s[2], e = s[3], f = s[4], g = s[5], h = s[6], i = s[7]; register uint32_t a __asm__("r0") = s[0];
+            __asm__ volatile("movca.l %1,@%2" : "=m"(*(W (*)[8])d) : "z"(a), "r"(d));      /* all 8 words: what is in the line is lost, so no store below may move up over it */
+            d[1] = b; d[2] = c; d[3] = e; d[4] = f; d[5] = g; d[6] = h; d[7] = i;
+        }
+        return;
+    }
+#endif
+    memcpy(to, from, n);
+}
 static int modelIn(Pas *p, PasModel *m, uint32_t size) {
     uint8_t *f = p->ram + PAS_RAM_WAIT + PAS_RAM_RIDE + PAS_RAM_GEOM; const ctpk_header_t *h = (const void *)f; const ctpk_texture_t *t; uint32_t i, vn = 0, a, b, geo;
     if (size < sizeof *h || h->magic != CTPK_MAGIC || h->version != CTPK_VERSION) return 0;
@@ -58,7 +73,7 @@ static int modelIn(Pas *p, PasModel *m, uint32_t size) {
         if (!(o = oldest(p))) { p->full = 1; return -1; }
         o->state = 0; p->st_evict++;
     }
-    { uint8_t *g = p->ram + PAS_RAM_WAIT + PAS_RAM_RIDE + a; memcpy(g, f, geo); m->tex = (const void *)(g + h->texture_dir_offset); if (ct_char_open(&m->ch, m->fig, g, geo) <= 0) return 0; }
+    { uint8_t *g = p->ram + PAS_RAM_WAIT + PAS_RAM_RIDE + a; linesTo(g, f, geo); m->tex = (const void *)(g + h->texture_dir_offset); if (ct_char_open(&m->ch, m->fig, g, geo) <= 0) return 0; }
     m->ram = a; m->ram_n = geo; m->vram = b; m->vram_n = vn;
     for (i = 0; i < h->texture_count; i++) { uint32_t n = up32(t[i].size), v = p->vram + b; m->addr[i] = (void *)(uintptr_t)v; p->io.texture(p->io.user, v, f + geo + t[i].offset, n); b += n; }
     return 1;

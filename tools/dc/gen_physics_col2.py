@@ -6,6 +6,11 @@ import difflib, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from col2_test import PATCH, R
 NORMAL = [("API int groundAt(const World *w, Vec3 p, float tol, float *yOut) {", "static Vec3 groundN;     /* normal of the face groundAt() returned last */\nAPI int groundAt(const World *w, Vec3 p, float tol, float *yOut) {\n    static int gi[160];"),
+          ("/* 0x2A0E0 + 0x29AA0: ", "/* (int)floorf(x) without the call: ground and wall searches ask for it some 200 times in a step */\nstatic inline int floorInt(float x) { int i = (int)x; return (float)i > x ? i - 1 : i; }\n/* 0x2A0E0 + 0x29AA0: "),
+          ("cx = (int)floorf(p.x / w->size); cz = (int)floorf(p.z / w->size);", "cx = floorInt(p.x / w->size); cz = floorInt(p.z / w->size);"),
+          ("ex = (int)floorf((p.x + d.x) / w->size); ez = (int)floorf((p.z + d.z) / w->size);", "ex = floorInt((p.x + d.x) / w->size); ez = floorInt((p.z + d.z) / w->size);"),
+          ("int idx = (int)floorf(p.x / w->size) - w->x0 + w->nx * ((int)floorf(p.z / w->size) - w->z0), i,", "int idx = floorInt(p.x / w->size) - w->x0 + w->nx * (floorInt(p.z / w->size) - w->z0), i,"),
+          ("    if (!n) return -1;\n    if (yb < lo) cur = best;", "    if (!n) return -1;\n    if (n == 1) { *yOut = ys[0]; groundN = fc[gi[0]].n; return at[0]; }     /* the usual case: nothing above it to step up to */\n    if (yb < lo) cur = best;"),
           ("ys[n] = y; at[n++] = f->attr;", "ys[n] = y; gi[n] = i; at[n++] = f->attr;"), ("*yOut = ys[cur]; return at[cur];", "*yOut = ys[cur]; groundN = fc[gi[cur]].n; return at[cur];")]
 HOOK = [("int respawn = recover(c, t, w);", "int respawn = recover(c, t, w);\n    if (respawn) afterFall(c);"),
         ("    /* 0x22A10: 他車・物との衝突結果(hitFlags, colPos, disp)の反映。未移植 */", "    hitApply(c, &hitStuck);     /* 0x22A10 */"),

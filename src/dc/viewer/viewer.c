@@ -559,7 +559,7 @@ static int load_city(const char *name) {
     li_open(cx_own() ? cx_stage(cx_now)->file : name);
     coming(strcmp(name, "lv") ? "" : "lv.lit", 0, 0);
     { size_t n = 0; void *z = strcmp(name, "lv") ? NULL : whole_file("/cd/lv.lit", &n); li_mall_open(z, n); }
-    far_dist = hd.draw_distance; cull_mode = 3;
+    far_dist = hd.draw_distance; cull_mode = 3; cd_groups(dir, (int)hd.chunk_count);
     printf("CT3DC: %s loaded, %lu chunks, %lu textures, VRAM free %lu, path %d\n", name, (unsigned long)hd.chunk_count,
            (unsigned long)hd.texture_count, (unsigned long)pvr_mem_available(), npath);
     { float w = 1.0f; for(int i = 0; i + 4 < npath; i += 4) { float x = fabsf(path[i + 4][0] - path[i][0]); if(x > w) w = x; } path_jump = 0.99f / w; }
@@ -858,7 +858,7 @@ static uint32_t *ttcw;                  /* texture number -> TCW word */
 static uint32_t ttexn, tseed = 1;
 static const ctpk_dir_t *tdir;
 static int ntcar;
-static struct { const ctpk_dir_t *d; int lists; TfPart p; } tpart[160];       /* lists: bit 0 opaque, 1 punch-through, 2 translucent: spares two of three looks at the chunk */
+static struct { const ctpk_dir_t *d; int lists; TfPart p; float at[3]; } tpart[160];     /* lists: bit 0 opaque, 1 punch-through, 2 translucent: spares two of three looks at the chunk */
 static uint8_t tfind[256];              /* model id -> 1 + place in tdir */
 #define TFIND(id) (((id) * 0x9E3779B1u) >> 24)
 static int ntpart;
@@ -933,6 +933,7 @@ static int under_street(const TfVec *p) {
     return 1;
 }
 /* once a frame: parts of the cars in view, their shadows go to fx */
+static int in_view(const float *p, float r);
 static void collect_cars(void) {
     const Traffic *t = drive_cars();
     ntpart = 0;
@@ -950,6 +951,10 @@ static void collect_cars(void) {
             if(far && t->radius * FOCAL < 8.0f * f && (few = find_part(t->id + (t->radius * FOCAL < 4.0f * f ? 0x200000 : 0x100000)))) t = few;     /* a few pixels wide: coarser copy, corners move by less than a pixel (convert_parts2.py) */
             const ctpk2_chunk_t *h = (const ctpk2_chunk_t *)((const uint8_t *)tcar + t->offset);
             tpart[ntpart].lists = (h->op_count != 0) | (h->pt_count != 0) << 1 | (h->tr_count != 0) << 2;
+            const float (*r)[3] = (const float (*)[3])q[i].m, *g = t->origin;
+            float *p = tpart[ntpart].at;
+            for(int k = 0; k < 3; k++) p[k] = r[3][k] + g[0] * r[0][k] + g[1] * r[1][k] + g[2] * r[2][k];
+            if(!in_view(p, t->radius)) continue;        /* most parts of the cars beside the picture */
             tpart[ntpart].d = t; tpart[ntpart++].p = q[i];
         }
     }
@@ -961,11 +966,8 @@ static void draw_cars(int l) {
         if(!(tpart[i].lists >> l & 1)) continue;
         const ctpk_dir_t *d = tpart[i].d;
         const ctpk2_chunk_t *c = (const ctpk2_chunk_t *)((const uint8_t *)tcar + d->offset);
-        const float (*r)[3] = (const float (*)[3])tpart[i].p.m, *g = d->origin;
-        float p[3];
-        for(int k = 0; k < 3; k++) p[k] = r[3][k] + g[0] * r[0][k] + g[1] * r[1][k] + g[2] * r[2][k];
         cd_textures(ttcw, tpart[i].p.slot);
-        cd_draw_chunk(c, l, r, p, d->scale, most + 900);
+        cd_draw_chunk(c, l, (const float (*)[3])tpart[i].p.m, tpart[i].at, d->scale, most + 900);
     }
     cd_textures(NULL, 0);
 }

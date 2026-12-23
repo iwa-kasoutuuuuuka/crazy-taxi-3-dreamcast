@@ -50,6 +50,8 @@ extern int cd_hide;                     /* 1 = no such zones here: the mark CTPK
 void cd_begin(const float eye[3], const float fwd[3], const float rgt[3], const float upv[3], float far_dist);
 /* per frame: picks the visible chunks, near ones first. chunk(i) returns the data or NULL while it is not loaded. */
 void cd_collect(const ctpk_dir_t *dir, int n, const void *(*chunk)(int));
+/* once after the table of a city was read: a sphere around every 8 chunks, neighbours in the file, so that cd_collect() can pass over 8 at once. Without it all are looked at */
+void cd_groups(const ctpk_dir_t *dir, int n);
 
 /* chunk k of those picked by cd_collect(), near ones first; NULL = no more */
 void *cd_picked(int k);

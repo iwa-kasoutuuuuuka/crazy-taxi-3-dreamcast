@@ -106,13 +106,15 @@ static void animate(const Peds *p, Ped *q) {
     q->pos.x += q->vel.x; q->pos.y += q->vel.y; q->pos.z += q->vel.z;
     if (end) { q->speed = 1.f; q->set = 0; q->idx = q->idle; q->frames = frames[q->idx]; q->time = 0; q->vel.x = q->vel.z = 0; }
 }
+/* 使っている枠の終わり。空きの一番前へ置くので、番号は一度に居た数より小さい。peak は前のフレームの終わりまでの値で、そのあと増えるのは7人まで */
+static int pedEnd(const Peds *p) { return p->peak + 8 < PED_MAX ? p->peak + 8 : PED_MAX; }
 /* 0x749F0 */
 void pedsStep(Peds *p, const PedInput *in) {
-    float v = fabsf(in->speed) * 30.f, base = in->speed < 0 ? 6400.f : 900.f, factor = fabsf((float)in->rRoll) / 384.f; int i, d;
+    float v = fabsf(in->speed) * 30.f, base = in->speed < 0 ? 6400.f : 900.f, factor = fabsf((float)in->rRoll) / 384.f; int i, d, end = pedEnd(p);
     pedsRegion(p, &in->car); p->sound = 0; if (p->region < 0) return;
     if (!pedsSpawn(p, in)) pedsLoad(p);
     if (factor < 1.f) factor = 1.f;
-    for (i = p->phase & 3; i < PED_MAX; i += 4) {           /* 1人につき4フレームに1回 */
+    for (i = p->phase & 3; i < end; i += 4) {           /* 1人につき4フレームに1回 */
         Ped *q = &p->ped[i]; PrpVec g, n = {0, 1.f, 0}; float y = 0; int a;
         if (q->type == -1) continue;
         q->status = (uint8_t)status(p, q, in);
@@ -139,7 +141,7 @@ void pedsStep(Peds *p, const PedInput *in) {
     d = (in->heading - in->yaw) & 0xffff;                   /* 皆が向く先: 車体の向きと進む向きの中間 */
     p->target = (d < 0x8000 ? (int)((float)d * .5f + (float)in->yaw) : (int)((float)(0xffff - d) * .5f + (float)in->heading)) & 0xffff;
     p->count = 0;
-    for (i = 0; i < PED_MAX; i++) if (p->ped[i].type != -1) {
+    for (i = 0; i < end; i++) if (p->ped[i].type != -1) {
         animate(p, &p->ped[i]); if (p->ped[i].status == 0) { drop(p, &p->ped[i]); continue; }
         p->count++;
     }
@@ -150,8 +152,8 @@ static void turn(float m[4][3], float s, float c, const PrpVec *t) {
     m[0][0] = c; m[0][1] = 0; m[0][2] = -s; m[1][0] = 0; m[1][1] = 1.f; m[1][2] = 0; m[2][0] = s; m[2][1] = 0; m[2][2] = c; m[3][0] = t->x; m[3][1] = t->y; m[3][2] = t->z;
 }
 int pedsVisible(const Peds *p, const PedInput *in, PedDraw *out, int max) {
-    const uint16_t *bill = (const uint16_t *)prp_at(p->h, p->h->oBill); int i, n = 0;
-    for (i = 0; i < PED_MAX && n < max; i++) {
+    const uint16_t *bill = (const uint16_t *)prp_at(p->h, p->h->oBill); int i, n = 0, end = pedEnd(p);
+    for (i = 0; i < end && n < max; i++) {
         const Ped *q = &p->ped[i]; PedDraw *o = &out[n]; float x, z, l;
         if (q->type == -1) continue;
         o->type = q->type; o->motion = pedMotion[(q->set ? 16 : 0) + q->idx]; o->time = q->time; o->slope = q->slope;

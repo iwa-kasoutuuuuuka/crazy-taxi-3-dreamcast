@@ -63,7 +63,10 @@ void propsGroups(Props *p, const V3 *car) {
         for (j = 0; j < g[i].count; j++) p->prop[at + j].state = -1;
     }
 }
-int propsHitList(Props *p, PropHit **out, int max) { int i, n = 0; for (i = 0; i < PROP_MAX && n < max; i++) if (p->prop[i].state >= 0) { p->prop[i].hit.o = &p->prop[i].o; out[n++] = &p->prop[i].hit; } return n; }
+/* 使っている枠の終わり。組は first の順に並び、組の外の枠は全部 -1。破片は空きの一番前へ作るので、作った数より後ろには無い */
+int propsSlots(const Props *p) { return p->nact ? p->act[p->nact - 1].first + p->act[p->nact - 1].count : 0; }
+static int fragEnd(const Props *p) { return PROP_SLOTS + (p->fragSeq < PROP_FRAGS ? p->fragSeq : PROP_FRAGS); }
+int propsHitList(Props *p, PropHit **out, int max) { int i, n = 0, a = propsSlots(p), b = fragEnd(p); for (i = 0; i < b && n < max; i++) if (i == a && a < PROP_SLOTS) i = PROP_SLOTS - 1; else if (p->prop[i].state >= 0) { p->prop[i].hit.o = &p->prop[i].o; out[n++] = &p->prop[i].hit; } return n; }
 
 /* 破片を1個。枠が無ければ一番古い物を捨てる */
 static Prop *frag(Props *p, const Prop *src, int type, int var) {
@@ -121,7 +124,7 @@ static void breaks(Props *p, Prop *q) {
 }
 /* 0x7EF60 */
 static void step(Props *p, Prop *q) {
-    const PrpType *t = &types(p)[q->type]; const PrpVert *v = (const PrpVert *)prp_at(p->h, p->h->oVert) + t->vert; PropHit *h = &q->hit; V3 *w = &q->o.angVel, sum = vv(0, 0, 0), at, N, R, U, S, T; Axes a; float l = sqrtf(dot(*w, *w)), y, low = 0, d, k, e; int i, n = 0, weight = 0, seen = 0;
+    const PrpType *t = &types(p)[q->type]; const PrpVert *v = (const PrpVert *)prp_at(p->h, p->h->oVert) + t->vert; PropHit *h = &q->hit; V3 *w = &q->o.angVel, sum = vv(0, 0, 0), at, N, R, U, S, T; Axes a; float l = sqrtf(dot(*w, *w)), y, low = 0, d, k, e; int i, n = 0, weight = 0, seen = 0, same = 0;
     if (h->hit) { q->state = 1; h->group = 0; if (h->hit & 1 && h->push > .01f) event(p, PROP_EV_HIT, t->sound, q); }
     if (l <= .001f && q->state == 5) { h->vel = *w = q->prev = vv(0, 0, 0); q->state = 0; h->group = 1; }      /* 落ち着いた */
     if (!q->state) return;
@@ -135,14 +138,15 @@ static void step(Props *p, Prop *q) {
         V3 c = rot(&a, vv(v->x, v->y, v->z)), g;
         if (v->r < 0) {                                             /* 円盤の一番低い点。元コードは動かす前の位置を使う */
             c = add(c, at); g = cross(a.u, cross(a.u, vv(0, 1.f, 0))); d = dot(g, g); if (d > 0) c = add(c, mul(g, -v->r / sqrtf(d)));
-        } else { c.y -= v->r; T = c; if (c.y > 0) continue; c = add(c, h->pos); }
-        T = c; if (look(p, &c, &y) == -1) continue;
+        } else { c.y -= v->r; T = c; same = 0; if (c.y > 0) continue; c = add(c, h->pos); }
+        T = c; same = 1; if (look(p, &c, &y) == -1) continue;
         d = c.y - y; if (d < 0) { sum = add(sum, c); if (d < low) low = d; n++; weight = (int32_t)((uint32_t)weight + (uint32_t)v->weight); }       /* wraps: type 25 of the original reads past its table */
         q->groundY = y; q->slope = p->lastN; seen = 1;
     }
     if (seen) q->slope = slopeOf(q->slope);
     if (n) {
-        look(p, &T, &y); N = p->lastN;                              /* 元コードのまま: 最後に調べた点の下の法線を代表に使う */
+        if (same) p->groundCalls++; else look(p, &T, &y);           /* 直前に調べた点なら、答えは同じ */
+        N = p->lastN;                                               /* 元コードのまま: 最後に調べた点の下の法線を代表に使う */
         R = sub(mul(sum, 1.f / (float)n), h->pos); h->pos.y -= low; U = add(cross(*w, R), h->vel); d = -dot(U, N);
         if (!(d > 0)) q->state = 1;
         else if (q->state < 3) {                                    /* 跳ねる */
@@ -165,7 +169,7 @@ void propsStep(Props *p, const V3 *car) {
         if (dot(d, d) < p->make2) { int n = p->perFrame; if (live < g->count) for (i = 0; i < g->count && n > 0; i++) if (q[i].state == -1) { make(p, &q[i], (uint32_t)g->first + (uint32_t)i, p->act[j].group); n--; } }
         else if (!live) { for (i = 0; i < g->count; i++) q[i].state = -1; p->nact--; memmove(&p->act[j], &p->act[j+1], (size_t)(p->nact - j) * sizeof p->act[0]); j--; }
     }
-    for (i = PROP_SLOTS; i < PROP_MAX; i++) {                       /* 今壊れてできた物も同じフレームに動かす(元は一覧の最後へ足す) */
+    for (i = PROP_SLOTS; i < fragEnd(p); i++) {                     /* 今壊れてできた物も同じフレームに動かす(元は一覧の最後へ足す) */
         Prop *q = &p->prop[i]; if (q->state < 0) continue;
         if (q->hit.dist > 1800.f) { q->state = -1; continue; }
         if ((q->type == 30 || q->type == 36) && q->state == 5 && dot(q->o.angVel, q->o.angVel) < .0004f) q->hit.cls = 29;       /* 軽い破片は、止まったら当たらなくなる */
@@ -175,9 +179,10 @@ void propsStep(Props *p, const V3 *car) {
     if (p->frags > p->fragPeak) p->fragPeak = p->frags;
 }
 int propsVisible(const Props *p, const V3 *cam, PropDraw *out, int max) {
-    int i, n = 0;
-    for (i = 0; i < PROP_MAX && n < max; i++) {
+    int i, n = 0, s = propsSlots(p), e = fragEnd(p);
+    for (i = 0; i < e && n < max; i++) {
         const Prop *q = &p->prop[i]; PropDraw *o = &out[n]; Axes a; V3 d; const V3 *r[4]; int k;
+        if (i == s && s < PROP_SLOTS) { i = PROP_SLOTS - 1; continue; }
         if (q->state < 0 || q->chunk == PRP_NOCHUNK) continue;
         if (cam) { d = sub(q->hit.pos, *cam); if (dot(d, d) >= p->draw * p->draw) continue; } else if (q->hit.dist >= p->draw) continue;
         a = axes(&q->o); r[0] = &a.r; r[1] = &a.u; r[2] = &a.f; r[3] = &q->hit.pos;
