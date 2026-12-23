@@ -10,4 +10,5 @@ movie_t *movie_open_mem(const void *data, uint32_t len) {
 }
 int movie_frame(movie_t *m) { static uint8_t b[6144]; memcpy(b, m->d + m->at, 2048); pvr_txr_load(b, m->t[m->at / 2048 & 1], 6144); m->at = m->at + 4096 <= m->n ? m->at + 2048 : 0; return 0; }
 void movie_draw(movie_t *m, float x, float y, float w, float h, float z, uint32_t argb) { (void)x; (void)y; (void)w; (void)h; (void)z; (void)argb; if(!m->t[0]) abort(); }
+void movie_pause(int on) { (void)on; }
 void movie_close(movie_t *m) { pvr_mem_free(m->t[0]); pvr_mem_free(m->t[1]); free(m); }

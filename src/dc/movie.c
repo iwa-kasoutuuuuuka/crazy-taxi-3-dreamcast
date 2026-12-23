@@ -19,7 +19,7 @@ typedef struct { uint32_t at, n; } run;                         /* in groups of 
 
 struct movie {
     hdr h; file_t f; uint8_t *ring, *own; uint32_t size, total;         /* total = bytes to read, whole sectors */
-    volatile uint32_t wr, rd; volatile int err;                         /* wr: reading thread, rd: movie_frame */
+    volatile uint32_t wr, rd; volatile int err; int miss;                        /* wr: reading thread, rd: movie_frame */
     uint8_t *img; uint32_t imgsize, groups, nruns; run *runs; uint32_t dict[512]; int have, dirty;
     pvr_ptr_t tex[2]; int front; uint32_t *snd; int vol, sound, loop, started, shown;
     uint32_t next; uint64_t t0; movie_stat st;
@@ -96,7 +96,9 @@ movie_t *movie_open(const char *path, int vol) {
     free(sec);
     if(!m) { if(f != FILEHND_INVALID) fs_close(f); return NULL; }
     m->f = f; m->vol = vol; m->size = m->total < MOVIE_RING ? (m->total + CHUNK - 1) / CHUNK * CHUNK : MOVIE_RING;
-    m->ring = m->own = memalign(32, m->size + ((m->h.maxp + 31) & ~31u)); m->st.ram += m->size + m->h.maxp;
+    /* in a city the largest free piece can be a little under 1 MB: a smaller ring then, not less than the start needs */
+    while(!(m->ring = m->own = memalign(32, m->size + ((m->h.maxp + 31) & ~31u))) && m->size >= m->h.pre + 7 * CHUNK && m->size > 640 * 1024) m->size -= 4 * CHUNK;
+    m->st.ram += m->size + m->h.maxp;
     if(m->h.al) {
         n = (m->h.al + 2047) & ~2047u; m->snd = memalign(32, n); m->st.ram += n;
         if(!m->snd || fs_seek(f, m->h.ao, SEEK_SET) != (off_t)m->h.ao || get(f, m->snd, n)) { free(m->snd); m->snd = NULL; m->h.al = 0; }    /* silent */
@@ -124,7 +126,9 @@ int movie_fill(movie_t *m) {
     if(m->err) return -1;
     if(!movie_room(m)) return 0;
     if(n > CHUNK) n = CHUNK;
-    if(get(m->f, m->ring + at, n)) return fail(m, "read error");
+    /* the lid, or a bad place on the disc: the next call tries the same piece again. gdrom.c has tried it 7 times already, the fifth time here is the end */
+    if(get(m->f, m->ring + at, n)) { if(++m->miss > 4 || fs_seek(m->f, m->h.vo + m->wr, SEEK_SET) != (off_t)(m->h.vo + m->wr)) return fail(m, "read error"); return -1; }
+    m->miss = 0;
     /* a packet that crosses the end of the ring is read on from a copy of the beginning */
     if(at < m->h.maxp) memcpy(m->ring + m->size + at, m->ring + at, n < m->h.maxp - at ? n : m->h.maxp - at);
     __sync_synchronize();
@@ -277,6 +281,13 @@ void movie_draw(movie_t *m, float x, float y, float w, float h, float z, uint32_
 }
 
 /* ---- everything in one call */
+static movie_t *playing;                /* by movie_play */
+void movie_pause(int on) {
+    static uint64_t since;
+    if(!playing || !playing->started || on == !!since) return;
+    if(on) since = timer_us_gettime64(); else { playing->t0 += timer_us_gettime64() - since; since = 0; }
+    if(playing->sound) aud_stream_freeze(STREAM, on);
+}
 typedef struct { movie_t *m; semaphore_t sem; volatile int quit, idle; } reader;
 static void *read_thread(void *a) {
     reader *r = a;
@@ -297,8 +308,8 @@ int movie_play(const char *path, const movie_opts *o) {
     if(!o) o = &none;
     memset(&r, 0, sizeof(r)); memset(&movie_last, 0, sizeof(movie_last));
     if(!(r.m = movie_open(path, o->vol))) return MOVIE_FAILED;
-    sem_init(&r.sem, 0);
-    if(!(th = thd_create(false, read_thread, &r))) { sem_destroy(&r.sem); movie_close(r.m); return MOVIE_FAILED; }
+    sem_init(&r.sem, 0); playing = r.m;
+    if(!(th = thd_create(false, read_thread, &r))) { playing = NULL; sem_destroy(&r.sem); movie_close(r.m); return MOVIE_FAILED; }
     for(res = MOVIE_END;;) {
         pvr_wait_ready();
         aud_update();
@@ -327,7 +338,7 @@ int movie_play(const char *path, const movie_opts *o) {
         old = now;
         if(o->tick) o->tick();
     }
-    r.quit = 1; sem_signal(&r.sem); thd_join(th, NULL); sem_destroy(&r.sem);
+    playing = NULL; r.quit = 1; sem_signal(&r.sem); thd_join(th, NULL); sem_destroy(&r.sem);
     pvr_wait_ready(); pvr_wait_render_done();
     movie_stats(r.m, &movie_last); movie_close(r.m);
     return res;

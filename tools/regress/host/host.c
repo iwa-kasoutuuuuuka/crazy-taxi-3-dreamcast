@@ -1,5 +1,5 @@
 /* tools/regress: the PC machine of the regression check (docs/REGRESS.md). Based on tools/soak/host/host.c.
- * usage: vh DATA OUT SCRIPT|- [KEY=VALUE ...]     exit: 0 end reached, 3 a check failed, 4 main() returned, 5 script stuck, 6 hang, 1 ASan
+ * usage: vh DATA OUT SCRIPT|- [KEY=VALUE ...]     exit: 0 end reached, 3 a check failed, 4 main() returned, 5 script stuck, 6 hang, 7 end reached, but rounds were refused and left out (script.h, back), 1 ASan
  *   start=ac     the disc's start.txt          frames=N   stop after N pictures         shots=150,300   pictures of these frames
  *   ram=N        heap limit                    dump=1     also write NAME.ta and NAME.vram for every picture
  *   fps=N        pictures at that rate; the controller answers 60 times a second no matter how long a picture takes, sounds have a length. Without it: 1/30 s of waiting per picture, as always
@@ -7,7 +7,7 @@
  *     stepinput=FILE   the same, but the lines count the steps of the drive and not the time: such a drive repeats exactly (tools/clear)
  *     jitter=MS    the clock is read up to so much later in some pictures     rnd=MS  render time the chip reports     stepshots=7,19   pictures after these steps (7+12k exist at 60, 30, 20 and 15)
  *     steps=N      stop after N steps      writes OUT/steps.txt (car, traffic) and OUT/events.txt (sounds, display, game), a line per game step: tools/regress/fps.py compares two of them
- * built with -DSOAK (tools/soak/build_host.sh) also: failread= shortread= failopen= failnth= failfile=NAME:N slow= missing= failmem= failmemnth= failvram= pads= idlepad= card0=... (docs/SOAK.md)
+ * built with -DSOAK (tools/soak/build_host.sh) also: failread= shortread= failopen= failnth= failfile=NAME:N slow= missing= failmem= failmemnth= failvram= pads=N (0 = the controller is pulled out) idlepad= lid= lidread=N:S deaf=1 stall=N card0=... (docs/SOAK.md)
  *   cardN=plug unplug pull freeN rderr ok wrerrN garble empty swap verN   memory card N; swap = another card in its place, ver = number of the format     cardfile=FILE   card 0 from that file, and back at the end
  *   clear=VALUE  the Crazy X stage counts as cleared with that record (steps, cm or points)     earn=CENTS  the round in the city ends with that sum     (the results are the game's own, src/ knows nothing of it: ld --wrap)
  * One thread runs at a time and time is a counter, so a run repeats exactly. Writes OUT/trace.txt (a line per frame), OUT/stat.txt, OUT/NAME.ppm. */
@@ -33,7 +33,9 @@ static double fps_n, jitter, in_t, vb; static int in_v; static int gsteps, step_
 static void finish(int code);
 static void where(void) { void *p[14]; int n = backtrace(p, 14); fputs("  at", stdout); for(int i = 2; i < n - 3; i++) fprintf(stdout, " %lx", (long)p[i] - 1); fputc('\n', stdout); }
 #ifdef SOAK
-static double slow_max, fail_read, short_read, fail_open, fail_mem, fail_vram, dog; static char missing[256], fail_file[40]; static int fail_file_n, fail_nth = -1, fail_after = -1, io_failed, npad = 1, idle_pad; static const char *stage = "start";
+static int deaf, stall; static double lid_until, lid_s; static int lid_n;      /* lidread=N:S: the lid opens for S seconds in the N-th read from now on; deaf: the game hears no button, 1 = never, 2 = at the title after a round it refused, 3 = at the choice of the driver; stall: the n-th opening of a file from now on never comes back */
+void host_disc_wait(void);
+static int pad_gone; static double slow_max, fail_read, short_read, fail_open, fail_mem, fail_vram, dog; static char missing[256], fail_file[40]; static int fail_file_n, fail_nth = -1, fail_after = -1, io_failed, npad = 1, idle_pad; static const char *stage = "start";
 static uint32_t rd = 77; static double rnd1(void) { rd ^= rd << 13; rd ^= rd >> 17; rd ^= rd << 5; return (rd >> 1) / 2147483648.0; } static void seed(double n) { rd = 77u ^ ((uint32_t)n * 2654435761u); if(!rd) rd = 77; }
 void host_watchdog(int n) { dog = n ? clk + n : 0; }
 void host_stage(const char *n) { stage = n; }
@@ -104,6 +106,8 @@ file_t fs_open(const char *n, int f) {
     char b[600]; const char *s = strrchr(n, '/') + 1; (void)f; int h;
     rest(seek_s);
 #ifdef SOAK
+    if(stall > 0 && !--stall) for(fprintf(stdout, "STALL [%.2f] %s\n", clk, s); ; ) rest(.1);
+    if(clk < lid_until) { if(me) return -1; host_disc_wait(); }
     if((*missing && strstr(missing, s)) || (fail_open > 0 && rnd1() < fail_open)) { io_failed++; fprintf(stdout, "DISC [%.2f] open %s refused\n", clk, s); return -1; }
     if(!strcmp(s, "start.txt") && !strcmp(start, "---")) return -1;
 #endif
@@ -120,6 +124,8 @@ ssize_t fs_read(file_t f, void *b, size_t n) {
     off_t p = lseek(f, 0, 1); int far = F[f].next != p; nread++; nseek += far; double t = (far ? seek_s : 0) + n / rate; size_t half = n / 2; ssize_t a = 0, c;
 #ifdef SOAK
     if(slow_max > 0) t += rnd1() * slow_max;
+    if(lid_n > 0 && !--lid_n) lid_until = clk + lid_s;
+    if(clk < lid_until) { if(me) { rest(.004); return -1; } host_disc_wait(); }      /* as gdrom.c and disc.c: the main thread waits for the disc in the middle of a read, the others get an error at once */
 #endif
     rest(t / 2);
     if(!okf(f, "read (closed meanwhile)")) return -1;
@@ -280,7 +286,7 @@ static char card_file[300];                             /* cardfile=: the card i
 static void finish(int code) {
     static int once; if(once++) _exit(code);
     if(*card_file) { FILE *f = fopen(card_file, "wb"); if(f) { fwrite(&C[0], sizeof C[0], 1, f); fwrite(card_mem[0], sizeof card_mem[0], 1, f); fclose(f); } }
-    char b[600]; snprintf(b, sizeof b, "%s/stat.txt", out); FILE *f = fopen(b, "w"); code = code ? code : checks ? 3 : 0;
+    char b[600]; snprintf(b, sizeof b, "%s/stat.txt", out); FILE *f = fopen(b, "w"); code = code && code != 7 ? code : checks ? 3 : code;
     fprintf(f, "exit %d\nframes %d\nseconds %.2f\nchecks %d\nta_max %zu\nta_max_at %d\nta_size %zu\noverflow %d\nbad_vertices %d\nbad_textures %d\nram_refused %d\nvram_refused %d\nheap_peak %zu\nheap_end %zu\nvram_free_min %zu\nfiles_max %d\ndisc_opens %d\ndisc_reads %d\ndisc_seeks %d\ndisc_kb %lld\nverts_mean %lld\ntris_mean %lld\nshots %d\n",
         code, frame, clk, checks, ta_max, ta_max_at, vbytes, over, bad_v, bad_t, mem_failed, vfailed, peak, live, vlow, fd_max, nopen, nread, nseek, rbytes / 1024, sum_v / (frame ? frame : 1), sum_t / (frame ? frame : 1), nshot);
 #ifdef SOAK
@@ -301,7 +307,7 @@ static int set_machine(const char *s) {
     else if(!strncmp(s, "until=", 6)) clk_max = kv(s); else if(!strncmp(s, "slow=", 5)) slow_max = kv(s); else if(!strncmp(s, "failread=", 9)) fail_read = kv(s); else if(!strncmp(s, "failnth=", 8)) fail_nth = (int)kv(s);
     else if(!strncmp(s, "shortread=", 10)) short_read = kv(s); else if(!strncmp(s, "failopen=", 9)) fail_open = kv(s); else if(!strncmp(s, "failmem=", 8)) fail_mem = kv(s); else if(!strncmp(s, "failmemnth=", 11)) fail_after = (int)kv(s); else if(!strncmp(s, "failvram=", 9)) fail_vram = kv(s);
     else if(!strncmp(s, "failfile=", 9)) { snprintf(fail_file, 40, "%s", s + 9); char *q = strchr(fail_file, ':'); fail_file_n = q ? atoi(q + 1) : 1; if(q) *q = 0; }
-    else if(!strncmp(s, "missing=", 8)) snprintf(missing, sizeof missing, "%s", s + 8); else if(!strncmp(s, "pads=", 5)) npad = (int)kv(s); else if(!strncmp(s, "idlepad=", 8)) idle_pad = (int)kv(s); else if(!strncmp(s, "vmudelay=", 9)) delay_us = (int)(kv(s) * 1e6);
+    else if(!strncmp(s, "missing=", 8)) snprintf(missing, sizeof missing, "%s", s + 8); else if(!strncmp(s, "pads=", 5)) { npad = (int)kv(s); if(!npad) pad_gone = 1; } else if(!strncmp(s, "deaf=", 5)) deaf = (int)kv(s); else if(!strncmp(s, "stall=", 6)) stall = (int)kv(s); else if(!strncmp(s, "lidread=", 8)) { const char *q = strchr(s, ':'); lid_n = (int)kv(s); lid_s = q ? atof(q + 1) : 3; } else if(!strncmp(s, "idlepad=", 8)) idle_pad = (int)kv(s); else if(!strncmp(s, "vmudelay=", 9)) delay_us = (int)(kv(s) * 1e6);
 #endif
     else if(!strncmp(s, "card", 4) && isdigit((unsigned char)s[4])) {
         card_t *c = &C[s[4] - '0']; const char *v = s + 6;
@@ -324,7 +330,8 @@ static const int want_all = 1;
 #include "steps.h"
 #ifdef SOAK
 void host_notex(int number, int who) { static uint8_t seen[8][2048]; if(who > 7 || number < 0 || number > 2047 || seen[who][number]) return; seen[who][number] = 1; check("mesh with a texture that is not loaded: number %d of pack %d", number, who); }
-cont_state_t *host_pad(int p) { static cont_state_t none; if(!p) { script(); if(host_unlock) { prog_unlock_all(); host_unlock = 0; } } if(idle_pad && p == idle_pad) return &none; return p < npad ? &pad[p] : NULL; }
+int host_pads_lost(void) { int r = pad_gone; pad_gone = 0; return r; }      /* pads.c: once, when the pad used last does not answer any more */
+cont_state_t *host_pad(int p) { static cont_state_t none; if(!p) { script(); if(deaf == 1 || (deaf == 2 && back_k) || (deaf == 3 && screen_now == 3)) return &none; if(host_unlock) { prog_unlock_all(); host_unlock = 0; } } if(idle_pad && p == idle_pad) return &none; return p < npad ? &pad[p] : NULL; }
 #else
 cont_state_t *host_pad(int p) { if(p) return NULL; if(nin) return in_now(); if(nline) script(); if(host_unlock) { prog_unlock_all(); host_unlock = 0; } return &pad[0]; }
 #endif

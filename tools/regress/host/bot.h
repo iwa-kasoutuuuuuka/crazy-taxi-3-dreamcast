@@ -8,7 +8,7 @@
 #undef printf
 #define printf host_printf                              /* so that "log" finds the lines */
 static int bot = -1, bot_quiet, bot_turn, bot_max = 1 << 30, bot_n, bot_car, bot_ask, bot_t, hear; static double bot_wait = 5; static float bot_to[3], bot_ahead[3] = { 0, 0, 1 };
-static double lid_until; static void (*lid_show)(const char *), (*lid_leave)(void);
+static void (*lid_show)(const char *), (*lid_leave)(void);
 static int bot_set(const char *s) {
     if(!strncmp(s, "lid=", 4)) { lid_until = clk + kv(s); return 1; }
     if(!strncmp(s, "turn=", 5)) bot_turn = (int)kv(s); else if(!strncmp(s, "bot=", 4)) { bot = (int)kv(s); bot_n = bot_t = 0; } else if(!strncmp(s, "botmax=", 7)) bot_max = (int)kv(s); else if(!strncmp(s, "botwait=", 8)) bot_wait = kv(s); else if(!strncmp(s, "hear=", 5)) hear = (int)kv(s); else return 0;

@@ -1994,7 +1994,7 @@ static void ahead_load(int start) {                     /* the round begins: the
 static void ahead_end(void) { ra_hurry(0); ra_drop(RA_DRIVER); ahead_place = ahead_car = -1; ahead_step = 0; ahead_left = 1; crash_watchdog(60); ra_print("loaded"); }
 
 /* full-screen movie, nothing else may read the disc. 1 = stopped with a button. A disc without the file goes on at once */
-static void movie_tick(void) { crash_watchdog(10); disc_check(); ahead_poll(); do_sound(NULL, 0, 0); }
+static void movie_tick(void) { crash_watchdog(10); if(disc_lost()) { movie_pause(1); disc_check(); movie_pause(0); } ahead_poll(); do_sound(NULL, 0, 0); }
 static void movie_song(void) { sound_go(); }
 static int show_movie(const char *fn, int frames, int song) {     /* song: the picture where the song of the demonstration begins, 0 = none */
     movie_opts o = { CONT_START, 255, 0, 0, 0, 0, movie_tick, frames, song, song ? movie_song : NULL };
@@ -2961,7 +2961,7 @@ bench:
     sound_voices_drop();                                /* the lines are read again in the countdown (late_work) */
     ahead_load(!rp);
     load_ride(play.ride);
-    have_car = load_car(vehicle());
+    if(!(have_car = load_car(vehicle()))) have_car = load_car(vehicle());       /* as the city below: once more */
     load_tick(); have_man = have_car && load_man(play.driver); load_tick();
     int cars = cx_now < 0 || !cx_own() || cx_falls() || cx_stage(cx_now)->stage == 5;       /* as load_traffic: 3-A 3-B S-S, 1-D, 1-F */
     sound_rail(-1); if(!cars) sound_traffic(0);                         /* crazyx.snd and traf.snd do not fit together: first one goes, then the other comes */
@@ -2979,6 +2979,7 @@ bench:
     for(int k = 0; k < 2 && !have_col; k++) { have_city = load_city(place); have_col = have_city && load_collision(place); if(!have_col) printf("CT3DC: load failed\n"); }
     if(menus && (!have_col || !have_car)) {
 load_failed:
+        printf("CT3DC: round not loaded: %s\n", !have_car ? "car" : !have_col ? "city" : "rules");
         ahead_end();
         load_close();
         note_frame("DISC READ ERROR - BACK TO THE TITLE"); thd_sleep(3000);
@@ -2990,7 +2991,7 @@ load_failed:
     if(play.drivin && !rp && have_city) drivin_path();
     if(!rp) preload();
     crash_stage("game data");
-    load_game(ci);
+    load_game(ci); if(!have_game && !nscript) load_game(ci);
     if(menus && !have_game) goto load_failed;           /* without the rules the round would never end */
     load_tick(); load_traffic(ci); load_tick(); load_people(ci); load_rail(ci);
     if(rp && rp_file) { film_n = 0; film_t = -1; ahead_scenes(); while(ra_busy()) { load_tick(); do_sound(NULL, 0, 0); thd_sleep(10); } }      /* the first cuts come within seconds */
