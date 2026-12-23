@@ -226,6 +226,13 @@ void sound_at(unsigned id, const float pos[3], const float ear[3], float rot[3][
     carsound_3d(pos, ear, rot, &vol, &pan);
     aud_play(id >> 16 == 10 ? rails : traffic, id, vol, pan, 256, AUD_STEAL);
 }
+void sound_horn(unsigned id, const float pos[3], const float ear[3], float rot[3][3], int pitch) {     /* 0x39FF5: louder with the square of the distance */
+    int vol, pan;
+    float x = pos[0] - ear[0], z = pos[2] - ear[2], v = 1.0f - (x * x + z * z) * 2.777778e-8f;
+    if(!on || v <= 0.0f) return;
+    carsound_3d(pos, ear, rot, &vol, &pan);
+    aud_play(rails, id, (int)(255.0f * v), pan, pitch, AUD_STEAL);
+}
 void sound_traffic(int want) {
     if(!on || !want == !traffic) return;
     if(!want) { aud_bank_free(traffic); traffic = NULL; return; }

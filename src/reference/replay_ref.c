@@ -161,6 +161,19 @@ static uint32_t actSkip(const RpyRec *r) {                    /* 車の記録よ
     return i;
 }
 static uint32_t actBlocks(const RpyRec *r) { return r->acts && r->acts->mem && r->count ? r->acts->count - actSkip(r) : 0; }
+/* 線路の上の物の節: 車の区画の後に、見出し16バイト {"RPYT", u16 版 = 1, u16 0, u32 点の数, u16 線の点の数 x2} と8バイトの点。車の節がある時だけ。前の版の読み手は、余りとして読まない */
+typedef struct { RptKey pre[RPT_PRE]; uint32_t n, skip, all, h[4]; } Rails;
+static uint32_t rails(const RpyRec *r, Rails *o) {              /* 節の長さ。0 = なし */
+    const RptRec *t = r->acts && r->count ? r->acts->rail : 0; o->all = 0; if (!t || !t->k || !t->count) return 0;
+    o->n = rptCut(t, firstTick(r) / RPA_STEP, o->pre, &o->skip); o->all = o->n + t->count - o->skip; if (!o->all) return 0;
+    o->h[0] = 0x54595052u; o->h[1] = 1; o->h[2] = o->all; o->h[3] = (uint32_t)t->len[0] | (uint32_t)t->len[1] << 16; return (uint32_t)(sizeof o->h + o->all * sizeof(RptKey));
+}
+static const uint8_t *railPiece(const RpyRec *r, const Rails *o, size_t off, size_t *k) {      /* 節の off から先の、続いた k バイト */
+    const RptRec *t = r->acts->rail; size_t i, in; if (off < sizeof o->h) { *k = sizeof o->h - off; return (const uint8_t *)o->h + off; }
+    off -= sizeof o->h; i = off / sizeof(RptKey); in = off % sizeof(RptKey); if (i < o->n) { *k = o->n * sizeof(RptKey) - off; return (const uint8_t *)o->pre + off; }
+    i = t->head + o->skip + (i - o->n); if (i >= t->cap) i -= t->cap;
+    { size_t end = t->head + t->count, run = i >= t->head && end > t->cap ? t->cap - i : (end > t->cap ? end - t->cap : end) - i; *k = run * sizeof(RptKey) - in; } return (const uint8_t *)(t->k + i) + in;
+}
 int rpyRecFit(RpyRec *d, const RpyRec *r, size_t bytes) {
     uint32_t keep = bytes > RPY_HEAD ? (uint32_t)((bytes - RPY_HEAD) / RPY_BLOCK) : 0, cut = r->count > keep ? r->count - keep : 0;
     for (;; cut++) {                    /* 新しい所を残すほど、ほかの車の区画も減る */
@@ -169,9 +182,10 @@ int rpyRecFit(RpyRec *d, const RpyRec *r, size_t bytes) {
     }
 }
 uint32_t rpyRecTicks(const RpyRec *r) { return r->count ? endTick((const RpyBlock *)(const void *)blockAt(r->mem, r->cap, r->head, r->count - 1), r->step) - ((const RpyBlock *)(const void *)blockAt(r->mem, r->cap, r->head, 0))->tick : 0; }
-size_t rpySaveSize(const RpyRec *r) { uint32_t a = actBlocks(r); return r->count ? RPY_HEAD + (size_t)r->count * RPY_BLOCK + (a ? RPA_HEAD + (size_t)a * RPA_BLOCK : 0) : 0; }
+static size_t withActs(const RpyRec *r) { uint32_t a = actBlocks(r); return r->count ? RPY_HEAD + (size_t)r->count * RPY_BLOCK + (a ? RPA_HEAD + (size_t)a * RPA_BLOCK : 0) : 0; }
+size_t rpySaveSize(const RpyRec *r) { Rails t; return withActs(r) + (actBlocks(r) ? rails(r, &t) : 0); }
 size_t rpySaveRead(const RpyRec *r, size_t off, void *buf, size_t n) {
-    size_t total = rpySaveSize(r), done = 0; uint8_t *o = buf; const uint32_t na = actBlocks(r), skip = na ? actSkip(r) : 0; const size_t two = RPY_HEAD + (size_t)r->count * RPY_BLOCK;
+    size_t three = withActs(r), done = 0; uint8_t *o = buf; const uint32_t na = actBlocks(r); Rails rl; const size_t nr = na ? rails(r, &rl) : 0, total = three + nr; const uint32_t skip = na ? actSkip(r) : 0; const size_t two = RPY_HEAD + (size_t)r->count * RPY_BLOCK;
     uint32_t ah[4] = { 0x41595052u, 1, na, 0 };
     if (off >= total) return 0;
     if (n > total - off) n = total - off;
@@ -182,10 +196,12 @@ size_t rpySaveRead(const RpyRec *r, size_t off, void *buf, size_t n) {
         h.blocks = r->count; memcpy(h.user, r->user, sizeof h.user);
         c = crcRun(0xffffffffu, (const uint8_t *)&h, RPY_HEAD); for (i = 0; i < r->count; i++) c = crcRun(c, blockAt(r->mem, r->cap, r->head, i), RPY_BLOCK);
         if (na) { c = crcRun(c, (const uint8_t *)ah, RPA_HEAD); for (i = 0; i < na; i++) c = crcRun(c, rpaBlock(r->acts->mem, r->acts->cap, r->acts->head, skip + i), RPA_BLOCK); }
+        { size_t q, l; const uint8_t *b; for (q = 0; q < nr; q += l) { b = railPiece(r, &rl, q, &l); c = crcRun(c, b, l); } }
         h.crc = ~c; memcpy(o, (const uint8_t *)&h + off, k); done = k;
     }
     while (done < n) {
         size_t q = off + done - RPY_HEAD, in = q % RPY_BLOCK, k = RPY_BLOCK - in; if (k > n - done) k = n - done;
+        if (off + done >= three) { const uint8_t *b = railPiece(r, &rl, off + done - three, &k); if (k > n - done) k = n - done; memcpy(o + done, b, k); done += k; continue; }
         if (off + done >= two) {
             q = off + done - two; if (q < RPA_HEAD) { k = RPA_HEAD - q; if (k > n - done) k = n - done; memcpy(o + done, (const uint8_t *)ah + q, k); done += k; continue; }
             q -= RPA_HEAD; in = q % RPA_BLOCK; k = RPA_BLOCK - in; if (k > n - done) k = n - done;
@@ -224,7 +240,9 @@ int rpyOpen(RpyPlay *p, const void *file, size_t len) {
     }
     else if (len - need >= RPA_HEAD) {
         const uint32_t *a = (const uint32_t *)(const void *)(f + need);
-        if (a[0] == 0x41595052u && a[1] == 1 && a[2] && (len - need - RPA_HEAD) / RPA_BLOCK >= a[2]) { p->act = f + need + RPA_HEAD; p->acts = p->actCap = a[2]; }
+        if (a[0] == 0x41595052u && a[1] == 1 && a[2] && (len - need - RPA_HEAD) / RPA_BLOCK >= a[2]) { p->act = f + need + RPA_HEAD; p->acts = p->actCap = a[2];
+            need += RPA_HEAD + (size_t)a[2] * RPA_BLOCK; a = (const uint32_t *)(const void *)(f + need);
+            if (len - need >= 16 && a[0] == 0x54595052u && a[1] == 1 && a[2] && (len - need - 16) / sizeof(RptKey) >= a[2]) { p->rail = (const RptKey *)(const void *)(f + need + 16); p->rails = p->railCap = a[2]; p->railLen[0] = (int32_t)(a[3] & 0xffff); p->railLen[1] = (int32_t)(a[3] >> 16); } }
     }
     p->mem = f + RPY_HEAD; p->cap = p->count = h->blocks; p->step = h->step; p->city = h->city; p->mode = h->mode; p->score = h->score; memcpy(p->user, h->user, sizeof p->user);
     if (start(p)) return 1;
@@ -233,7 +251,8 @@ int rpyOpen(RpyPlay *p, const void *file, size_t len) {
 int rpyOpenRec(RpyPlay *p, const RpyRec *r) {
     memset(p, 0, sizeof *p); if (!r->mem || !r->count) return 0;
     p->mem = r->mem; p->cap = r->cap; p->head = r->head; p->count = r->count; p->step = r->step; p->city = r->city; p->mode = r->gameMode; p->score = r->score; memcpy(p->user, r->user, sizeof p->user);
-    if (r->acts && r->acts->mem && r->acts->count) { p->act = r->acts->mem; p->actCap = r->acts->cap; p->actHead = r->acts->head; p->acts = r->acts->count; }
+    if (r->acts && r->acts->mem && r->acts->count) { p->act = r->acts->mem; p->actCap = r->acts->cap; p->actHead = r->acts->head; p->acts = r->acts->count;
+        { const RptRec *t = r->acts->rail; if (t && t->k && t->count) { p->rail = t->k; p->railCap = t->cap; p->railHead = t->head; p->rails = t->count; p->railLen[0] = t->len[0]; p->railLen[1] = t->len[1]; } } }
     return start(p);
 }
 static const RpySample *samples(RpyPlay *p, uint32_t bi, int *n) {      /* 区画を復号する。直前の2つを残す */

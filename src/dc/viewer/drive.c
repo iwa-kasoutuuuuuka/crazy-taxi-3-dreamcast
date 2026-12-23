@@ -169,8 +169,8 @@ static void struckBy(const TfCar *c, int32_t *state, int32_t *serial) {
 #include "drive_rail.h"
 /* everybody else for one step, and the hits between all of them; watch = 1: a replay, the player's car is not changed */
 static void others(int watch) {
-    scrape = 0; int k; if (clashWait) clashWait--;
-    { static HitObj *list[TF_MAX + 1 + PROP_MAX + RAIL_CLASH]; HitObj o; Orient r; int n = 1; list[0] = &o;
+    scrape = 0; int k; if (clashWait) clashWait--; if (!watch) railOn = 0;
+    { static HitObj *list[TF_MAX + 1 + PROP_MAX + RAIL_CLASH + BOAT_HITS]; HitObj o; Orient r; int n = 1; list[0] = &o;
       if (havePeople) { propsGroups(&props, (const PrpVec *)(const void *)&C.pos); LAP(P_GROUP); pedIn(); pedsStep(&peds, &pin); LAP(P_PED); }
       if (haveTraf) { float p3[3], v3[3]; memcpy(p3, &C.pos, 12); memcpy(v3, &C.vel, 12); if (actsOn) {} else if (haveTraf == 2) rushSpawn(&traf, p3, C.rot[1]); else if (haveTraf == 3) fallSpawn(&traf, &placed, p3, v3, C.rot[1], fallClock); else if (haveTraf == 4) carsSpawn(&traf, &placed, p3, v3, C.rot[1]); else tfSpawn(&traf, p3, v3, C.rot[1]); for (k = 0; k < traf.count; k++) list[n++] = (HitObj *)&traf.car[traf.order[k]].hit; }
       if (havePeople) n += propsHitList(&props, (PropHit **)(void *)&list[n], PROP_MAX);

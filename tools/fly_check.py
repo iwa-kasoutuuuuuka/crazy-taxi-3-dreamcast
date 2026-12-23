@@ -22,7 +22,7 @@ for city in range(3) if kind == "heli" else (1,):
         if kind == "plane": p = [3000*math.sin(n*.002), 100., 4000*math.cos(n*.0015)]
         for i in range(3): SF(0x21c8a4 + 4*i, p[i]); SF(0x21c910 + 4*i, (0., 0., 1.)[i])
         seen.clear(); st.clear(); call(0x362b0 if kind == "heli" else 0x352f0, ecx=0); S4(0x2bb2fc, L4(0x2bb2fc) + 1)
-        L.flyStep(f, F3(*p), F3(0, 0, 1), 0); o = (Part*5)(); k = L.flyParts(f, o); mine = {o[i].id: list(o[i].m) for i in range(k)}
+        L.flyStep(f, F3(*p), F3(0, 0, 1), 0, F3(0, 1e6, 0)); o = (Part*5)(); k = L.flyParts(f, o); mine = {o[i].id: list(o[i].m) for i in range(k)}
         for id_, m in seen:
             id_ = id_ if id_ >> 24 == 7 else 0x48000000 | id_ & 0xffffff
             if id_ not in mine: print("missing", n, hex(id_)); continue

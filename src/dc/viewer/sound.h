@@ -40,6 +40,7 @@ static inline int sound_say(unsigned id) { (void)id; return 0; }
 #define sound_fountain(c, l, p, r) ((void)(c), (void)(l), (void)(p), (void)(r))
 #define sound_bank(fn) ((void)(fn))
 #define sound_rail(c) ((void)(c))
+#define sound_horn(id, p, e, r, q) ((void)(p), (void)(e), (void)(r))
 #define sound_loop(k, id, at, ear, r, q) ((void)(id), (void)(at), (void)(ear), (void)(r))
 #define sound_voices(f, p, d) ((void)(f), *(p) = *(d) = NULL)
 #define sound_ms() 0
@@ -68,6 +69,7 @@ void sound_frame(const drive_info_t *d, unsigned hit, int steps);
 void sound_play(unsigned id);       /* original number, not voices */
 void sound_traffic(int on);         /* loads or frees traf.snd: hits against other cars, 150 KB: cities and the stages with cars. It does not fit beside crazyx.snd: free that first */
 void sound_at(unsigned id, const float pos[3], const float ear[3], float rot[3][3]);    /* one of these at a place; ear and rot: drive_pose */
+void sound_horn(unsigned id, const float pos[3], const float ear[3], float rot[3][3], int pitch);      /* of the ship: heard up to 6000 away */
 void sound_say_now(unsigned id);    /* the same line, read by this thread: just before loading, while nobody uses the disc */
 int  sound_say(unsigned id);        /* announcer line of say.vox, heard as soon as the disc thread has read it. 0 = not one of them */
 void sound_long(unsigned id);       /* long line, streamed from x<number>.str on top of the music */

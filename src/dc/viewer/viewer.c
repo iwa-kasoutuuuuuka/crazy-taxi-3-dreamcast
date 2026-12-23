@@ -1864,6 +1864,10 @@ static void run_options(int screen) {
 #define ACT_BYTES (64 * 1024)                           /* the other cars, about 7 minutes */
 static RpyRec rec;
 static RpaRec arec;
+#define RPT_BYTES (8 * 1024)                            /* the trains, 1,024 points: about one per second */
+static RptRec rrec;
+static void *rail_mem;
+static RptPlay *rtp;                                /* NULL = the running replay does not know where the trains were */
 static uint8_t *act_mem;
 static RpaPlay *ap;                                     /* NULL = the running replay has no other cars: ordinary traffic */
 static uint8_t *rec_mem;
@@ -1879,7 +1883,7 @@ static const struct { const char *name, *file; int city; } REPLAY[15] = {
     { "GLITTER OASIS ENDING 2", "end_lv_1", 1 }, { "GLITTER OASIS ENDING 3", "end_lv_2", 1 }, { "GLITTER OASIS ENDING 4", "end_lv_3", 1 },
     { "SMALL APPLE ENDING 2", "end_sa_1", 2 }, { "SMALL APPLE ENDING 3", "end_sa_2", 2 }, { "SMALL APPLE ENDING 4", "end_sa_3", 2 } };     /* 2..4: vehicles 12..14 */
 
-static void replay_close(void) { free(ap); ap = NULL; free(rp); free(rp_file); free(rp_card); rp = NULL; rp_file = rp_card = NULL; cd_view_angle(60.0f); }
+static void replay_close(void) { free(ap); ap = NULL; free(rtp); rtp = NULL; free(rp); free(rp_file); free(rp_card); rp = NULL; rp_file = rp_card = NULL; cd_view_angle(60.0f); }
 static int rec_driver, rp_rider, rp_stage, rp_night;    /* who rode vehicle 12..14 in the last drive; the same, stage and time of day of the replay that runs */
 static void replay_who(int car) {                       /* 0..11 = taxi and its driver, 12..14 = vehicle; its rider in the bundled replays: 0x1A2B84[city * 4 + (car & 3)] */
     static const uint8_t rider[3][3] = { { 8, 9, 10 }, { 0, 1, 2 }, { 4, 5, 6 } };
@@ -1897,6 +1901,7 @@ static int replay_open(int n) {                         /* number in REPLAY, -1 
     else if(n < 0) ok = rec_ok && rpyOpenRec(rp, &rec);
     else { sprintf(fn, "/cd/%s.rpy", REPLAY[n].file); if((rp_file = whole_file(fn, &len))) ok = rpyOpen(rp, rp_file, len); }
     if(ok && rp->acts && (ap = malloc(sizeof(*ap))) && !rpaOpen(ap, rp->act, rp->actCap, rp->actHead, rp->acts)) { free(ap); ap = NULL; }
+    if(ap && rp->rails && (rtp = malloc(sizeof(*rtp))) && !rptOpen(rtp, rp->rail, rp->railCap, rp->railHead, rp->rails, rp->railLen[0], rp->railLen[1])) { free(rtp); rtp = NULL; }
     RpyCar c;
     if(!ok) { printf("REPLAY %d cannot be opened\n", n); replay_close(); return 0; }
     rpySeek(rp, rp->first, &c);
@@ -1907,6 +1912,7 @@ static int replay_open(int n) {                         /* number in REPLAY, -1 
     rpyCamInit(&rcam, 1); rp_chosen = 0; rp_first = 1;
     printf("REPLAY %d city %d stage %d car %ld ticks %lu..%lu, %lu blocks\n", n, play.city, cx_now, (long)c.car, (unsigned long)rp->first, (unsigned long)rp->end, (unsigned long)rp->count);
     if(ap) printf("REPLAY has the other cars, %lu blocks\n", (unsigned long)rp->acts);
+    if(rtp) printf("REPLAY has the trains, %lu points\n", (unsigned long)rp->rails);
     return 1;
 }
 static void record_start(void) {
@@ -1915,14 +1921,27 @@ static void record_start(void) {
     if(!rec_mem || !rpyRecInit(&rec, rec_mem, REC_BYTES, RPY_RING)) return;
     if(!act_mem) act_mem = memalign(32, ACT_BYTES);
     rec.acts = act_mem && rpaRecInit(&arec, act_mem, ACT_BYTES) ? &arec : NULL;
+    memset(&rrec, 0, sizeof(rrec));                         /* it begins with the first step, when the lines are there */
     rec.city = play.city; rec_stage = cx_now; rec_night = play.another; rec_driver = play.driver; rec_on = 2;       /* 2: the first step begins a scene */
+}
+static void record_rail(uint32_t tick) {                /* every RPA_STEP steps */
+    static RptAt o[RPT_CH];
+    const Rail *r = drive_rails();
+    if(!r || !drive_rail_get(o)) return;
+    if(!rrec.k) {
+        if(!rail_mem) rail_mem = malloc(RPT_BYTES);
+        if(!rptRecInit(&rrec, rail_mem, RPT_BYTES, r->line[0].n, r->h->lines > 1 ? r->line[1].n : 0)) return;
+        arec.rail = &rrec;
+    }
+    rptRecTick(&rrec, tick, o);
 }
 static void record_stop(void) {
     if(!rec_on) return;
     rec.score = go.total; rec.user[0] = rcPack(vehicle(), play.driver, rec_stage, rec_night);
     { time_t t = time(NULL); struct tm d; if(localtime_r(&t, &d)) rec.user[1] = (uint32_t)((d.tm_year + 1900) * 10000 + (d.tm_mon + 1) * 100 + d.tm_mday); }
-    rpyRecEnd(&rec); rpaRecEnd(&arec); rec_on = 0; rec_ok = rec.count > 0;
+    rpyRecEnd(&rec); rpaRecEnd(&arec); rptRecEnd(&rrec); rec_on = 0; rec_ok = rec.count > 0;
     printf("RECORD %lu ticks, %lu blocks\n", (unsigned long)rec.tick, (unsigned long)rec.count);
+    if(rrec.k) printf("RECORD %lu points of trains, %lu dropped\n", (unsigned long)rrec.count, (unsigned long)rrec.lost);
 }
 static void replay_car(int n) {                         /* the demonstrations change cars between scenes */
     if(n < 0 || n > 14 || n == vehicle()) return;
@@ -2675,7 +2694,7 @@ load_failed:
                 if(attract) film_step(k & RPY_CUT);
                 rp_first = 0;
                 if(k & RPY_CUT) { cut = 1; if(rp_file && !rp_chosen) rpyCamScene(&rcam, rp); replay_car(c.car); }
-                drive_replay_acts(ap, rp->tick);
+                drive_replay_acts(ap, rp->tick); drive_replay_rail(rtp, rp->tick);
                 drive_replay_step(&c, (k & RPY_CUT) != 0);
                 drive_replay_camera(&rcam, &c, rp, eye, rtgt, &roll, &rfov);
                 step_world((k & RPY_CUT) != 0);
@@ -2735,7 +2754,7 @@ load_failed:
                 resets += fell; step_world(fell);
                 if(cx_now >= 0) cxo_camera(&batcam, &cxobj);
                 if(rec_on) { RpyCar c; drive_replay_get(&c); c.aux[0] = go.total; c.aux[1] = go.time; pass_keep(c.aux); rpyRecTick(&rec, &c, fell || rec_on == 2); rec_on = 1;
-                    if(rec.acts && (rec.tick - 1) % RPA_STEP == 0) { static RpaCar l[RPA_MAX]; rpaRecTick(&arec, rec.tick - 1, c.pos, l, drive_acts_get(l, RPA_MAX)); } }
+                    if(rec.acts && (rec.tick - 1) % RPA_STEP == 0) { static RpaCar l[RPA_MAX]; rpaRecTick(&arec, rec.tick - 1, c.pos, l, drive_acts_get(l, RPA_MAX)); record_rail(rec.tick - 1); } }
                 steps++;
                 if(istep + 1 < nstep) step_view(steps - posed);
             }
@@ -2803,7 +2822,7 @@ load_failed:
         if(have_game && mode == 0) hud_view(steps - posed);
         uint64_t c0 = timer_us_gettime64();
         crash_stage("draw");
-        if(mode) zone_bits = NULL; else zones_at(eye);      /* the free camera sees everything */
+        zone_now = -1; if(mode) zone_bits = NULL; else zone_now = zones_at(eye);      /* the free camera sees everything */
         if(cxl_on && cx_now >= 0) cxl_frame(steps - posed);
         cd_begin(eye, fwd, rgt, upv, far_dist);
         cd_collect(dir, hd.chunk_count, ready_chunk);

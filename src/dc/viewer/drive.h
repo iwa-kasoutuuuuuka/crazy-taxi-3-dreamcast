@@ -44,6 +44,7 @@ const char *drive_profile(void);                            /* microseconds per 
 void drive_rail(const void *lines, size_t len);
 void drive_rail_layer(int layer);                           /* 0x223590, SMALL APPLE */
 const void *drive_rails(void);                              /* const Rail *, or NULL */
+const void *drive_boats(void);                              /* const Boats *, or NULL */
 void drive_blow(float pos[3], float ahead[3]);              /* the car as fly_ref.c wants it */
 int  drive_passed(float *closing);                          /* since the last call: 1 = near miss (its speed), -1 = crash that ends a combo, 0 */
 unsigned drive_clash(float pos[3]);                         /* number and place of the sound of this step's hit against another car, 0 = none */

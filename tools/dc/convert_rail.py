@@ -25,17 +25,20 @@ def lines(c):
 
 # モデル。番号は trafcar.pak と同じ: 上位8ビット = バンク、下位 = バンク内の番号
 HELI = [(7, 0x16), (7, 0x18), (7, 0x19)]        # 胴、回転翼、尾の翼 0x362B0
-MODELS = ([(70, 0x15), (70, 0x16)] + HELI, [(72, i) for i in (0x48, 0x44, 0x47, 0x49, 0x42, 0x43, 0x00, 0x01)] + HELI, [(71, i) for i in (0x27, 0x2C, 0x25, 0x29, 0x2A, 0x2B)] + HELI)
+BOATS = tuple([(7, i) for i in b] for b in (range(0x184, 0x18D), range(0x184, 0x18D), range(0x180, 0x184)))      # 係留された船 0x32090(表 0x189A98)
+MODELS = ([(70, 0x15), (70, 0x16), (20, 0x22)] + BOATS[0] + HELI, [(72, i) for i in (0x48, 0x44, 0x47, 0x49, 0x42, 0x43, 0x00, 0x01, 0x03, 0x3D, 0x3E, 0x3F)] + BOATS[1] + HELI, [(71, i) for i in (0x27, 0x2C, 0x25, 0x29, 0x2A, 0x2B, 0x2F, 0x30)] + BOATS[2] + HELI)
+SCALE = {(20, 0x22): 5.}                        # コースターの客。元は描く時に5倍(0x34CFE)
 SHADOW = {(70, 0x16), (72, 0x49), (71, 0x29)}
-FAR = ({(70, 0x15)}, {(72, 0x48), (72, 0x44), (72, 0x47), (72, 0x00)}, {(71, 0x27), (71, 0x2C), (71, 0x25)})       # 粗い写しも作る(convert_parts2.py)
+FAR = ({(70, 0x15), (20, 0x22)} | set(BOATS[0]), {(72, 0x48), (72, 0x44), (72, 0x47), (72, 0x00), (72, 0x03), (72, 0x3D)} | set(BOATS[1]), {(71, 0x27), (71, 0x2C), (71, 0x25), (71, 0x2F)} | set(BOATS[2]))       # 粗い写しも作る(convert_parts2.py)
 def pak(c, out, big=None):
-    import argparse, tempfile, numpy as np, collections, convert_city as C, convert_parts2, gxtx, convert_traffic as T
+    import argparse, tempfile, numpy as np, collections, convert_city as C, convert_parts2, gxtx, gxmd, convert_traffic as T
     A = argparse.Namespace(sun=(0., 1., 0.), sun_scale=.45, ambient_scale=1.1, emissive_scale=1., lit_baked=0, split_normals=0, pos_scale="auto", merge_radius=600.)
     shade = C.shade
     def shade2(vb, m, A, st):           # convert_traffic.py と同じ: 色の演算3は MODULATE2X
         k, n = shade(vb, m, A, st); op = C.material(m)[3]
         if op and op & 0xFFF == 3: k[:, :3] = (k[:, :3]*2).clip(0, 1)
         return k, n
+    field = gxmd.field; big1 = [1.]; gxmd.field = lambda vb, k: field(vb, k)*big1[0] if k == "pos" else field(vb, k)
     C.shade = shade2; chunks = []; recs = []; index = {}; data = b""; where = []
     for bank in sorted({b for b, _ in MODELS[c]}):
         art = open(os.path.join(ROOT, "extracted", "Media", f"bank{bank:02d}.art"), "rb").read(); es = gxtx.offsets(art); dims = []
@@ -44,7 +47,7 @@ def pak(c, out, big=None):
         C.init(f"{bank:02d}", A, dims); kinds = {}; done = []
         for b, i in MODELS[c]:
             if b != bank: continue
-            _, ch, s, *_, tk = C.convert_object(i)
+            big1[0] = SCALE.get((b, i), 1.); _, ch, s, *_, tk = C.convert_object(i); big1[0] = 1.
             if ch is None or not ch["recs"]: print("empty", bank, hex(i)); continue
             if (b, i) in SHADOW: ch = T.flat_shadow(C, ch); tk = []
             for k in tk: kinds[k[0]] = max(kinds.get(k[0], ("", 0)), k[1:])
@@ -64,13 +67,13 @@ def pak(c, out, big=None):
     end = up(off); lo = np.min([k["org"] - k["half"] for *_, k in chunks], 0); hi = np.max([k["org"] + k["half"] for *_, k in chunks], 0)
     H = C.HDR.pack(b"CTPK", C.VERSION, 128, b"rail", end, len(chunks), 128, len(recs), do, to, len(data), co, max(len(b) for b, *_ in chunks), max(len(k["recs"]) for *_, k in chunks), C.PT_REF, 32*len(recs), 64*len(chunks), 1800., *lo, *hi, *A.sun, A.sun_scale, A.ambient_scale, A.emissive_scale, 0, 0)
     f = bytearray(end); f[:len(H)] = H; f[128:128 + len(D)] = D; f[do:do + 32*len(recs)] = b"".join(recs); f[to:to + len(data)] = data; f[co:off] = b"".join(b for b, *_ in chunks)
-    C.shade = shade
+    C.shade = shade; gxmd.field = field
     with tempfile.TemporaryDirectory() as tmp:
         v1 = os.path.join(tmp, "1.pak"); v2 = os.path.join(tmp, CITY[c] + ".ral"); open(v1, "wb").write(f); convert_parts2.convert(v1, v2, {b << 24 | i for b, i in FAR[c]}, set()); f = bytearray(open(v2, "rb").read())
     f += b"\0"*(-len(f) % 32); struct.pack_into("<I", f, 120, len(f)); f += lines(c); struct.pack_into("<I", f, 12, len(f)); open(os.path.join(out, CITY[c] + ".ral"), "wb").write(f)
     print(f"{CITY[c]}.ral {len(f)} bytes: models {[(hex(id_), k['ntri']) for _, id_, _, k in chunks]}, textures {len(recs)} = {len(data)} bytes VRAM, RAM {len(f) - len(data)}"); [print("  ", *w) for w in where]
 # 音 0x4CEF0, 0x4B415, 0x4C9D2。鐘は元のまま、長い音は半分の速さ(11025 Hz)にして 64 KB に収める。ほかの走行音は drive.snd にある
-SOUNDS = ({0xA0025: 1, 0xA0026: 1, 0xA0027: 1}, {0xA0021: 2, 0xA0022: 2, 0xA0023: 2, 0xA0024: 2}, {0x90004: 2, 0xA0021: 2, 0xA0022: 2, 0xA0023: 2, 0xA0024: 2})
+SOUNDS = ({0xA0025: 1, 0xA0026: 1, 0xA0027: 1}, {0xA0021: 2, 0xA0022: 2, 0xA0023: 2, 0xA0024: 2, 0xA001D: 3}, {0x90004: 2, 0xA0021: 2, 0xA0022: 2, 0xA0023: 2, 0xA0024: 2, 0xA001D: 3})       # 0xA001D: 周遊船の汽笛 0x39FC5
 def sounds(out):
     import convert_audio as A
     if hasattr(A, "lib"): A.lib()

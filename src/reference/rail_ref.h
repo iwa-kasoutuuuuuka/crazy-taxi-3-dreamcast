@@ -3,6 +3,7 @@
 #ifndef RAIL_REF_H
 #define RAIL_REF_H
 #include "traffic_ref.h"
+#include "replay_act.h"
 
 #define RAIL_LINES 2
 #define RAIL_SLOTS 4            /* 1本の線にいる列車の数 */
@@ -32,6 +33,9 @@ int railInit(Rail *r, const void *ral, size_t len, Traffic *t, TfGround ground, 
 /* tfSpawn の後、hitFrame の前 */
 void railSpawn(Rail *r, const float player[3], int hidden);     /* hidden: 自車が線路から見えない区域にいる(元の [0x223554])。編成を消す */
 void railMove(Rail *r);         /* tfMove の後 */
+/* リプレイ。元は入力から計算し直すので電車も記録の時と同じ所に来る。ここでは先頭の位置を記録し、後ろの車両は同じ計算でつなぐ */
+void railGet(const Rail *r, RptAt out[RPT_CH]);     /* railMove の後: 記録する物 */
+void railPlay(Rail *r, const RptAt in[RPT_CH]);     /* railSpawn と railMove の代わりに、hitFrame の前 */
 void railPoint(const Rail *r, int line, int i, TfVec *out);
 int  railSound(const Rail *r, const float ear[3], const RailTrain **t, const TfCar **c);   /* 鳴らす走行音: 一番近い車。番号(0x90006, 5, 4)、0=無し */
 #endif

@@ -1,15 +1,25 @@
-/* drive_rail.h - part of drive.c: trams, trains and the river of LV (docs/RAIL.md) */
+/* drive_rail.h - part of drive.c: trams, trains, boats and the river of LV (docs/RAIL.md) */
 #include "rail_ref.h"
+#include "boat_ref.h"
 #include "river_ref.h"
-#define RAIL_CLASH RAIL_LIVE * RAIL_CARS
+#define RAIL_CLASH (RAIL_LIVE * RAIL_CARS)
+static Boats boats; static int haveBoats;
+static RptAt railAt[RPT_CH]; static int railOn;            /* this replay says where the trains are */
 static Rail rail; static int railLayer; static int32_t railPass[RAIL_CLASH], railSerial[RAIL_CLASH];
 void drive_rail(const void *lines, size_t len) {
-    memset(railPass, 0, sizeof railPass); railLayer = 0; river = 0;
+    memset(railPass, 0, sizeof railPass); railLayer = 0; river = 0; railOn = 0;
     haveRail = lines && (haveTraf == 1 || haveTraf == 4) && railInit(&rail, lines, len, &traf, trafGround, &W); if (haveRail) river = rail.city == 1;
+    haveBoats = lines != NULL; if (haveBoats) boatInit(&boats, ((const RailHead *)lines)->city);
 }
 void drive_rail_layer(int l) { railLayer = l; }
 const void *drive_rails(void) { return haveRail ? &rail : NULL; }
+const void *drive_boats(void) { return haveBoats ? &boats : NULL; }
+static void boatWalls(void *u, float p[3], float r) { props.walls(u, (PrpVec *)(void *)p, r); }
 void drive_blow(float p[3], float ahead[3]) { Mtx m = rotm(C.rot[0], C.rot[1], C.rot[2]); Vec3 v = rot(&m, V(0, 0, 1)); memcpy(p, &C.pos, 12); memcpy(ahead, &v, 12); }
+int drive_rail_get(RptAt o[RPT_CH]) { if (!haveRail) return 0; railGet(&rail, o); return 1; }
+void drive_replay_rail(RptPlay *p, float tick) {
+    railOn = p && haveRail && p->len[0] == rail.line[0].n && p->len[1] == (rail.h->lines > 1 ? rail.line[1].n : 0); if (railOn) rptAt(p, tick, railAt);
+}
 static void riverMove(Car *c) {                             /* 0x23C09 */
     float p[3], d[2]; int a[4], i; if (!river || c->state == 0) return;
     for (i = 0; i < 4; i++) a[i] = c->w[i].attr;
@@ -26,13 +36,16 @@ static int railHidden(void) {
     return 1;
 }
 static int railList(HitObj **list) {
-    int q, k, n = 0; float p[3]; if (!haveRail) return 0;
-    memcpy(p, &C.pos, 12); railSpawn(&rail, p, railHidden());
+    int q, k, n = 0; float p[3]; memcpy(p, &C.pos, 12);
+    if (haveBoats) { TfHit *h[BOAT_HITS]; boatStep(&boats, p); n = boatHits(&boats, p, h); for (k = 0; k < n; k++) list[k] = (HitObj *)h[k]; }
+    if (!haveRail) return n;
+    if (railOn) railPlay(&rail, railAt); else railSpawn(&rail, p, railHidden());
     for (q = 0; q < RAIL_LIVE; q++) if (rail.live[q].line >= 0) for (k = 0; k < rail.live[q].n; k++) list[n++] = (HitObj *)&rail.live[q].car[k].hit;
     return n;
 }
-static void railHits(int watch) {                       /* watch: a replay. The recording knows no trams, they run live: no hits */
-    int q, k; if (!haveRail) return;
-    for (q = 0; q < RAIL_LIVE; q++) if (!watch && rail.live[q].line >= 0) for (k = 0; k < rail.live[q].n; k++) { int s = q*RAIL_CARS + k; struckBy(&rail.live[q].car[k], &railPass[s], &railSerial[s]); }
-    railMove(&rail);
+static void railHits(int watch) {                       /* watch: a replay. If its file knows no trams, they run live: no hits */
+    int q, k; if (haveBoats && boats.hits) boatMoved(&boats, trafGround, &W, havePeople && props.walls ? boatWalls : NULL, props.wallUser);
+    if (!haveRail) return;
+    for (q = 0; q < RAIL_LIVE; q++) if ((!watch || railOn) && rail.live[q].line >= 0) for (k = 0; k < rail.live[q].n; k++) { int s = q*RAIL_CARS + k; struckBy(&rail.live[q].car[k], &railPass[s], &railSerial[s]); }
+    if (!railOn) railMove(&rail);
 }

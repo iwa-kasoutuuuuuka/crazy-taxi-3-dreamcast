@@ -280,6 +280,46 @@ void railMove(Rail *r) {
     int q, k; if (!r->h) return;
     for (q = 0; q < RAIL_LIVE; q++) if (r->live[q].line >= 0) { lead(r, &r->live[q]); for (k = 1; k < r->live[q].n; k++) follow(r, &r->live[q].car[k], &r->live[q].car[k - 1]); }
 }
+/* ---- リプレイ */
+void railGet(const Rail *r, RptAt out[RPT_CH]) {
+    int line, s, i; memset(out, 0, sizeof *out*RPT_CH); if (!r->h) return;
+    for (line = 0; line < r->h->lines; line++) for (s = 0; s < conf[r->city].trains; s++) {
+        int k = r->l[line].train[s], a, b, l; const TfCar *c; RptAt *o = &out[line*4 + s]; TfVec p, d; float f, u, best = 3.402823466e38f; if (k < 0) continue;
+        c = r->live[k].car; o->on = 1;
+        for (i = 0; i < r->tables; i++) if (r->table[i].busy == k && r->table[i].turning && r->table[i].goal != r->table[i].angle) { o->turn = 1; o->v = headingTo(c->o.fwd) & 0xffff; }
+        if (o->turn) continue;
+        for (i = -1; i < 1; i++) {      /* 一番近い点の前と後ろの、近い方の線分 */
+            l = line; a = c->idx + i; norm(r, &l, &a); b = a + 1; norm(r, &l, &b); p = pt(r, line, a); d = vsub(pt(r, line, b), p); f = vdot(d, d); if (!(f > 0)) continue;
+            f = vdot(vsub(c->pos, p), d)/f; f = f < 0 ? 0 : f > .999f ? .999f : f; p = vsub(vadd(p, vmul(d, f)), c->pos); u = vdot(p, p); if (u < best) { best = u; o->v = a*RPT_ONE + (int32_t)(f*(float)RPT_ONE); }
+        }
+    }
+    for (i = 0; i < r->tables; i++) { out[8 + i].on = out[8 + i].turn = 1; out[8 + i].v = (r->table[i].angle + (r->table[i].flip ? 0x8000 : 0)) & 0xffff; }
+}
+void railPlay(Rail *r, const RptAt in[RPT_CH]) {
+    int line, s, i, k; if (!r->h) return;
+    r->says = 0; r->frame++; r->turned = -1;
+    for (line = 0; line < r->h->lines; line++) for (s = 0; s < RAIL_SLOTS; s++) {
+        const RptAt *o = &in[line*4 + s]; RailTrain *t; TfCar *c; int u = o->turn ? (int)o->hold : o->v, n = r->line[line].n, l = line, d; TfVec q, front, rear; float ax = axle[r->city];
+        if (!o->on || s >= conf[r->city].trains) { removeTrain(r, line, s); continue; }
+        i = u/RPT_ONE; if (i < 0 || i >= n) i = 0;
+        r->l[line].idx[s] = i; if (r->l[line].train[s] >= 0) { d = i - r->live[r->l[line].train[s]].car[0].idx; if (d < 0) d = -d; if (d > n - d) d = n - d; if (d > 4) removeTrain(r, line, s); }      /* 時刻が飛んだ、LV の折り返し: 作り直す */
+        if (r->l[line].train[s] < 0 && !create(r, line, s, i)) continue;
+        t = &r->live[r->l[line].train[s]]; c = t->car; k = i + 1; norm(r, &l, &k); q = pt(r, line, i); q = vadd(q, vmul(vsub(pt(r, line, k), q), (float)(u - i*RPT_ONE)*(1.f/RPT_ONE)));
+        c->idx = i; c->vel = vv(0, 0, 0); front = along(r, 1, ax, q, line, i); rear = along(r, -1, ax*2.f, front, line, i);
+        if (o->turn && r->tables) {     /* 転車台の上: 止まった所の姿勢を、台の中心のまわりに回す */
+            const RailTable *b = r->table; TfVec e[2]; float a, sn, cs; q = vsub(q, r->table[0].at); front = vsub(front, r->table[0].at); rear = vsub(rear, r->table[0].at);
+            if (vdot(q, q) > 1e6f) { TfVec z = vsub(r->table[0].at, r->table[1].at); b++; front = vadd(front, z); rear = vadd(rear, z); }
+            a = (float)((o->v - headingTo(vsub(front, rear))) & 0xffff)*A2R; sn = sinf(a); cs = cosf(a); e[0] = front; e[1] = rear;
+            for (k = 0; k < 2; k++) e[k] = vadd(b->at, vv(e[k].x*cs + e[k].z*sn, e[k].y, e[k].z*cs - e[k].x*sn));
+            front = e[0]; rear = e[1];
+        }
+        settle(r, c, front, rear); if (o->turn) c->vel = vv(0, 0, 0); c->speed = o->turn ? 0 : o->rate*(30.f/RPT_ONE); c->vel = vmul(c->o.fwd, c->speed); nearest(r, 2, line, &c->idx, c->pos); toHit(c);
+        c->wheel += c->speed*.2f; c->wheel -= 6.2831853f*floorf(c->wheel*(1.f/6.2831853f));
+        for (k = 1; k < t->n; k++) follow(r, &t->car[k], &t->car[k - 1]);
+        if (r->city == 1) for (k = 0; k < 2; k++) if (i > signals[line][k].from && i < signals[line][k].to && r->t) { tfMark(r->t, 146, -2); tfMark(r->t, 143, -2); }
+    }
+    for (i = 0; i < r->tables; i++) if (in[8 + i].on) { r->table[i].angle = r->table[i].goal = in[8 + i].v; r->table[i].flip = r->table[i].turning = 0; r->table[i].busy = -1; }
+}
 int railSound(const Rail *r, const float ear[3], const RailTrain **t, const TfCar **c) {
     int q, k; float best = 1000000.f, d; TfVec e = vv(ear[0], ear[1], ear[2]); *t = 0; *c = 0;
     if (!r->h) return 0;

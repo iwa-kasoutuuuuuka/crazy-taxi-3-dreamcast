@@ -80,6 +80,7 @@ typedef struct {
     const uint8_t *act; uint32_t actCap, actHead, acts;     /* ほかの車の区画。rpaOpen へ渡す。acts = 0: 記録されていない(古いファイル) */
     float tick, spin[2]; int32_t scene;         /* 今の時刻、今の場面の最初の区画 */
     uint32_t cacheBlock[2]; int32_t cacheN[2]; RpySample cache[2][RPY_MAXN];
+    const RptKey *rail; uint32_t railCap, railHead, rails; int32_t railLen[2];      /* 線路の上の物。rptOpen へ渡す。rails = 0: 記録されていない */
 } RpyPlay;
 enum { RPY_CUT = 1, RPY_ATEND = 2, RPY_ATSTART = 4 };
 int  rpyOpen(RpyPlay *p, const void *file, size_t len);                /* 1=成功。file は再生中も残す。4バイト境界 */

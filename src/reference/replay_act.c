@@ -196,3 +196,81 @@ int rpaAt(RpaPlay *p, float tick, RpaCar *out, int max) {
     }
     return n;
 }
+
+/* ================= 線路の上の物 */
+_Static_assert(sizeof(RptKey) == 8, "file layout");
+static const RptKey *rk(const RptKey *k, uint32_t cap, uint32_t head, uint32_t i) { i += head; return &k[i >= cap ? i - cap : i]; }
+int rptRecInit(RptRec *r, void *mem, size_t bytes, int len0, int len1) {
+    memset(r, 0, sizeof *r); if(!mem || (uintptr_t)mem & 3 || bytes / sizeof(RptKey) < RPT_PRE * 2) return 0;
+    r->k = mem; r->cap = (uint32_t)(bytes / sizeof(RptKey)); r->len[0] = len0; r->len[1] = len1; return 1;
+}
+static void rkey(RptRec *r, int ch, uint32_t t, int fl, int32_t v) {
+    uint32_t i; if(r->count < r->cap) r->count++; else { r->head = r->head + 1 >= r->cap ? 0 : r->head + 1; r->lost++; }
+    i = r->head + r->count - 1; if(i >= r->cap) i -= r->cap;
+    r->k[i].at = t << 8 | (uint32_t)fl << 4 | (uint32_t)ch; r->k[i].v = (uint32_t)v;
+}
+static int32_t apart(int turn, int32_t a, int32_t b) { return turn ? (int32_t)(int16_t)(uint16_t)(b - a) : b - a; }
+void rptRecTick(RptRec *r, uint32_t tick, const RptAt in[RPT_CH]) {
+    const uint32_t t = tick / RPA_STEP; int ch, pass;
+    if(!r->k || tick % RPA_STEP || t > 0xffffffu || (r->count && t <= r->last && r->have)) return;
+    if(r->have && t != r->last + 1) for(ch = 0; ch < RPT_CH; ch++) if(r->c[ch].on) { rkey(r, ch, r->last, RPT_GONE, 0); r->c[ch].on = 0; }
+    for(pass = 0; pass < 2; pass++) for(ch = 0; ch < RPT_CH; ch++) {        /* 先に1つ前の時刻の点、次に今の時刻の点: 書いた順がいつも時刻の順になる */
+        __typeof__(&r->c[0]) c = &r->c[ch]; const RptAt *n = &in[ch]; const int turn = n->turn != 0; const int32_t len = ch < 8 ? r->len[ch >> 2] * RPT_ONE : 0;
+        const int32_t d = c->on && n->on && c->turn == turn ? apart(turn, c->pv, n->v) : 0, near = turn ? 4 * 256 : 3 * RPT_ONE;
+        const int join = c->on && n->on && !turn && !c->turn && d < 0 && d + len < near && d + len >= 0, cut = c->on && !join && (!n->on || c->turn != turn || d > near || d < -near);
+        if(!pass) {
+            int need = join || cut; float w, x, tol = turn ? 48.f : 40.f;
+            if(!c->on || (int32_t)t <= c->t) continue;
+            w = 1.f / (float)((int32_t)t - c->t);
+            if(!need) { x = (float)apart(turn, c->v, n->v) * w; need = x < c->lo || x > c->hi || (turn && (int32_t)t - c->t > 250); }
+            if(need && (int32_t)r->last > c->t) { rkey(r, ch, r->last, c->turn ? RPT_TURN : 0, c->pv); c->v = c->pv; c->t = (int32_t)r->last; c->lo = -1e9f; c->hi = 1e9f; w = 1.f; }
+            if(join || cut) continue;
+            x = (float)apart(turn, c->v, n->v); if((x - tol) * w > c->lo) c->lo = (x - tol) * w;
+            if((x + tol) * w < c->hi) c->hi = (x + tol) * w;
+        } else {
+            if(!n->on) { if(c->on) rkey(r, ch, t, RPT_GONE, 0); c->on = c->seen = 0; continue; }
+            if(!c->on && ++c->seen < 2) continue;                     /* 出てすぐ消える列車(線の端で8フレームごとに起きる)で輪を使い切らない */
+            if(!c->on || cut || join) { rkey(r, ch, t, (turn ? RPT_TURN : 0) | (join ? RPT_JOIN : RPT_NEW), n->v); c->on = 1; c->turn = turn; c->v = n->v; c->t = (int32_t)t; c->lo = -1e9f; c->hi = 1e9f; }
+            c->pv = n->v;
+        }
+    }
+    r->last = t; r->have = 1;
+}
+void rptRecEnd(RptRec *r) { int ch; if(!r->k || !r->have) return; for(ch = 0; ch < RPT_CH; ch++) if(r->c[ch].on) { if((int32_t)r->last > r->c[ch].t) rkey(r, ch, r->last, r->c[ch].turn ? RPT_TURN : 0, r->c[ch].pv); r->c[ch].on = 0; } r->have = 0; }
+uint32_t rptCut(const RptRec *r, uint32_t first, RptKey pre[RPT_PRE], uint32_t *skip) {
+    int32_t a[RPT_CH], u[RPT_CH]; uint32_t i, n = 0, x; int ch;
+    for(ch = 0; ch < RPT_CH; ch++) a[ch] = u[ch] = -1;
+    for(i = 0; i < r->count; i++) { const RptKey *k = rk(r->k, r->cap, r->head, i); if(k->at >> 8 > first) break; ch = (int)(k->at & 15); if(k->at >> 4 & RPT_GONE) a[ch] = u[ch] = -1; else { a[ch] = (int32_t)i; if(!(k->at >> 4 & RPT_TURN)) u[ch] = (int32_t)i; } }
+    *skip = i;
+    for(x = 0; x < i; x++) for(ch = 0; ch < RPT_CH; ch++) if((int32_t)x == a[ch] || (int32_t)x == u[ch]) { pre[n] = *rk(r->k, r->cap, r->head, x); pre[n].at = (pre[n].at & ~(uint32_t)(RPT_JOIN << 4)) | RPT_NEW << 4; n++; break; }     /* 時刻の順のまま */
+    return n;
+}
+int rptOpen(RptPlay *p, const RptKey *k, uint32_t cap, uint32_t head, uint32_t count, int len0, int len1) {
+    uint32_t i, was = 0; memset(p, 0, sizeof *p); if(!k || (uintptr_t)k & 3 || !count || count > cap || head >= cap || len0 < 1 || len1 < 0) return 0;
+    for(i = 0; i < count; i++) { const RptKey *q = rk(k, cap, head, i); const uint32_t t = q->at >> 8, ch = q->at & 15, fl = q->at >> 4 & 15;
+        if(t < was || ch >= RPT_CH || (ch >= 8 && !(fl & (RPT_TURN | RPT_GONE))) || (ch < 8 && !(fl & (RPT_TURN | RPT_GONE)) && q->v >= (uint32_t)(ch < 4 ? len0 : len1) * RPT_ONE)) return 0;
+        was = t; }
+    p->k = k; p->cap = cap; p->head = head; p->count = count; p->len[0] = len0; p->len[1] = len1; p->was = -1.f; return 1;
+}
+void rptAt(RptPlay *p, float tick, RptAt out[RPT_CH]) {
+    const float t = tick * (1.f / RPA_STEP); int ch;
+    memset(out, 0, sizeof *out * RPT_CH); if(!p->count) return;
+    if(t < p->was) { p->pos = 0; memset(p->c, 0, sizeof p->c); }              /* 戻る時は始めから数え直す */
+    p->was = t;
+    for(; p->pos < p->count; p->pos++) {
+        const RptKey *k = rk(p->k, p->cap, p->head, p->pos); __typeof__(&p->c[0]) c = &p->c[k->at & 15]; if((float)(k->at >> 8) > t) break;
+        c->b = 0; if(k->at >> 4 & RPT_GONE) { c->a = c->u = 0; continue; }
+        c->a = (int32_t)p->pos + 1; if(!(k->at >> 4 & RPT_TURN)) c->u = c->a;
+    }
+    for(ch = 0; ch < RPT_CH; ch++) {
+        __typeof__(&p->c[0]) c = &p->c[ch]; const RptKey *a, *b; RptAt *o = &out[ch]; int turn; int32_t d; float dt, f; const int32_t len = ch < 8 ? p->len[ch >> 2] * RPT_ONE : 0;
+        if(!c->a) continue;
+        if(!c->b) { uint32_t i; for(i = (uint32_t)c->a; i < p->count && (int)(rk(p->k, p->cap, p->head, i)->at & 15) != ch; i++) {} c->b = i < p->count ? (int32_t)i + 1 : -1; }
+        a = rk(p->k, p->cap, p->head, (uint32_t)c->a - 1); turn = (int)(a->at >> 6 & 1); o->on = 1; o->turn = turn; o->v = (int32_t)a->v; if(c->u) o->hold = rk(p->k, p->cap, p->head, (uint32_t)c->u - 1)->v; else if(turn && ch < 8) { o->on = 0; continue; }
+        if(c->b < 0) continue;
+        b = rk(p->k, p->cap, p->head, (uint32_t)c->b - 1); if(b->at >> 4 & (RPT_NEW | RPT_GONE) || (int)(b->at >> 6 & 1) != turn) continue;
+        dt = (float)((b->at >> 8) - (a->at >> 8)); if(!(dt > 0)) continue;
+        d = apart(turn, (int32_t)a->v, (int32_t)b->v); if(b->at >> 4 & RPT_JOIN) d += len;
+        f = (t - (float)(a->at >> 8)) / dt; o->rate = (float)d / (dt * RPA_STEP); o->v += (int32_t)((float)d * (f > 1.f ? 1.f : f)); if(turn) o->v &= 0xffff; else if(o->v >= len) o->v -= len;
+    }
+}

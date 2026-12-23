@@ -1,13 +1,15 @@
 /* rail_glue.h - part of viewer.c: trams, trains, helicopters and the plane of LV: data, picture, sound (docs/RAIL.md) */
 #include "rail_ref.h"
 #include "fly_ref.h"
+#include "boat_ref.h"
 static pack_t railpak;                                  /* xx.ral: models, coarse copies, then the table of the lines */
 static uint32_t *railtcw;
 static Fly fly; static int fly_on;
-static struct { const ctpk_dir_t *d; float m[4][3]; } railpart[RAIL_LIVE * RAIL_CARS * 3 + FLY_PARTS];
+static struct { const ctpk_dir_t *d; float m[4][3]; } railpart[RAIL_LIVE * RAIL_CARS * 3 + FLY_PARTS + BOAT_PARTS];
 static int nrailpart;
 static struct { uint32_t sound; float at[3]; } railsay[4];
 static int nrailsay;
+static int zone_now;                                    /* part of the city the camera is in, -1 = none: 0x223570 */
 
 static void rail_drop(void) { drive_rail(NULL, 0); drop_pack(&railpak); free(railtcw); railtcw = NULL; fly_on = nrailpart = nrailsay = 0; }
 static void load_rail(int city) {                       /* after load_traffic: the lines need the table of the traffic */
@@ -30,7 +32,8 @@ static void rail_step(void) {                           /* 1/60 s, after drive_s
     float p[3], a[3];
     const Rail *r = drive_rails();
     drive_rail_layer(car_layer);
-    if(fly_on) { drive_blow(p, a); flyStep(&fly, p, a, car_layer); }
+    if(fly_on) { drive_blow(p, a); flyStep(&fly, p, a, car_layer, eye); }
+    { const Boats *b = drive_boats(); if(b && b->horn && nrailsay < 4) { railsay[nrailsay].sound = 0xA001D; memcpy(railsay[nrailsay++].at, b->at, 12); } }
     if(r) for(int i = 0; i < r->says && nrailsay < 4; i++) { railsay[nrailsay].sound = r->say[i].sound; memcpy(railsay[nrailsay++].at, &r->say[i].pos, 12); }
 }
 
@@ -59,6 +62,7 @@ static void collect_rail(void) {
         { 0x46000015, 0x46000016 }, { 0x48000048, 0x48000049, 0x48000042 }, { 0x48000044, 0x48000049 }, { 0x48000047, 0x48000049, 0x48000043 },
         { 0x47000027, 0x47000029, 0x4700002A }, { 0x4700002C, 0x47000029 }, { 0x47000025, 0x47000029, 0x4700002B } };
     const Rail *r = drive_rails();
+    const Boats *b = drive_boats();
     float m[4][3];
     nrailpart = 0;
     if(!railpak.mem) return;
@@ -76,6 +80,11 @@ static void collect_rail(void) {
         FlyPart o[FLY_PARTS];
         int n = flyParts(&fly, o);
         for(int i = 0; i < n; i++) rail_part(o[i].id, (const float (*)[3])o[i].m, far_dist);
+    }
+    if(b) {
+        FlyPart o[BOAT_PARTS];
+        int n = boatParts(b, eye, zone_now, o);
+        for(int i = 0; i < n; i++) if(in_view(o[i].m[3], 150.0f)) rail_part(o[i].id, (const float (*)[3])o[i].m, far_dist);
     }
 }
 static void draw_rail(int l) {
@@ -96,6 +105,7 @@ static void draw_rail(int l) {
 /* once a frame. heard = 0: silence (pause, demonstration, ending: 0x2BA37C, 0x2BA388) */
 static void sound_rails(int heard) {
     const Rail *r = drive_rails();
+    const Boats *b = drive_boats();
     float p[3], m[3][3], at[3], v[3];
     const RailTrain *t = NULL; const TfCar *c = NULL;
     static int moving;
@@ -109,6 +119,6 @@ static void sound_rails(int heard) {
     sound_loop(1, q >= 0 ? 0x90007 : 0, q >= 0 ? rail_at(&r->table[q].at) : p, p, m, 256);
     sound_loop(2, heard && fly_on && flySound(&fly, 0, p, at, v) ? 0x90003 : 0, at, p, m, 256);
     sound_loop(3, heard && fly_on && flySound(&fly, 1, p, at, v) ? 0x90003 : 0, at, p, m, 819);        /* 3.2 times as fast, 0x35A90 */
-    if(heard) for(int i = 0; i < nrailsay; i++) sound_at(railsay[i].sound, railsay[i].at, p, m);
+    if(heard) for(int i = 0; i < nrailsay; i++) { if(railsay[i].sound == 0xA001D) sound_horn(0xA001D, railsay[i].at, p, m, b && b->city == 1 ? 384 : 256); else sound_at(railsay[i].sound, railsay[i].at, p, m); }
     nrailsay = 0;
 }
