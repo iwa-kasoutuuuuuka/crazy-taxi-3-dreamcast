@@ -27,6 +27,7 @@ static uint32_t dict[512];
 static uint8_t *tex;
 static int where, dirty;                                    /* dirty: 1 indices, 2 table too */
 static float due, rate;                                     /* pictures owed, pictures per 1/60 s */
+static int bad;                                             /* reads that failed one after the other, of this film */
 
 /* centre, radius, direction it faces: the meshes of v2/lv.pak and v2/sa.pak that use the texture */
 static const struct { float p[3], r, nx, nz; } LV[] = {
@@ -124,8 +125,7 @@ int bigscreen_open(const char *path, int city, uint32_t *tcw, void *vram, uint32
 }
 
 int bigscreen_more(int go) {
-    static int bad;
-    if(!film || have >= whole || bad > 3) { if(!film) bad = 0; return 0; }
+    if(!film || have >= whole || bad > 3) return 0;
     if(!go) return 1;
     uint32_t n = whole - have;
     if(n > 65536) n = 65536;
@@ -137,7 +137,7 @@ int bigscreen_more(int go) {
     if(have >= whole) { fs_close(film_fd); film_fd = FILEHND_INVALID; }
     return 1;
 }
-void bigscreen_close(void) { if(film_fd != FILEHND_INVALID) { fs_close(film_fd); film_fd = FILEHND_INVALID; } free(film); film = NULL; have = whole = 0; dirty = 0; }
+void bigscreen_close(void) { if(film_fd != FILEHND_INVALID) { fs_close(film_fd); film_fd = FILEHND_INVALID; } free(film); film = NULL; have = whole = 0; dirty = bad = 0; }
 
 void bigscreen_frame(const float eye[3], const float fwd[3], int steps) {
     uint64_t t;
