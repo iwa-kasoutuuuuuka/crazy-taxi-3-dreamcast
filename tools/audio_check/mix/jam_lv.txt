@@ -1,0 +1,6 @@
+#! start=lv
+# standing on a road of lv: horns and close passes
+log GAME phase 0 -> 1
+say start
+wait 90
+say end

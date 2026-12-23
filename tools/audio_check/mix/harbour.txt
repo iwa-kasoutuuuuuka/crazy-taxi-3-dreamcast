@@ -1,0 +1,13 @@
+#! start=lv
+# the harbour of GLITTER OASIS: the ship comes when the camera has been far away for three minutes; its horn every 1000 steps
+log GAME phase 0 -> 1
+set left=600
+wait 200
+set put=-14300,24,-1500,0,-1
+say start
+wait 6
+trig 0 100
+wait 1.5
+trig 0 0
+wait 45
+say end

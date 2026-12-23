@@ -209,7 +209,7 @@ static void surface(const carsound_in *in, float sp, int st) {
 
     if(in->dash != 2 || S.dash == 2) {                          /* 0x48C40: the car slides at an angle to where it points */
         int d = (int)(((uint32_t)in->yaw - (uint32_t)in->heading) & 0xFFFF), r = in->roll & 0xFFFF;
-        if(sp * sp > 2.f && (r < 0x800 || r > 0xF800) && d > 0x1000 && d < 0xF000) { loop(&S.drift, 0x10000, 1); aud_volume(S.drift, CARSOUND_2D); S.driftt = 25; }
+        if(sp * sp > 2.f && (r < 0x800 || r > 0xF800) && d > 0x1000 && d < 0xF000) { loop(&S.drift, 0x10000, 1); aud_volume(S.drift, aud_effects > 127 ? CARSOUND_2D * 255 / aud_effects : 2 * CARSOUND_2D); S.driftt = 25; }      /* 0x48D76: twice the setting, at most full; it falls back to the setting itself while it fades (0x48E25) */
         else if(S.drift) { if((S.driftt -= st) <= 0) loop(&S.drift, 0, 0); else if(S.driftt < 12) aud_volume(S.drift, CARSOUND_2D * S.driftt / 12); }
     }
 }

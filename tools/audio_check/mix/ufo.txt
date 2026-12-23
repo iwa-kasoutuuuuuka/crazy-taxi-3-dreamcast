@@ -1,0 +1,8 @@
+#! start=xg
+# Crazy X 1-G: the UFOs
+log GAME phase
+say start
+wait 3
+trig 0 255
+wait 45
+say end

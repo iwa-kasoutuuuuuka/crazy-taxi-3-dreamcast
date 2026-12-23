@@ -1,0 +1,19 @@
+#! start=ac bot=0 botwait=60
+# the tunnel below the sea of WEST COAST with a customer: echoes
+log GAME phase 0 -> 1
+wait 14
+set put=-8000,-795,-11200,1,0
+say start
+trig 0 255
+wait 5
+stick 60 0
+wait 1
+stick 0 0
+wait 4
+set put=-6600,-795,-11000,1,0
+wait 7
+stick -90 0
+wait 1.5
+stick 0 0
+wait 6
+say end

@@ -1,0 +1,6 @@
+#! start=ac
+# standing on a road of WEST COAST where the customers get off: horns and close passes
+log GAME phase 0 -> 1
+say start
+wait 90
+say end

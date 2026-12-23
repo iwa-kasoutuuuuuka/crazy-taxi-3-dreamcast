@@ -1,0 +1,7 @@
+#! start=xf bot=0 botwait=8
+# a Crazy X stage 1-E: balloons and the crowd
+log GAME phase
+wait 3
+say start
+monkey drive 40
+say end

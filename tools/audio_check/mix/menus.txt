@@ -1,0 +1,36 @@
+# title, modes, rules, drivers, and back
+log MENU screen 0
+say start
+wait 1.5
+press START
+log MENU screen 1
+wait 3
+press DOWN
+wait 0.5
+press DOWN
+wait 0.5
+press UP
+wait 0.5
+press UP
+wait 1
+press A
+log MENU screen 2
+wait 3
+press DOWN
+wait 0.6
+press UP
+wait 0.6
+press A
+log MENU screen 3
+wait 5
+press RIGHT
+wait 2
+press RIGHT
+wait 2
+press LEFT
+wait 2
+press X
+wait 3
+press A
+wait 5
+say end

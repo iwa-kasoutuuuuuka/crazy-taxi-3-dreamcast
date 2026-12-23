@@ -1,0 +1,15 @@
+#! start=ac
+# engine and music alone: full throttle, a little steering, the class of sound the player complained about
+log GAME phase 0 -> 1
+say start
+trig 0 255
+wait 9
+stick 60 0
+wait 1.2
+stick 0 0
+wait 8
+stick -60 0
+wait 1.2
+stick 0 0
+wait 10
+say end

@@ -1,0 +1,6 @@
+#! start=sa
+# standing on a road of sa: horns and close passes
+log GAME phase 0 -> 1
+say start
+wait 90
+say end

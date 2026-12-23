@@ -1,0 +1,17 @@
+#! start=sa bot=0 botwait=60
+# the subway of SMALL APPLE with a customer: echoes, trains
+log GAME phase 0 -> 1
+wait 14
+set put=-2000,-150,-11400,1,1
+say start
+trig 0 255
+wait 6
+set put=3200,-195,200,0,1
+wait 5
+stick 80 0
+wait 1
+stick 0 0
+wait 4
+set put=-5200,-168,-11600,0,1
+wait 8
+say end

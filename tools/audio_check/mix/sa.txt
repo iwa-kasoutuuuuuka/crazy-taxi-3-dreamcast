@@ -1,0 +1,6 @@
+#! start=sa bot=0 botwait=14
+# SMALL APPLE: customers carried by the test driver (tools/regress/host/bot.h), gas, steering, hops and brakes at random
+log GAME phase 0 -> 1
+say start
+monkey drive 75
+say end

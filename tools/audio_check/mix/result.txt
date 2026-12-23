@@ -1,0 +1,9 @@
+#! start=mq
+# a round of 12 seconds, TIME UP, the counting of the money, the class, the place
+log GAME phase 0 -> 1
+say start
+monkey drive 11
+log RESULT total
+say result
+wait 16
+say end

@@ -3,6 +3,20 @@
 2026-12-22。**誰も耳で聴いていない。実機でもエミュレーターでも鳴らしていない。** 変換後の全ファイルを復号して元データと比べ、`audio.c`・`sound.c`・`voice.c`・`carsound.c` をPC上のAICAモデルにつないで走行を再現した。
 既存のソースとデータは変更していない。修正案は `build/work_audio2/` にある。
 
+## 場面ごとの再生 `mix.sh`(2026-12-23)
+
+```
+wsl -d Ubuntu-24.04 -- bash tools/audio_check/mix.sh NAME [ソースのフォルダー]     # build/audiocheck/mix/NAME/<場面>.wav .ev .log
+STEMS=//wsl.localhost/Ubuntu-24.04/home/<名前>/dc/mix python tools/audio_check/mix_report.py NAME [NAME2]   # 組ごとの大きさ、欠けた音、元の規則との差
+python tools/audio_check/mix_cut.py 出力先     # 試聴用の20秒のWAV
+```
+
+- 回帰検査のPC版(`tools/regress/host`)に、本物の `audio.c` `sound.c` `voice.c` `carsound.c` `stage_sound.c` と音源の模型 `aica_sim.c` をつなぐ。時計は決まった通りに進むので、直す前と後を同じ走行で比べられる。
+- 場面は `tools/audio_check/mix/*.txt`(書き方は [REGRESS.md](REGRESS.md) と同じ)。加えた命令は `set put=X,Y,Z,DX,DZ`(車を置く)、`set scan=…`(地面を探す)。`say start` から `say end` までを測る。
+- `REFUSED` は置き場の空き待ちも含む。`ELSEWHERE` は次の束で鳴る正常な動作。
+- `mix_report.py` の表 `RULE` が元の音量の規則。「heard」は、18の帯域のどれかで他の音の合計 −7 dB を超えた時間の割合で、目安。
+- 前の `sim.sh` は今のソースでは組み立てられない(部品の一覧が古い)。`mix.sh` を使う。
+
 ## 結論
 
 | | 誤り | 影響 | 修正案 |

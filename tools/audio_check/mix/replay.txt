@@ -1,0 +1,6 @@
+#! start=r0
+# a replay of the disc: the recorded car
+log REPLAY
+say start
+wait 45
+say end
