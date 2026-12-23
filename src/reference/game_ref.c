@@ -350,6 +350,7 @@ static void arrow(Game *g, const GameIn *in, GameOut *o, const GDest *t, int ins
         g->pulse += (float)(0x120 - (int)(dist - 1800.0f)) * 9.58738e-5f; if (g->pulse > 6.2831853f) g->pulse -= 6.2831853f; o->arrow_scale = 3.8f + sinf(g->pulse); }
     /* 逆走の警告: 250フレーム以上逆向き、その後360フレームごと [推] (しきい値は確認、車の角度の選び方は推定) */
     df = (int16_t)(in->heading - g->arrow); i = df < 0 ? -df : df;
+    if (g->clock_mode == 3) return;                                                  /* 59569: no sign, and its counter stands still, once the time is up or the stage is over */
     if (fabsf(in->speed) > 1.0f && i > 0x5000) { if (++g->wrong >= 250) { o->hint = 2; if ((g->wrong - 250) % 360 == 0) SND(o, 0x1010064); } } else g->wrong = 0;
 }
 static void riding(Game *g, const GameIn *in, GameOut *o, const GCust *c) {

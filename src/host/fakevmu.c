@@ -18,7 +18,7 @@ int vmufs_write(maple_device_t *m, const char *f, void *b, int l, int fl) {
     c->on[i] = 1; memcpy(c->d[i], b, cut < 0 ? l : cut); slow(); return cut < 0 ? 0 : -4; }
 int vmu_pkg_build(vmu_pkg_t *s, uint8_t **d, int *k) { *k = 640 + s->data_len; *d = calloc(1, *k); memcpy(*d + 128, s->icon_data, 512); memcpy(*d + 640, s->data, s->data_len); return 0; }
 /* 同じカードのブロック単位の中身(replay_card.c 用)。上のファイル単位の CT3_SAVE とは別の入れ物で、互いに見えない */
-static uint8_t card_mem[8][256][512];
+uint8_t card_mem[8][256][512];
 static uint8_t *block(maple_device_t *m, unsigned b) {
     uint8_t (*c)[512] = card_mem[m - M];
     if(c[255][0] != 0x55) {

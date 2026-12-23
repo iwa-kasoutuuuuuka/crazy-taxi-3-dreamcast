@@ -98,7 +98,7 @@ python build/work_end/make_patch.py --apply    今のソースへ書き込む
 - kos-cc `-O3 -ffast-math -Wall -Wextra`: 新しいコードの警告 0(出る1件は以前からの `physics_col2.c:287`)
 - PC 版のビューアー(`build/work_end/host.sh`、ASan / UBSan): 通知、エンディング全編、街とクレイジーXの自動の周回で違反 0、頂点のあふれ 0(最大 1.13MB / 1.25MB)
 - Flycast: `n0`(通知 → GAME OVER → モード選択)、`e0`(WC のエンディング全編 7554 ステップ、献辞、モード選択まで。平均 58.4fps、曲の途切れ 0、PVR エラー 0)、`mx`(CLEARED と表)、`x0q`(FAILED と Try again?)。絵は `build/work_end/png/emu_*.png`
-- 自動の操作では通らない所 [未]: Try again? の YES / NO をパッドで選ぶ、START でエンディングを飛ばす、実際の成功で段階が上がって通知へ進む、級 0〜4 を取ってエンディングへ進む、LV / SA と乗り物 12〜14 のエンディング(LV / SA は時刻と声だけ PC の検査で確認)
+- パッドの操作で PC の版を通した: Try again? の YES / NO、START でエンディングを飛ばす、級 0〜4 からエンディングへ、1段目の開放の通知。成績と成功は台本が与えた値。[未]: 操作だけでの成功、乗り物 12〜14 のエンディング
 - [未] 音は耳で聴いていない。読み込みの失敗が記録に出ないことだけ確認
 - 上の Flycast の確認の後、他の担当の変更が `viewer.c` などに入った。その版ではコンパイルとリンクだけ確認
 ## 残り

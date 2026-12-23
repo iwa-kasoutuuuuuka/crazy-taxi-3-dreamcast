@@ -36,7 +36,24 @@
 
 結果: `long1` はゲーム内6,176秒、167,285画面。`long2` は2,393秒、65,254画面で、両方とも最後まで進んだ。検査の指摘、メモリーの誤り、停止は0件。
 
-Flycast 用(`build_dc.sh`)の読み手 `tools/soak/host/script.h` は `goto` を知らない。`scen.py` が今作る台本のうち `goto` を使う物は、Flycast 用のディスクでは動かない(まだ直していない)。
+読み手は PC も Flycast も `tools/regress/host/script.h` の1つになった。`goto` は、どちらでも方向ボタンを押して進む(`mapgo.h`)。
+
+### パッドで通る道の試験(2026-12-23)
+
+台本 `p1`〜`p8`(`scen.py`)。PC の版で、次の道をパッドの操作だけで通した。
+
+| 台本 | 内容 |
+|---|---|
+| `p1_*` | Try again? の YES 12回と NO、連打、FAILED の間のポーズ、逆走の表示 |
+| `p2_*` | エンディングを9つの時点で START で飛ばす、最後まで見る、途中のソフトリセット |
+| `p3_*` | OPTIONS の値が次の営業に効くか。`p3_again` は `p3_set` と同じ `cardfile=` で続けて走らせ、再起動の後を見る |
+| `p4_*` | クレイジーX 25ステージの直前のプレイの再生 |
+| `p5_*` | 客を乗せた営業の再生、カードへの保存と読込。`p5_load0`〜`2` は `p5_save` と同じ `cardfile=` で続けて走らせる |
+| `p6_*` | どの画面からのソフトリセットも3秒以内にタイトルへ戻る、書込中のふた |
+| `p7_*` | ポーズの全項目 |
+| `p8_*` | ステージの残り数と区間のアナウンス |
+
+PC だけの設定(`tools/regress/host/bot.h`): `hear=1` 声、曲、音量、振動、営業の条件を記録に出す。`bot=` 客と行き先の所へ車を置く。`turn=1` 逆走させる。`lid=秒` ふたを開ける。車を置き直すので、`bot=` の走りは人の運転ではない。
 
 ## 1. 結果(2026-12-22)
 
@@ -141,7 +158,7 @@ bash tools/soak/build_host.sh SRC_DIR          O=名前 PATCHES="a.diff b.diff" 
 bash tools/soak/run.sh 名前 台本...             "all" で全部、-- KEY=VALUE で設定を足す
 bash tools/soak/fault.sh 名前 [回数]            故障の注入
 bash tools/soak/addr.sh 名前 < 記録             番地を関数と行に直す
-bash tools/soak/build_dc.sh TAG=台本...         Flycast 用のディスク (build/disc/TAG)
+bash tools/soak/build_dc.sh TAG=台本...         Flycast 用のディスク (build/disc/TAG。OUT= SCRIPTS= WORK= で場所を変える)
 python tools/soak/scen.py build/work_soak/s    台本を作り直す
 python tools/soak/ground.py DATA 街 X Z        その場所にあるはずの地面を調べる
 ```
@@ -149,4 +166,4 @@ python tools/soak/ground.py DATA 街 X Z        その場所にあるはずの�
 - Flycast は Windows 側で `SHOTS=枚数 bash emulator/check.sh 秒数 TAG`。
 - データは `~/dc/soak/data` に写しがある。`~/dc/disc/root` が変わったら写し直す。`build_dc.sh` は `~/dc/soak/dc/root` があると使い回すので、データが変わったら消す。
 - 終了コード: 0 完了、1 ASan / UBSan、3 検査の指摘、4 `main` が終了、5 台本の時間切れ、6 停止。5 は台本側の誤りのことも多い。
-- 台本の言葉と設定の一覧は `tools/soak/host/script.h`。`hook.py` は `viewer.c` の写しだけを書き換える。元の行が変わると、行を示して止まる。
+- 台本の言葉と設定の一覧は `tools/regress/host/script.h` と `bot.h`。`hook.py` は `viewer.c` の写しだけを書き換える。元の行が変わると、行を示して止まる。

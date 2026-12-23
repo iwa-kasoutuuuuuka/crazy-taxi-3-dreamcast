@@ -20,6 +20,7 @@ static CxLoop want[LOOPS];
 static int nwant;
 static struct { uint32_t id; int h; } loop[LOOPS];
 static const CxGame *game;
+static int count_was;                                       /* CxGame.counter during the countdown, else 0 */
 static int live;                                            /* a stage is running: only then are the streams 1 and 2 ours */
 
 static int rd_disc(void *u, uint32_t off, void *dst, uint32_t len) { file_t f = *(file_t *)u; return !(fs_seek(f, off, SEEK_SET) == (off_t)off && fs_read(f, dst, len) == (ssize_t)len); }
@@ -38,7 +39,7 @@ static void take(file *f, const char *fn) {
 void stage_sound_stop(void) {
     for(int i = 0; i < LOOPS; i++) { if(loop[i].id) aud_stop(loop[i].h); loop[i].id = 0; }
     if(live) { aud_stream_close(LONG); aud_stream_close(CHEER); }
-    live = nwant = crowd = 0; asked = -1;
+    live = nwant = crowd = count_was = 0; asked = -1;
 }
 void stage_sound_load(int s) {
     static int had_crowd, small;
@@ -93,7 +94,9 @@ void stage_sound_step(const CxGame *g, const CxOut *x, const GameOut *o) {
     static const float far_z[3] = { -2097, -5097, -7097 };  /* 1A2654.. */
     float p[3], r[3][3];
     live = 1; game = g; drive_pose(p, r);
-    if(x->state == CX_READY) { crowd = over = leaps = nwant = 0; asked = -1; say_was = x->left; say_t = -1; check_n = check_t = 0; return; }
+    /* the first step of a round, also of one more try: CX_READY itself is never seen here, cx_step2 leaves it in its first step */
+    if(!g->phase && g->counter > count_was) { crowd = over = leaps = nwant = 0; asked = -1; say_was = x->left; say_t = -1; check_n = check_t = 0; }
+    count_was = g->phase ? 0 : g->counter;
     if(x->state == CX_RUN) { if(stage == 8 || stage == 20 || stage == 23 || stage == 24) say_left(stage < 23 ? 0 : stage - 22, x->left); if(stage == 22) say_point(x); }
     if(stage >= 0 && stage < 32 && ST(stage) & CROWD_STAGES && !over) {
         if(!crowd) crowd = 70;                              /* 81970 */

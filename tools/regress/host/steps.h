@@ -2,6 +2,7 @@
 #include "padq.h"
 #include "drive.h"
 #include "drive_replay.h"
+#include "crazyx_ref.h"
 #include "ui.h"
 #include "traffic_ref.h"
 #include "audio.h"
@@ -50,7 +51,15 @@ static void one(void) {
     drive_pose(p, r); (void)t0;
     fprintf(f_step, "%d %.4f %.4f %.4f %.3f %d %d %08x", gsteps, p[0], p[1], p[2], drive_kmh(), drive_state(), drive_gear(), traffic_sum());
 }
-int __wrap_drive_step(int s, int a, int b, int d, int r, int h) { int e = __real_drive_step(s, a, b, d, r, h); if(fps_n > 0) { one(); fprintf(f_step, " %d %d %d %d%d%d\n", s, a, b, !!d, !!r, !!h); } return e; }
+#ifdef SOAK
+static int bot_jump(void), bot_set(const char *);
+static void bot_city(Game *, const GameIn *, const GameOut *), bot_stage(CxGame *, const GameIn *, const GameOut *, const CxOut *);
+#else
+#define bot_jump() 0
+#define bot_city(g, i, o) ((void)0)
+#define bot_stage(g, i, o, x) ((void)0)
+#endif
+int __wrap_drive_step(int s, int a, int b, int d, int r, int h) { int j = bot_jump(), e = j | __real_drive_step(s, a, b, d, r, h); if(fps_n > 0) { one(); fprintf(f_step, " %d %d %d %d%d%d\n", s, a, b, !!d, !!r, !!h); } return e; }
 void __wrap_drive_replay_step(const RpyCar *q, int cut) { __real_drive_replay_step(q, cut); if(fps_n > 0) { one(); fprintf(f_step, " %d\n", cut); } }
 void __wrap_hud_step(const hud_state_t *s) {
     static char was[400]; char b[400];
@@ -61,9 +70,6 @@ void __wrap_hud_step(const hud_state_t *s) {
 }
 static menu_t *menu_now; static int step_n; int host_see;
 int __wrap_menu_step(menu_t *m, uint32_t p) {
-#ifdef SOAK
-    if(host_goto >= 0 && m->screen == MENU_STAGES) { int last = m->kind ? m->nreplays : m->nstages; m->cursor = host_goto >= 90 ? last : !m->kind ? host_goto : host_goto + (host_goto >= (m->nreplays == 17)); host_goto = -1; }      /* replays: without the MEMORY CARD row */
-#endif
     int e = __real_menu_step(m, p); if(p && fps_n > 0) fprintf(stdout, "MENUKEY %x\n", p); menu_now = m;
     if(host_see) { static int was[7]; int now[7] = { m->screen, m->cursor, m->driver, m->ride, m->minutes, m->another_day, m->wait }; if(memcmp(was, now, sizeof now)) { memcpy(was, now, sizeof now); printf("AT screen %d row %d driver %d ride %d minutes %d day %d wait %d at %d\n", m->screen, m->cursor, m->driver, m->ride, m->minutes, m->another_day, m->wait, step_n); } step_n++; }
     return e; }
@@ -76,33 +82,23 @@ void __real_pause_init(pause_t *, int, int, int);
 void __wrap_pause_init(pause_t *p, int a, int b, int c) { __real_pause_init(p, a, b, c); say("PAUSE"); }
 
 /* ---- the way to the end without driving there (clear=, earn=), and what the menus let one reach */
-#include "crazyx_ref.h"
 #include "progress.h"
 int host_clear = -1, host_earn = -1;
 void __real_cx_step2(CxGame *, const GameIn *, const CxCar *, GameOut *, CxOut *); void __real_game_step(Game *, const GameIn *, GameOut *);
 void __wrap_cx_step2(CxGame *g, const GameIn *in, const CxCar *c, GameOut *o, CxOut *x) {
     if(host_clear >= 0 && g->state == CX_RUN) { g->state = CX_CLEAR; g->frames = 0; g->drive = 0; if(g->s->kind == CXK_TIME) g->elapsed = host_clear; else { g->value = host_clear; if(g->ob) g->ob->value = host_clear; } host_clear = -1; }
-    __real_cx_step2(g, in, c, o, x);
+    __real_cx_step2(g, in, c, o, x); bot_stage(g, in, o, x);
 }
 void __wrap_game_step(Game *g, const GameIn *in, GameOut *o) {
-    __real_game_step(g, in, o);
+    __real_game_step(g, in, o); bot_city(g, in, o);
     if(host_earn >= 0 && g->phase == 1) { g->total = host_earn; host_earn = -1; g->result = 1; o->total = g->total; o->rank = game_rank(g->total); o->phase = GP_RESULT; }
 }
-static int map_from[MAP_EXIT + 1]; static uint32_t map_by[MAP_EXIT + 1];
-static uint32_t map_reach(int at, uint32_t open) {      /* every place the direction pad leads to from here */
-    static const uint32_t way[8] = { UI_BTN_UP, UI_BTN_DOWN, UI_BTN_LEFT, UI_BTN_RIGHT, UI_BTN_UP | UI_BTN_LEFT, UI_BTN_UP | UI_BTN_RIGHT, UI_BTN_DOWN | UI_BTN_LEFT, UI_BTN_DOWN | UI_BTN_RIGHT };
-    int q[MAP_EXIT + 1], n = 0; uint32_t seen = 1u << at; q[n++] = at; map_from[at] = -1;
-    for(int i = 0; i < n; i++) for(int k = 0; k < 8; k++) { int t = map_move(q[i], way[k], open); if(!(seen >> t & 1)) { seen |= 1u << t; map_from[t] = q[i]; map_by[t] = way[k]; q[n++] = t; } }
-    return seen;
-}
-static int map_go(int to, uint32_t *b) {
-    if(!menu_now || menu_now->screen != MENU_STAGES || to < 0 || to > MAP_EXIT) return -1;
-    if(menu_now->cursor == to) return 1;
-    if(!(map_reach(menu_now->cursor, menu_now->open) >> to & 1)) return -1;
-    while(map_from[to] != menu_now->cursor) to = map_from[to];
-    uint32_t w = map_by[to]; *b = (w & UI_BTN_UP ? CONT_DPAD_UP : 0) | (w & UI_BTN_DOWN ? CONT_DPAD_DOWN : 0) | (w & UI_BTN_LEFT ? CONT_DPAD_LEFT : 0) | (w & UI_BTN_RIGHT ? CONT_DPAD_RIGHT : 0); return 0;
-}
+#include "mapgo.h"
 static void say_state(const char *s) {
     printf("STATE %s: level %d cleared %x open %x reach %x day %d drivers %d rides %d map %d state %d dirty %d\n", s, prog_level(), prog_cleared_stages(), prog_open_stages(),
         menu_now && menu_now->screen == MENU_STAGES ? map_reach(menu_now->cursor, menu_now->open) & 0x1ffffff : 0, prog_unlock_day(), prog_unlock_drivers(), prog_free_rides(), prog_dest_map(), prog_state(), prog_dirty());
 }
+
+#ifdef SOAK
+#include "bot.h"
+#endif

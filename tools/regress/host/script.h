@@ -1,5 +1,4 @@
-/* tools/regress: copy of tools/soak/host/script.h of 2026-12-22, one word more: "shot NAME" = picture of the next frame.
- * script.h - the player: reads an input script, sets the pads. Shared by host.c (PC) and dcscript.h (Dreamcast). Words: docs/SOAK.md.
+/* script.h - the player: reads an input script, sets the pads. The only reader: host.c (PC, regression check and soak test) and tools/soak/dc/dcscript.h (Dreamcast, built by tools/soak/build_dc.sh). Words: docs/SOAK.md.
  * The including file gives: clk, LOGN, LINES, want_all, printf (plain), finish(code), at_title(), mark(compare), mem_report(text), set_machine("key=value") */
 static uint32_t rs = 1; static uint32_t rnd(void) { rs ^= rs << 13; rs ^= rs >> 17; return rs ^= rs << 5; }     /* one stream for the script */
 static double kv(const char *s) { const char *q = strchr(s, '='); return q ? atof(q + 1) : 0; }
@@ -7,8 +6,9 @@ static double kv(const char *s) { const char *q = strchr(s, '='); return q ? ato
 static char lg[LOGN + 4096]; static size_t ln, lp;      /* everything the game said; the script has read up to lp */
 static int script_over, screen_now = -1;                             /* menu picture on show, -1 = something else */
 static void heard(const char *s);
+static double moved_at;
 #ifdef SOAK
-static double moved_at, pressed_at; static int host_goto = -1;
+static double pressed_at;
 #endif
 int host_printf(const char *f, ...) {
     char b[2048]; va_list a; va_start(a, f); int n = vsnprintf(b, sizeof b, f, a); va_end(a);
@@ -25,7 +25,7 @@ int host_printf(const char *f, ...) {
 }
 
 /* ---------------------------------------------------------------- the player */
-static int map_go(int to, uint32_t *b); static void say_state(const char *s); extern int host_clear, host_earn, host_see;
+static int map_go(int to, uint32_t *b), bot_set(const char *); static void say_state(const char *s); extern int host_clear, host_earn, host_see;
 static cont_state_t pad[4]; static char *line[LINES]; static int nline, pc, fresh = 1; static double t0, tmo = 400; static struct { int from, left; } loop[8]; static int nloop, press_n;
 static uint32_t btn(const char *s) {
     static const struct { const char *n; uint32_t b; } K[] = { { "START", CONT_START }, { "UP", CONT_DPAD_UP }, { "DOWN", CONT_DPAD_DOWN }, { "LEFT", CONT_DPAD_LEFT }, { "RIGHT", CONT_DPAD_RIGHT }, { "A", CONT_A }, { "B", CONT_B }, { "X", CONT_X }, { "Y", CONT_Y } };
@@ -36,6 +36,9 @@ static uint32_t btn(const char *s) {
 static void set(const char *s) {
     if(!strncmp(s, "seed=", 5)) { rs = (uint32_t)kv(s) * 2654435761u | 1; set_machine(s); } else if(!strncmp(s, "timeout=", 8)) tmo = kv(s);
     else if(!strncmp(s, "demo=", 5)) host_demo = (int)kv(s); else if(!strncmp(s, "poke=", 5)) host_poke = (int)kv(s); else if(!strncmp(s, "time=", 5)) host_time = (int)kv(s); else if(!strncmp(s, "unlock=", 7)) host_unlock = 1; else if(!strncmp(s, "clear=", 6)) host_clear = (int)kv(s); else if(!strncmp(s, "earn=", 5)) host_earn = (int)kv(s); else if(!strncmp(s, "see=", 4)) host_see = (int)kv(s);
+#ifdef SOAK
+    else if(bot_set(s)) ;
+#endif
     else if(!set_machine(s)) { printf("SCRIPT line %d: %s?\n", pc + 1, s); finish(5); }
 }
 static struct { uint32_t b; int st; int x, y, l, r; } mk; static int mk_n; static char mk_kind[16];
@@ -69,9 +72,6 @@ static void script(void) {
         if(!strcmp(a[0], "press")) pressed_at = clk;
 #endif
         if(!strcmp(a[0], "press")) { int k = n > 2 ? atoi(a[2]) : 1; if(press_n++ < k) { pad[0].buttons |= btn(a[1]); return; } pad[0].buttons &= ~btn(a[1]); if(press_n < k + 3) return; NEXT }     /* k pictures down, 2 up */
-#ifdef SOAK
-        if(!strcmp(a[0], "goto")) { if(!press_n++) { if(clk < moved_at + 1.0) { press_n = 0; return; } host_goto = atoi(a[1]); return; } if(press_n < 4) return; NEXT }      /* row of the stages or replays; 99 = EXIT */
-#endif
         if(!strcmp(a[0], "hold")) { pad[0].buttons = btn(a[1]); NEXT }
         if(!strcmp(a[0], "stick")) { pad[0].joyx = atoi(a[1]); pad[0].joyy = atoi(a[2]); NEXT }
         if(!strcmp(a[0], "trig")) { pad[0].ltrig = atoi(a[1]); pad[0].rtrig = atoi(a[2]); NEXT }
@@ -92,7 +92,8 @@ static void script(void) {
                 return; }
 #endif
             int k = ++press_n % 90; pad[0].buttons = k == 5 ? CONT_START : k == 40 || k == 80 ? CONT_B : 0;       /* the menus take no button while their rows slide in */ return; }
-        if(!strcmp(a[0], "goto")) { if(press_n++ % 5) { pad[0].buttons = 0; if(press_n % 5) return; } int e = map_go(atoi(a[1]), &pad[0].buttons); if(!e) return; pad[0].buttons = 0; if(e < 0) { printf("SCRIPT line %d: no way to %s on the map\n", pc + 1, a[1]); finish(5); } NEXT }      /* the map of the stages: by the buttons of a player, one step in 5 pictures */
+        if(!strcmp(a[0], "goto") && !press_n && screen_now == 5 && clk < moved_at + 1.0) return;
+        if(!strcmp(a[0], "goto")) { if(press_n++ % 5) { pad[0].buttons = 0; if(press_n % 5) return; } int e = map_go(atoi(a[1]), &pad[0].buttons); if(!e) return; pad[0].buttons = 0; if(e < 0) { printf("SCRIPT line %d: no way to %s on the map\n", pc + 1, a[1]); finish(5); } NEXT }      /* the map of the stages or the list of the replays (99 = EXIT): by the buttons of a player, one step in 5 pictures */
         if(!strcmp(a[0], "state")) { say_state(rest_); NEXT }      /* what is open: the numbers of the menu, and the stages the cursor can get to */
         if(!strcmp(a[0], "shot")) { if(!press_n++) { shot_name(a[1]); return; } NEXT }
         if(!strcmp(a[0], "mem")) { mem_report(rest_); NEXT }

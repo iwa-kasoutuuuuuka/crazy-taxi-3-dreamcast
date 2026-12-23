@@ -41,4 +41,33 @@ void host_snd(const char *what, unsigned id); void host_music(int n); void host_
 #define sound_play(id) host_snd("play", id)
 #define sound_long(id) host_snd("long", id)
 #define sound_voices(f, p, d) ((void)(f), host_voices(p, d))
+#ifdef SOAK                                             /* bot.h: what one would hear */
+int host_say(unsigned id); void host_long(unsigned id); void host_go(void); void host_city(int c, int s); void host_volume(int m, int e, int v); void host_mute(int on);
+#undef sound_long
+#undef sound_go
+#undef sound_city
+#undef sound_volume
+#undef sound_mute
+#undef sound_say_now
+#define sound_say(id) host_say(id)
+#define sound_say_now(id) host_say(id)
+#define sound_long(id) host_long(id)
+#define sound_go() host_go()
+#define sound_city(c, b) host_city(c, b)
+#define sound_volume(m, e, v) host_volume(m, e, v)
+#define sound_mute(n) host_mute(n)
+#include "disc.h"                                       /* set lid=N: open for N seconds */
+void host_disc_init(void (*show)(const char *), void (*leave)(void)); int host_disc_lost(void); void host_disc_wait(void);
+#define disc_init host_disc_init
+#define disc_lost host_disc_lost
+#define disc_wait host_disc_wait
+#ifdef main                                             /* viewer.c: the real announcer of the stages, stagesnd.c */
+#include "stage_sound.h"
+#undef stage_sound_load
+#undef stage_sound_step
+void host_stage_load(int s); void host_stage_step(const CxGame *g, const CxOut *x, const GameOut *o);
+#define stage_sound_load(s) host_stage_load(s)
+#define stage_sound_step(g, x, o) host_stage_step(g, x, o)
+#endif
+#endif
 #endif

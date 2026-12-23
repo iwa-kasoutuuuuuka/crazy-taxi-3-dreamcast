@@ -1854,7 +1854,7 @@ static void run_options(int screen) {
             if(ev == OPT_EV_APPLY) sound_volume(prog_volume(PROG_VOL_MUSIC), prog_volume(PROG_VOL_SE), prog_volume(PROG_VOL_VOICE));
             if(ev == OPT_EV_EXIT) leave = 1;
         }
-        if(quit_all) break;
+        if(quit_all) { for(int k = 0; k < 4 && opt_step(&o, UI_BTN_B) != OPT_EV_EXIT; k++) ; break; }      /* as B: what was not confirmed is undone, the rest is saved */
         crash_watchdog(10);
         do_sound(NULL, 0, 0);
         wait_pvr();
@@ -2366,7 +2366,7 @@ static void run_notices(int from, int to) {
     if(from >= to) return;
     crash_stage("notice");
     sound_scene(-1); sound_quiet();                     /* makes room in the sound memory */
-    for(int k = from; k < to; k++) {
+    for(int k = from; k < to && !quit_all; k++) {
         char fn[20];
         end_note_t n;
         wait_pvr(); sprintf(fn, "/cd/note%d.pak", k);
@@ -2381,6 +2381,7 @@ static void run_notices(int from, int to) {
                 for(int j = 0; j < n.nsnd; j++) if(n.snd[j] == END_SND_LONG) sound_long(n.snd[j]); else if(!sound_say(n.snd[j])) sound_play(n.snd[j]);
             }
             if(!done) end_scene(&n, NULL, -1);
+            pad_press(NULL); if(quit_all) break;        /* no other button does anything */
         }
         wait_pvr(); sound_bank(NULL); end_free(END_NOTE0 + k);
     }
@@ -2393,7 +2394,7 @@ static void run_over(void) {                            /* 0x24D20, 0x24D60: 120
     if(!ui_load_file(UI_SET_OVER, "/cd/over.pak")) return;
     printf("GAME OVER\n"); sound_say(END_SAY_OVER);
     uint64_t last = timer_us_gettime64();
-    for(int t = 0; t <= 120; ) { int n = menu_steps(&last); t += n; progress(n); end_scene(NULL, NULL, t); }
+    for(int t = 0; t <= 120; ) { int n = menu_steps(&last); t += n; progress(n); end_scene(NULL, NULL, t); pad_press(NULL); if(quit_all) break; }
     wait_pvr(); ui_free(UI_SET_OVER); hud_reset();
 }
 /* the replay behind the staff roll: 0x7A0B7 picks it by city and vehicle. 0 = not on the disc */

@@ -1,9 +1,10 @@
-/* dcscript.h - Dreamcast side of host/script.h: /cd/soak.txt is the script, the pads of the game are what it says; the log goes to the serial port as before.
+/* dcscript.h - Dreamcast side of tools/regress/host/script.h, the one reader of the scripts: /cd/soak.txt is the script, the pads of the game are what it says; the log goes to the serial port as before.
  * hook.py puts this into a copy of viewer.c, build_dc.sh builds it. */
 #include <stdarg.h>
 #include <ctype.h>
 int host_printf(const char *, ...) __attribute__((format(printf, 1, 2)));
-int host_demo, host_poke, host_time = -1, host_unlock;
+int host_demo, host_poke, host_time = -1, host_unlock, host_clear = -1, host_earn = -1, host_see;
+static menu_t *menu_now;                                /* hook.py: the menu of the game, for goto */
 static double soak_clk; static int want_all, soak_titles; static int script_over; static size_t s_heap, s_vram;
 #define clk soak_clk
 #define script soak_script
@@ -22,6 +23,7 @@ static double soak_clk; static int want_all, soak_titles; static int script_over
 #define rnd soak_rnd
 #define mark soak_mark
 #define finish soak_finish
+#define SOAK                                            /* waits while the rows of a menu slide, leaves a round by the pause menu */
 #define LOGN (32 * 1024)
 #define LINES 2500
 static void finish(int code) { if(!script_over) printf("SOAK end %d [%.1f]\n", code, clk); script_over = 1; }
@@ -32,8 +34,15 @@ static void mark(int compare) {
     if(compare) printf("%s [%.1f]: heap %+ld VRAM free %+ld\n", (size_t)m.uordblks == s_heap && v == s_vram ? "SAME" : "GROWTH", clk, (long)m.uordblks - (long)s_heap, (long)v - (long)s_vram);
     s_heap = m.uordblks; s_vram = v;
 }
-static int set_machine(const char *s) { (void)s; return 1; }        /* disc and card troubles exist only on the PC */
+static int set_machine(const char *s) { (void)s; return 1; }        /* disc and card troubles, clear=, hear=, bot= ... exist only on the PC */
+static int bot_set(const char *s) { (void)s; return 0; }
+static void heard(const char *s) { (void)s; }
+static void shot_name(const char *s) { printf("SHOT [%.1f] %s\n", clk, s); }                 /* no picture: the time for the ones of emulator/run.ps1 */
+#include "mapgo.h"
+static void say_state(const char *s) { printf("STATE %s: level %d day %d drivers %d dirty %d\n", s, prog_level(), prog_unlock_day(), prog_unlock_drivers(), prog_dirty()); }
 #include "script.h"
+#undef SOAK
+#define pads_take(d, n) 0                               /* the states between two pictures come from the real pad: the script holds for the whole picture */
 static void soak_input(cont_state_t *in) {
     static int ready; static char text[20000];
     soak_clk = timer_us_gettime64() * 1e-6;

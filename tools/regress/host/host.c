@@ -271,10 +271,11 @@ static void mark(int compare) {
     } else if(compare) printf("SAME heap %zu in %d, VRAM %zu\n", live, nlive, vtop);
     n0 = by_site(s0); l0 = live; v0 = vtop; k0 = nlive; f0 = nfd;
 }
+extern uint8_t card_mem[8][256][512];                   /* the blocks of the replays, fakevmu.c */
 static char card_file[300];                             /* cardfile=: the card in the first place, kept for the next run */
 static void finish(int code) {
     static int once; if(once++) _exit(code);
-    if(*card_file) { FILE *f = fopen(card_file, "wb"); if(f) { fwrite(&C[0], sizeof C[0], 1, f); fclose(f); } }
+    if(*card_file) { FILE *f = fopen(card_file, "wb"); if(f) { fwrite(&C[0], sizeof C[0], 1, f); fwrite(card_mem[0], sizeof card_mem[0], 1, f); fclose(f); } }
     char b[600]; snprintf(b, sizeof b, "%s/stat.txt", out); FILE *f = fopen(b, "w"); code = code ? code : checks ? 3 : 0;
     fprintf(f, "exit %d\nframes %d\nseconds %.2f\nchecks %d\nta_max %zu\nta_max_at %d\nta_size %zu\noverflow %d\nbad_vertices %d\nbad_textures %d\nram_refused %d\nvram_refused %d\nheap_peak %zu\nheap_end %zu\nvram_free_min %zu\nfiles_max %d\ndisc_opens %d\ndisc_reads %d\ndisc_seeks %d\ndisc_kb %lld\nverts_mean %lld\ntris_mean %lld\nshots %d\n",
         code, frame, clk, checks, ta_max, ta_max_at, vbytes, over, bad_v, bad_t, mem_failed, vfailed, peak, live, vlow, fd_max, nopen, nread, nseek, rbytes / 1024, sum_v / (frame ? frame : 1), sum_t / (frame ? frame : 1), nshot);
@@ -304,7 +305,7 @@ static int set_machine(const char *s) {
         else if(!strncmp(v, "wrerr", 5)) c->wrerr = atoi(v + 5); else if(!strcmp(v, "garble")) for(int i = 0; i < 2; i++) { if(c->on[i]) memset(c->d[i] + 700, 0x5a, 64); } else if(!strcmp(v, "empty")) { memset(c->on, 0, sizeof c->on); c->freeb = 200; } else if(!strcmp(v, "swap")) { card_t t = C[0]; C[0] = C[1]; C[1] = t; C[0].plug = 1; C[1].plug = 0; }     /* another card in the same place; the first one waits in C[1] */
         else if(!strncmp(v, "ver", 3)) { for(int i = 0; i < 2; i++) if(c->on[i]) c->d[i][640 + 4] = (uint8_t)atoi(v + 3); }     /* number of the format */
         else return 0; }
-    else if(!strncmp(s, "cardfile=", 9)) { snprintf(card_file, sizeof card_file, "%s", s + 9); FILE *f = fopen(card_file, "rb"); if(f) { if(fread(&C[0], sizeof C[0], 1, f) != 1) C[0] = (card_t){ .plug = 1, .freeb = 200 }; fclose(f); } }
+    else if(!strncmp(s, "cardfile=", 9)) { snprintf(card_file, sizeof card_file, "%s", s + 9); FILE *f = fopen(card_file, "rb"); if(f) { if(fread(&C[0], sizeof C[0], 1, f) != 1) C[0] = (card_t){ .plug = 1, .freeb = 200 }; else if(fread(card_mem[0], sizeof card_mem[0], 1, f) != 1) memset(card_mem[0], 0, sizeof card_mem[0]); fclose(f); } }
     else return 0;
     return 1;
 }
