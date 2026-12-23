@@ -68,10 +68,11 @@ int __wrap_sem_post(sem_t *s) { ++*(int *)s; for(int i = 0; i < nth; i++) if(T[i
 int __wrap_pthread_mutex_lock(pthread_mutex_t *m) { while(*(volatile int *)m) rest(2e-4); *(int *)m = me + 1; return 0; }
 int __wrap_pthread_mutex_unlock(pthread_mutex_t *m) { if(*(int *)m != me + 1) check("unlock of a lock of thread %d", *(int *)m - 1); *(int *)m = 0; return 0; }
 typedef struct { void *(*f)(void *); void *a; int n; } born_t;
-static void *entry(void *p) { born_t b = *(born_t *)p; free(p); me = b.n; __real_pthread_mutex_lock(&big); while(cur != me) pthread_cond_wait(&T[me].cv, &big); b.f(b.a); T[me].used = 0; T[me].on = NULL;
+static void *entry(void *p) { born_t b = *(born_t *)p; me = b.n; __real_pthread_mutex_lock(&big); while(cur != me) pthread_cond_wait(&T[me].cv, &big); b.f(b.a); T[me].used = 0; T[me].on = NULL;
     int k = -1; for(int i = 0; i < nth; i++) if(T[i].used && !T[i].on && (k < 0 || T[i].wake < T[k].wake)) k = i;
     if(k >= 0) { cur = k; pthread_cond_signal(&T[k].cv); } __real_pthread_mutex_unlock(&big); return NULL; }
-void *thd_create(bool d, void *(*f)(void *), void *a) { pthread_t t; born_t *b = malloc(sizeof *b); (void)d; if(nth >= NT) return NULL; b->f = f; b->a = a; b->n = nth; pthread_cond_init(&T[nth].cv, NULL); T[nth].used = 1; T[nth].wake = clk; T[nth].on = NULL; nth++; pthread_create(&t, NULL, entry, b); pthread_detach(t); return b; }
+static born_t born[NT];      /* not malloc: the refusals are meant for the game */
+void *thd_create(bool d, void *(*f)(void *), void *a) { pthread_t t; born_t *b; (void)d; if(nth >= NT) return NULL; b = &born[nth]; b->f = f; b->a = a; b->n = nth; pthread_cond_init(&T[nth].cv, NULL); T[nth].used = 1; T[nth].wake = clk; T[nth].on = NULL; nth++; pthread_create(&t, NULL, entry, b); pthread_detach(t); return b; }
 uint64_t timer_us_gettime64(void) { return (uint64_t)(clk * 1e6 + (fps_n > 0 ? 5 : 0)); }
 time_t __wrap_time(time_t *t) { time_t v = 1000000000 + (time_t)clk; if(t) *t = v; return v; }
 

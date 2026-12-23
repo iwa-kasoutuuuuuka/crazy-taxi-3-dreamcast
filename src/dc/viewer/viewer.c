@@ -380,7 +380,8 @@ static int load_man(int n) {                            /* driver 0..11, the num
     const ctpk_header_t *h = (const ctpk_header_t *)pak;
     if(!f || !mot || !pak || !ct_motions_open(&mots, mot, nt) || ct_char_open(&man, f, pak, np) <= 0) { printf("CT3DC: no driver\n"); return 0; }
     mtex = (const ctpk_texture_t *)(pak + h->texture_dir_offset);
-    mtx_addr = calloc(h->texture_count, sizeof(*mtx_addr)); man_texn = h->texture_count;
+    if(!(mtx_addr = calloc(h->texture_count, sizeof(*mtx_addr)))) { printf("CT3DC: no memory for the driver\n"); return 0; }
+    man_texn = h->texture_count;
     for(uint32_t i = 0; i < h->texture_count; i++) {    /* the file is in memory already */
         uint32_t n = (mtex[i].size + 31) & ~31u;
         if(!(mtx_addr[i] = pvr_mem_malloc(n))) { printf("CT3DC: VRAM full at the driver\n"); return 0; }
@@ -2149,9 +2150,7 @@ static CxPlay *things;
 static void *things_mem;
 static int things_ok;                                   /* 0 = not yet, -1 = not in this replay */
 static void things_drop(void) { free(things); free(things_mem); things = NULL; things_mem = NULL; things_ok = 0; }
-static void things_step(const RpyCar *c) {              /* after drive_replay_step */
-    static GameOut o;
-    CxOut x;
+static void things_open(void) {                         /* a shortened file: the steps before its beginning are done again, up to half a second. Called before the music starts */
     if(!things_ok) {
         things_ok = -1;
         if(!cxg.ob || cx_rule(CXR_BAT) || !(things = malloc(sizeof(*things)))) return;
@@ -2159,6 +2158,11 @@ static void things_step(const RpyCar *c) {              /* after drive_replay_st
         while(!(things_mem = malloc(room)) && room > 64 * 1024) room /= 2;
         if(things_mem && cxpOpen(things, &cxobj, cx_stage(cx_now)->stage, &cx_world, rp->evs ? rp->evSeed : cx_seed, rp->first, rp->ev, (int)rp->evs, things_mem, room)) things_ok = 1;
     }
+}
+static void things_step(const RpyCar *c) {              /* after drive_replay_step */
+    static GameOut o;
+    CxOut x;
+    things_open();
     if(things_ok < 0) return;
     cxpGo(things, &cxobj, (uint32_t)(rp->tick + 0.5f), c->pos, c->vel);
     memset(&x, 0, sizeof(x)); x.state = CX_RUN; x.left = cxobj.left; o.nsound = 0;
@@ -2212,8 +2216,9 @@ static int replay_open(int n) {                         /* number in REPLAY, -1 
     if(rtp) printf("REPLAY has the trains, %lu points\n", (unsigned long)rp->rails);
     return 1;
 }
+static uint32_t sky_block;                              /* the block of the recording sky_kept has seen last */
 static void record_start(void) {
-    rec_on = rec_ok = 0;
+    rec_on = rec_ok = 0; sky_kept.n = sky_kept.head = 0; sky_block = 0;
     static int half = 2; const int h = play.drivin && play.minutes > 5 ? 3 : 2;      /* ten minutes to be seen again from the start need half as much more */
     if(h != half) { free(rec_mem); free(act_mem); rec_mem = act_mem = NULL; half = h; }
     if(!rec_mem) rec_mem = memalign(32, REC_BYTES / 2 * h);
@@ -2227,6 +2232,7 @@ static void record_start(void) {
     if(!cx_rule(CXR_PINS)) { free(pins); free(pins_mem); pins = NULL; pins_mem = NULL; }
     if(pins) pinRecInit(pins, pins_mem, PIN_POINTS * sizeof(PinKey));
     memset(&rrec, 0, sizeof(rrec));                         /* it begins with the first step, when the lines are there */
+    if(fly_on && sky_kept.cap != (int)rec.cap + 2) { free(sky_kept.k); sky_kept.k = malloc((rec.cap + 2) * sizeof(SkyKey)); sky_kept.cap = sky_kept.k ? (int)rec.cap + 2 : 0; }      /* 50 KB, 75 for ten minutes. Without them a replay does the steps again */
     rec.city = play.city; rec_stage = cx_now; rec_night = play.another; rec_driver = play.driver; rec_on = 2;       /* 2: the first step begins a scene */
     tape_rec_start();
 }
@@ -2240,6 +2246,13 @@ static void record_rail(uint32_t tick) {                /* every RPA_STEP steps 
         arec.rail = &rrec;
     }
     rptRecTick(&rrec, tick, o);
+}
+/* after rpyRecTick: a new block of the recording has begun, a replay may start there one day. The list of events would be full after 23 minutes in LV: what came before the oldest state goes */
+static void record_sky(void) {
+    const Boats *b = drive_boats();
+    if(!fly_on || !b || rec.head + rec.count == sky_block) return;
+    sky_block = rec.head + rec.count; skyKeep(&sky_kept, rec.tick, &fly, b);
+    if(sky_kept.n && erec.n > CXE_WORDS - 128) cxeDrop(&erec, (uint32_t)sky_kept.k[sky_kept.head].step);
 }
 /* what the taxi touched in this step: a replay lets the things go by themselves and touches the same ones at the same time (crazyx_play.h) */
 static void record_things(uint32_t tick) {
@@ -2932,6 +2945,7 @@ load_failed:
     if(menus && !have_game) goto load_failed;           /* without the rules the round would never end */
     load_tick(); load_traffic(ci); load_tick(); load_people(ci); load_rail(ci);
     if(rp && rp_file) { film_n = 0; film_t = -1; ahead_scenes(); while(ra_busy()) { load_tick(); do_sound(NULL, 0, 0); thd_sleep(10); } }      /* the first cuts come within seconds */
+    sky_open(cx_now < 0 ? play.city : cx_stage(cx_now)->city, tseed + 1, load_tick);
     if(rp && !rp_file) tape_begin(rp_card ? rmNumber() : -1); else if(play.drivin && !rp) drivin_open();
     load_close();
     if(rp && rp_number > 2) sound_city(ci, SOUND_ENDING); else if(attract || (rp && rp_number >= 0)) sound_city(ci, SOUND_DEMO); else drive_song(ci);     /* after the last long read: the music needs aud_update */
@@ -2945,6 +2959,7 @@ load_failed:
     if(mode) { replay_close(); showing = 0; }
     have_replay_game = rp && have_game && (cx_now < 0 || cx_fares()); replay_state = 0;
     if(rp && tape_loaded()) tape_hud();
+    if(rp && !rp_file && cx_own()) things_open();
     if(rp) have_game = 0; else if(mode == 0 && !attract && !nscript) record_start();
     if(rp || mode || attract || !have_game) sound_go();   /* no countdown */
     int rp_step0 = steps;
@@ -3137,7 +3152,7 @@ load_failed:
                 int fell = drive_step(st, ac, br, pad.gear_d, pad.gear_r, pad.hop);
                 resets += fell; step_world(fell);
                 if(cx_now >= 0) cxo_camera(&batcam, &cxobj);
-                if(rec_on) { RpyCar c; drive_replay_get(&c); c.aux[0] = go.total; c.aux[1] = go.time; pass_keep(c.aux); record_things(rec.tick); record_knocks(rec.tick); rpyRecTick(&rec, &c, fell || rec_on == 2); rec_on = 1;
+                if(rec_on) { RpyCar c; drive_replay_get(&c); c.aux[0] = go.total; c.aux[1] = go.time; pass_keep(c.aux); record_things(rec.tick); record_knocks(rec.tick); rpyRecTick(&rec, &c, fell || rec_on == 2); rec_on = 1; record_sky();
                     if(rec.acts && (rec.tick - 1) % RPA_STEP == 0) { static RpaCar l[RPA_MAX]; rpaRecTick(&arec, rec.tick - 1, c.pos, l, drive_acts_get(l, RPA_MAX)); record_rail(rec.tick - 1); } }
                 steps++;
                 if(istep + 1 < nstep) step_view(steps - posed);

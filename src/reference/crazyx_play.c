@@ -11,6 +11,11 @@ void cxeCar(CxEvents *e, uint32_t tick, const float pos[3], const float vel[3]) 
     if (e->n + 7 >= CXE_WORDS - 48) return;                             /* 残りは当たりだけのために。その時の破片は、記録の車の速度で飛ぶ */
     e->w[e->n++] = word(tick, CXE_CAR); memcpy(e->w + e->n, pos, 12); memcpy(e->w + e->n + 3, vel, 12); e->n += 6;
 }
+void cxeDrop(CxEvents *e, uint32_t tick) {
+    int i = 0; while (i < e->n && e->w[i] >> 8 < tick) i += 1 + CXE_MORE(e->w[i] & 255);
+    if (i > e->n) i = e->n;
+    memmove(e->w, e->w + i, (size_t)(e->n - i) * sizeof *e->w); e->n -= i;
+}
 int cxeOk(const uint32_t *w, int n) {
     uint32_t t = 0; int i, k, more;
     if (n < 0 || n > CXE_WORDS) return 0;

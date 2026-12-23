@@ -8,10 +8,20 @@ void skyRecord(CxEvents *e, uint32_t tick, const Fly *f, const Boats *b, int32_t
     *was = f->timer; if (f->plane && f->aim) cxePoint(e, tick, f->aim == 2 ? CXE_TURN : CXE_PLANE, f->point);
     if (tick && b && b->city && b->timer == 1) cxeAdd(e, tick, CXE_SHIP);
 }
+static void fill(SkyKey *k, int32_t step, const Fly *f, const Boats *b) { k->step = step; k->plane = f->plane; k->frame = f->frame; k->seed = f->seed; memcpy(k->f, f, sizeof k->f); memcpy(k->b, b, sizeof k->b); }
+void skyKeep(SkyKept *r, uint32_t step, const Fly *f, const Boats *b) {
+    if (!r->k || r->cap < 1) return;
+    if (r->n >= r->cap) { r->head = (r->head + 1) % r->cap; r->n--; }
+    fill(&r->k[(r->head + r->n++) % r->cap], (int32_t)step, f, b);
+}
+const SkyKey *skyFrom(const SkyKept *r, uint32_t first) {
+    int i; for (i = r->n - 1; i >= 0; i--) { const SkyKey *k = &r->k[(r->head + i) % r->cap]; if ((uint32_t)k->step <= first + 1) return k; }
+    return NULL;
+}
 static void take(SkyPlay *p) {
-    SkyKey *k; int i;
+    int i;
     if (p->keys >= p->cap) { for (i = 0; i < p->cap / 2; i++) p->key[i] = p->key[i * 2]; p->keys = p->cap / 2; p->every *= 2; }      /* 普通の記録(8分)では起きない。以後、戻した時に飛行機の道筋が少し変わりうる */
-    k = &p->key[p->keys++]; k->step = p->at; k->plane = p->f.plane; k->frame = p->f.frame; k->seed = p->f.seed; memcpy(k->f, &p->f, sizeof k->f); memcpy(k->b, &p->b, sizeof k->b);
+    fill(&p->key[p->keys++], p->at, &p->f, &p->b);
 }
 static void back(SkyPlay *p, int n) {                       /* n ステップを済ませた所か、それより前の、最も近い所へ */
     int lo = 0, hi = p->keys; const FlyPath rail = p->f.rail;       /* コースターの客はカメラで決まるので、戻さない */
@@ -37,21 +47,22 @@ static void one(SkyPlay *p, const float car[3], const float ahead[3], int below,
     p->horn |= p->b.horn;
     if ((!p->keys || p->key[p->keys - 1].step < k) && ((change && p->every == SKY_EVERY) || k - (p->keys ? p->key[p->keys - 1].step : 0) >= p->every)) take(p);
 }
-int skyOpen(SkyPlay *p, int city, uint32_t seed, uint32_t first, const uint32_t *ev, int n, void *mem, size_t bytes) {
+int skyOpen(SkyPlay *p, int city, uint32_t seed, uint32_t first, const uint32_t *ev, int n, const SkyKey *from, void *mem, size_t bytes, void (*idle)(void)) {
     static const float far_[3] = { 1e6f, 0, 1e6f }, up[3] = { 0, 1e6f, 0 }, z[3] = { 0, 0, 1.f }; int i;
-    memset(p, 0, sizeof *p); if (!mem || city < 0 || city > 2 || first > 0x20000) return 0;
+    memset(p, 0, sizeof *p); if (!mem || city < 0 || city > 2 || (first > 0x20000 && !from)) return 0;
     p->city = city; p->seed = seed; p->key = mem; p->cap = (int32_t)(bytes / sizeof(SkyKey)); if (p->cap > SKY_KEYS) p->cap = SKY_KEYS;
     if (p->cap < 2) return 0;
     p->every = SKY_EVERY;
     if (ev && n > 0 && cxeOk(ev, n)) {
-        for (i = 0; i < n; i++) { const int id = (int)(ev[i] & 255); if (id >= CXE_HELI && id <= CXE_TURN) note(p, (int)(ev[i] >> 8) + 1, id, i + 1); i += CXE_MORE(id); }
+        for (i = 0; i < n; i++) { const int id = (int)(ev[i] & 255); if (id >= CXE_HELI && id <= CXE_TURN && (!from || (int)(ev[i] >> 8) + 1 > from->step)) note(p, (int)(ev[i] >> 8) + 1, id, i + 1); i += CXE_MORE(id); }
         p->w = ev;
         p->known = 0x7fffffff;
     }
     back(p, 0);
+    if (from) { p->key[0] = *from; p->keys = 1; back(p, from->step); }
     if (first) {                                            /* 残っていない初めの部分 */
-        if (p->w) while (p->at < (int)first) one(p, far_, z, 0, up);
-        else for (; p->at < (int)first; p->at++) { p->f.told = 1 | 8; p->b.told = 1; flyStep(&p->f, far_, z, 0, up); boatStep(&p->b, far_); }      /* 飛行機は first から新しく飛ぶ */
+        if (p->w) while (p->at < (int)first) { one(p, far_, z, 0, up); if (idle && !(p->at & 511)) idle(); }
+        else for (; p->at < (int)first; p->at++) { if (idle && !(p->at & 511)) idle(); p->f.told = 1 | 8; p->b.told = 1; flyStep(&p->f, far_, z, 0, up); boatStep(&p->b, far_); }      /* 飛行機は first から新しく飛ぶ */
         if (p->known < p->at) p->known = p->at;
         if (!p->keys || p->key[p->keys - 1].step < p->at) take(p);
     }

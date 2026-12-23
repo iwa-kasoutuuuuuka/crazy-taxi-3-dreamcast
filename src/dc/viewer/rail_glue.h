@@ -9,6 +9,16 @@ static RpyPlay *rp; static void *rp_file;               /* further down in viewe
 static Fly fly; static int fly_on; static uint32_t fly_seed;
 static SkyPlay *sky; static void *sky_mem; static int sky_ok;      /* a replay of our own: helicopter, plane and boats are where they were. sky_ok: 0 not yet, -1 cannot */
 static void sky_drop(void) { free(sky); free(sky_mem); sky = NULL; sky_mem = NULL; sky_ok = 0; }
+static SkyKept sky_kept;                                /* of the last drive: how they were at the beginning of every block of the recording */
+static void *rp_card;                                   /* further down in viewer.c */
+/* Without a state of the recording (a file from the memory card) everything is done again from the first step of the drive: up to 1.4 s after half an hour. So it is called while the
+ * loading picture is there; rail_step does it for a replay that begins without loading */
+static void sky_open(int city, uint32_t seed, void (*idle)(void)) {
+    if(sky_ok || !rp || rp_file || !railpak.mem) return;
+    sky_ok = -1;
+    if((sky = malloc(sizeof(*sky))) && (sky_mem = malloc(SKY_KEYS * sizeof(SkyKey))) && skyOpen(sky, city, rp->evs ? rp->evSeed : seed, rp->first, rp->evs ? rp->ev : NULL, (int)rp->evs, rp_card ? NULL : skyFrom(&sky_kept, rp->first), sky_mem, SKY_KEYS * sizeof(SkyKey), idle)) sky_ok = 1;
+    else { sky_drop(); sky_ok = -1; }
+}
 static BoatSpray spray;
 static struct { const ctpk_dir_t *d; float m[4][3]; } railpart[RAIL_LIVE * RAIL_CARS * 3 + FLY_PARTS + BOAT_PARTS];
 static int nrailpart;
@@ -38,11 +48,7 @@ static void rail_step(void) {                           /* 1/60 s, after drive_s
     const Rail *r = drive_rails();
     drive_rail_layer(car_layer);
     if(fly_on) drive_blow(p, a);
-    if(fly_on && rp && !rp_file && !sky_ok) {
-        sky_ok = -1;
-        if((sky = malloc(sizeof(*sky))) && (sky_mem = malloc(SKY_KEYS * sizeof(SkyKey))) && skyOpen(sky, fly.city, rp->evs ? rp->evSeed : fly_seed, rp->first, rp->evs ? rp->ev : NULL, (int)rp->evs, sky_mem, SKY_KEYS * sizeof(SkyKey))) sky_ok = 1;
-        else { sky_drop(); sky_ok = -1; }
-    }
+    if(fly_on) sky_open(fly.city, fly_seed, NULL);
     if(fly_on && rp && sky_ok > 0) { Boats *b = (Boats *)drive_boats(); skyGo(sky, (uint32_t)(rp->tick + 0.5f), p, a, car_layer, eye, &fly, b); if(b) b->horn = sky->horn; }
     else if(fly_on) flyStep(&fly, p, a, car_layer, eye);
     { const Boats *b = drive_boats(); if(b) boatSpray(&spray, b, eye, zone_now, taxi_wet && eye[1] < wet_y); if(b && b->horn && nrailsay < 4) { railsay[nrailsay].sound = 0xA001D; memcpy(railsay[nrailsay++].at, b->at, 12); } }

@@ -17,6 +17,7 @@ typedef struct { uint32_t w[CXE_WORDS]; int n; } CxEvents;
 void cxeAdd(CxEvents *e, uint32_t tick, int id);
 void cxePoint(CxEvents *e, uint32_t tick, int id, const float at[3]);
 void cxeCar(CxEvents *e, uint32_t tick, const float pos[3], const float vel[3]);
+void cxeDrop(CxEvents *e, uint32_t tick);               /* tick より前の出来事を捨てる */
 int  cxeOk(const uint32_t *w, int n);                   /* 壊れていないか。時刻の順、番号、有限の値 */
 uint32_t cxeWhen(const uint32_t *w, int n, int id);     /* 初めの時刻+1。無ければ0 */
 

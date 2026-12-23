@@ -18,8 +18,13 @@ typedef struct {
 } SkyPlay;
 /* 記録: flyStep と boatStep を1回ずつ済ませた後に。was: 前のステップの f->timer(初めは -1) */
 void skyRecord(CxEvents *e, uint32_t tick, const Fly *f, const Boats *b, int32_t *was);
-/* ev = NULL: 記録の無い古いファイル(距離から決める)。mem: 控え、SkyKey の並び。4バイト境界 */
-int  skyOpen(SkyPlay *p, int city, uint32_t seed, uint32_t first, const uint32_t *ev, int n, void *mem, size_t bytes);
+/* 記録の間の控え。記録は輪で、古い区画から消える。区画の始まりごとに1つ取っておけば、残った所の始まりから、初めから計算し直さずに再生できる */
+typedef struct { SkyKey *k; int32_t cap, head, n; } SkyKept;            /* k: cap 個の場所。0 で初期化 */
+void skyKeep(SkyKept *r, uint32_t step, const Fly *f, const Boats *b);  /* step ステップを済ませた後の姿。一杯なら古い物を捨てる */
+const SkyKey *skyFrom(const SkyKept *r, uint32_t first);                /* 時刻 first から再生する時に使える一番新しい物。NULL = 無い */
+/* ev = NULL: 記録の無い古いファイル(距離から決める)。mem: 控え、SkyKey の並び。4バイト境界
+ * from: skyFrom の物。NULL = 初めから first まで計算し直す(1分の分で実機約20〜65 ms の見込み)。idle: その間、512 ステップごとに呼ぶ。NULL でもよい */
+int  skyOpen(SkyPlay *p, int city, uint32_t seed, uint32_t first, const uint32_t *ev, int n, const SkyKey *from, void *mem, size_t bytes, void (*idle)(void));
 /* 時刻 tick の終わりの姿を f, b に入れる。b の押せる船の場所(moved)は、進む時は b の物を使い、戻る時は控えの物 */
 void skyGo(SkyPlay *p, uint32_t tick, const float car[3], const float ahead[3], int below, const float eye[3], Fly *f, Boats *b);
 #endif
