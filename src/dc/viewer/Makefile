@@ -1,5 +1,5 @@
 TARGET = viewer.elf
-OBJS = viewer.o fastmath.o water.o ui.o ja.o crash.o diag.o citydraw.o light.o drive.o chars.o ride.o scenery.o audio.o carsound.o sound.o stage_sound.o bigscreen.o rumble.o fx.o game_ref.o crazyx_cars.o crazyx_ref.o crazyx_obj.o replay_ref.o replay_act.o passenger.o voice.o driver_ref.o pass_cam.o passenger_ref.o passenger_voice.o prp_ground.o gdrom.o disc.o pads.o peds_ref.o props_ref.o movie.o options.o ending.o window.o dest.o figure.o progress.o replay_card.o replay_menu.o save.o save_ref.o rail_ref.o fly_ref.o boat_ref.o
+OBJS = viewer.o fastmath.o water.o ui.o ja.o crash.o diag.o citydraw.o light.o drive.o chars.o ride.o scenery.o audio.o carsound.o sound.o stage_sound.o bigscreen.o rumble.o fx.o game_ref.o crazyx_cars.o crazyx_ref.o crazyx_obj.o crazyx_play.o replay_ref.o replay_act.o passenger.o voice.o driver_ref.o pass_cam.o passenger_ref.o passenger_voice.o prp_ground.o gdrom.o disc.o pads.o peds_ref.o props_ref.o movie.o options.o ending.o window.o dest.o figure.o progress.o replay_card.o replay_menu.o save.o save_ref.o rail_ref.o fly_ref.o boat_ref.o sky_play.o
 KOS_CFLAGS += -O3 -ffast-math -Wall -Wextra -std=gnu11 -DCT3_COL2
 # src/dc/diag.c looks over the shoulder of these
 DIAG_WRAP = $(foreach f,fs_iso9660_init vmu_fs_init maple_wait_scan malloc calloc memalign arch_panic arch_abort arch_exit_handler,-Wl,--wrap=$(f))
@@ -37,15 +37,18 @@ options.o viewer.o: options.h options_data.h ui.h progress.h
 progress.o options.o viewer.o save.o save_ref.o: progress.h progress_data.h save_ref.h game_ref.h
 game_ref.o: game_ref.h
 rail_ref.o drive.o viewer.o: rail_ref.h traffic_ref.h
-fly_ref.o viewer.o: fly_ref.h
+fly_ref.o sky_play.o viewer.o: fly_ref.h
+sky_play.o viewer.o: sky_play.h crazyx_play.h crazyx_obj.h boat_ref.h traffic_ref.h
 boat_ref.o viewer.o drive.o: boat_ref.h fly_ref.h traffic_ref.h
 drive.o: drive_rail.h river_ref.h
 viewer.o: rail_glue.h
-rail_ref.o fly_ref.o boat_ref.o: KOS_CFLAGS += -O2 -fbuiltin
+rail_ref.o fly_ref.o boat_ref.o sky_play.o: KOS_CFLAGS += -O2 -fbuiltin
 crazyx_cars.o drive.o: traffic_ref.h traffic_ref.c crazyx_rush.c crazyx_rush.h crazyx_rush_tab.h crazyx_cars.h crazyx_cars_tab.h
 crazyx_ref.o viewer.o crazyx_obj.o: crazyx_ref.h crazyx_tab.h crazyx_obj.h game_ref.h
 peds_ref.o props_ref.o: prp.h peds_ref.h props_ref.h
 viewer.o drive.o: peds_ref.h props_ref.h prp.h
+crazyx_play.o drive.o viewer.o: crazyx_play.h crazyx_obj.h
+crazyx_play.o: KOS_CFLAGS += -fbuiltin
 crazyx_obj.o: KOS_CFLAGS += -fbuiltin -fno-inline-functions   # sh-elf-gcc 13.2.0 stops with an internal error without the second one
 crazyx_cars.o peds_ref.o props_ref.o passenger.o voice.o driver_ref.o pass_cam.o passenger_ref.o passenger_voice.o prp_ground.o: KOS_CFLAGS += -fbuiltin
 drive.o: physics_col2.c hit_gen.c camera_gen.c col2.c col2.h drive.h

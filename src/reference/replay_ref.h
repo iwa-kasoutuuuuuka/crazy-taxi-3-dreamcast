@@ -61,6 +61,8 @@ typedef struct {
     int32_t city, gameMode, score; uint32_t user[4];
     uint8_t cam; float camPos[3]; uint16_t track; uint32_t bad;        /* bad: 有限でない値を直した回数 */
     int32_t step;
+    const uint32_t *ev; uint32_t evs, evSeed;      /* 一緒に保存する出来事(crazyx_play.h の CxEvents)と、物の乱数の種。evs = 0: なし。rpyRecInit の後に入れる */
+    const uint16_t *pin; uint32_t pins;            /* 2-F のピンの点(PinKey)。pins = 0: なし */
     const RpaRec *acts;                 /* 一緒に保存するほかの車(rpaRecEnd 済み)。NULL = なし */
 } RpyRec;
 int  rpyRecInit(RpyRec *r, void *mem, size_t bytes, int mode);         /* mem は4バイト境界。使える区画の数。0=小さすぎる */
@@ -81,6 +83,8 @@ typedef struct {
     float tick, spin[2]; int32_t scene;         /* 今の時刻、今の場面の最初の区画 */
     uint32_t cacheBlock[2]; int32_t cacheN[2]; RpySample cache[2][RPY_MAXN];
     const RptKey *rail; uint32_t railCap, railHead, rails; int32_t railLen[2];      /* 線路の上の物。rptOpen へ渡す。rails = 0: 記録されていない */
+    const uint32_t *ev; uint32_t evs, evSeed;       /* 出来事の記録。evs = 0: 記録されていない。中身は cxeOk で調べる */
+    const uint16_t *pin; uint32_t pins;             /* ピンの点。中身は pinOpen で調べる */
 } RpyPlay;
 enum { RPY_CUT = 1, RPY_ATEND = 2, RPY_ATSTART = 4 };
 int  rpyOpen(RpyPlay *p, const void *file, size_t len);                /* 1=成功。file は再生中も残す。4バイト境界 */

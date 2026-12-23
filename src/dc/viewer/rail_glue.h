@@ -2,9 +2,14 @@
 #include "rail_ref.h"
 #include "fly_ref.h"
 #include "boat_ref.h"
+#include "sky_play.h"
 static pack_t railpak;                                  /* xx.ral: models, coarse copies, then the table of the lines */
 static uint32_t *railtcw;
-static Fly fly; static int fly_on;
+static RpyPlay *rp; static void *rp_file;               /* further down in viewer.c */
+static Fly fly; static int fly_on; static uint32_t fly_seed;
+static SkyPlay *sky; static void *sky_mem; static int sky_ok;      /* a replay of our own: helicopter, plane and boats are where they were. sky_ok: 0 not yet, -1 cannot */
+static void sky_drop(void) { free(sky); free(sky_mem); sky = NULL; sky_mem = NULL; sky_ok = 0; }
+static BoatSpray spray;
 static struct { const ctpk_dir_t *d; float m[4][3]; } railpart[RAIL_LIVE * RAIL_CARS * 3 + FLY_PARTS + BOAT_PARTS];
 static int nrailpart;
 static struct { uint32_t sound; float at[3]; } railsay[4];
@@ -23,17 +28,24 @@ static void load_rail(int city) {                       /* after load_traffic: t
     printf("CT3DC: rails %lu bytes, VRAM free %lu\n", (unsigned long)railpak.size, (unsigned long)pvr_mem_available());
 }
 static void rail_start(int city, uint32_t seed) {       /* after every drive_traffic */
-    fly_on = nrailsay = 0;
+    fly_on = nrailsay = 0; spray.n = 0;
     if(!railpak.mem) return;
     const RailHead *h = (const RailHead *)(railpak.mem + railpak.h->reserved[1] - railpak.moved);
-    drive_rail(h, h->size); flyInit(&fly, city, seed); fly_on = 1;
+    drive_rail(h, h->size); flyInit(&fly, city, fly_seed = seed); fly_on = 1;
 }
 static void rail_step(void) {                           /* 1/60 s, after drive_step */
     float p[3], a[3];
     const Rail *r = drive_rails();
     drive_rail_layer(car_layer);
-    if(fly_on) { drive_blow(p, a); flyStep(&fly, p, a, car_layer, eye); }
-    { const Boats *b = drive_boats(); if(b && b->horn && nrailsay < 4) { railsay[nrailsay].sound = 0xA001D; memcpy(railsay[nrailsay++].at, b->at, 12); } }
+    if(fly_on) drive_blow(p, a);
+    if(fly_on && rp && !rp_file && !sky_ok) {
+        sky_ok = -1;
+        if((sky = malloc(sizeof(*sky))) && (sky_mem = malloc(SKY_KEYS * sizeof(SkyKey))) && skyOpen(sky, fly.city, rp->evs ? rp->evSeed : fly_seed, rp->first, rp->evs ? rp->ev : NULL, (int)rp->evs, sky_mem, SKY_KEYS * sizeof(SkyKey))) sky_ok = 1;
+        else { sky_drop(); sky_ok = -1; }
+    }
+    if(fly_on && rp && sky_ok > 0) { Boats *b = (Boats *)drive_boats(); skyGo(sky, (uint32_t)(rp->tick + 0.5f), p, a, car_layer, eye, &fly, b); if(b) b->horn = sky->horn; }
+    else if(fly_on) flyStep(&fly, p, a, car_layer, eye);
+    { const Boats *b = drive_boats(); if(b) boatSpray(&spray, b, eye, zone_now, taxi_wet && eye[1] < wet_y); if(b && b->horn && nrailsay < 4) { railsay[nrailsay].sound = 0xA001D; memcpy(railsay[nrailsay++].at, b->at, 12); } }
     if(r) for(int i = 0; i < r->says && nrailsay < 4; i++) { railsay[nrailsay].sound = r->say[i].sound; memcpy(railsay[nrailsay++].at, &r->say[i].pos, 12); }
 }
 

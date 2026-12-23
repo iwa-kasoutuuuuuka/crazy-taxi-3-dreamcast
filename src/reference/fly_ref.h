@@ -12,6 +12,8 @@ typedef struct {
     int32_t city, timer;                    /* ヘリ: -1 = まだ出ていない */
     float pos[3], vel[3], lift; int32_t rot[3], rate[2], rotor;
     FlyPath air, rail; uint32_t frame, seed; int32_t plane, riders;     /* 飛行機、コースターの客。plane: 0=未作成。riders: このステップで見える所にいる */
+    int32_t told;                           /* リプレイ(sky_play.c): 0 = ヘリが居るかを自車との距離で決める。1 = 居ない、2 = 居る、+4 = 飛行機の次の点を point から取る、+8 = 飛行機を進めない */
+    int32_t aim; float point[3];            /* このステップで、飛行機の次の点を自車の位置から決めた: 1 = 自車の先、2 = 90度曲がる。0 = 決めていない(乱数だけの点) */
 } Fly;
 
 void flyInit(Fly *f, int city, uint32_t seed);

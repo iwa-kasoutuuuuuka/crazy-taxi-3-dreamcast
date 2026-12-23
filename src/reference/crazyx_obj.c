@@ -41,6 +41,13 @@ static float floor_at(CxObjs *b, const float *p, float tol, float n[3]) {
     return y;
 }
 
+/* 当たったか。id: 風船と UFO は種類、丸太は出た順(256で一回り)、大玉と球は0 */
+static int touch(CxObjs *b, int id, int now) {
+    int i; id &= 255;
+    if (b->told) { for (i = 0; i < b->nhit; i++) if (b->hit[i] == id) return 1; return 0; }
+    if (now && b->nhit < CXO_HIT) b->hit[b->nhit++] = (uint8_t)id;
+    return now;
+}
 static CxObj *make(CxObjs *b, int kind, float x, float y, float z) {
     CxObj *o; if (b->n >= CXO_MAX) return 0;
     o = &b->o[b->n++]; memset(o, 0, sizeof *o); o->kind = (uint8_t)kind; o->p[0] = x; o->p[1] = y; o->p[2] = z; return o;
@@ -74,11 +81,11 @@ static void chip(CxObjs *b, const float *p, float dx, int ang, float vz, uint32_
 static void logtint(CxDraw *d, int type) { if (type == 1) tint(d, .7f, .3f, .3f); else if (type) tint(d, .6f, .6f, .2f); }
 CxObj *cxo_log(CxObjs *b, float z, int type) {
     CxObj *o = make(b, O_LOG, 0, 0, z); if (!o) return 0;
-    o->type = (uint8_t)type; o->r[0] = type ? 0x8000 : 0; o->p[1] = floor_at(b, o->p, 20000.f, 0) + 15.f; return o;
+    o->type = (uint8_t)type; o->t = b->logs++; o->r[0] = type ? 0x8000 : 0; o->p[1] = floor_at(b, o->p, 20000.f, 0) + 15.f; return o;
 }
 static void step_log(CxObjs *b, CxObj *o, const CxCar *c) {                                 /* 67280 */
     float n[3], y, q[3]; Mat m; CxDraw *d; int i;
-    if (dist3(o->p, c->pos) < 22.f) {
+    if (touch(b, o->t, dist3(o->p, c->pos) < 22.f)) {
         static const uint32_t S[8] = { M(0x1D), M(0x1E), M(0x20), M(0x21), M(0x22), M(0x20), M(0x21), M(0x22) };
         float vz = c->vel[2] + (o->p[2] < c->pos[2] ? -4.f : 4.f), p[3]; int a = o->r[0] & 0xffff, t = o->type; memcpy(p, o->p, 12); o->kind = O_NONE;
         for (i = 0; i < 8; i++) chip(b, p, i == 0 ? -40.f : i == 1 ? 40.f : 0, a, vz, S[i], t, i > 1);
@@ -100,7 +107,7 @@ static const float BAL[15][6] = {
     {560,45,-480,0,.8f,1}, {400,25,550,0,.4f,1}, {-650,25,220,0,0,1}, {280,25,-270,.4f,0,1}, {-350,60,-650,.8f,0,1}, {-450,25,-100,1,0,.8f}, {450,70,200,1,0,.4f} };
 static void step_balloon(CxObjs *b, CxObj *o, const CxCar *c) {
     const float *k = &BAL[o->type][3], z[3] = {0, 0, 0}; Mat m, u; float a = o->s; int i, j; CxDraw *d;
-    if (!o->state && dist3(o->p, c->pos) < 33.f) {
+    if (!o->state && touch(b, o->type, dist3(o->p, c->pos) < 33.f)) {
         o->state = 1; b->left--; cxo_sound(b, 0x3000001);
         i = crt(b); o->w[0] = b->frame & 1 ? 0x600 + (int)((float)i * .04687643f) : -0x600 - (int)((float)i * .04687643f);
         i = crt(b); o->w[2] = b->frame & 2 ? 0x400 + (int)((float)i * .03125095f) : -0x400 - (int)((float)i * .03125095f);
@@ -128,7 +135,7 @@ static void step_ufo(CxObjs *b, CxObj *o, const CxCar *c) {
     if (!o->state) {
         if (o->type != 5) { o->t += 384; o->r[2] = (int)(sinf((float)(o->t & 0xffff) * ANG) * 2048.f); } else o->r[2] = 0;
         o->r[1] += 256;
-        if (dist3(o->p, c->pos) < 50.f) {
+        if (touch(b, o->type, dist3(o->p, c->pos) < 50.f)) {
             cxo_sound(b, 0x3000009); boom(b, o->p, 1.f); b->left--; o->state = 1; o->timer = 120;
             o->w[0] = (rnd(b) & 1023) + 0x600; o->w[1] = (rnd(b) & 1023) + 0x600; o->v[1] = 30.f; o->v[2] = c->vel[2] < 0 ? -80.f : 80.f;
         }
@@ -148,7 +155,7 @@ static void step_ufo(CxObjs *b, CxObj *o, const CxCar *c) {
 static void step_ball(CxObjs *b, CxObj *o, const CxCar *c, int running) {
     Mat m; int i;
     o->r[1] += 48; if (o->timer > 0) o->timer--;
-    if (o->timer <= 0 && b->left > 0 && dist3(o->p, c->pos) < o->lo * o->s + 10.f && running) {
+    if (o->timer <= 0 && b->left > 0 && running && touch(b, 0, dist3(o->p, c->pos) < o->lo * o->s + 10.f)) {
         b->left--; if (b->left > 0) for (i = 0; i < 24; i++) debris(b, c, 1.5f); else { for (i = 0; i < 48; i++) debris(b, c, 2.f); boom(b, o->p, 10.f); }
         o->timer = 120; o->s -= .04f; cxo_sound(b, 0x3000008);
     }
@@ -182,7 +189,7 @@ static void step_bat(CxObjs *b, CxObj *o, const CxCar *c) {
     float q[3], d, k = .004f, y = 0; Mat m; int i, st = b->left;
     if (st) { o->v[1] -= st == 1 ? .04f : .07f; for (i = 0; i < 3; i++) o->r[i] += o->w[i]; }
     q[0] = c->pos[0]; q[1] = c->pos[1] - 5.f; q[2] = c->pos[2]; d = dist3(o->p, q);
-    if (d < 75.f && st == 1) {
+    if (st == 1 && touch(b, 0, d < 75.f)) {
         float n[3], l, t = 0, bz, cz;
         for (i = 0; i < 3; i++) n[i] = o->p[i] - q[i];
         l = sqrtf(n[0]*n[0] + n[1]*n[1] + n[2]*n[2]); l = l > 0 ? 1.f / l : 0; for (i = 0; i < 3; i++) n[i] *= l;
@@ -268,8 +275,13 @@ int cxo_loops(const CxObjs *b, const float car[3], CxLoop *l, int max) {
     for (i = 0; i < 2; i++) if (near_[i] && n < max) { l[n].id = 0x3010001; memcpy(l[n++].pos, near_[i]->p, 12); }
     return n;
 }
+void cxo_logs(CxObjs *b) {
+    static const int16_t T[10] = {270,320,50,320,320,100,300,280,350,280};
+    if (--b->spawn < 0) { cxo_log(b, -16000.f, b->spawn_i & 3); b->spawn_i = (b->spawn_i + 1) % 10; b->spawn = T[b->spawn_i]; }
+}
 void cxo_step(CxObjs *b, const CxCar *c, int clock_mode, int running) {
     int i, j, more; Mat m;
+    if (!b->told) b->nhit = 0;
     b->ndraw = 0; b->slow = 0; memset(b->on, 0, sizeof b->on);
     if (b->stage == 1) { static const float P[3] = {0, 65.f, 690.f}; unit(m, P); put(b, M(0x28), m, 255); }              /* ホームベース */
     for (i = 0, more = b->n > 0; more; i++) { CxObj *o = &b->o[i]; int k; more = i + 1 < b->n;      /* 最後の物が作った物は次のフレームから動く。元の 0x884C0 と同じ */

@@ -7,6 +7,7 @@
 #define CXO_DRAW 208             /* 1フレームの描画数の上限。超えた分は出さない */
 #define CXO_SND 12
 #define CXO_FX 8
+#define CXO_HIT 8                 /* 1ステップに当たる物 */
 
 /* 1フレームに描く物。m は行ベクトル用の4x3(x軸 y軸 z軸 位置)。model は元の番号(0x2000000=bank23、0xA000000=bank25、0x500026A=丸い影) */
 typedef struct { uint32_t model; float m[4][3], rgb[3]; uint8_t alpha, face, pad[2]; } CxDraw;   /* face=1: いつもカメラを向く板。cxo_face で m を作り直す */
@@ -38,6 +39,8 @@ typedef struct {
     /* 車への返事。その後の drive_step で使う */
     int slow;                                /* 1=丸太に当たった。車軸の回転と前進速度を0.2倍にし、速度を向きから作り直す */
     uint8_t on[4]; float push[4][2];         /* on=2: 動く床。車輪ごとの x, z のずれ */
+    /* 記録と再生(crazyx_play.c)。told=0: ふつうの判定。このステップで当たった物を hit に書く。told=1: 判定せず、hit にある物だけを当てる。番号は cxo_id */
+    int logs, told, nhit; uint8_t hit[CXO_HIT];
 } CxObjs;
 
 void cxo_init(CxObjs *b, int stage, const CxWorld *w, uint32_t seed);
@@ -47,6 +50,7 @@ void cxo_face(CxDraw *d, const float right[3], const float up[3], const float ba
 CxObj *cxo_log(CxObjs *b, float z, int type);                          /* 0x68EE0 */
 void cxo_launch(CxObjs *b);                                            /* 1-B の発射の煙 0x685xx */
 void cxo_sound(CxObjs *b, uint32_t id);
+void cxo_logs(CxObjs *b);                                              /* 1-K の丸太の時刻表 0x69230。cxo_step の前に1回。crazyx_ref.c の CXR_LOGS と同じ */
 /* 1-B: 球を打ってからのカメラ 0x65031〜0x6536A。毎フレーム cxo_step の後に呼ぶ。1 = eye から at を、縦の画角 fov 度で見る。0 = ふだんのカメラ */
 typedef struct { int on; float eye[3], at[3], goal[3], v[3], fov; } CxCam;
 int  cxo_camera(CxCam *k, const CxObjs *b);

@@ -52,6 +52,7 @@ static struct { float pos[3], r; uint32_t c; const float *h; } ring[MAX_RING];
 static struct { const float (*p)[3]; int n; uint32_t frame; } dest[MAX_DEST];
 static struct { float pos[3], fx, fz, w, l; } blob[MAX_BLOB];
 static struct { float pos[3], size; } fire[12];
+static struct { float pos[3], a; } bub[96]; static int nbub;
 static int nfire, nring, ndest, nblob, npart, nspark, nskid, level = 1, started, clock60, dash_t, hop_t, puff_t[4], puff_n[4], prev_dash, prev_hop, prev_dive;
 static fx_car_t car;
 static float ground, last_vel[3];
@@ -373,7 +374,7 @@ enum { H_ALPHA = 1, H_ADD, H_FLAT, H_FLATADD, H_FLATRING, H_FLATONE, H_LAMP };
 
 void fx_begin(const matrix_t view, const float e[3], const float r[3], const float u[3]) {
     memcpy(vm, view, sizeof vm); memcpy(eye, e, 12); memcpy(rgt, r, 12); memcpy(upv, u, 12);
-    nfire = nring = ndest = nblob = 0;
+    nfire = nring = ndest = nblob = nbub = 0;
 }
 
 void fx_ring(const float p[3], float r, uint32_t c, const float *h) {
@@ -655,6 +656,20 @@ static void draw_fire(int i) {                                            /* 333
     quad(H_ADD, p, FX_T_FLAME + t % 3, c, c, 1.0f);
 }
 
+void fx_bubble(const float p[3], float a) { if(nbub < (int)(sizeof bub / sizeof bub[0])) { memcpy(bub[nbub].pos, p, 12); bub[nbub++].a = a; } }
+static void draw_bubble(int i) {                                          /* texture 82 is a pale disc of even strength, some pixels wide here: six corners in its mean colour instead of the picture [P] */
+    static const float C6[6][2] = { { .47f, 0 }, { .235f, .407f }, { -.235f, .407f }, { -.47f, 0 }, { -.235f, -.407f }, { .235f, -.407f } };
+    sv_t s[6];
+    for(int k = 0; k < 6; k++) {
+        float p[3], q;
+        for(int j = 0; j < 3; j++) p[j] = bub[i].pos[j] + rgt[j] * C6[k][0] + upv[j] * C6[k][1];
+        project(p, &s[k]);
+        if(s[k].w <= NEAR_W) return;
+        q = 1.0f / s[k].w; s[k].X *= q; s[k].Y *= q; s[k].w = q; s[k].u = s[k].v = 0; s[k].c = (uint32_t)(bub[i].a * 100.0f) << 24 | 0xdff5ff;
+    }
+    polygon(H_FLAT, s, 6, 1.0f);
+}
+
 static struct { float at[3], a, w, h; int tile; } cloud[2];                 /* 99070, 98FB0, 98EC0 */
 void fx_cloud(const float at[3]) {
     int i = cloud[0].a > 0;
@@ -688,6 +703,7 @@ int fx_draw(pvr_dr_state_t *d, int max_verts) {
         if(started && car.lamps) draw_lamps();
     }
     if(vram[0]) for(int i = 0; i < nfire; i++) draw_fire(i);
+    for(int i = 0; i < nbub; i++) draw_bubble(i);
     for(int i = 0; i < nring; i++) draw_ring(i);
     for(int i = 0; i < ndest; i++) draw_dest(i);
     if(vram[0]) for(int i = 0; i < 2; i++) if(cloud[i].a > 0) draw_cloud(i);

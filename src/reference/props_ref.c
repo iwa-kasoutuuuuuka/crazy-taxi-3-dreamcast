@@ -47,6 +47,7 @@ static void make(Props *p, Prop *q, uint32_t item, int group) {
     memset(q, 0, sizeof *q); q->hit.pos = vv(it->x, it->y, it->z); q->hit.o = &q->o; q->hit.cls = t->cls; rotY(&a, it->angle); rotX(&a, t->pitch); q->o.fwd = a.f; q->o.up = a.u;
     q->state = t->state; q->type = it->type; q->variant = it->variant; q->chunk = model(p, it->type, it->variant); q->group = (int16_t)group; q->item = item; q->slope = vv(1.f, 0, 0); q->groundY = it->y;
 }
+void propsRemake(Props *p, Prop *q) { make(p, q, q->item, q->group); }
 /* 0x7FBA0, 0x7FB10 */
 void propsGroups(Props *p, const V3 *car) {
     const PrpGroup *g = (const PrpGroup *)prp_at(p->h, p->h->oGroup); int i, j, k, n = (int)p->h->groups;

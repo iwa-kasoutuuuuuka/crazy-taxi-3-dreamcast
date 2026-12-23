@@ -1,5 +1,4 @@
-/* Crazy Taxi 3 (Xbox default.xbe) 係留された船 0x32090 と周遊船 0x38810 の参照実装。番地は元コード、定数は元コードの値。検証: tools/boat_check.py。説明: docs/RAIL.md
- * 省いたもの: 周遊船のスクリューの水しぶき 0x35F40。 */
+/* Crazy Taxi 3 (Xbox default.xbe) 係留された船 0x32090 と周遊船 0x38810 の参照実装。番地は元コード、定数は元コードの値。検証: tools/boat_check.py。説明: docs/RAIL.md */
 #include <math.h>
 #include <string.h>
 #include "boat_ref.h"
@@ -63,7 +62,7 @@ void boatInit(Boats *b, int city) {     /* 0x32010, 0x324A0 */
 
 static void ship(Boats *b, const float eye[3]) {        /* 0x38810 */
     int c = b->city - 1, i; float m[3][3], v, t; const float *p = port[c]; b->horn = 0;
-    if (b->timer > 0x2a30 && flat2(b->at, eye[0], eye[2]) > 3.6e7f && flat2(p, eye[0], eye[2]) > 3.6e7f) {
+    if (b->told ? b->told == 2 : b->timer > 0x2a30 && flat2(b->at, eye[0], eye[2]) > 3.6e7f && flat2(p, eye[0], eye[2]) > 3.6e7f) {
         memcpy(b->at, p, 12); memset(b->vel, 0, 12); b->turn = b->throttle = b->screw = 0; b->rot[0] = b->rot[2] = 0; b->rot[1] = portYaw[c]; b->angle = b->timer = 0;
     }
     b->throttle = 0;
@@ -116,12 +115,34 @@ void boatMoved(Boats *b, TfGround ground, void *user, BoatWalls walls, void *wal
 static FlyPart *put(FlyPart *o, uint32_t id, float m[3][3], const float at[3], float x, float y, float z) {
     int k; o->id = id; memcpy(o->m, m, 36); for (k = 0; k < 3; k++) o->m[3][k] = at[k] + x*m[0][k] + y*m[1][k] + z*m[2][k]; return o + 1;
 }
+static int seen(const Boats *b, const float eye[3], int zone) { return flat2(b->at, eye[0], eye[2]) <= 3.6e7f && (b->city != 2 || (zone >= 0x4f && zone <= 0x63) || (zone >= 0xd0 && zone <= 0xd6)); }      /* 0x39690 */
 int boatParts(const Boats *b, const float eye[3], int zone, FlyPart *out) {
     FlyPart *o = out; float m[3][3], w[3][3], p[3], x, y, z; int k;
     if (b->near) for (k = b->first; k < b->first + b->n; k++) { place(b, k, p); p[1] += sway(b, k, m); o = put(o, MODEL[boat[k].type], m, p, 0, 0, 0); }
-    if (!b->city || flat2(b->at, eye[0], eye[2]) > 3.6e7f || (b->city == 2 && !((zone >= 0x4f && zone <= 0x63) || (zone >= 0xd0 && zone <= 0xd6)))) return (int)(o - out);
+    if (!b->city || !seen(b, eye, zone)) return (int)(o - out);
     pose(m, b->rot[0], b->rot[1], b->rot[2]); o = put(o, b->city == 1 ? 0x4800003d : 0x4700002f, m, b->at, 0, 0, 0);
     if (b->city == 1) { memcpy(w, m, 36); turn(w, (int)((float)b->angle*.04f), 1, 2); o = put(o, 0x4800003f, w, b->at, 0, 0, 0); x = 13.5f; y = -8.5f; z = -67.5f; } else { x = 19.3f; y = -17.f; z = -82.5f; }
     for (k = -1; k < 2; k += 2) { put(o, b->city == 1 ? 0x4800003e : 0x47000030, m, b->at, (float)k*x, y, z); memcpy(w, m, 36); turn(w, 0xf8e5, 1, 2); turn(w, k*b->angle, 0, 1); memcpy(o->m, w, 36); o++; }
     return (int)(o - out);
+}
+
+static float srnd(BoatSpray *s) { s->seed = s->seed*0x41c64e6du + 0x3039; return (float)(s->seed >> 16 & 0x7fff); }      /* 0xE581F */
+float sprayAlpha(const BoatSpray *s, int i) { int h = s->b[i].life/2, m = s->b[i].life - h; return m < s->b[i].age ? 1.f - (float)(s->b[i].age - h)/(float)m : 1.f; }
+void boatSpray(BoatSpray *s, const Boats *b, const float eye[3], int zone, int below) {
+    int i, j, k, n; float m[3][3], w[3][3], x, y, z, u, f;
+    for (i = n = 0; i < s->n; i++) {
+        float *v = s->b[i].v, d; if (s->b[i].age >= s->b[i].life) continue;
+        s->b[n] = s->b[i]; v = s->b[n].v; for (k = 0; k < 3; k++) s->b[n].p[k] += v[k];
+        v[1] += .07f; d = 1.f - .05f*sqrtf(v[0]*v[0] + v[1]*v[1] + v[2]*v[2]); for (k = 0; k < 3; k++) v[k] *= d; s->b[n++].age++;
+    }
+    s->n = n; if (!b->city || !below || b->frame & 3 || b->screw <= .3f || !seen(b, eye, zone)) return;
+    pose(m, b->rot[0], b->rot[1], b->rot[2]); if (b->city == 1) { x = 13.5f; y = -8.5f; z = -67.5f; } else { x = 19.3f; y = -17.f; z = -82.5f; }
+    for (k = -1; k < 2; k += 2) for (i = 0; i < ((int)srnd(s) & 15); i++) {
+        float a[3], v[3]; memcpy(w, m, 36); turn(w, 0xf8e5, 1, 2); turn(w, k*b->angle, 0, 1); turn(w, (int)(srnd(s)*.0109866634f*182.044449f + .5f), 0, 1);      /* 向きは1度刻みでない乱数 */
+        a[0] = 0; a[1] = b->city == 1 ? -4.8f : -8.1f; a[2] = b->city == 1 ? -23.5f : -43.5f;
+        u = srnd(s)*3.05185094e-5f; f = srnd(s)*3.05185094e-5f; v[0] = f*.4f - .2f; v[1] = u - .5f; v[2] = (srnd(s)*-9.155553e-6f - 1.f)*b->screw*.2f;
+        j = (int)srnd(s) % 10 + 10; if (s->n == SPRAY_MAX) return;
+        for (n = 0; n < 3; n++) { s->b[s->n].p[n] = b->at[n] + (float)k*x*m[0][n] + y*m[1][n] + z*m[2][n] + a[1]*w[1][n] + a[2]*w[2][n]; s->b[s->n].v[n] = v[0]*w[0][n] + v[1]*w[1][n] + v[2]*w[2][n]; }
+        s->b[s->n].life = (int16_t)j; s->b[s->n++].age = 0;
+    }
 }

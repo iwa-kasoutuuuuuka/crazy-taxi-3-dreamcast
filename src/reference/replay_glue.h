@@ -2,6 +2,7 @@
 #ifndef REPLAY_GLUE_H         /* tools/replay_test.c も読むので */
 #define REPLAY_GLUE_H
 #include "replay_ref.h"
+#include "crazyx_play.h"
 static int rgGround(void *u, const float p[3], float tol, float *y) { (void)u; return groundAt(&W, V(p[0], p[1], p[2]), tol, y) != -1; }
 static void rgSweep(void *u, float p[3], float d[3], float radius, int bounce) {
     static const float none[27]; World w = W; Vec3 a = V(p[0], p[1], p[2]), b = V(d[0], d[1], d[2]); (void)u;

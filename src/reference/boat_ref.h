@@ -16,11 +16,17 @@ typedef struct {
     float at[3], vel[3], turn, throttle, screw; int32_t rot[3], angle, timer, horn;      /* 周遊船。horn: このステップで汽笛を鳴らす */
     TfHit hit[BOAT_HITS]; TfOrient o[BOAT_HITS]; int16_t who[BOAT_HITS]; int32_t hits;
     float was[2]; int32_t held;
+    int32_t told;                                       /* リプレイ(sky_play.c): 0 = 周遊船の出直しを自車との距離で決める。1 = 出直さない、2 = このステップで出直す */
 } Boats;
 
 void boatInit(Boats *b, int city);
 void boatStep(Boats *b, const float eye[3]);            /* 1ステップに1回、boatHits の前 */
 int  boatHits(Boats *b, const float car[3], TfHit **list);       /* hitFrame へ足す物。BOAT_HITS 個まで */
 void boatMoved(Boats *b, TfGround ground, void *user, BoatWalls walls, void *wallUser);      /* hitFrame の後: 押された船 */
+/* 周遊船のスクリューの泡 0x35F40。元と同じく、カメラが水の中にある時だけ生まれる */
+#define SPRAY_MAX 96
+typedef struct { struct { float p[3], v[3]; int16_t life, age; } b[SPRAY_MAX]; int32_t n; uint32_t seed; } BoatSpray;     /* 0 で初期化 */
+void  boatSpray(BoatSpray *s, const Boats *b, const float eye[3], int zone, int below);      /* boatStep の後に毎ステップ。below: カメラが水面より下 */
+float sprayAlpha(const BoatSpray *s, int i);
 int  boatParts(const Boats *b, const float eye[3], int zone, FlyPart *out);     /* BOAT_PARTS 個まで。zone: カメラの区域 [0x223570] */
 #endif

@@ -21,7 +21,7 @@ static int rnd(Fly *f) { f->seed = f->seed*0x41c64e6du + 0x3039u; return (int)(f
 /* ---- ヘリコプター 0x362B0 */
 static void heli(Fly *f, const float p[3], int below) {
     float x = p[0] - heliSpot[f->city][0], z = p[2] - heliSpot[f->city][2], m[3][3], up, H = heliHigh[f->city]; int t, i;
-    if (!(x*x + z*z <= 2.5e7f) || below) { f->timer = -1; return; }
+    if (f->told ? (f->told & 3) == 1 : !(x*x + z*z <= 2.5e7f) || below) { f->timer = -1; return; }
     if (f->timer == -1) { memcpy(f->pos, heliFrom[f->city], 12); memset(f->vel, 0, 12); f->lift = 0; f->rot[0] = f->rot[2] = 0; f->rot[1] = 0x4000; f->rate[0] = f->rate[1] = 0; f->rotor = 0x2000; }
     t = f->timer;
     if (t < 500) { f->lift += .0002222222f; if (f->lift > .05f) f->lift = .05f; }
@@ -72,15 +72,18 @@ static void nextKey(Fly *y, const float p[3], const float ahead[3]) {       /* �
     w = ((float)rnd(y)*.006714072f - 110.f)*.017453293f; s = sinf(w); w = cosf(w); e[0] = d[0]*w + d[1]*s; e[1] = d[1]*w - d[0]*s;
     c[0] = b[0] + e[0]*1500.f; c[1] = (float)rnd(y)*.02136296f + 500.f; c[2] = b[2] + e[1]*1500.f;
     for (i = 0, q = 0; i < 3; i++) { g[i] = p[i] + ahead[i]*3000.f; q += (g[i] - c[i])*(g[i] - c[i]); }
+    if (y->told & 4) { if (y->aim == 2) (void)rnd(y); if (y->aim) memcpy(c, y->point, 12); return; }
     if (!(q > 1.6e7f)) return;
     e[0] = g[0] - b[0]; e[1] = g[2] - b[2]; q = sqrtf(e[0]*e[0] + e[1]*e[1]); if (q > 0) { e[0] /= q; e[1] /= q; }
     if (e[0]*d[0] + e[1]*d[1] < -.3f) {      /* 後ろにある: 90度だけ曲がる */
         s = d[1]*e[0] - d[0]*e[1] < 0 ? -1.f : 1.f; e[0] = d[1]*s; e[1] = -d[0]*s;
-        c[0] = b[0] + e[0]*1500.f; c[1] = (float)rnd(y)*.02136296f + 500.f; c[2] = b[2] + e[1]*1500.f;
-    } else { c[0] = g[0]; c[1] = p[1] + 1000.f; c[2] = g[2]; }
+        c[0] = b[0] + e[0]*1500.f; c[1] = (float)rnd(y)*.02136296f + 500.f; c[2] = b[2] + e[1]*1500.f; y->aim = 2;
+    } else { c[0] = g[0]; c[1] = p[1] + 1000.f; c[2] = g[2]; y->aim = 1; }
+    memcpy(y->point, c, 12);
 }
 static void plane(Fly *y, const float p[3], const float ahead[3]) {
     FlyPath *f = &y->air; float over; int i;
+    if (!(y->told & 4)) y->aim = 0;
     if (!y->plane) {        /* 0x309F0 */
         memcpy(f->key, firstKeys, sizeof firstKeys);
         for (i = 7; i < 9; i++) { float a = (float)rnd(y)*A2R; f->key[i][0] = cosf(a)*7000.f + 150.f; f->key[i][1] = (float)rnd(y)*3.051851e-05f*700.f + 900.f; f->key[i][2] = sinf(a)*7000.f - 12000.f; }
@@ -115,7 +118,7 @@ static void riders(Fly *y, const float e[3]) {
 }
 
 void flyInit(Fly *f, int city, uint32_t seed) { memset(f, 0, sizeof *f); f->city = city; f->timer = -1; f->seed = seed; memcpy(f->rail.key, railKeys, sizeof f->rail.key); segment(&f->rail); }     /* 0x2FBF0 */
-void flyStep(Fly *f, const float p[3], const float ahead[3], int below, const float eye[3]) { f->frame++; heli(f, p, below); if (f->city == 1) plane(f, p, ahead); if (f->city == 0) riders(f, eye); }
+void flyStep(Fly *f, const float p[3], const float ahead[3], int below, const float eye[3]) { f->frame++; heli(f, p, below); if (f->city == 1 && !(f->told & 8)) plane(f, p, ahead); if (f->city == 0) riders(f, eye); }
 static FlyPart *put(FlyPart *o, uint32_t id, float m[3][3], const float at[3], float x, float y, float z) {
     int k; o->id = id; memcpy(o->m, m, 36); for (k = 0; k < 3; k++) o->m[3][k] = at[k] + x*m[0][k] + y*m[1][k] + z*m[2][k]; return o + 1;
 }

@@ -39,6 +39,7 @@ typedef struct {
 typedef struct { float m[4][3]; uint16_t chunk; uint8_t type, moving; float groundY; PrpVec slope; } PropDraw;  /* world = v*m。moving なら影 0x500026A を groundY+0.1 に描く */
 
 int  propsInit(Props *p, const void *table, size_t len, PrpGround ground, void *user, PropWalls walls, void *wallUser);   /* 1 = 成功 */
+void propsRemake(Props *p, Prop *q);                                /* q を、作った時の姿に戻す(リプレイ用) */
 void propsReset(Props *p);                                          /* 全部消して最初から */
 void propsGroups(Props *p, const PrpVec *car);                      /* 0x7FBA0: 車の更新の後、hitFrame の前 */
 int  propsHitList(Props *p, PropHit **out, int max);                /* hitFrame へ足す物の一覧 */

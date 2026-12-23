@@ -271,12 +271,30 @@ int drive_attr(void) { return C.w[2].attr; }
 /* one 1/60 s of a replay: the recorded car, then everybody else reacting to it */
 void drive_replay_step(const RpyCar *q, int cut) {
     drive_replay_set(q, cut); profT = timer_us_gettime64(); profN++;
-    if (cut) { hitInit(T.id); if (havePeople) propsReset(&props); }
+    if (cut) { hitInit(T.id); if (havePeople) propsReset(&props); memset(pinDown, 0, sizeof pinDown); nPin = 0; }
     if (C.hitFlags & 0xc0000000u) hits++;
     others(1);
 }
 int drive_acts_get(RpaCar *o, int max) { return actsGet(o, max); }
 void drive_replay_acts(RpaPlay *p, float tick) { actsSet(p, tick); }
+/* 2-F: where the pins are, for the recording; and in a replay put where they were, after drive_replay_step */
+void drive_pins_get(PinPose o[PIN_MAX]) {
+    memset(o, 0, PIN_MAX * sizeof(o[0])); if (!havePeople) return;
+    for (int i = 0; i < PROP_SLOTS; i++) {
+        const Prop *q = &props.prop[i]; if (q->state < 0 || q->type != 17 || q->variant >= PIN_MAX) continue;
+        PinPose *p = &o[q->variant]; p->there = 1; memcpy(p->pos, &q->hit.pos, 12); memcpy(p->fwd, &q->o.fwd, 12); memcpy(p->up, &q->o.up, 12);
+    }
+}
+void drive_replay_pins(PinPlay *p, float tick) {
+    static uint8_t put[PROP_SLOTS];     /* not where it was made */
+    if (!p || !havePeople) return;
+    for (int i = 0; i < PROP_SLOTS; i++) {
+        Prop *q = &props.prop[i]; PinPose o; if (q->state < 0 || q->type != 17 || q->variant >= PIN_MAX) continue;
+        float y = q->groundY; PrpVec s = q->slope;
+        if (!pinAt(p, q->variant, tick, &o)) { if (q->state || put[i]) propsRemake(&props, q); put[i] = 0; continue; }
+        memcpy(&q->hit.pos, o.pos, 12); memcpy(&q->o.fwd, o.fwd, 12); memcpy(&q->o.up, o.up, 12); q->hit.vel = q->prev = q->o.angVel = (PrpVec){ 0, 0, 0 }; q->state = 0; q->hit.group = 1; q->groundY = y; q->slope = s; put[i] = 1;
+    }
+}
 #endif
 #ifdef CT3_COL2
 void *drive_col2(void) { return &c2; }

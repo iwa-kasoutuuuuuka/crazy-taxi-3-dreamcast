@@ -41,6 +41,7 @@ void fx_begin(const matrix_t view, const float eye[3], const float right[3], con
 void fx_ring(const float pos[3], float radius, uint32_t argb, const float *height);
 void fx_dest(const float (*poly)[3], int n, uint32_t frame);                    /* destination outline; poly must stay valid until fx_draw */
 void fx_fire(const float pos[3], float size);                                   /* 333a0: a burning fire, foot at pos, 5 * size wide, 7.2 * size high */
+void fx_bubble(const float pos[3], float alpha);                                 /* 35f40: a bubble behind a screw of the cruising ship, 1 across */
 void fx_shadow(const float pos[3], float fx, float fz, float half_w, float half_l);  /* flat shadow, (fx, fz) = unit forward direction */
 /* Inside the open TRANSLUCENT list.  Sends at most max_verts entries of 32 bytes, returns the number sent.  XMTRX is overwritten. */
 int  fx_draw(pvr_dr_state_t *dr, int max_verts);

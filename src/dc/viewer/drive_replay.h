@@ -2,8 +2,11 @@
 #ifndef DRIVE_REPLAY_H
 #define DRIVE_REPLAY_H
 #include "replay_ref.h"
+#include "crazyx_play.h"
 void drive_replay_get(RpyCar *o);                           /* after drive_step: what rpyRecTick wants */
 int  drive_acts_get(RpaCar *o, int max);                    /* the cars around, for rpaRecTick */
+void drive_pins_get(PinPose o[PIN_MAX]);                   /* 2-F: the pins now, for pinRecTick */
+void drive_replay_pins(PinPlay *p, float tick);             /* after drive_replay_step: the recorded pins. p = NULL: they fall as the replay's own physics has it */
 void drive_replay_acts(RpaPlay *p, float tick);             /* before drive_replay_step: the recorded cars of that moment. p = NULL: none in the file, ordinary traffic instead */
 int  drive_rail_get(RptAt o[RPT_CH]);                       /* after drive_step: the trains, for rptRecTick. 0 = no line here */
 void drive_replay_rail(RptPlay *p, float tick);             /* like drive_replay_acts. NULL: the trains run on their own */
