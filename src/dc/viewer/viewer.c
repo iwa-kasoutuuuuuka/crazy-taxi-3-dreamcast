@@ -1984,7 +1984,7 @@ static RptRec rrec;
 static void *rail_mem;
 static PinRec *pins; static void *pins_mem;              /* 2-F */
 static PinPlay *pin_play;                                    /* NULL = no pins in the running replay */
-static CxEvents erec; static uint32_t erec_seed;       /* what the taxi touched in a stage */
+static CxEvents erec; static uint32_t erec_seed; static int erec_on;       /* what the taxi touched in a stage */
 static RptPlay *rtp;                                /* NULL = the running replay does not know where the trains were */
 static uint8_t *act_mem;
 static RpaPlay *ap;                                     /* NULL = the running replay has no other cars: ordinary traffic */
@@ -2130,7 +2130,7 @@ static void record_start(void) {
     if(!rec_mem || !rpyRecInit(&rec, rec_mem, REC_BYTES / 2 * h, RPY_RING)) return;
     if(!act_mem) act_mem = memalign(32, ACT_BYTES / 2 * h);
     rec.acts = act_mem && rpaRecInit(&arec, act_mem, ACT_BYTES / 2 * h) ? &arec : NULL;
-    erec.n = 0;
+    erec.n = erec_on = 0;
     if(cx_rule(CXR_PINS) && !pins) { pins = malloc(sizeof(*pins)); pins_mem = memalign(32, PIN_POINTS * sizeof(PinKey)); }
     if(!cx_rule(CXR_PINS)) { free(pins); free(pins_mem); pins = NULL; pins_mem = NULL; }
     if(pins) pinRecInit(pins, pins_mem, PIN_POINTS * sizeof(PinKey));
@@ -2153,8 +2153,9 @@ static void record_rail(uint32_t tick) {                /* every RPA_STEP steps 
 static void record_things(uint32_t tick) {
     static uint8_t ended, there;
     static int32_t heli;
-    if(fly_on) { if(!tick) erec_seed = fly_seed; skyRecord(&erec, tick, &fly, drive_boats(), &heli); }
+    if(fly_on) { erec_on = 1; if(!tick) erec_seed = fly_seed; skyRecord(&erec, tick, &fly, drive_boats(), &heli); }
     if(cx_now < 0 || !cx_own()) return;
+    erec_on = 1;
     if(!tick) { ended = there = 0; erec_seed = cx_seed; }
     if(pins && tick % PIN_STEP == 0) { static PinPose o[PIN_MAX]; drive_pins_get(o); pinRecTick(pins, tick, o); }
     if(cxg.ob) for(int i = 0; i < cxobj.nhit; i++) { cxeAdd(&erec, tick, cxobj.hit[i]); cxeCar(&erec, tick, car_now.pos, car_now.vel); }
@@ -2163,8 +2164,9 @@ static void record_things(uint32_t tick) {
 }
 static void record_stop(void) {
     if(!rec_on) return;
-    if(fly_on || (cx_now >= 0 && cx_own())) { if(!cxeWhen(erec.w, erec.n, CXE_END)) cxeAdd(&erec, rec.tick, CXE_END); rec.ev = erec.w; rec.evs = (uint32_t)erec.n; rec.evSeed = erec_seed; }
-    if(pins && cx_rule(CXR_PINS)) { pinRecEnd(pins); rec.pin = (const uint16_t *)pins_mem; rec.pins = (uint32_t)pins->n; if(pins->n) printf("RECORD %ld points of pins, %ld dropped\n", (long)pins->n, (long)pins->lost); }
+    /* the city is often gone by now and cx_now is -1: what counts is what was recorded */
+    if(erec_on) { if(!cxeWhen(erec.w, erec.n, CXE_END)) cxeAdd(&erec, rec.tick, CXE_END); rec.ev = erec.w; rec.evs = (uint32_t)erec.n; rec.evSeed = erec_seed; }
+    if(pins) { pinRecEnd(pins); rec.pin = (const uint16_t *)pins_mem; rec.pins = (uint32_t)pins->n; if(pins->n) printf("RECORD %ld points of pins, %ld dropped\n", (long)pins->n, (long)pins->lost); }
     rec.score = go.total; rec.user[0] = rcPack(vehicle(), play.driver, rec_stage, rec_night);
     { time_t t = time(NULL); struct tm d; if(localtime_r(&t, &d)) rec.user[1] = (uint32_t)((d.tm_year + 1900) * 10000 + (d.tm_mon + 1) * 100 + d.tm_mday); }
     tape_rec_stop(); rpyRecEnd(&rec); rpaRecEnd(&arec); rptRecEnd(&rrec); rec_on = 0; rec_ok = rec.count > 0;

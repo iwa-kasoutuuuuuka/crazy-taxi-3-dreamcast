@@ -631,7 +631,7 @@ static int dv_step(menu_t *m, uint32_t p, int ok) {
         if(to < lo || to >= lo + dv_count(m, row)) { m->sound = MENU_SND_END; return MENU_EV_NONE; }
         *v = to; dv_fit(m); m->frame = 10000; m->sound = MENU_SND_MOVE; return MENU_EV_NONE;
     }
-    if((p & UI_BTN_B) || (ok && row == DV_EXIT)) { m->sound = MENU_SND_CANCEL; go_screen(m, MENU_REPLAY); return MENU_EV_NONE; }
+    if((p & UI_BTN_B) || (ok && row == DV_EXIT)) { m->sound = MENU_SND_CANCEL; m->ride = 0; go_screen(m, MENU_REPLAY); return MENU_EV_NONE; }
     if(!ok || row != DV_REC) return MENU_EV_NONE;
     static const uint8_t mins[3] = { 3, 5, 10 };                /* 0x1BF9DC */
     m->sound = MENU_SND_OK; m->mode = 1; m->minutes = mins[dv.time]; m->another_day = 0; m->stage = -1;

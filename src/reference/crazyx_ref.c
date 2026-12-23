@@ -261,7 +261,7 @@ static void step(CxGame *g, const GameIn *in, const CxCar *c, GameOut *o, CxOut 
         for (k = 0; k < 6; k++) x->sector[k] = g->sector[k], x->sector_goal[k] = xsector[k];
         x->floor = g->floor; memcpy(x->on, g->on, sizeof x->on); memcpy(x->push, g->push, sizeof x->push);
         x->clock = g->state != CX_RUN ? 0 : g->clock_mode == 1 ? 1 : 2;
-        x->group = s->rule == CXR_PINS && g->group >= 0 && g->shown[g->group] ? g->group : -1; x->down = 0; if (x->group >= 0) for (k = 0; k < 10; k++) x->down |= (g->pin[10*x->group + k] != 0) << k;
+        x->group = s->rule == CXR_PINS && g->group >= 0 && g->shown[g->group] ? g->group : -1; x->down = 0; if (x->group >= 0) for (k = 0; k < 10 && 10*x->group + k < 70; k++) x->down |= (g->pin[10*x->group + k] != 0) << k;
     }
 }
 void cx_step(CxGame *g, const GameIn *in, GameOut *o, CxOut *x) { step(g, in, 0, o, x); }
