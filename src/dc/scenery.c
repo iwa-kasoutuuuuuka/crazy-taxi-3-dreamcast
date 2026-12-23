@@ -4,6 +4,7 @@
 #include <string.h>
 #include "scenery.h"
 #include "light.h"
+#include "render_opt/citydraw.h"
 
 #define NEAR_W   4.0f
 #define GUARD    2000.0f            /* larger screen coordinates are clipped: keeps the PVR edge equations accurate */
@@ -98,6 +99,18 @@ void scenery_free(void) {
     nchunk = ntex = nitem = 0;
 }
 
+/* once per chunk: finished ARGB8888 colour over alpha and normal, as in cd_ready_chunk(); every mesh ends with the end of a strip */
+static void ready(ctpk_chunk_t *c) {
+    ctpk_vertex_t *v = (ctpk_vertex_t *)((uint8_t *)c + c->vertex_offset);
+    uint16_t *ix = (uint16_t *)((uint8_t *)c + c->index_offset);
+    const ctpk_mesh_t *m = (const ctpk_mesh_t *)(c + 1);
+    for(uint32_t i = 0; i < c->vertex_count; i++, v++) {
+        uint32_t q = v->rgb565, a = (uint32_t)v->alpha << 24 | (q & 0xf800) << 8 | (q & 0xe000) << 3 | (q & 0x7e0) << 5 | (q & 0x600) >> 1 | (q & 0x1f) << 3 | (q & 0x1c) >> 2;
+        CTPK_ARGB(v) = a;
+    }
+    for(int i = 0; i < c->mesh_count; i++) if(m[i].index_count) ix[m[i].first_index + m[i].index_count - 1] |= CTPK_STRIP_END;
+}
+
 /* the clouds of 1-D (bank 23 object 0x12) are the only thing at this place; anything unexpected: they stay flat */
 static void cloud_find(void) {
     for(int i = 0; i < nitem; i++) {
@@ -142,6 +155,7 @@ static int load(const src_t *s) {
     }
     for(int i = 0; i < nitem; i++) if(item[i].chunk >= (uint32_t)nchunk) goto end;
     ok = 1; cloud_find();
+    for(int i = 0; i < nchunk; i++) ready((ctpk_chunk_t *)chunk[i]);
 end:
     free(buf);
     if(!ok) scenery_free();
@@ -204,10 +218,7 @@ static void place(const scn_item_t *it, place_t m) {
 }
 
 /* ---------------------------------------------------------------- polygons */
-static inline uint32_t argb(const ctpk_vertex_t *v) {
-    uint32_t c = v->rgb565;
-    return (uint32_t)v->alpha << 24 | (c & 0xf800) << 8 | (c & 0xe000) << 3 | (c & 0x7e0) << 5 | (c & 0x600) >> 1 | (c & 0x1f) << 3 | (c & 0x1c) >> 2;
-}
+static inline uint32_t argb(const ctpk_vertex_t *v) { return CTPK_ARGB((ctpk_vertex_t *)v); }         /* made by ready() */
 
 static inline void put(uint32_t flags, float x, float y, float z, float u, float v, uint32_t col) {
     pvr_vertex_t *o = pvr_dr_target(*drp);
@@ -236,25 +247,28 @@ static void header(const ctpk_mesh_t *m, int back) {
     sent++;
 }
 
-static float side(const cv_t *p, int k) {
-    switch(k) {
-        case 0:  return p->w - NEAR_W;
-        case 1:  return p->X + GUARD * p->w;
-        case 2:  return GUARD * p->w - p->X;
-        case 3:  return p->Y + GUARD * p->w;
-        default: return GUARD * p->w - p->Y;
-    }
-}
-
 static void clip_tri(const cv_t *tri, float zk) {
-    cv_t buf[2][9], *a = buf[0], *b = buf[1];
+    cv_t buf[2][9], *b = buf[0];
+    const cv_t *a = tri;
     int n = 3;
-    memcpy(a, tri, 3 * sizeof(cv_t));
     for(int k = 0; k < 5 && n >= 3; k++) {
-        int o = 0;
+        float side[9];
+        int o = 0, out = 0;
+        #define SIDES(d) for(int i = 0; i < n; i++) { const cv_t *p = &a[i]; side[i] = (d); if(side[i] < 0) out++; } break
+        switch(k) {
+            case 0:  SIDES(p->w - NEAR_W);
+            case 1:  SIDES(p->X + GUARD * p->w);
+            case 2:  SIDES(GUARD * p->w - p->X);
+            case 3:  SIDES(p->Y + GUARD * p->w);
+            default: SIDES(GUARD * p->w - p->Y);
+        }
+        #undef SIDES
+        if(!out) continue;                              /* nothing to cut here: the usual case for most of the planes */
+        if(out == n) return;
         for(int i = 0; i < n; i++) {
-            const cv_t *p = &a[i], *q = &a[i + 1 < n ? i + 1 : 0];
-            float d = side(p, k), e = side(q, k);
+            int i1 = i + 1 < n ? i + 1 : 0;
+            const cv_t *p = &a[i], *q = &a[i1];
+            float d = side[i], e = side[i1];
             if(d >= 0) b[o++] = *p;
             if((d >= 0) != (e >= 0)) {
                 const float *s = (const float *)p, *r = (const float *)q;
@@ -262,7 +276,7 @@ static void clip_tri(const cv_t *tri, float zk) {
                 for(int j = 0; j < 9; j++) w[j] = s[j] + (r[j] - s[j]) * t;
             }
         }
-        cv_t *t = a; a = b; b = t;
+        a = b; b = b == buf[0] ? buf[1] : buf[0];
         n = o;
     }
     if(n < 3) return;
@@ -277,14 +291,77 @@ static void clip_tri(const cv_t *tri, float zk) {
 }
 
 enum { LEFT = 1, RIGHT = 2, ABOVE = 4, BELOW = 8, BEHIND = 16, CLIP = 32 };     /* CLIP: in front, but outside the guard band */
-static void mesh(const ctpk_chunk_t *c, const ctpk_mesh_t *m, int back, float u0, float v0) {
-    const ctpk_vertex_t *vb = (const ctpk_vertex_t *)((const uint8_t *)c + c->vertex_offset) + m->first_vertex;
-    const uint16_t *ix = (const uint16_t *)((const uint8_t *)c + c->index_offset) + m->first_index, *end = ix + m->index_count, *e;
-    float us = m->u_scale, vs = m->v_scale, zk = back ? BACK_Z : 1.0f + m->z_bias * 0.0004f;
-    int n = m->vertex_count, all = 63, one = !(m->flags & CTPK_MESH_TWO_SIDED);
-    if(sent + m->index_count + 1 > cap) { scenery_dropped++; return; }
+/* n vertices -> tv[]; returns the codes all of them have | the codes any of them has << 8 */
+static __attribute__((noinline)) int transform(const ctpk_vertex_t *vb, int n) {
+    int all = 63, any = 0;
+#ifdef __sh__
+    tv_t *t = tv + 1;
+    register float a __asm__("fr8") = 640.0f, b __asm__("fr9") = 480.0f, c __asm__("fr10") = 4.0000005f, d __asm__("fr11") = GUARD;     /* c: the number after NEAR_W */
+    if(n < 1) return 0;
+    __asm__ __volatile__(                               /* w is written last, so that the three stores go backwards into the same line */
+        "   fldi0  fr7\n"
+        ".align 2\n"
+        "1: mov.w  @%[v]+,r0\n"
+        "   mov.w  @%[v]+,r1\n"
+        "   lds    r0,fpul\n"
+        "   mov.w  @%[v]+,r2\n"
+        "   float  fpul,fr0\n"
+        "   lds    r1,fpul\n"
+        "   add    #10,%[v]\n"
+        "   float  fpul,fr1\n"
+        "   lds    r2,fpul\n"
+        "   mov    %[v],r3\n"
+        "   float  fpul,fr2\n"
+        "   add    #32,r3\n"
+        "   fldi1  fr3\n"
+        "   ftrv   xmtrx,fv0\n"
+        "   pref   @r3\n"
+        "   mov    #0,r3\n"
+        "   dt     %[n]\n"
+        "   movt   r7\n"
+        "   fmov   fr3,fr6\n"
+        "   fmul   fr11,fr6\n"                         /* GUARD * w */
+        "   fmov   fr0,fr4\n"
+        "   fabs   fr4\n"
+        "   fmov   fr1,fr5\n"
+        "   fabs   fr5\n"
+        "   fcmp/gt fr6,fr4\n"
+        "   movt   r0\n"
+        "   fcmp/gt fr6,fr5\n"
+        "   fmov   fr3,fr4\n"
+        "   movt   r1\n"
+        "   fcmp/gt fr3,fr10\n"                        /* not in front */
+        "   fmul   fr8,fr4\n"                          /* 640 w */
+        "   or     r1,r0\n"
+        "   rotcl  r0\n"
+        "   fmov   fr3,fr5\n"
+        "   fmul   fr9,fr5\n"                          /* 480 w */
+        "   fcmp/gt fr5,fr1\n"
+        "   rotcl  r0\n"
+        "   fcmp/gt fr1,fr7\n"
+        "   rotcl  r0\n"
+        "   fcmp/gt fr4,fr0\n"
+        "   rotcl  r0\n"
+        "   fcmp/gt fr0,fr7\n"
+        "   rotcl  r0\n"
+        "   tst    #16,r0\n"
+        "   bt     2f\n"
+        "   and    #31,r0\n"
+        "2: mov.l  r0,@-%[t]\n"
+        "   and    r0,%[all]\n"
+        "   fmov.s fr3,@-%[t]\n"
+        "   or     r0,%[any]\n"
+        "   fmov.s fr1,@-%[t]\n"
+        "   tst    r7,r7\n"
+        "   fmov.s fr0,@-%[t]\n"
+        "   bt/s   1b\n"
+        "   add    #32,%[t]\n"
+        : [v] "+r"(vb), [n] "+r"(n), [t] "+r"(t), [all] "+r"(all), [any] "+r"(any)
+        : "f"(a), "f"(b), "f"(c), "f"(d)
+        : "r0", "r1", "r2", "r3", "r7", "fr0", "fr1", "fr2", "fr3", "fr4", "fr5", "fr6", "fr7", "fpul", "t", "memory");
+#else
     for(int i = 0; i < n; i++) {
-        register float x __asm__("fr12") = vb[i].x, y __asm__("fr13") = vb[i].y, z __asm__("fr14") = vb[i].z, w __asm__("fr15") = 1.0f;
+        float x = vb[i].x, y = vb[i].y, z = vb[i].z, w = 1.0f;
         int k = 0;
         mat_trans_nodiv(x, y, z, w);
         tv[i].x = x; tv[i].y = y; tv[i].w = w;
@@ -293,25 +370,32 @@ static void mesh(const ctpk_chunk_t *c, const ctpk_mesh_t *m, int back, float u0
         if(x > 640.0f * w) k |= RIGHT;
         if(y > 480.0f * w) k |= BELOW;
         if(!(w > NEAR_W)) k |= BEHIND;
-        else if(k) { float g = GUARD * w; if(fabsf(x) > g || fabsf(y) > g) k |= CLIP; }
-        tv[i].code = k; all &= k;
+        else { float g = GUARD * w; if(fabsf(x) > g || fabsf(y) > g) k |= CLIP; }
+        tv[i].code = k; all &= k; any |= k;
     }
-    if(all) return;
+#endif
+    return all | any << 8;
+}
+
+static void mesh(const ctpk_chunk_t *c, const ctpk_mesh_t *m, int back, float u0, float v0) {
+    const ctpk_vertex_t *vb = (const ctpk_vertex_t *)((const uint8_t *)c + c->vertex_offset) + m->first_vertex;
+    const uint16_t *ix = (const uint16_t *)((const uint8_t *)c + c->index_offset) + m->first_index, *end = ix + m->index_count, *e, *from = ix;
+    float us = m->u_scale, vs = m->v_scale, zk = back ? BACK_Z : 1.0f + m->z_bias * 0.0004f;
+    int codes, one = !(m->flags & CTPK_MESH_TWO_SIDED);
+    if(sent + m->index_count + 1 > cap) { scenery_dropped++; return; }
+    codes = transform(vb, m->vertex_count);
+    if((codes & 63) || ix == end) return;
     header(m, back);
     scenery_tris += m->triangle_count;
-    for(; ix < end; ix = e) {                           /* strip by strip: outside on one side - nothing; no clipping needed - as it is; else triangle by triangle */
+    #define SEND(to) if((to) > from) { sent += (to) - from; cd_indexed(vb, from, (to) - from, us, vs, zk, u0, v0); }
+    if(!(codes >> 8)) { SEND(end); return; }            /* all of it on the screen */
+    for(; ix < end; ix = e) {                           /* strip by strip: outside on one side - nothing; no clipping needed - as it is, with its neighbours; else triangle by triangle */
         int any = 0, k = 63;
-        for(e = ix; ; ) { int q = tv[*e & CTPK_INDEX_MASK].code; any |= q; k &= q; if(*e++ & CTPK_STRIP_END || e >= end) break; }
+        for(e = ix; ; ) { int i = *e++, q = tv[i & CTPK_INDEX_MASK].code; any |= q; k &= q; if(i & CTPK_STRIP_END) break; }
+        if(!k && !(any & (BEHIND | CLIP))) continue;
+        SEND(ix);
+        from = e;
         if(k) continue;
-        if(!(any & (BEHIND | CLIP))) {
-            for(; ix < e; ix++) {
-                const ctpk_vertex_t *v = &vb[*ix & CTPK_INDEX_MASK];
-                const tv_t *t = &tv[*ix & CTPK_INDEX_MASK];
-                float q = frsqrt(t->w * t->w);
-                put(ix == e - 1 ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX, t->x * q, t->y * q, q * zk, v->u * us + u0, v->v * vs + v0, argb(v));
-            }
-            continue;
-        }
         for(int s = 3; ix + s <= e; s++) {
             cv_t t[3];
             int j0 = ix[s - 3] & CTPK_INDEX_MASK, j1 = ix[s - 2] & CTPK_INDEX_MASK, j[3];
@@ -332,6 +416,8 @@ static void mesh(const ctpk_chunk_t *c, const ctpk_mesh_t *m, int back, float u0
             clip_tri(t, zk);
         }
     }
+    SEND(end);
+    #undef SEND
 }
 
 /* 0x31E70(10, 0.5, frame): 16 bones go up and down by 100 sin + 50 cos, 1/8 and 1/4 turn from one to the next */
@@ -350,6 +436,7 @@ int scenery_draw(int list, pvr_dr_state_t *dr, int max_verts) {
     static matrix_t mv __attribute__((aligned(32)));
     float sway = fsin(wrapped(70, 0));            /* the original adds 1, a whole tile */
     static uint32_t cloud_now = ~0u;
+    int before = cd_stat.sent;                          /* cd_indexed() counts there, too; the caller adds what is returned */
     drp = dr; sent = 0; cap = max_verts;
     for(int i = 0; i < nitem; i++) {
         const scn_item_t *it = &item[i];
@@ -390,5 +477,6 @@ int scenery_draw(int list, pvr_dr_state_t *dr, int max_verts) {
             mesh(c, m, back, u, v);
         }
     }
+    cd_stat.sent = before;
     return sent;
 }

@@ -54,8 +54,20 @@ void ct_mul(const ct_mtx a, const ct_mtx b, ct_mtx out) {
     memcpy(out, r, sizeof r);
 }
 static void point(const float p[3], const ct_mtx m, float o[3]) { int j; for (j = 0; j < 3; j++) o[j] = p[0] * m[0][j] + p[1] * m[1][j] + p[2] * m[2][j] + m[3][j]; }
+/* sine and cosine of an angle in degrees.  FSCA knows 65536 steps per turn; the rest e of the angle is put in with sin(a + e) = sin a + e cos a, so the error stays that of a float */
+static inline void turn(float deg, float *sn, float *cs) {
+#ifdef __sh__
+    float x = deg * (65536.f / 360.f), e; int i = (int)x; register float s __asm__("fr2"), c __asm__("fr3");
+    e = (x - (float)i) * 9.58737992e-5f;
+    __asm__("lds %2,fpul\n\tfsca fpul,dr2" : "=f"(s), "=f"(c) : "r"(i) : "fpul");
+    *sn = s + c * e; *cs = c - s * e;
+#else
+    *sn = sinf(deg * ANG); *cs = cosf(deg * ANG);
+#endif
+}
 static void child(const float deg[3], const float at[3], const ct_mtx parent, ct_mtx out) {      /* Rx * Ry * Rz (0xA9110), then the joint, then the parent */
-    float cx = cosf(deg[0] * ANG), sx = sinf(deg[0] * ANG), cy = cosf(deg[1] * ANG), sy = sinf(deg[1] * ANG), cz = cosf(deg[2] * ANG), sz = sinf(deg[2] * ANG); ct_mtx r;
+    float cx, sx, cy, sy, cz, sz; ct_mtx r;
+    turn(deg[0], &sx, &cx); turn(deg[1], &sy, &cy); turn(deg[2], &sz, &cz);
     r[0][0] = cy * cz; r[0][1] = cy * sz; r[0][2] = -sy;
     r[1][0] = sx * sy * cz - cx * sz; r[1][1] = sx * sy * sz + cx * cz; r[1][2] = sx * cy;
     r[2][0] = cx * sy * cz + sx * sz; r[2][1] = cx * sy * sz - sx * cz; r[2][2] = cx * cy;
@@ -145,6 +157,9 @@ int ct_char_parts(const ct_char *c, const ct_mtx node[CT_NODES], const uint8_t s
     }
     return n;
 }
+#ifdef __sh__
+__attribute__((section(".text.hot.draw")))      /* CD_NEAR of citydraw.h */
+#endif
 void ct_part_matrix(const ct_part *p, ct_mtx out) {
     const float (*N)[3] = C_(*p->node); float s = p->dir->scale, t[3]; int i, j;
     point(p->dir->origin, N, t);

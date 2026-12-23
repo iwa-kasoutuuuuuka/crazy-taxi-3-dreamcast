@@ -322,7 +322,7 @@ OPTIONS の CONTROLLER SETTING で、A型とB型を選べます。
 
 ### 実機の速さの予測
 
-Dreamcastの処理を模した計算では、街でのCPUの計算時間は平均11〜13ミリ秒で、60fpsに必要な16.67ミリ秒にほぼ収まります。計算に入っていない処理の分として1.5ミリ秒を足すと、間に合わないコマは WEST COAST で約0.2%、GLITTER OASIS で約8%、SMALL APPLE で約1%の見込みです。少し超えても30fpsには落ちず、50fps台になる見込みです。測定ではなく予測です。詳しくは [HWMODEL.md](HWMODEL.md) と [SPEED.md](SPEED.md) にあります。
+Dreamcastの処理を模した計算では、街でのCPUの計算時間は平均約10ミリ秒で、60fpsに必要な16.67ミリ秒に収まります(7回目のイメージより後の版。7回目は平均約12ミリ秒)。計算に入っていない処理の分として1.5ミリ秒を足すと、間に合わないコマは 3都市とも1%未満の見込みです(7回目のイメージは GLITTER OASIS で約30%、SMALL APPLE で約8%、WEST COAST で約2%)。少し超えても30fpsには落ちず、50fps台になる見込みです。測定ではなく予測です。詳しくは [HWMODEL.md](HWMODEL.md) と [SPEED.md](SPEED.md) にあります。
 
 ## 7. 残っている課題
 

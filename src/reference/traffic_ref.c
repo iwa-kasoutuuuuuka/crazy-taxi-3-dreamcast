@@ -109,6 +109,20 @@ static void track(const Traffic *t, int mode, int alt, int32_t *line, int32_t *i
 static void mark(Traffic *t, int line, int i) { t->occ[t->line[line].occ + (i >> 5)] |= 1u << (i & 31); }      /* 0x85FE0 */
 static uint32_t occupied(const Traffic *t, int line, int i, int alt, int count) {      /* 0x86010 */
     int n = count < 0 ? -count : count, sh = n >> 5, k, a = alt, l2; uint32_t r = 0; const TfLine *l = &t->line[line]; const uint32_t *o = t->occ + l->occ;
+    if (count >= 0 && i >= 0) for (k = 0; ; ) {         /* 前向き: 線の上の点を32個ずつ見る。結果は1個ずつ見る下の書き方と同じ */
+        int m = n - k + 1, left = l->n - i, end;
+        if (m > left) m = left;
+        for (end = k + m; k < end; ) {
+            int b = i & 31, len = 32 - b; uint32_t w = o[i >> 5] >> b;
+            if (len > end - k) len = end - k;
+            if (len < 32) w &= (1u << len) - 1;
+            for (int q = k; w; w >>= 1, q++) if (w & 1) r |= 1u << ((q ? ((q - 1) >> sh) + 1 : 0) & 31);
+            k += len; i += len;
+        }
+        if (k > n) return r;
+        l2 = l->link[a & 3]; if (!l2) { alt++; a++; l2 = l->link[alt & 1]; }
+        i = 0; l = &t->line[l2]; o = t->occ + l->occ;
+    }
     for (k = 0; k <= n; k++) {
         if (o[i >> 5] >> (i & 31) & 1) r |= 1u << ((k ? ((k - 1) >> sh) + 1 : 0) & 31);
         if (count >= 0) {

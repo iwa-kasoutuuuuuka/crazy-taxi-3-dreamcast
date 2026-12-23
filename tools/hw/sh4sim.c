@@ -264,7 +264,9 @@ static void write_dump(void) {
     char b[600]; snprintf(b, 600, "%s_%05d.ta", prefix, frame_no); FILE *f = fopen(b, "wb"); fwrite(ta, 1, tn, f); fclose(f);
     snprintf(b, 600, "%s_%05d.vram", prefix, frame_no); f = fopen(b, "wb"); fwrite(vram, 1, sizeof(vram), f); fclose(f);
 }
+static double hotms; static u64 *hx, *hp, *pcf; static int nhot;
 static void finish(const char *why) {
+    if(hotms > 0 && nhot) { char q[600]; snprintf(q, 600, "%s.hot.csv", prefix); FILE *o = fopen(q, "w"); fprintf(o, "function,ms_per_hot_frame %d\n", nhot); for(int i = 0; i < nsy; i++) if(hx[i]) fprintf(o, "%s,%.5f\n", SY[i].name + 1, hx[i] / 2e5 / nhot); fclose(o); snprintf(q, 600, "%s.pc.csv", prefix); o = fopen(q, "w"); for(u32 i = 0; i < (text1 - text0) >> 1; i++) if(hx[nsy + i]) fprintf(o, "%08x,%.6f\n", text0 + i * 2, hx[nsy + i] / 2e5 / nhot); fclose(o); }
     char b[600]; snprintf(b, 600, "%s.func.csv", prefix); FILE *f = fopen(b, "w"); int n = frame_no - from_frame - warm; if(n < 1) n = 1;
     fprintf(f, "function,ms_self,ms_total,calls,ins,ifetch_ms,data_ms\n");
     for(int i = 0; i < nsy; i++) if(fx_ex[i] || fx_in[i]) fprintf(f, "%s,%.5f,%.5f,%.2f,%.0f,%.5f,%.5f\n", SY[i].name + (SY[i].name[0] == '_'), fx_ex[i] / 2e5 / n, fx_in[i] / 2e5 / n, (double)fx_calls[i] / n, (double)fx_n[i] / n, fx_i[i] / 2e5 / n, fx_d[i] / 2e5 / n);
@@ -294,6 +296,7 @@ typedef void (*hookf)(void);
 static void ret64(u64 v) { C->r[0] = (u32)v; C->r[1] = v >> 32; }
 
 static void h_zero(void) { RET(0); cost(20); }
+static void h_minus(void) { RET((u32)-1); }
 static void h_one(void) { RET(1); cost(20); }
 static void h_m1(void) { RET(-1); cost(20); }
 static void h_abort(void) { die("abort/assert/exit"); }
@@ -343,8 +346,9 @@ static void h_scene(void) { in_scene = 1; tn = 0; cost(200); draw_at = cur; }
 static void h_list(void) { cost(300); RET(0); }
 static void h_listend(void) { cost(400); RET(0); }
 static void h_drinit(void) { H32(A0) = 0; cost(60); }
-static void h_stats(void) { memset(H(A0), 0, 64); RET(0); cost(200); }
 static pm_result gr;
+static void h_stats(void) { memset(H(A0), 0, 64); u64 t = (u64)(gr.ms[1] * 1e6); memcpy(H(A0 + 16), &t, 8); RET(0); cost(200); }   /* the time of the last picture that was calculated (gpu=N) */
+/* (see above) hot=MS: functions and instructions of the frames longer than that -> .hot.csv, .pc.csv */
 static void h_finish(void) {
     in_scene = 0; cost(1200); RET(0);
     static double game0 = -1;
@@ -358,9 +362,10 @@ static void h_finish(void) {
         fprintf(fcsv, "%d,%.0f,%.4f,%.4f,%.4f,%.4f,%ld,%llu,%.4f,%.4f,%.4f,%.4f,%llu,%llu,%zu,%.0f,%.0f,%.0f", frame_no, now(), total / 2e5, draw_cyc / 2e5, step_cyc / 2e5, io_cyc / 2e5, nsteps, (unsigned long long)(n_ins - f_ins0), (st_i - f_i0) / 2e5, (st_d - f_d0) / 2e5, (st_dw - f_dw0) / 2e5, (st_sq - f_sq0) / 2e5, (unsigned long long)(n_im - f_im0), (unsigned long long)(n_dm - f_dm0), tn, e ? *(float *)H(e) : 0, e ? *(float *)H(e + 4) : 0, e ? *(float *)H(e + 8) : 0);
         if(g) { fprintf(fcsv, ",%.3f,%.3f,%.3f", gr.ms[0], gr.ms[1], gr.ms[2]); for(int i = 0; i < 8; i++) fprintf(fcsv, ",%.3f", gr.part[1][i]); fprintf(fcsv, ",%zu,%d,%d,%d,%d,%ld,%ld,%ld,%d,%d,%d,%d,%d", gr.param_bytes, gr.opb_max[0], gr.opb_max[1], gr.opb_max[2], gr.opb_extra, gr.px_op_layers, gr.px_pt, gr.px_tr, gr.tris, gr.tris_cull, gr.nhead, gr.max_pt, gr.max_tr); }
         fprintf(fcsv, "\n");
+        if(hotms > 0) { if(frame_no > from_frame + warm) { int h = total / 2e5 > hotms; nhot += h; for(int i = 0; i < nsy; i++) { if(h) hx[i] += fx_ex[i] - hp[i]; } for(u32 i = 0; h && i < (text1 - text0) >> 1; i++) hx[nsy + i] += pcf[i]; } memcpy(hp, fx_ex, nsy * 8); memset(pcf, 0, ((text1 - text0) >> 1) * 8); }
     }
     if(++frame_no >= nframes) finish("done");
-    if(frame_no == from_frame + warm) { memset(fx_ex, 0, nsy * 8); memset(fx_in, 0, nsy * 8); memset(fx_calls, 0, nsy * 8); memset(fx_i, 0, nsy * 8); memset(fx_d, 0, nsy * 8); memset(fx_n, 0, nsy * 8); memset(ED, 0, sizeof(ED)); }
+    if(frame_no == from_frame + warm) { if(hp) memset(hp, 0, nsy * 8); memset(fx_ex, 0, nsy * 8); memset(fx_in, 0, nsy * 8); memset(fx_calls, 0, nsy * 8); memset(fx_i, 0, nsy * 8); memset(fx_d, 0, nsy * 8); memset(fx_n, 0, nsy * 8); memset(ED, 0, sizeof(ED)); }
     double per = 1e6 / hz; frame_t += per; if(now() > frame_t + 2.5e5 || now() < frame_t - 2.5e5) frame_t = now(); else base_us += frame_t - now();
     f_cyc0 = cur; f_ins0 = n_ins; f_i0 = st_i; f_d0 = st_d; f_dw0 = st_dw; f_sq0 = st_sq; io_cyc = 0; f_im0 = n_im; f_dm0 = n_dm; nsteps = 0; step_cyc = 0;
     (void)game0;
@@ -388,7 +393,7 @@ static void h_pos(void) { u32 c = A0 & 63; cost(300); if(!CH[c].on || !CH[c].end
 static void h_note(void) { cost(100); }
 static u32 fake_reent[8];
 static struct { const char *n; hookf f; } HOOK[] = {
-    { "_exit", h_abort }, { "_abort", h_abort }, { "_arch_exit", h_abort }, { "_arch_panic", h_abort }, { "___assert", h_abort }, { "_arch_abort", h_abort },
+    { "_ra_init", h_note }, { "_cond_broadcast", h_zero }, { "_exit", h_abort }, { "_abort", h_abort }, { "_arch_exit", h_abort }, { "_arch_panic", h_abort }, { "___assert", h_abort }, { "_arch_abort", h_abort },
     { "_timer_us_gettime64", h_us }, { "_timer_ms_gettime64", h_ms }, { "_timer_ns_gettime64", h_ns },
     { "_thd_sleep", h_sleep }, { "_thd_pass", h_pass }, { "_thd_create", h_thd }, { "_sem_init", h_seminit }, { "_sem_wait", h_semwait }, { "_sem_signal", h_semsig },
     { "_mutex_lock", h_mlock }, { "_mutex_trylock", h_mtry }, { "_mutex_unlock", h_munlock }, { "_mutex_lock_irqsafe", h_mlock }, { "_mm_sbrk", h_sbrk }, { "__sbrk_r", NULL },
@@ -397,7 +402,7 @@ static struct { const char *n; hookf f; } HOOK[] = {
     { "_pvr_scene_begin", h_scene }, { "_pvr_list_begin", h_list }, { "_pvr_list_finish", h_listend }, { "_pvr_dr_init", h_drinit }, { "_pvr_dr_finish", h_note }, { "_pvr_scene_finish", h_finish }, { "_pvr_wait_ready", h_waitready }, { "_pvr_get_stats", h_stats },
     { "_snd_init", h_zero }, { "_snd_sfx_chn_alloc", h_challoc }, { "_snd_sfx_chn_free", h_note }, { "_snd_mem_malloc", h_sget }, { "_snd_mem_free", h_sput }, { "_snd_mem_available", h_sfree }, { "_spu_memload_sq", h_spu }, { "_spu_memload", h_spu },
     { "_snd_sh4_to_aica", h_aica }, { "_snd_sh4_to_aica_start", h_note }, { "_snd_sh4_to_aica_stop", h_note }, { "_snd_get_pos", h_pos },
-    { "_bfont_draw_str_ex", h_zero }, { "_maple_enum_type", h_zero }, { "_maple_enum_dev", h_zero }, { "_maple_dev_status", h_zero }, { "_crash_init", h_note }, { "_crash_watchdog", h_note }, { "_crash_stage", h_note },
+    { "_bfont_draw_str_ex", h_zero }, { "_maple_enum_type", h_zero }, { "_maple_enum_dev", h_zero }, { "_maple_dev_status", h_zero }, { "_disc_init", h_note }, { "_flashrom_get_syscfg", h_minus }, { "_flashrom_get_block", h_minus }, { "_flashrom_get_region", h_minus }, { "_flashrom_info", h_minus }, { "_flashrom_read", h_minus }, { "___wrap_maple_dev_status", h_zero }, { "_crash_init", h_note }, { "_crash_watchdog", h_note }, { "_crash_stage", h_note },
     { "_asic_evt_set_handler", h_zero }, { "_asic_evt_enable", h_note }, { "_vid_waitvbl", h_note }, { "_movie_play", h_zero }, { "___newlib_lock_acquire_recursive", h_zero }, { "___newlib_lock_release_recursive", h_zero }, { "___newlib_lock_acquire", h_zero }, { "___newlib_lock_release", h_zero } };
 #define NHOOK (int)(sizeof(HOOK) / sizeof(HOOK[0]))
 
@@ -444,6 +449,7 @@ static void run(void) {
         n_ins++; fx_n[f]++; issue(i);
         if(C->r[15] < C->minsp) C->minsp = C->r[15];
         exec(i, w, pc, &npc);
+        if(pcf) pcf[k] += cur - c0;
         fx_ex[f] += cur - c0; fx_i[f] += st_i - si; fx_d[f] += st_d + st_dw + st_sq - sd;
         C->pc = npc;
     }
@@ -581,11 +587,12 @@ int main(int c, char **v) {
     elf_name = v[1]; data = v[2]; prefix = v[3]; const char *cs = "mid"; int test = 0;
     for(int i = 4; i < c; i++) { char *q = strchr(v[i], '='); if(!q) continue; *q++ = 0;
         if(!strcmp(v[i], "frames")) nframes = atoi(q); else if(!strcmp(v[i], "hz")) hz = atoi(q); else if(!strcmp(v[i], "start")) snprintf(start_txt, 8, "%s", q); else if(!strcmp(v[i], "gpu")) gpu_every = atoi(q); else if(!strcmp(v[i], "dump")) dump_every = atoi(q);
-        else if(!strcmp(v[i], "dumps")) { for(char *z = strtok(q, ","); z && ndumps < 64; z = strtok(NULL, ",")) dumps[ndumps++] = atoi(z); } else if(!strcmp(v[i], "case")) cs = q; else if(!strcmp(v[i], "seek")) seek_s = atof(q); else if(!strcmp(v[i], "rate")) rate_bs = atof(q); else if(!strcmp(v[i], "from")) from_frame = atoi(q); else if(!strcmp(v[i], "test")) test = 1; else if(!strcmp(v[i], "conf")) conf = calloc((1 << 20) + 1, sizeof(*conf)); }
+        else if(!strcmp(v[i], "dumps")) { for(char *z = strtok(q, ","); z && ndumps < 64; z = strtok(NULL, ",")) dumps[ndumps++] = atoi(z); } else if(!strcmp(v[i], "case")) cs = q; else if(!strcmp(v[i], "seek")) seek_s = atof(q); else if(!strcmp(v[i], "rate")) rate_bs = atof(q); else if(!strcmp(v[i], "from")) from_frame = atoi(q); else if(!strcmp(v[i], "test")) test = 1; else if(!strcmp(v[i], "hot")) hotms = atof(q); else if(!strcmp(v[i], "conf")) conf = calloc((1 << 20) + 1, sizeof(*conf)); }
     if(!strcmp(cs, "fast")) { LAT = 14; OCC = 16; WB = 10; SQB = 8; UNC = 16; HK = 0.5; } if(!strcmp(cs, "slow")) { LAT = 30; OCC = 28; WB = 24; SQB = 13; UNC = 40; HK = 2; } if(!strcmp(cs, "ideal")) perfect = 1;
+    if(getenv("B")) { pm_bypass = 1; pm_c.miss[1] = 31; }       /* second reading of the model: docs/GPU.md */
     ram = calloc(1, (16 << 20) + 64); char b[600]; snprintf(b, 600, "%s.log", prefix); lg = fopen(b, "w"); snprintf(b, 600, "%s.frames.csv", prefix); fcsv = fopen(b, "w"); snprintf(b, 600, "%s.disc.csv", prefix); dcsv = fopen(b, "w"); setvbuf(lg, NULL, _IOLBF, 0);
     fprintf(fcsv, "frame,us,cpu,draw,step,io,steps,ins,st_i,st_d,st_dw,st_sq,imiss,dmiss,ta,ex,ey,ez,glow,gmid,ghigh,g0,g1,g2,g3,g4,g5,g6,g7,param,opb_op,opb_pt,opb_tr,opb_extra,layers,px_pt,px_tr,tris,culled,heads,max_pt,max_tr\n"); fprintf(dcsv, "us,thread,what,file,offset,bytes\n");
-    mktab(); memset(itag, 255, sizeof(itag)); memset(dtag, 255, sizeof(dtag)); load(v[1]);
+    mktab(); memset(itag, 255, sizeof(itag)); memset(dtag, 255, sizeof(dtag)); load(v[1]); if(hotms > 0) { hx = calloc(nsy + ((text1 - text0) >> 1), 8); hp = calloc(nsy, 8); pcf = calloc((text1 - text0) >> 1, 8); }
     sbrk_now = (end_sym + 31) & ~31u; u32 sb = data_of("_sbrk_base"); if(sb) H32(sb) = sbrk_now;
     SH.n = 1; SH.b[0].n = (2 << 20) - 0x31000;
     mainthr = C = newthr(a_main, 0x8d000000u - 64, 65536);

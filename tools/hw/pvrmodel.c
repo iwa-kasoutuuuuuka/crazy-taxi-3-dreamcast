@@ -18,6 +18,8 @@ pm_const pm_c = {
 
 typedef struct { float x, y, z, u, v; uint32_t c; } vtx;
 typedef struct { uint32_t isp, tsp, tcw; int list, tex, slen; } poly;
+int pm_bypass = 0;
+pm_acct *pm_ac; int pm_nac;      /* per header (see pvrmodel.h); NULL = off */
 typedef struct { int v[3], p; float x0, x1, y0, y1; double A; uint8_t cull; } tri;
 typedef struct { double x0, y0, zx, zy, z0, ux, uy, u0, vx, vy, v0; } plane;
 
@@ -124,7 +126,7 @@ int pm_run(const uint8_t *ta, size_t n, const uint8_t *vram, pm_result *r, pm_ma
         if(w >> 29 == 4) {
             GROW(P, nP, cP); poly *p = &P[nP]; p->isp = rd32(q + 4); p->tsp = rd32(q + 8); p->tcw = rd32(q + 12); p->list = LI[w >> 24 & 7]; p->tex = w >> 3 & 1;
             static const int SL[4] = { 1, 2, 4, 6 }; static int keep = 2; if(w >> 23 & 1) keep = SL[w >> 18 & 3]; p->slen = keep;
-            dead = p->list > 2; cur = nP++; st = nV; r->nhead++;
+            dead = p->list > 2; cur = nP++; if(pm_ac && cur < PM_ACCT) { pm_acct *A_ = &pm_ac[cur]; memset(A_, 0, sizeof(*A_)); A_->isp = p->isp; A_->tsp = p->tsp; A_->tcw = p->tcw; A_->list = p->list; A_->tex = p->tex; pm_nac = cur + 1; } st = nV; r->nhead++;
         } else if(w >> 29 == 7 && !dead) {
             GROW(V, nV, cV); vtx *v = &V[nV++]; memcpy(&v->x, q + 4, 20); v->c = rd32(q + 24); r->nvert++;
             if(!(w >> 28 & 1)) continue;
@@ -181,23 +183,33 @@ int pm_run(const uint8_t *ta, size_t n, const uint8_t *vram, pm_result *r, pm_ma
                 r->tri_tile[l]++;
                 int y0 = t->y0 < Y ? 0 : (int)t->y0 - Y, y1 = t->y1 >= Y + 32 ? 31 : (int)t->y1 - Y, x0 = t->x0 < X ? 0 : (int)t->x0 - X, x1 = t->x1 >= X + 32 ? 31 : (int)t->x1 - X;
                 for(int c = 0; c < PM_CASES; c++) ispl[l][c] += y1 - y0 + 1 > pm_c.setup[c] ? y1 - y0 + 1 : pm_c.setup[c];
+                if(pm_ac && t->p < PM_ACCT) { pm_ac[t->p].tmp += y1 - y0 + 1 > pm_c.setup[PM_MID] ? y1 - y0 + 1 : pm_c.setup[PM_MID]; pm_ac[t->p].tt++; }
                 const plane *q = PLANE(b->t[i]);
                 for(int y = y0; y <= y1; y++) for(int x = x0; x <= x1; x++) {
                     double px = X + x + 0.5, py = Y + y + 0.5;
                     if(!inside(t, px, py)) continue;
                     float d = q->z0 + q->zx * (px - q->x0) + q->zy * (py - q->y0); int k = y * 32 + x;
                     if(!l) { r->px_op_layers++; if(maps && maps->opl[Y + y][X + x] < 255) maps->opl[Y + y][X + x]++; if(d >= z[k]) { z[k] = d; tag[k] = b->t[i]; } }
-                    else if(d >= z[k] && nf[k] < MAXF) { F[k][nf[k]].z = d; F[k][nf[k]++].t = b->t[i]; }
+                    else if(d >= z[k] && nf[k] < MAXF) { if(pm_ac && t->p < PM_ACCT) pm_ac[t->p].frag++; F[k][nf[k]].z = d; F[k][nf[k]++].t = b->t[i]; }
                 }
             }
             /* shading of this list; pixels are taken triangle by triangle in the order of the first pixel */
             static int seen[1024]; int ns = 0; memset(seen, 0, sizeof(seen));
 #define SEEN(t) { int j = 0; for(; j < ns && seen[j] != (t); j++) ; if(j == ns && ns < 1024) { seen[ns++] = (t); vis[l]++; } }
+            static uint8_t stop[1024]; int npass = 1;
+            if(l && pm_bypass) { memset(stop, 0, sizeof(stop)); for(int k = 0; k < 1024; k++) { if(nf[k] > npass) npass = nf[k]; if(nf[k] > 1) qsort(F[k], nf[k], sizeof(frag), bycmp); if(l == 2) for(int i = 0; i < nf[k] / 2; i++) { frag q_ = F[k][i]; F[k][i] = F[k][nf[k] - 1 - i]; F[k][nf[k] - 1 - i] = q_; } } }
+            for(int ps = 0; ps < npass; ps++)
             for(int k = 0; k < 1024; k++) {
                 double px = X + (k & 31) + 0.5, py = Y + (k >> 5) + 0.5, u, v;
                 long m0 = s.miss, c0 = s.code; double cy = 0;
-#define TEX(t, a) { const poly *p = &P[T[t].p]; if(p->tex) { const plane *q = PLANE(t); double k_ = uvat(q, px, py, &u, &v, 8 << (p->tsp >> 3 & 7), 8 << (p->tsp & 7)); a = sample(p, vram, u, v, k_, &s, r); } else { a = 255; r->px_fmt[3]++; } }
+#define TEX(t, a) { const poly *p = &P[T[t].p]; if(p->tex) { const plane *q = PLANE(t); long m_ = s.miss, c_ = s.code; double k_ = uvat(q, px, py, &u, &v, 8 << (p->tsp >> 3 & 7), 8 << (p->tsp & 7)); a = sample(p, vram, u, v, k_, &s, r); if(pm_ac && T[t].p < PM_ACCT) { pm_acct *A_ = &pm_ac[T[t].p]; A_->px++; A_->miss += s.miss - m_; A_->code += s.code - c_; if(a < 8) A_->px0++; if(a >= 248) A_->px1++; } } else { a = 255; r->px_fmt[3]++; if(pm_ac && T[t].p < PM_ACCT) pm_ac[T[t].p].px++; } }
                 if(!l) { cy = 1; if(tag[k] >= 0) { int a; r->px_op++; TEX(tag[k], a); (void)a; SEEN(tag[k]); } else r->px_bg++; }
+                else if(l && pm_bypass) {
+                    if(ps >= nf[k] || stop[k]) continue;
+                    int a; cy = 1; TEX(F[k][ps].t, a); SEEN(F[k][ps].t);
+                    if(l == 1) { r->px_pt++; if(ps + 1 > passes[1]) passes[1] = ps + 1; if(a >= pm_c.pt_ref) { z[k] = F[k][ps].z; stop[k] = 1; } }
+                    else { r->px_tr++; if(ps + 1 > passes[2]) passes[2] = ps + 1; if(ps == 3) r->tr_full++; }
+                }
                 else if(nf[k]) {
                     if(l == 1) {
                         qsort(F[k], nf[k], sizeof(frag), bycmp); int i, a = 0;
@@ -213,6 +225,7 @@ int pm_run(const uint8_t *ta, size_t n, const uint8_t *vram, pm_result *r, pm_ma
             }
         }
         (void)ispc;
+        if(pm_ac) { for(int l = 0; l < 3; l++) { double k = l ? (passes[l] < pm_c.tr_pass[PM_MID] ? passes[l] : pm_c.tr_pass[PM_MID]) : 1; for(int i = 0; i < B[l][id].n; i++) { int p = T[B[l][id].t[i]].p; if(p < PM_ACCT) { pm_ac[p].isp_cy += pm_ac[p].tmp * k; pm_ac[p].tmp = 0; } } } }
         if(passes[1] > r->max_pt) r->max_pt = passes[1]; if(passes[2] > r->max_tr) r->max_tr = passes[2];
         r->miss += s.miss; r->code += s.code;
         for(int c = 0; c < PM_CASES; c++) {

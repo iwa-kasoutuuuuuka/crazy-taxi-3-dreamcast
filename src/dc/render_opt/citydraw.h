@@ -4,7 +4,14 @@
 #include "ctpack2.h"
 
 extern float cd_focal;                  /* 240 / tan(half the vertical angle); 415.692 = 60 degrees, as the original (docs/CAMERA.md). Replay cameras change it */
+/* drawing functions that call each other for every mesh: the linker puts them side by side, together under 8 KB, so they do not push each other out of the instruction cache */
+#ifdef __sh__
+#define CD_NEAR __attribute__((section(".text.hot.draw")))
+#else
+#define CD_NEAR
+#endif
 #define FOCAL cd_focal                  /* for everything that is drawn */
+void cd_matrix(const float rot[3][3], const float pos[3], float scale);         /* loads model -> screen: world = v * scale * rot + pos (row vectors), seen as given to cd_begin() */
 void cd_view_angle(float degrees);      /* vertical, before cd_begin() */
 
 typedef struct {
@@ -16,7 +23,13 @@ typedef struct {
 } cd_stats_t;
 /* What is written or read for every mesh, in one place.  It starts at a multiple of 16 KB, the size of the data cache: the stack ends at one, so the two never push each other out.
  * Otherwise the place the linker happens to choose decides about up to 0.7 ms per picture (in the model of tools/hw) */
-typedef struct { cd_stats_t stat; pvr_dr_state_t dr; float eye[3], fwd[3], rgt[3], upv[3], far; uint32_t last_hdr[4]; int lit, odd, sum; } cd_hot_t;
+#define CD_SEEN 64
+#define CD_RUNS 256
+typedef struct { cd_stats_t stat; pvr_dr_state_t dr; float eye[3], fwd[3], rgt[3], upv[3], far; uint32_t last_hdr[4]; int lit, odd, sum;
+    float margin_x, margin_y, focal, min_px, detail; int cull; uint32_t zone;              /* copies for this picture, made by cd_begin() */
+    float view[4][4] __attribute__((aligned(32)));                                          /* point relative to the eye -> clip space */
+    struct { const ctpk2_mesh_t *m; int in; } seen[CD_SEEN];                                /* meshes and pieces of a mesh that are to be drawn, see draw_chunk() */
+    int nverts, nears; struct cd_run { const ctpk2_vertex_t *v; int n; } run[CD_RUNS + 2]; } cd_hot_t;
 extern struct cd_hot { cd_hot_t h; } cd_hot;
 #define cd_stat cd_hot.h.stat
 #define cd_dr   cd_hot.h.dr
@@ -46,8 +59,8 @@ void cd_textures(const uint32_t *tcw, int paint);
 uint32_t cd_tcw(const ctpk_texture_t *t, pvr_ptr_t addr);
 void cd_put(uint32_t cmd, float x, float y, float z, float u, float v, uint32_t argb);
 /* version 1 packs. cd_ready_chunk(): once per chunk, puts the finished ARGB8888 colour over alpha and normal of its vertices (they must not be used any other way afterwards).
- * cd_indexed(): n indices of a mesh, everything in front of the near plane, matrix loaded, header sent */
+ * cd_indexed(): n indices of a mesh, everything in front of the near plane, matrix loaded, header sent; u0, v0 are added to the place in the picture */
 void cd_ready_chunk(ctpk_chunk_t *c);
 #define CTPK_READY_MAGIC 0x524E4843u    /* "CHNR" */
-void cd_indexed(const ctpk_vertex_t *vb, const uint16_t *ix, int n, float us, float vs, float zk);
+void cd_indexed(const ctpk_vertex_t *vb, const uint16_t *ix, int n, float us, float vs, float zk, float u0, float v0);
 #endif

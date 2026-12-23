@@ -275,16 +275,60 @@ static void hitPair(HitObj *a, HitObj *b, float ratio, int player) {
 /* 元コードは種類の組ごとに全物体を見る。物が100個を超えると遅いので、先に種類別(登録順)に並べ、届かない組は平方根の前に除く。
  * 判定の順番と結果は元と同じ(tools/hit_order_check.py)。 */
 #define HIT_MAX 512
-static float hitAt[HIT_MAX][2];      /* it[] の順の x, z。hitPair が動かした物は書き直す */
+static float hitAt[HIT_MAX + 1][2];      /* it[] の順の x, z。hitPair が動かした物は書き直す */
+/* j から先で、(x, z) との距離の2乗が r を超えない最初の番号。無ければ n。粗いふるいで、正しい判定は後の hitPair */
+static int hitNext(const float (*at)[2], int j, int n, float x, float z, float r) {
+#ifdef __sh__
+    const float *p = at[j]; int left = n - j;           /* 2個ずつ、1個あたり約8サイクル。n が奇数の時は次の1個も読むが、使わない(hitAt は1個多い) */
+    register float X __asm__("fr8") = x, Z __asm__("fr9") = z, R __asm__("fr10") = r;
+    if (left <= 0) return n;
+    __asm__ __volatile__(
+        "   fldi0  fr2\n"
+        "   fldi0  fr6\n"
+        ".align 2\n"
+        "1: fmov.s @%[p]+,fr0\n"
+        "   fmov.s @%[p]+,fr1\n"
+        "   fsub   fr8,fr0\n"
+        "   fmov.s @%[p]+,fr4\n"
+        "   fsub   fr9,fr1\n"
+        "   fmov.s @%[p]+,fr5\n"
+        "   fsub   fr8,fr4\n"
+        "   fldi0  fr3\n"
+        "   fsub   fr9,fr5\n"
+        "   fldi0  fr7\n"
+        "   fipr   fv0,fv0\n"
+        "   add    #-2,%[left]\n"
+        "   fipr   fv4,fv4\n"
+        "   cmp/pl %[left]\n"
+        "   movt   r0\n"
+        "   fcmp/gt fr10,fr3\n"
+        "   bf     2f\n"
+        "   fcmp/gt fr10,fr7\n"
+        "   bf/s   3f\n"
+        "   tst    r0,r0\n"
+        "   bf     1b\n"
+        "   bra    3f\n"
+        "   add    #8,%[p]\n"
+        "2: add    #-8,%[p]\n"
+        "3:\n"
+        : [p] "+r"(p), [left] "+r"(left)
+        : "f"(X), "f"(Z), "f"(R)
+        : "r0", "fr0", "fr1", "fr2", "fr3", "fr4", "fr5", "fr6", "fr7", "t", "memory");
+    j = (int)(p - at[0]) / 2 - 1;                       /* p は当たりの次を指す */
+    return j < n ? j : n;
+#else
+    for (; j < n; j++) { float dx = x - at[j][0], dz = z - at[j][1]; if (!(dx*dx + dz*dz > r)) break; }
+    return j < n ? j : n;
+#endif
+}
 static void hitRow(HitObj *a, HitObj **obj, const int16_t *it, int n, int tb, float ratio, int ia, int ib) {      /* ia, ib: a と it[0] の hitAt の番号 */
     const HitType *A = &hitType[a->type], *B = &hitType[tb]; uint32_t k = A->mask & B->mask; float r = A->radius + B->radius, q; int j; const float (*at)[2] = (const float (*)[2])hitAt + ib; float x = a->pos.x, z = a->pos.z;
     if (k & 0xffff0000u || !(k & 0xffff)) return;
     q = A->near + B->radius; if (q > r) r = q;
     q = A->radius + B->near; if (q > r) r = q;
     r = r * r * 1.001f;
-    for (j = 0; j < n; j++) {
-        HitObj *b; Vec3 d; float dx = x - at[j][0], dz = z - at[j][1];
-        if (dx*dx + dz*dz > r) continue;                /* 高さは後。r の余裕 0.1% は丸めの差よりずっと大きい */
+    for (j = 0; (j = hitNext(at, j, n, x, z, r)) < n; j++) {
+        HitObj *b; Vec3 d;                              /* 高さは後。r の余裕 0.1% は丸めの差よりずっと大きい */
         b = obj[it[j]]; d = sub(a->pos, b->pos); if (dot(d, d) > r) continue;
         hitPair(a, b, ratio, 0);
         x = hitAt[ia][0] = a->pos.x; z = hitAt[ia][1] = a->pos.z; hitAt[ib + j][0] = b->pos.x; hitAt[ib + j][1] = b->pos.z;

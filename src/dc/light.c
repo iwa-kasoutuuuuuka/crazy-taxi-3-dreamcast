@@ -141,26 +141,34 @@ void li_at(const float p[3]) {
     li_on = li_tint[0] + li_tint[1] + li_tint[2] < 2.99f;
 }
 
-uint32_t li_convert(void *argb, int n, int stride) {
-    uint32_t top[3] = { 0, 0, 0 }, c, best = 0, al = 0, thin = 255;
+uint32_t li_convert(void *argb, int n, int stride) {   /* runs while a character is loaded, thousands of vertices at once: no calls in the loops */
+    typedef uint32_t __attribute__((may_alias)) ua_t;
+    typedef float __attribute__((may_alias)) fa_t;
+    uint32_t t0 = 0, t1 = 0, t2 = 0, c, best, al = 0, thin = 255;
     uint8_t *p = argb;
-    for(int i = 0; i < n; i++) {                        /* brightest value of every channel gives the hue */
-        memcpy(&c, p + i * stride, 4); al = c >> 24 > al ? c >> 24 : al; thin = c >> 24 < thin ? c >> 24 : thin;
-        for(int j = 0; j < 3; j++) { uint32_t v = c >> (16 - 8 * j) & 255; if(v > top[j]) top[j] = v; }
+    for(int i = 0; i < n; i++, p += stride) {           /* brightest value of every channel gives the hue */
+        uint32_t a, r, g, b;
+        c = *(const ua_t *)p; a = c >> 24; r = c >> 16 & 255; g = c >> 8 & 255; b = c & 255;
+        if(a > al) al = a;
+        if(a < thin) thin = a;
+        if(r > t0) t0 = r;
+        if(g > t1) t1 = g;
+        if(b > t2) t2 = b;
     }
-    for(int j = 0; j < 3; j++) if(top[j] > best) best = top[j];
+    best = t0 > t1 ? t0 : t1; if(t2 > best) best = t2;
     if(!best || !al || al - thin > 8) return 0;
-    float s = 1.0f / (float)(top[0] * top[0] + top[1] * top[1] + top[2] * top[2]);
-    for(int i = 0; i < n; i++) {
-        memcpy(&c, p + i * stride, 4);
-        float f = (float)((c >> 16 & 255) * top[0] + (c >> 8 & 255) * top[1] + (c & 255) * top[2]) * s;
-        for(int j = 0; j < 3; j++) if(fabsf(f * (float)top[j] - (float)(c >> (16 - 8 * j) & 255)) > 20.0f) return 0;
+    float s = 1.0f / (float)(t0 * t0 + t1 * t1 + t2 * t2), f0 = (float)t0, f1 = (float)t1, f2 = (float)t2;
+    p = argb;
+    for(int i = 0; i < n; i++, p += stride) {
+        c = *(const ua_t *)p;
+        float r = (float)(int)(c >> 16 & 255), g = (float)(int)(c >> 8 & 255), b = (float)(int)(c & 255), f = (r * f0 + g * f1 + b * f2) * s;      /* whole numbers below 2^24: exact */
+        if(__builtin_fabsf(f * f0 - r) > 20.0f || __builtin_fabsf(f * f1 - g) > 20.0f || __builtin_fabsf(f * f2 - b) > 20.0f) return 0;
     }
-    for(int i = 0; i < n; i++) {
-        memcpy(&c, p + i * stride, 4);
-        float f = (float)((c >> 16 & 255) * top[0] + (c >> 8 & 255) * top[1] + (c & 255) * top[2]) * s;
-        if(f > 1.0f) f = 1.0f;
-        memcpy(p + i * stride, &f, 4);
+    p = argb;
+    for(int i = 0; i < n; i++, p += stride) {
+        c = *(const ua_t *)p;
+        float f = ((float)(int)(c >> 16 & 255) * f0 + (float)(int)(c >> 8 & 255) * f1 + (float)(int)(c & 255) * f2) * s;
+        *(fa_t *)p = f > 1.0f ? 1.0f : f;
     }
-    return al << 24 | top[0] << 16 | top[1] << 8 | top[2];
+    return al << 24 | t0 << 16 | t1 << 8 | t2;
 }

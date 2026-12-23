@@ -178,3 +178,14 @@ wsl: python3 "tools/hw/summary.py" ~/dc/hw/o mid60 ac lv sa x0
 - GDEMU と各ドライブの本当の速さ。
 
 最初に測ると良い物: `ac_01237`、`sa_01589`、`x9_00860`、`x8_00850` に当たる場所の CPU と GPU の時間。この4つで主な定数を決め直せる。定数は `pvrmodel.c` の `pm_c` と `sh4sim.c` の先頭にある。
+
+### モデルの追加(2026-12-23)
+- `hot=MS`: その時間を超えたフレームだけの、関数ごと(`.hot.csv`)と命令ごと(`.pc.csv`)の時間を書き出す。
+- 環境変数 `B=1`: GPU の厳しい読み方(`docs/GPU.md`)。
+- `pvr_get_stats` は、最後に計算した絵の GPU 時間を返す(前は 0)。
+- `over.py`: 超過の割合と、重い場所5つ。`hotfunc.py`: 重い関数。`hotins.py`: 関数の中の重い行。
+- `samecar.py`: 2つの版で車の動きが同じか。`ta_same.py`: 描画データの比較(ずれの許容つき)。
+- 版を比べる時は `seek=0 rate=1e9` にすると、読み込みの差が入りにくい。
+
+### 注意
+`tools/dc/gen_physics_col2.py` を今動かすと、`physics_col2.c` に手で足した `floorMove`(動く床)が消える。458add5 の時点からの食い違い。

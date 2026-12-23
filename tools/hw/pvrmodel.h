@@ -20,7 +20,10 @@ typedef struct {                /* cycles at 100 MHz, one value per case */
     int lines, codes;           /* texture cache: 32-byte lines, code book entries */
     int pt_ref;                 /* alpha test */
 } pm_const;
-extern pm_const pm_c;
+extern pm_const pm_c; extern int pm_bypass;
+#define PM_ACCT 20000
+typedef struct { uint32_t isp, tsp, tcw; int list, tex; double tmp, isp_cy; long tt, frag, px, px0, px1, miss, code; } pm_acct;    /* middle case: ISP cycles, triangle-tile pairs, fragments, shaded pixels (of them transparent / solid), cache misses */
+extern pm_acct *pm_ac; extern int pm_nac;
 typedef struct {
     double ms[PM_CASES];
     double part[PM_CASES][8];   /* ms: 0 background+tiles, 1 ISP opaque, 2 ISP punch-through, 3 ISP translucent, 4 TSP opaque, 5 TSP punch-through, 6 TSP translucent, 7 texture stalls */

@@ -151,12 +151,20 @@ static float angf(int a) { return (float)(a & 0xffff) * ANG; }
 static int s16(int a) { return (int16_t)a; }
 
 /* 0xA9A50/0xA9690: v * Rz(roll) * Rx(pitch) * Ry(yaw) */
-static Mtx rotm(int pitch, int yaw, int roll) {
+static Mtx __attribute__((noinline)) rotmMake(int pitch, int yaw, int roll) {
     float sx = sinf(angf(pitch)), cx = cosf(angf(pitch)), sy = sinf(angf(yaw)), cy = cosf(angf(yaw)), sz = sinf(angf(roll)), cz = cosf(angf(roll));
     Mtx m = {{{cz*cy + sz*sx*sy, sz*cx, -cz*sy + sz*sx*cy},
               {-sz*cy + cz*sx*sy, cz*cx, sz*sy + cz*sx*cy},
               {cx*sy, -sx, cx*cy}}, {0, 0, 0}};
     return m;
+}
+/* 同じ角度で何度も呼ばれる(1台の4輪、表示、当たり)。最近の16個を覚えておき、同じ角度なら計算済みの行列をそのまま返す */
+static Mtx __attribute__((noinline)) rotm(int pitch, int yaw, int roll) {
+    static struct { int32_t a, b, pad[2]; Mtx m; } memo[16];
+    int32_t a = (int32_t)((uint32_t)(pitch & 0xffff) | (uint32_t)roll << 16), b = (yaw & 0xffff) | 0x10000;                /* b は0にならない: 空の欄と区別 */
+    unsigned h = (unsigned)(pitch ^ pitch >> 5 ^ yaw ^ yaw >> 4 ^ yaw >> 9 ^ roll * 3 ^ roll >> 6) & 15;
+    if (memo[h].a != a || memo[h].b != b) { memo[h].m = rotmMake(pitch, yaw, roll); memo[h].a = a; memo[h].b = b; }
+    return memo[h].m;
 }
 static Vec3 rot(const Mtx *m, Vec3 v) {
     return V(v.x*m->m[0][0] + v.y*m->m[1][0] + v.z*m->m[2][0], v.x*m->m[0][1] + v.y*m->m[1][1] + v.z*m->m[2][1], v.x*m->m[0][2] + v.y*m->m[1][2] + v.z*m->m[2][2]);

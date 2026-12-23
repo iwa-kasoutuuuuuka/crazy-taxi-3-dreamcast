@@ -95,7 +95,7 @@ static const char *cx_title(char *to, size_t n, const CxStage *s) {      /* "1-F
 static int cx_rule(int r) { return cx_now >= 0 && cx_stage(cx_now)->rule == r; }
 static int cx_falls(void) { return cx_now >= 0 && cx_stage(cx_now)->stage == 3; }      /* 1-D: cars fall from the sky */
 static float (*path)[3];
-static int npath;
+static int npath; static float path_jump;                /* 1 / the longest way in x between a point of path[] and the fourth after it */
 static tv_t tv[MAX_VERTS] __attribute__((aligned(32)));
 static size_t resident;
 static int failed_reads;
@@ -514,6 +514,7 @@ static int load_city(const char *name) {
     far_dist = hd.draw_distance; cull_mode = 3;
     printf("CT3DC: %s loaded, %lu chunks, %lu textures, VRAM free %lu, path %d\n", name, (unsigned long)hd.chunk_count,
            (unsigned long)hd.texture_count, (unsigned long)pvr_mem_available(), npath);
+    { float w = 1.0f; for(int i = 0; i + 4 < npath; i += 4) { float x = fabsf(path[i + 4][0] - path[i][0]); if(x > w) w = x; } path_jump = 0.99f / w; }
     return npath > 1;
 }
 
@@ -598,18 +599,8 @@ static int cxl_on;                                      /* 1-H */
 static float cur_scale;                                 /* chunk units -> world of the loaded matrix */
 static uint32_t last_head[4];           /* same state again: no new header. Cleared by load_matrix(), so other drawing in between does no harm */
 /* world = v * scale * rot + pos (row vectors) */
-static void load_matrix(const float rot[3][3], const float *pos, float s) {
-    static matrix_t m __attribute__((aligned(32)));
-    float o[3] = { pos[0] - eye[0], pos[1] - eye[1], pos[2] - eye[2] };
-    for(int c = 0; c < 4; c++) {
-        const float *a = c < 3 ? rot[c] : o;
-        float k = c < 3 ? s : 1.0f, r = dot(rgt, a) * k, u = dot(upv, a) * k, f = dot(fwd, a) * k;
-        m[c][0] = 320.0f * f + FOCAL * r;
-        m[c][1] = 240.0f * f - FOCAL * u;
-        m[c][2] = 0.0f;
-        m[c][3] = f;
-    }
-    mat_load(&m); last_head[0] = 0;
+CD_NEAR static void load_matrix(const float rot[3][3], const float *pos, float s) {
+    cd_matrix(rot, pos, s); last_head[0] = 0;
     cur_scale = s * fsqrt(dot(rot[0], rot[0]));
 }
 
@@ -627,11 +618,11 @@ static void begin_scenery(uint32_t t60) {
 #undef m
 }
 
-static inline uint32_t argb(const ctpk_vertex_t *v) { uint32_t c; memcpy(&c, &v->alpha, 4); return c; }     /* after cd_ready_chunk() */
+static inline uint32_t argb(const ctpk_vertex_t *v) { return CTPK_ARGB((ctpk_vertex_t *)v); }     /* after cd_ready_chunk() */
 
 static float mul_c[4]; static int mul_on;               /* colour of the thing being drawn (Crazy X), r g b a */
 static int lit, odd;                                    /* this mesh has a brightness instead of a colour, or many hues: light.h */
-static uint32_t argbx(const ctpk_vertex_t *v) {
+CD_NEAR static uint32_t argbx(const ctpk_vertex_t *v) {
     uint32_t c = argb(v);
     if(odd) c = li_mul(c);
     if(!mul_on || lit) return c;
@@ -676,7 +667,7 @@ static void clip_tri(const cv_t *in, float zk) {
     }
 }
 
-static void send_header(const ctpk_mesh_t *m) {
+CD_NEAR static void send_header(const ctpk_mesh_t *m) {
     static const uint32_t lists[3] = { 0, 4, 2 };       /* OP, PT, TR */
     uint32_t h1, h3 = 0, *h;
     int t = m->texture != CTPK_NO_TEXTURE;
@@ -708,11 +699,11 @@ static int draw_direct(const ctpk_chunk_t *c, const ctpk_mesh_t *m) {
     float us = m->u_scale, vs = m->v_scale, zk = 1.0f + m->z_bias * 0.0004f;
     if(!m->index_count) return 1;
     send_header(m); tris += m->triangle_count;
-    cd_indexed(vb, ix, m->index_count, us, vs, zk);
+    cd_indexed(vb, ix, m->index_count, us, vs, zk, 0, 0);
     return 1;
 }
 
-static void draw_mesh(const ctpk_chunk_t *c, const ctpk_mesh_t *m) {
+CD_NEAR static void draw_mesh(const ctpk_chunk_t *c, const ctpk_mesh_t *m) {
     if(c->magic != CTPK_READY_MAGIC) cd_ready_chunk((ctpk_chunk_t *)c);
     odd = li_on && (m->flags & CTPK_MESH_LIT) && !m->reserved;
     if((!mul_on || m->reserved) && !odd && draw_direct(c, m)) return;
@@ -753,7 +744,7 @@ static void draw_mesh(const ctpk_chunk_t *c, const ctpk_mesh_t *m) {
     }
 }
 
-static void draw_part(uint32_t id, int l, const float pos[3], const float rot[3][3]) {
+CD_NEAR static void draw_part(uint32_t id, int l, const float pos[3], const float rot[3][3]) {
     for(int i = 0; i < ncar; i++) if(cdir[i].id == id) {
         const float *g = cdir[i].origin;
         float p[3];
@@ -778,10 +769,12 @@ static void draw_car(int l) {
     if(have_man) draw_man(l);
 }
 
-static void draw_figure(const ct_part *part, int n, int l) {
+CD_NEAR static void draw_figure(const ct_part *part, int n, int l) {
     for(int i = 0; i < n; i++) {
         ct_mtx t;
-        const ctpk_mesh_t *m = (const ctpk_mesh_t *)(part[i].chunk + 1);
+        const ctpk_chunk_t *c = part[i].chunk;
+        const ctpk_mesh_t *m = (const ctpk_mesh_t *)(c + 1);
+        if(!(l == CTPK_LIST_OP ? c->op_count : l == CTPK_LIST_PT ? c->pt_count : c->tr_count)) continue;
         ct_part_matrix(&part[i], t);
         load_matrix((const float (*)[3])t, t[3], 1.0f);
         for(int j = 0; j < part[i].chunk->mesh_count; j++) if(m[j].list == l) draw_mesh(part[i].chunk, &m[j]);
@@ -1399,6 +1392,7 @@ static void hud_view(int steps) {
         if(land_got == hs.dest[0]) { hud_landmark(0, land_got, land_buf); land_shown = land_got; }
         else { land_ask = hs.dest[0]; sem_signal(&io_sem); }
     }
+    if(go.phase != GP_OVER && go.time > 0 && go.time < 900 && go.time % 60 == 0 && !ui_loaded(UI_SET_OVER)) ra_want("over.pak", 0, 0, RA_MENU);     /* nothing to do if the menu has left it in RAM; else the last second would wait for the disc */
     if(go.phase == GP_OVER && (cx_now < 0 || cx.why == 1) && !ui_loaded(UI_SET_OVER) && !over_asked++) { static int said; if(!ui_load_file(UI_SET_OVER, "/cd/over.pak") && !said++) printf("CT3DC: no room for over.pak, VRAM free %lu\n", (unsigned long)pvr_mem_available()); }
 }
 static void read_land(void) {                           /* disc thread */
@@ -2717,7 +2711,7 @@ load_failed:
                     ac = v < lim ? 255 : 0; br = v > lim + (cap < 60.0f ? 2.0f : 15.0f) ? 200 : 0;
                     if(cap < 1.0f) { ac = 0; br = v > 1.0f ? 255 : 0; }
                     if(!own && d2 > far_from_route) far_from_route = d2;
-                    if(own) { d2 = 1e30f; for(int i = 0; i < npath - 1; i += 4) { float x = path[i][0] - p[0], y = path[i][1] - p[1], z = path[i][2] - p[2], q = x * x + y * y + z * z; if(q < d2) { d2 = q; seg = i; } } }
+                    if(own) { float near = 1e15f; d2 = 1e30f; for(int i = 0; i < npath - 1; i += 4) { float x = path[i][0] - p[0], q = x * x, far = fabsf(x) - near; if(far > 0) { i += 4 * (int)(far * path_jump); continue; }     /* points that cannot be nearer are jumped over */ float y = path[i][1] - p[1], z = path[i][2] - p[2]; q = q + y * y + z * z; if(q < d2) { d2 = q; near = fsqrt(q) * 1.001f; seg = i; } } }
                     stuck = v < 4.0f && (!have_game || go.can_drive) ? stuck + 1 : 0;
                     if(stuck > 180) { stuck = 0; resets++; seg = seg + 3 < npath - 1 ? seg + 3 : 0; start_car(seg, cam); }
                 }

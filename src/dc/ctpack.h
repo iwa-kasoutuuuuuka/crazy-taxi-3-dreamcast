@@ -94,6 +94,8 @@ typedef struct {
     uint8_t  alpha;
     int8_t   nx, ny, nz;                /* normal * 127 */
 } ctpk_vertex_t;
+typedef uint32_t __attribute__((may_alias)) ctpk_argb_t;  /* the finished colour over alpha and normal of a vertex; memcpy() from there would be a call, the compiler sees a byte pointer */
+#define CTPK_ARGB(v) (*(ctpk_argb_t *)(void *)&(v)->alpha)
 
 #if defined(__cplusplus)
 #define CTPK_ASSERT(c, m) static_assert(c, m)
