@@ -1,7 +1,8 @@
-/* rail_glue.h - part of viewer.c: trams, trains, helicopters and the plane of LV: data, picture, sound (docs/RAIL.md) */
+/* rail_glue.h - part of viewer.c: trams, trains, helicopters, the plane of LV, the trucks that are ramps and the running lights: data, picture, sound (docs/RAIL.md) */
 #include "rail_ref.h"
 #include "fly_ref.h"
 #include "boat_ref.h"
+#include "yard_ref.h"
 #include "sky_play.h"
 static pack_t railpak;                                  /* xx.ral: models, coarse copies, then the table of the lines */
 static uint32_t *railtcw;
@@ -22,13 +23,35 @@ static void sky_open(int city, uint32_t seed, void (*idle)(void)) {
     else { sky_drop(); sky_ok = -1; }
 }
 static BoatSpray spray;
-static struct { const ctpk_dir_t *d; float m[4][3]; } railpart[RAIL_LIVE * RAIL_CARS * 3 + FLY_PARTS + BOAT_PARTS];
-static int nrailpart;
+static struct { const ctpk_dir_t *d; float m[4][3]; int paint; } railpart[RAIL_LIVE * RAIL_CARS * 3 + FLY_PARTS + BOAT_PARTS + 3 * 4 + YARD_TRAINS * YARD_CARS + YARD_BEAMS];
+static int nrailpart, rail_paint;                       /* colour table of the next part: 0x44C of the renderer */
+static Yard yard;
+/* Running lights: textures of the city with 4 or 8 colour tables. The original counts the table up every 4 frames (0x2CF39, 0x2D059); here the picture for every table lies in the .ral
+ * file and is copied over the texture, a quarter of them in each frame. The entries fit textures of the city pack by source number, size and format */
+typedef struct { uint16_t src, w, h, form; uint32_t tables, size, at; } RunLight;
+static struct { pvr_ptr_t to; const uint8_t *from; uint32_t size, tables, speed; } runlight[16];
+static int nrunlight;
+static void run_lights(uint32_t frame) {
+    static uint32_t was; static int turn;       /* not frame & 3: at 30 frames a second that would skip the same half for ever */
+    if(frame == was) return;
+    was = frame;
+    turn = (turn + 1) & 3;
+    for(int i = turn; i < nrunlight; i += 4) pvr_txr_load(runlight[i].from + (frame >> 2 & 31) * runlight[i].speed / 16 % runlight[i].tables * runlight[i].size, runlight[i].to, runlight[i].size);
+}
+static void run_open(const uint8_t *p, uint32_t left) { /* p = the block "CTRN" */
+    const uint32_t *h = (const uint32_t *)p; const RunLight *r = (const RunLight *)(h + 4);
+    nrunlight = 0;
+    if(left < 16 || memcmp(p, "CTRN", 4) || h[1] > left) return;
+    for(uint32_t n = 0; n < h[2]; n++) for(uint32_t i = 0; i < hd.texture_count && nrunlight < 16; i++)
+        if(tex[i].source_index == r[n].src && tex[i].width == r[n].w && tex[i].height == r[n].h && (tex[i].format | tex[i].vq << 8) == r[n].form && ((tex[i].size + 31) & ~31u) == r[n].size && txaddr[i]) {
+            runlight[nrunlight].to = txaddr[i]; runlight[nrunlight].from = (const uint8_t *)(r + h[2]) + r[n].at; runlight[nrunlight].size = r[n].size; runlight[nrunlight].speed = r[n].tables >> 16; runlight[nrunlight++].tables = r[n].tables & 0xffff;
+        }
+}
 static struct { uint32_t sound; float at[3]; } railsay[4];
 static int nrailsay;
 static int zone_now;                                    /* part of the city the camera is in, -1 = none: 0x223570 */
 
-static void rail_drop(void) { drive_rail(NULL, 0); drop_pack(&railpak); free(railtcw); railtcw = NULL; fly_on = nrailpart = nrailsay = 0; }
+static void rail_drop(void) { drive_rail(NULL, 0); drop_pack(&railpak); free(railtcw); railtcw = NULL; fly_on = nrailpart = nrailsay = nrunlight = 0; yard.h = NULL; }
 static void load_rail(int city) {                       /* after load_traffic: the lines need the table of the traffic */
     static const char *fn[3] = { "/cd/ac.ral", "/cd/lv.ral", "/cd/sa.ral" };
     rail_drop();
@@ -37,6 +60,9 @@ static void load_rail(int city) {                       /* after load_traffic: t
     if(!(railtcw = calloc(n + 1, sizeof(*railtcw)))) { rail_drop(); return; }
     for(uint32_t i = 0; i < n; i++) railtcw[i] = cd_tcw(&railpak.tex[i], railpak.addr[i]);
     for(uint32_t i = 0; i < railpak.h->chunk_count; i++) cd_light_chunk(railpak.mem + railpak.dir[i].offset);
+    const uint8_t *p = railpak.mem + railpak.h->reserved[1] - railpak.moved, *end = railpak.mem + railpak.size;        /* behind the lines: "CTYD", "CTRN" */
+    p += ((const RailHead *)p)->size;
+    if(yardInit(&yard, p, (uint32_t)(end - p), 1)) { p += yard.h->size; run_open(p, (uint32_t)(end - p)); }
     printf("CT3DC: rails %lu bytes, VRAM free %lu\n", (unsigned long)railpak.size, (unsigned long)pvr_mem_available());
 }
 static void rail_start(int city, uint32_t seed) {       /* after every drive_traffic */
@@ -50,6 +76,7 @@ static void rail_step(void) {                           /* 1/60 s, after drive_s
     const Rail *r = drive_rails();
     drive_rail_layer(car_layer);
     if(fly_on) drive_blow(p, a);
+    yardStep(&yard, eye);
     if(fly_on) sky_open(fly.city, fly_seed, NULL);
     if(fly_on && rp && sky_ok > 0) { Boats *b = (Boats *)drive_boats(); skyGo(sky, (uint32_t)(rp->tick + 0.5f), p, a, car_layer, eye, &fly, b); if(b) b->horn = sky->horn; }
     else if(fly_on) flyStep(&fly, p, a, car_layer, eye);
@@ -69,7 +96,7 @@ static void rail_part(uint32_t id, const float m[4][3], float far) {
         id += d->radius * FOCAL < 6.0f * f ? 0x200000 : 0x100000;
         for(uint32_t i = 0; i < railpak.h->chunk_count && !few; i++) if(railpak.dir[i].id == id) few = &railpak.dir[i];
     }
-    railpart[nrailpart].d = few ? few : d; memcpy(railpart[nrailpart++].m, m, sizeof(railpart[0].m));
+    railpart[nrailpart].paint = rail_paint; railpart[nrailpart].d = few ? few : d; memcpy(railpart[nrailpart++].m, m, sizeof(railpart[0].m));
 }
 static void rail_mat(float m[4][3], const TfVec *f, const TfVec *u, float x, float y, float z) {
     m[0][0] = u->y * f->z - u->z * f->y; m[0][1] = u->z * f->x - u->x * f->z; m[0][2] = u->x * f->y - u->y * f->x;
@@ -77,7 +104,7 @@ static void rail_mat(float m[4][3], const TfVec *f, const TfVec *u, float x, flo
 }
 static const float *rail_at(const TfVec *v) { static float p[3]; p[0] = v->x; p[1] = v->y; p[2] = v->z; return p; }
 /* once a frame */
-static void collect_rail(void) {
+static void collect_rail(uint32_t run_frame) {           /* run_frame: 1/60 s, 0x2BB2FC */
     static const uint32_t MODEL[7][3] = {               /* 0x12BA98 + 0x94 * type: body, shadow, lamps */
         { 0x46000015, 0x46000016 }, { 0x48000048, 0x48000049, 0x48000042 }, { 0x48000044, 0x48000049 }, { 0x48000047, 0x48000049, 0x48000043 },
         { 0x47000027, 0x47000029, 0x4700002A }, { 0x4700002C, 0x47000029 }, { 0x47000025, 0x47000029, 0x4700002B } };
@@ -100,18 +127,30 @@ static void collect_rail(void) {
     if(fly_on) {
         FlyPart o[FLY_PARTS];
         int n = flyParts(&fly, o);
+        if(fly.city) rail_paint = (int)(run_frame >> 2 & 7);        /* strips of lamps on the helicopters and the plane: 8 tables. In AC nothing counts it up */
         for(int i = 0; i < n; i++) rail_part(o[i].id, (const float (*)[3])o[i].m, far_dist);
+        rail_paint = 0;
     }
     if(b) {
         FlyPart o[BOAT_PARTS];
         int n = boatParts(b, eye, zone_now, o);
         for(int i = 0; i < n; i++) if(in_view(o[i].m[3], 150.0f)) rail_part(o[i].id, (const float (*)[3])o[i].m, far_dist);
     }
+    if(yard.h) {
+        for(int i = 0; i < yard.h->ramps; i++) if(yardRampNear(&yard.ramp[i], eye) && in_view(yard.ramp[i].p, 90.0f)) {       /* 0x32EE0: car carriers with the ramp down, solid in the collision file */
+            yardRamp(&yard.ramp[i], m); rail_paint = i % 5; rail_part(0x07000045, m, 1e9f); rail_paint = 0; rail_part(0x07000046, m, 1500.0f);
+            if(run_frame & 0x10) rail_part(0x07000047, m, 1e9f);
+        }
+        if(yard.near) for(int i = 0; i < yard.h->lines; i++) for(int k = 0; k < YARD_CARS; k++) {       /* 0x38240 */
+            static const uint32_t CAR[YARD_CARS] = { 0x46000012, 0x46000014, 0x46000011 };
+            yardCar(&yard, i, k, m); if(in_view(m[3], 200.0f)) rail_part(CAR[k], m, 1e9f);
+        }
+        if(fly_on && fly.city == 1) for(int i = 0; i < YARD_BEAMS; i++) if(yardBeam(&yard, i, run_frame, m)) rail_part(0x1500001E + yard.colour[i], m, far_dist);        /* beams of the mirror ball */
+    }
 }
 static void draw_rail(int l) {
     int most = l == CTPK_LIST_OP ? CAP_OP - 2000 : l == CTPK_LIST_PT ? CAP_PT - 1000 : CAP_TR - 1000;
     if(!nrailpart) return;
-    cd_textures(railtcw, 0);
     for(int i = 0; i < nrailpart && sent < most; i++) {
         const ctpk_dir_t *d = railpart[i].d;
         const ctpk2_chunk_t *c = (const ctpk2_chunk_t *)(railpak.mem + d->offset);
@@ -119,6 +158,7 @@ static void draw_rail(int l) {
         float p[3];
         if(!(l == CTPK_LIST_OP ? c->op_count : l == CTPK_LIST_PT ? c->pt_count : c->tr_count)) continue;
         for(int k = 0; k < 3; k++) p[k] = r[3][k] + g[0] * r[0][k] + g[1] * r[1][k] + g[2] * r[2][k];
+        cd_textures(railtcw, railpart[i].paint);
         cd_draw_chunk(c, l, r, p, d->scale, most + 900);
     }
     cd_textures(NULL, 0);

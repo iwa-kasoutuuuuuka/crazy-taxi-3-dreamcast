@@ -26,6 +26,8 @@ enum { CTPK_LIST_OP = 0, CTPK_LIST_PT = 1, CTPK_LIST_TR = 2 };
 #define CTPK_MESH_LIT 2u                /* moving things: the light of the place acts on it (light.h) */
 #define CTPK_MESH_TWO_SIDED 1u          /* otherwise back faces are culled */
 #define CTPK_MESH_RANGE_Z 4u            /* .sky only: reserved (if not 0) is about z, not x */
+#define CTPK_MESH_LATTICE 8u            /* .sky only: walls of bars, drawn as polygons near the camera (scenery.c); 16: the second picture */
+#define CTPK_MESH_LATTICE2 16u
 
 typedef struct {
     uint32_t magic;

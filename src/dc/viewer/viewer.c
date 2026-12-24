@@ -3304,7 +3304,8 @@ load_failed:
         if(mode == 0) pass_frame(steps - posed);
         posed = steps;
         begin_scenery((uint32_t)(now * 3 / 50000));
-        if(mode == 0) { collect_cars(); collect_people(); collect_rail(); }
+        if(mode == 0) { collect_cars(); collect_people(); collect_rail((uint32_t)(now * 3 / 50000)); }
+        if(nrunlight) run_lights((uint32_t)(now * 3 / 50000));
         if(mode == 0) { fx_begin(view_m, eye, rgt, upv); mark_fires(); mark_game((uint32_t)(now * 3 / 50000)); }
         pvr_scene_begin();
         pvr_dr_init(&dr);

@@ -1,11 +1,13 @@
 """lattice.py IN.sky OUT.sky [--error 3] : the steel lattice that carries the course of 1-A (docs/GPU.md, chapter 9)
 Its walls stand on y = -17200, but the floor of the valley lies at about -11500: the part below the floor can never be seen and costs the graphics chip as much time as if it could (every triangle is
 looked at in every tile that it touches, up to 4 times in the cut-out list).  Here every wall ends just under the floor, and neighbouring panels are joined as long as height, texture and colour stay the same
-(colour: at most --error of 255).  Nothing else in the file changes.
+(colour: at most --error of 255).  Walls with a picture that bars_fit() knows also get a mark: near the camera scenery.c draws
+their bars as polygons (chapter 11).  Nothing else in the file changes.
 What stands behind two other walls is left out, 1/10 of it would show, dark in front of dark rock: the outer walls (x = -3000 and 3000) for a camera more than FAR_WALL on the other side of the middle, a
 wall across (ACROSS, but not the two ends: sky behind them) for a camera with two others in between.  ctpk_mesh_t.reserved carries the range, scenery.c looks at it: file and program belong together.  Works on cut-out meshes that consist of upright walls along x or z only; others are left alone."""
 import struct,sys,os; sys.path.insert(0,os.path.dirname(os.path.abspath(__file__))); from ctpk import *
 V1=np.dtype([("p","<i2",3),("c","<u2"),("uv","<i2",2),("a","u1"),("n","i1",3)])
+BARS={5:(128,8,(10,5,3,54.5,63.5,.5,9.5)),10:(64,24,(4,2,1,28.5,31.5,.5,3.5))}    # picture (number in the bank): size, flags, and what scenery.c has in bar[]
 FAR_WALL=1500; ACROSS=(-28850,-23000,-19000,-15000,-11000,-7000,-2850)    # z of the walls across that fill the whole width
 def rgb(c): c=np.asarray(c).astype(int); return np.stack([(c>>11)*255/31,(c>>5&63)*255/63,(c&31)*255/31],-1)
 def c565(x): x=np.asarray(x); r,g,b=x[...,0]*31/255,x[...,1]*63/255,x[...,2]*31/255; return (np.rint(r).astype(int)<<11|np.rint(g).astype(int)<<5|np.rint(b).astype(int)).astype("<u2")
@@ -15,6 +17,22 @@ def tris(ix):
         s.append(i&0x7fff)
         if i&0x8000: o+=[(s[j+(j&1)],s[j+1-(j&1)],s[j+2]) for j in range(len(s)-2) if len(set(s[j:j+3]))==3]; s=[]
     return o
+def bars_fit(t):
+    """flags for a picture whose bars are where scenery.c draws them (chapter 11), else 0: at most 2 % of the texels differ"""
+    if t.src not in BARS or t.w!=BARS[t.src][0] or t.h!=t.w: return 0
+    n,fl,(b,p,c,l0,r0,l1,r1)=BARS[t.src]; y,x=np.mgrid[0:n,0:n]+.5; q=(y-b)/(n-2*b); s=np.minimum(x,n-x)
+    a=(np.minimum(y,n-y)<b)|(s<p)|(abs(x-n/2)<c)|((s>l0+(l1-l0)*q)&(s<r0+(r1-r0)*q)); d=(a!=(t.levels()[0][...,3]>.5)).mean(); print("picture %d: %.2f %% of the texels differ from the bars"%(t.src,100*d)); return fl if d<.02 else 0
+def grid(m,Q,I):
+    """walls whose picture runs evenly and begins and ends with a whole one"""
+    a=0
+    for e in np.nonzero(I&0x8000)[0]:
+        q=Q[a:e+1]; k=np.arange(a,e+1); u=q["uv"][:,0]*float(m["us"]); v=q["uv"][:,1]*float(m["vs"]); o=0 if np.ptp(q["p"][:,0].astype(int)) else 2; s=q["p"][:,o].astype(float); y=q["p"][:,1].astype(float); a=e+1
+        if (I[k]&0x7fff!=k).any() or len(q)%2 or (np.diff(u[::2])<=0).any() or (s[::2]!=s[1::2]).any(): return 0
+        for w,z in ((u,s),(v,y)):
+            f=np.polyfit(z,w,1)
+            if abs(np.polyval(f,z)-w).max()>.006: return 0
+        if abs(u[[0,-1]]-np.rint(u[[0,-1]])).max()>.001: return 0
+    return 1
 def heights(T,x,z,under):
     """highest opaque surface under every point that lies below the height under[] (the course itself lies on the walls); T: triangles (n,3,3)"""
     y=np.full(len(x),-np.inf)
@@ -56,7 +74,7 @@ def main():
             if m["list"]==1: new=walls(m,Q,W,T,F,org,sc,tol,mi)
             for Q,I,ns,nt,cam,fl in new or [(Q,I,m["ns"],m["nt"],None,0)]:
                 g=m.copy()
-                if cam is not None: done+=1; g["res"]=cam; g["fl"]|=fl; g["ns"],g["nt"]=ns,nt; w=Q["p"].astype(float); c=np.rint((w.min(0)+w.max(0))/2); g["c"]=c; g["r"]=int(np.ceil(np.linalg.norm(w-c,axis=1).max()))+1
+                if cam is not None: done+=1; g["res"]=cam; g["fl"]|=fl|(bars_fit(p.tex[m["tex"]]) if grid(m,Q,I) else 0); g["ns"],g["nt"]=ns,nt; w=Q["p"].astype(float); c=np.rint((w.min(0)+w.max(0))/2); g["c"]=c; g["r"]=int(np.ceil(np.linalg.norm(w-c,axis=1).max()))+1
                 g["fv"],g["fi"],g["nv"],g["ni"]=fv,fi,len(Q),len(I); fv+=len(Q); fi+=len(I); NV.append(Q); NI.append(I); NM.append(g)
         if not done: continue
         M=np.array(NM,MESH1); n=tuple(int((M["list"]==k).sum()) for k in range(3)); d[11]=len(M)
