@@ -661,7 +661,7 @@ static void fill(float dist, int tries) {               /* waits until everythin
 /* ---------------------------------------------------------------- drawing */
 static uint32_t run_mark;                               /* counts up with every table of running lights: a chunk that has another number gets its marks */
 static const void *ready_chunk(int i) {
-    if(slot[i].state != 2 || !zone_shows(i, dir[i].origin[1]) || !pvs_chunk(i, slot[i].data)) return NULL;
+    if(slot[i].state != 2 || !zone_shows(i, dir[i].origin[1]) || !pvs_chunk(i, slot[i].data, zone_kept(i))) return NULL;
     if(slot[i].marked != run_mark) { cd_swap_chunk(slot[i].data); slot[i].marked = run_mark; }
     return slot[i].data;
 }
@@ -3576,7 +3576,7 @@ load_failed:
         uint64_t c0 = timer_us_gettime64();
         crash_stage("draw");
         zone_now = -1; if(mode) zone_bits = NULL; else zone_now = zones_at(eye);      /* the free camera sees everything */
-        pvs_at(mode || rp_all ? NULL : eye);            /* the table of 2-I was made for the camera of the drive */
+        pvs_at(mode || rp_all || (zone_now < 0 && !cx_own()) ? NULL : eye);     /* the table of 2-I was made for the camera of the drive; outside every zone of a city everything is drawn: the lists know only what the zones around allow */
         if(cxl_on && cx_now >= 0) cxl_frame(steps - posed);
         cd_guard = diag_var & DIAG_CLIP;
         cd_begin(eye, fwd, rgt, upv, diag_var & DIAG_NEAR ? 1500.0f : far_dist);

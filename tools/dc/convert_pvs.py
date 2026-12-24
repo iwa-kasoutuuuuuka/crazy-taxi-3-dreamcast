@@ -38,7 +38,8 @@ class Zones:
             r=[];k=c[i]
             while L[k]>=0: r.append(int(L[k])); k+=1
             s.cells.append(r)
-        B=np.frombuffer(b,"<u4",z*w,a+420+2*c[100]+4*z).reshape(z,w); s.bits=np.unpackbits(B.view("u1"),axis=1,bitorder="little")[:,:o].astype(bool); s.n=z
+        B=np.frombuffer(b,"<u4",z*w,a+420+2*c[100]+4*z).reshape(z,w); s.bits=np.unpackbits(B.view("u1"),axis=1,bitorder="little")[:,:o].astype(bool); s.n=z; s.dy=np.frombuffer(b,"<f4",z,a+420+2*c[100]).astype(float)
+    def drawn(s,z,y,pk): return s.bits[z]&(np.abs(pk.org[:,1]-y)<s.dy[z])      # chunks that the game draws in this zone from this height
     def at(s,x,z):
         fx,fz=(x-s.g[0])/s.g[2],(z-s.g[1])/s.g[3]; i=0 if fx<0 else 9 if fx>=9 else int(fx); k=0 if fz<0 else 9 if fz>=9 else int(fz)
         for p in s.cells[i*10+k]:
@@ -256,12 +257,12 @@ def check(c,fn,n):
     import moderngl
     rng=np.random.default_rng(77); pk=Pack(PAK(c)); zo=Zones(ROOT+f"/build/data/{c}.zon"); v=PVS(fn,pk); cam=Cam(pk,moderngl.create_standalone_context(require=430)); P=points(ground(c),30.,5); bad=[]; done=0; tot=0; hid=[]
     while done<n:
-        e=P[rng.integers(len(P))]+[rng.uniform(-60,60),rng.uniform(5,70),rng.uniform(-60,60)]; l=v.at(e)
+        e=P[rng.integers(len(P))]+[rng.uniform(-60,60),rng.uniform(5,70 if done%2 else 300),rng.uniform(-60,60)]; l=v.at(e)
         if l is None: tot+=1; continue
         z=zo.at(e[0],e[2])
-        if z<0: continue
+        if z<0: continue                                        # outside every zone the game does not use the lists (viewer.c)
         a=rng.uniform(0,6.283); fw=(np.sin(a),rng.uniform(-.3,.05),np.cos(a)); far=far_at(c,pk,e)
-        al=zo.bits[z][pk.mc]; m=v.meshes(l); A=cam.pic(e,fw,al,far); B=cam.pic(e,fw,al&m,far); x=(A!=B); done+=1; bad.append((x.sum(),done,e.round(),np.round(fw,2),np.unique(A[x],return_counts=True) if x.any() else None)); hid.append(1-(al&m).sum()/al.sum())
+        al=zo.drawn(z,e[1],pk)[pk.mc]; m=v.meshes(l); A=cam.pic(e,fw,al,far); B=cam.pic(e,fw,al&m,far); x=(A!=B); done+=1; bad.append((x.sum(),done,e.round(),np.round(fw,2),np.unique(A[x],return_counts=True) if x.any() else None)); hid.append(1-(al&m).sum()/al.sum())
     b=np.array([q[0] for q in bad]); print(f"{n} views ({tot} more outside the lists): same picture {100*(b==0).mean():.1f}%, over 20 pixels {100*(b>20).mean():.2f}%, over 100 {100*(b>100).mean():.2f}%, over 1000 {100*(b>1000).mean():.2f}%, mean {b.mean():.2f}, max {b.max()} of 307200")
     for q in sorted(bad,key=lambda q:-q[0])[:6]:
         if q[0]: i=q[4][1].argsort()[::-1][:3]; print("  ",q[0],"pixels, eye",q[2],"dir",q[3],"meshes",[(int(q[4][0][j]),int(q[4][1][j]),"list %d"%pk.lst[q[4][0][j]]) for j in i])

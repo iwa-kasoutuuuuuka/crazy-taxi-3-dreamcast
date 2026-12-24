@@ -6,5 +6,5 @@
 int  pvs_set(void *file, size_t size, uint32_t objects);       /* checks and keeps the file (memory of malloc or for PVS_FREE, freed by pvs_free); 0 = not usable, everything is drawn */
 void pvs_free(void);
 int  pvs_at(const float eye[3]);                                /* once per picture, before the city is drawn; NULL or a place that was not worked out: -1, everything is drawn */
-int  pvs_chunk(int object, void *chunk);                        /* marks the hidden meshes of a chunk; 0 = all of it is hidden */
+int  pvs_chunk(int object, void *chunk, int whole);             /* marks the hidden meshes of a chunk; 0 = all of it is hidden.  whole: nothing of it is hidden (chunks of another zone: the lists do not know them) */
 #endif
