@@ -55,7 +55,7 @@ static void chunks(const char *pak, const float *at) {     /* as ahead_poll */
         if(dx * dx + dz * dz < 2500.0f * 2500.0f) for(uint32_t p = le(d + 32) / LZ_MAX; p * LZ_MAX < le(d + 32) + le(d + 36); p++) want(pak, p * LZ_MAX, LZ_MAX);
     }
 }
-static void place(const char *c, int town, const float *at, const float *other) {
+static void place(const char *c, int town, const float *at, const float (*other)[3]) {
     char fn[40];
     static const char *const first[] = { "ja_load.pak", "chars.map", "man.mot" }, *const stage[] = { "stage.pak", "crazyx.snd", "crazy1d.snd" },
         *const a[] = { "%s.sky", "%s.cam", "%s.pak", "%s.zon", "%s.pvs", "%s.wal", "%s.cl2" }, *const b[] = { "%s.lit", "%s.gam", "trafcar.pak", "%s.trf", "%s.prp", "ped.mot", "peds.pak", "pw.mot", "%s.ral" };
@@ -68,7 +68,7 @@ static void place(const char *c, int town, const float *at, const float *other) 
     snprintf(fn, sizeof(fn), "scr_%s.ctm", c); want(fn, 0, LZ_MAX);
     for(int i = 0; i < 9; i++) if(town || b[i][0] == '%' || (i == 2 && (!strcmp(c, "x1f") || !strcmp(c, "x1d")))) { snprintf(fn, sizeof(fn), b[i], c); want(fn, 0, 0); }
     if(town) want("pass.vox", 0, 84 * 1024);
-    if(other) { snprintf(fn, sizeof(fn), "%s.pak", c); chunks(fn, other); }     /* what is new there */
+    snprintf(fn, sizeof(fn), "%s.pak", c); for(int i = 0; other && i < 3; i++) chunks(fn, other[i]);      /* what is new there */
 }
 static pthread_mutex_t L = PTHREAD_MUTEX_INITIALIZER; static int next_f, next_u;
 static void *work(void *p) {
@@ -96,10 +96,11 @@ int main(int c, char **v) {
     dir = v[1]; int jobs = c > 3 ? atoi(v[3]) : 4; char fn[600];
     static const char *const menu[] = { "title.pak", "menu.pak", "ja_menu.pak", "map.pak", "tape.pak", "load.ctm", "dest.pak", "select.pak", "hud.pak", "ja_hud.pak", "over.pak", "result.pak", "result.snd" },
         *const eng[15] = { "angel", "bixbite", "venus", "zax", "slash", "iceman", "cinnamon", "hotd", "axel", "bdjoe", "gena", "gus", "bicycle", "babycar", "horse" }, *const town[3] = { "ac", "lv", "sa" };
-    static const float extra[3][3] = { { 705, 1504, 1837 }, { 253, 4.6f, -2045 }, { 1390, 3.5f, -4600 } };       /* 3-A 3-B S-S, crazyx_tab.h: another place not in the list is only read the slower way */
+    static const float begin[3][3] = { { 705, 1504, 1837 }, { 257, 4.6f, -2136 }, { 1390, 3.5f, -4190 } };       /* drivin.h, the ordinary round */
+    float extra[3][3][3] = { { { 598, 1504.5f, 1548 }, { 705, 1504, 1837 } }, { { 327.8f, 2.6f, -12833 }, { 253, 4.6f, -2045 } }, { { -3308, 14.65f, -4048 }, { 1390, 3.5f, -4600 } } };       /* ANOTHER DAY (drivin.h); 3-A 3-B S-S, crazyx_tab.h; the route of the test images. A place not in the list is only read the slower way */
     for(int i = 0; i < 13; i++) want(menu[i], 0, 0);
     for(int i = 0; i < 15; i++) { snprintf(fn, sizeof(fn), "car%02d.pak", i); want(fn, 0, 0); snprintf(fn, sizeof(fn), "d%02d.pak", i); want(fn, 0, 0); snprintf(fn, sizeof(fn), "eng_%s.snd", eng[i]); want(fn, 0, 0); snprintf(fn, sizeof(fn), "drv_%s.vox", eng[i]); want(fn, 0, 4096); }
-    for(int i = 0; i < 3; i++) { snprintf(fn, sizeof(fn), "%s.cam", town[i]); int f = pick(fn); place(town[i], 1, f < 0 ? NULL : (const float *)(void *)F[f].mem, extra[i]); }
+    for(int i = 0; i < 3; i++) { snprintf(fn, sizeof(fn), "%s.cam", town[i]); int f = pick(fn); if(f >= 0) memcpy(extra[i][2], F[f].mem, 12); else memcpy(extra[i][2], begin[i], 12); place(town[i], 1, begin[i], extra[i]); }
     for(int s = 1; s < 3; s++) for(char q = 'a'; q <= 'z'; q++) {           /* own courses: the start is in crazyx_tab.h; they are small, all of the pak */
         char p[8]; snprintf(p, sizeof(p), "x%d%c", s, q); snprintf(fn, sizeof(fn), "%s.pak", p);
         if(pick(fn) < 0) { nf--; continue; }

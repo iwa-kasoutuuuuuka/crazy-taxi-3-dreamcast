@@ -74,8 +74,8 @@ static void drivin_open(void) {                         /* the bar while it is r
     if(!tape_open_rec(&tape, "/cd/tape.pak", play.city, play.drivin, date)) printf("CT3DC: no tape.pak\n");
     printf("DRIVIN bar, VRAM free %lu\n", (unsigned long)pvr_mem_available());
 }
-static void drivin_path(void) {                         /* the camera, the loading, the car and the rules begin at the first point of the route */
-    const drivin_t *s = drivin_start(play.city, play.drivin); float a = s->yaw * (6.283185f / 65536.0f), w = 0;
+static void start_path(int n) {                         /* the camera, the loading, the car and the rules begin at the first point of the route */
+    const drivin_t *s = drivin_start(play.city, n); float a = s->yaw * (6.283185f / 65536.0f), w = 0;
     memcpy(path[0], s->at, 12); path[1][0] = s->at[0] + 100 * fsin(a); path[1][1] = s->at[1]; path[1][2] = s->at[2] + 100 * fcos(a);
     for(int i = 0; i < 2 && i + 4 < npath; i++) { float x = fabsf(path[i + 4][0] - path[i][0]); if(x > w) w = x; }
     if(w > 1 && 0.99f / w < path_jump) path_jump = 0.99f / w;

@@ -245,7 +245,7 @@ REPLAY の一覧に MEMORY CARD が増える(LAST DRIVE の次)。SAVE THE LAST 
 ### 元のゲーム
 - REPLAY のメニュー `0x6D2B0`: CRAZY DRIVIN'、PLAY、DELETE、EXIT。設定 `0x6F1E0`: START POINT(1都市に5つ、15か所)、CABBIE、CAB(車が開いた時だけ)、TIME(3、5、10分)、REC、EXIT。REC で声 `7C`(`0x6FF98`)。
 - 遊び方 `[0x2BA38C]` = 1。規則は WORK と同じで、時計は `0x1CB990` = 10800、18000、36000、時間のおまけは無い。違いは、客が乗る間も時計が進む事(`0x575E5`)と、金の板が出ず音も無い事(`[0x1CB4C4]` = 0)。
-- 出発点の表 `0x12DD38` `0x12DDB0` `0x1BE868`(`0x1FB00`)。1 は WORK と同じ所。
+- 出発点の表 `0x12DD38` `0x12DDB0` `0x1BE868`(`0x1FB00`)。1 は通常の規則、WORK と同じ所([MODES.md](MODES.md) の「街の出発点」)。
 - 残り5秒からカセットが点滅し、`0x30012` `0x30013` が鳴る(`0x54B64` `0x54B88`)。88ステップ目に声 `7D`(`0x85663`)。時間が0の間はカセットが出たまま。
 - 終わりは TIME UP、次に窓 `0x73AF0`(`0x576F0` から。文は `0x1BF070`): Save、Replay the last run、Return to Menu。級の言葉は再生の時だけ。もう一度走るのは一時停止の RETRY だけ。
 

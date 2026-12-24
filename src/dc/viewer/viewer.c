@@ -1693,12 +1693,13 @@ static int demo_game(const float *p, float *tx, float *tz, float *lim) {
     return 0;
 }
 
+static int start_no(void) { return city_start(play.drivin, play.another); }
 static void start_car(int seg, float *cam) {
     float a[3] = { path[seg + 1][0] - path[seg][0], 0, path[seg + 1][2] - path[seg][2] };
     norm(a);
     drive_start(vehicle(), path[seg], a);
     if(seg == 0 && cx_now >= 0) { int k = cx_stage(cx_now)->stage; if(k == 24) drive_tilt(0, -1536); else if(k == 23) drive_tilt(9, 25); }      /* the other stages begin level */
-    else if(seg == 0 && play.drivin) { const drivin_t *s = drivin_start(play.city, play.drivin); drive_tilt(s->tilt[0], s->tilt[1]); }
+    else if(seg == 0 && cx_now < 0 && start_no()) { const drivin_t *s = drivin_start(play.city, start_no()); drive_tilt(s->tilt[0], s->tilt[1]); }
     fx_reset();
     cam[0] = a[0]; cam[1] = a[2];
 }
@@ -1873,7 +1874,7 @@ static void ui_frame(const menu_t *m, const result_t *r) {
 
 /* ---------------------------------------------------------------- reading ahead (docs/LOAD.md): the files of the next round come while the menus are shown */
 static int ahead_place = -1, ahead_car = -1, ahead_start, ahead_step, ahead_left;      /* place 0..2 = city, 3.. = stage; step 1: textures and chunks of the pak still to be asked for */
-static int ahead_from;                                  /* starting point of CRAZY DRIVIN', 0 = the ordinary one */
+static int ahead_from;                                  /* starting point, city_start() */
 static int ahead_song = -1, ahead_was;                  /* city whose song of the driver's choice is wanted; what the player pointed at */
 static void ahead_always(void) {                        /* 3.2 MB that stay in main RAM: menus and results never read the disc again */
     ra_drop(RA_SCENE | RA_OLD); ahead_song = -1; ahead_was = -2;             /* what the scenes of a replay left */
@@ -1954,6 +1955,11 @@ static void ahead_round(int place, int car, int start) {     /* car = vehicle * 
     }
     ahead_poll();
 }
+static void ahead_at(int from) {                        /* another starting point in the same city.  ANOTHER DAY: only what is new there is added (pack.c, other) */
+    if(from == ahead_from) return;
+    if(ahead_place >= 0 && ahead_place < 3 && ahead_start && from + ahead_from == 7) ahead_step = 1; else ahead_place = -1;
+    ahead_from = from;
+}
 static int ahead_this(void) { return cx_now >= 0 ? 3 + cx_now : play.city; }
 static int ahead_ride(void) { return vehicle() * 16 + play.driver; }
 static void ahead_menu(const menu_t *m, const uint8_t *number) {     /* what the player points at for a third of a second; the last place until there is a choice */
@@ -1964,7 +1970,7 @@ static void ahead_menu(const menu_t *m, const uint8_t *number) {     /* what the
     else if(m->screen == MENU_RULES) { place = m->city; car = -1; }
     else if(m->screen == MENU_STAGES && !m->kind && m->cursor != MAP_EXIT) { place = 3 + cx_by_stage(m->cursor < MAP_EXIT ? m->cursor : 0); car = (m->ride ? 11 + m->ride : number[m->driver % 12]) * 16 + number[m->driver % 12]; }      /* CABBIE and CAB are on the map; from there one comes to 1-A */
     else if(m->screen == MENU_DRIVER || m->screen == MENU_DRIVIN) { place = m->stage >= 0 ? 3 + cx_by_stage(m->stage) : m->city; car = (m->ride ? 11 + m->ride : number[m->driver % 12]) * 16 + number[m->driver % 12]; }
-    int from = m->screen == MENU_DRIVIN ? m->drivin : 0, now = (place * 8 + from) * 1024 + car;
+    int from = place > 2 ? ahead_from : m->screen == MENU_DRIVIN ? m->drivin : city_start(0, m->another_day && (m->screen == MENU_DRIVER || (m->screen == MENU_RULES && m->wait))), now = (place * 8 + from) * 1024 + car;
     if(now != ahead_was) { ahead_was = now; still = 0; }
     if(m->screen == MENU_DRIVER && m->wait && still < 19) still = 19;       /* chosen: read it during the wait */
     if(++still == 20) {
@@ -1973,7 +1979,7 @@ static void ahead_menu(const menu_t *m, const uint8_t *number) {     /* what the
             ra_drop(RA_SCENE | RA_OLD); ahead_song = place;
             snprintf(fn, sizeof(fn), "bgm%02d.str", 1 + 5 * place); ra_want(fn, 0, 0, RA_SCENE);
         }
-        if(from != ahead_from) { ahead_from = from; ahead_place = -1; }
+        ahead_at(from);
         ahead_round(place, car, 1);
     } else ahead_poll();
 }
@@ -1986,7 +1992,7 @@ static void ahead_load(int start) {                     /* the round begins: the
     ra_drop(RA_SCENE | RA_OLD); ahead_song = -1;        /* the song of the menu */
     ra_print("before loading");
     ra_hurry(1);
-    if(play.drivin != ahead_from) { ahead_from = play.drivin; ahead_place = -1; }
+    if(cx_now < 0) ahead_at(start_no());
     for(;;) {
         ahead_round(ahead_this(), ahead_ride(), start);
         if(rp && !start) { start = 1; ahead_start = ahead_step = 1; ahead_poll(); }      /* the place is known now: ahead_poll */
@@ -2820,9 +2826,9 @@ static void view_box(float *p) {
 /* the route point next to the car: the view check begins where the player is, not at the start of the route, whose surroundings are no longer loaded */
 static int view_seg(void) {
     float p[3], r[3][3], best = 1e30f;
-    int at = 0;
+    int at = by_menu ? 2 : 0;                           /* the first two are the starting point, start_path() */
     drive_pose(p, r);
-    for(int i = 0; i < npath - 1; i++) { float x = path[i][0] - p[0], y = path[i][1] - p[1], z = path[i][2] - p[2], q = x * x + 4.0f * y * y + z * z; if(q < best) { best = q; at = i; } }
+    for(int i = at; i < npath - 1; i++) { float x = path[i][0] - p[0], y = path[i][1] - p[1], z = path[i][2] - p[2], q = x * x + 4.0f * y * y + z * z; if(q < best) { best = q; at = i; } }
     return at;
 }
 
@@ -2919,6 +2925,7 @@ int main(void) {
     int menus0 = 1;                                     /* before the benchmark */
     { char d[3] = ""; if(small_file("/cd/start.txt", d, 2) == 2 && d[0] == 'e' && d[1] >= '0' && d[1] < '3') { play.city = d[1] - '0'; ending_open(); }     /* e0..e2: the ending of that city, then the menu */
       if(d[0] == 'n' && d[1] == '0') { run_notices(0, 4); run_over(); open_main = 1; } }                                    /* n0: the four notices and GAME OVER */
+    by_menu = menus; ahead_from = city_start(0, 0);
     if(menus) { ra_want("drive.snd", 0, 0, RA_COMMON); ra_want("hud.snd", 0, 0, RA_COMMON); ahead_always(); if(!open_main && !showing) ahead_round(ahead_this(), ahead_ride(), 1); }      /* most players take the first city */
     if(menus && !showing && !open_main && !diag_bench_on()) show_movie("/cd/logo.ctm", 0, 0);
     ra_hurry(1); sound_banks(); ra_hurry(0);
@@ -2936,6 +2943,7 @@ new_round:
     drivin_back = 0;
     if(menus && !showing) replay_close();
 bench:
+    by_menu = menus;
     if(diag_bench_on()) showing = 0;                    /* it may start in the middle of the ending */
     if(showing) { attract = demo = 0; ci = play.city; }
     else if(menus && !diag_bench_on()) { sound_quiet(); drop_city(); sound_voices_drop(); note_frame("LOADING"); sound_scene(-1); ahead_always(); attract = !run_menu(); demo = attract || auto_menu; ci = play.city; crash_watchdog(60); }
@@ -2943,7 +2951,7 @@ bench:
         int c, x;
         replay_close(); drop_city(); sound_quiet(); note_frame("BENCHMARK");
         if(!diag_bench_next(&c, &x)) { menus = menus0; goto bench; }
-        if(menus) { menus0 = menus; menus = 0; }
+        if(menus) { menus0 = menus; by_menu = menus = 0; }
         attract = 0; demo = 1; tseed = 1; open_replays = 0; self_replay = -1;
         memset(&play, 0, sizeof(play)); play.city = ci = c; play.driver = 8; cx_now = x;
     }
@@ -2995,7 +3003,7 @@ load_failed:
     if(!have_city) diag_stop("CITY FILE NOT LOADED", place);
     load_tick();
     mode = have_car && have_col ? 0 : 1;
-    if(play.drivin && !rp && have_city) drivin_path();
+    if(!rp && cx_now < 0 && have_city && start_no()) start_path(start_no());
     if(!rp) preload();
     crash_stage("game data");
     load_game(ci); if(!have_game && !nscript) load_game(ci);
@@ -3189,7 +3197,8 @@ load_failed:
                     for(;;) {
                         tx = path[seg][0] - p[0]; tz = path[seg][2] - p[2]; d2 = tx * tx + tz * tz;
                         if(d2 > 70.0f * 70.0f) break;
-                        if(++seg >= npath - 1) { seg = 0; start_car(0, cam); break; }
+                        if(++seg == 2 && by_menu && cx_now < 0) seg = view_seg();      /* the route is somewhere else */
+                        if(seg >= npath - 1) { seg = 0; start_car(0, cam); break; }
                     }
                     float cap = 110.0f;
                     int own = demo_game(p, &tx, &tz, &cap);
