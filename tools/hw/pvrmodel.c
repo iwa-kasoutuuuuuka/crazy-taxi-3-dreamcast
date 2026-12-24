@@ -6,12 +6,12 @@
 #include "pvrmodel.h"
 
 pm_const pm_c = {
-    .setup   = { 10, 14, 20 },      /* 7 million triangles/s peak = 14.3 cycles (maker's figure) */
+    .setup   = { 10, 17.5, 20 },    /* 17.5: fitted to the 25 places measured on the console (docs/GPU.md 13); 7 million triangles/s peak = 14.3 cycles (maker's figure) */
     .culled  = { 0, 7, 14 },        /* assumption */
     .tsp_tri = { 0, 4, 14 },        /* assumption */
     .tr_pass = { 1, 4, 1e9 },       /* 4: fitted to "256 translucent on one tile = 6.4 ms" (PVR_NOTES.md) */
     .miss    = { 8, 16, 32 },       /* fitted to "1024 texture shrunk to 1/16 = 23.5 ms" */
-    .code_miss = { 1, 3, 8 },       /* assumption */
+    .code_miss = { 1, 9, 14 },      /* 9: fitted to the same places */
     .tile    = { 20, 27, 40 },      /* 27: fitted to "empty picture = 3.15 ms" */
     .serial  = { 0, 0.5, 1 },
     .lines = 32, .codes = 64, .pt_ref = 128 };

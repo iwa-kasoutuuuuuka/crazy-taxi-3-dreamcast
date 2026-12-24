@@ -9,7 +9,7 @@ v,h,st,k=sys.argv[1:]
 edit(v,[("static CxGame cxg;",'''extern int gs_n, gs_step, gs_view, gs_len; extern float gs_p[][5]; int gs_first(void), gs_end(void); void gs_done(void);
 static int sw_on, sw_n; extern int gs_hop, gs_drift, gs_wet; void fx_test_wet(void); void drive_test_vel(float v); extern float gs_vel;
 static CxGame cxg;'''),
-("                int fell = drive_step(st, ac, br, pad.gear_d, pad.gear_r, pad.hop);",'''                if(gs_n && !sw_on && steps > 60 && (cx_now >= 0 && cx_own() ? steps > 300 : (go.phase == GP_CARRY || steps > 2400))) { sw_on = 1; sw_n = 0; }
+("                int fell = drive_step(st, ac, br, pad.gear_d, pad.gear_r, pad.hop) || (put && cx_now < 0);",'''                if(gs_n && !sw_on && steps > 60 && (cx_now >= 0 && cx_own() ? steps > 300 : (go.phase == GP_CARRY || steps > 2400))) { sw_on = 1; sw_n = 0; }
                 int sw_new = 0;
                 if(sw_on) { game.time = 3000; if(cx_now >= 0) { cxg.time = 3000; if(cxg.state != CX_RUN) { cxg.state = CX_RUN; cxg.frames = 0; cxg.falling = 0; } }
                   if(sw_n % gs_len == 0) { int v = gs_first() + sw_n / gs_len; if(v >= gs_end()) gs_done(); const float *q = gs_p[v]; float g[3] = { q[3], 0, q[4] }; gs_view = v; drive_start(vehicle(), q, g); fx_reset(); if(gs_vel > 0) drive_test_vel(gs_vel); sw_new = 1; } gs_step = sw_n % gs_len; sw_n++; st = 128; ac = 255; br = 0; }

@@ -28,7 +28,7 @@ step("cx_ground", "", 1, "dc/convert_crazyx.py all --only col,wal"); step("cx2_g
 for c in CX: step(c, "cx2_ground" if c in NEW else "cx_ground", 1, f"look/convert_fix.py {c} {K}/cx --jobs 1 {'--no-layers' if c == 'x2h' else ''}")      # 2-H: with the layers the clouds take too long to draw
 step("cx_light", " ".join(CX) + " cx_things", 4, f"mkdir -p {K}/t", f"cp {K}/cx/x??.pak {K}/cx/x??.sky build/work_cx/", f"cp build/work_cx/x1h.prp {K}/t/", f"dc/thin_leaves.py {K}/cx/x2i.pak {K}/t/x2i.pak",      # docs/GPU.md 6
      f"gpu/to_vq.py {K}/cx/x1h.pak {K}/t/x1h.pak 38", f"gpu/trim_clear.py {K}/t/x1h.pak build/work_cx/x1h.pak", f"gpu/to_vq.py {K}/t/x1h.prp build/work_cx/x1h.prp all --add", f"gpu/glass_sum.py {K}/cx/x2h.pak {K}/t/x2h.pak", f"gpu/solid_faces.py {K}/t/x2h.pak build/work_cx/x2h.pak",
-     f"gpu/solid_faces.py {K}/cx/x2b.pak build/work_cx/x2b.pak", f"gpu/leaf_zones.py {K}/t/x2i.pak build/work_cx/x2i.pak", f"gpu/lattice.py {K}/cx/x1a.sky build/work_cx/x1a.sky build/work_cx/x1a.pak")
+     f"gpu/solid_faces.py {K}/cx/x2b.pak build/work_cx/x2b.pak", f"gpu/leaf_cells.py {K}/t/x2i.pak build/work_cx/x2i.pak build/work_cx/x2i.pvs", f"gpu/lattice.py {K}/cx/x1a.sky build/work_cx/x1a.sky build/work_cx/x1a.pak")
 step("cx_table", "", 1, "dc/convert_crazyx.py all --only tab", "dc/convert_cx2.py all --only tab", "dc/convert_cxcars.py")      # headers in src only
 # ---- small files of the cities
 for c in C: step("col_" + c, "", 1, f"dc/convert_col.py {c}", f"dc/convert_col2.py {c}"); step("sky_" + c, "", 1, f"dc/convert_scenery.py {c} --jobs 1", *([f"gpu/fountain.py {D}/sa.sky {D}/sa.sky"] if c == "sa" else [])); step("prp_" + c, "", 1, f"dc/convert_props.py {c}")

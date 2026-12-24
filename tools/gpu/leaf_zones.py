@@ -25,7 +25,7 @@ def scene(p):
                 if k>=n[0] and m["tex"]==leaf: card=len(C); C.append((i,k,at+s,at+e,(P[s:e].min(0)+P[s:e].max(0))/2))
                 elif k>=n[0]: continue                                    # other cut-outs do not hide anything
                 for j in range(s,e-2):
-                    a=P[[j,j+1,j+2]]; tri.append((a,uv[[j,j+1,j+2]],card,leaf if card>=0 else 0))
+                    o=[j,j+1,j+2] if (j-s)&1==0 else [j+1,j,j+2]; a=P[o]; tri.append((a,uv[o],card,leaf if card>=0 else 0 if m["fl"]&1 else -1))
                     if card<0: q=np.cross(a[1]-a[0],a[2]-a[0]); (abs(q[1])>.7*np.linalg.norm(q)>1) and road.append(a)
     return leaf,np.array(tri,TRI),np.array(road),C
 def eyes(road,seed,n,fall):
