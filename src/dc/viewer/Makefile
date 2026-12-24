@@ -3,7 +3,7 @@ OBJS = viewer.o fastmath.o water.o ui.o ja.o crash.o diag.o qr.o citydraw.o ligh
 KOS_CFLAGS += -O3 -ffast-math -Wall -Wextra -std=gnu11 -DCT3_COL2
 # src/dc/diag.c looks over the shoulder of these
 DIAG_WRAP = $(foreach f,fs_iso9660_init vmu_fs_init maple_wait_scan malloc calloc memalign arch_panic arch_abort arch_exit_handler,-Wl,--wrap=$(f))
-OBJS += readahead.o
+OBJS += readahead.o evenclock.o
 all: $(TARGET)
 include $(KOS_BASE)/Makefile.rules
 # The linker script of KallistiOS takes the sections file by file, so the functions marked CD_NEAR (citydraw.h) would lie in three places and push each other out of the
@@ -13,7 +13,7 @@ near.o: $(NEAR)
 	echo 'SECTIONS { .text.hot.draw : { *(.text.hot.draw) } }' > near.ld
 	$(KOS_LD) -m shlelf -r -T near.ld -o $@ $(NEAR)
 $(TARGET): near.o $(filter-out $(NEAR),$(OBJS))
-	kos-cc $(DIAG_WRAP) -Wl,--wrap=cdrom_read_toc,--wrap=fs_open,--wrap=fs_read,--wrap=cdrom_read_sectors_ex,--wrap=maple_dev_status,--wrap=maple_dma_irq_hnd,--wrap=cdrom_get_status,--wrap=cdrom_reinit,--wrap=syscall_gdrom_send_command,--wrap=syscall_gdrom_check_command -o $@ $^ -lm
+	kos-cc $(DIAG_WRAP) -Wl,--wrap=timer_ns_gettime64,--wrap=timer_us_gettime64 -Wl,--wrap=cdrom_read_toc,--wrap=fs_open,--wrap=fs_read,--wrap=cdrom_read_sectors_ex,--wrap=maple_dev_status,--wrap=maple_dma_irq_hnd,--wrap=cdrom_get_status,--wrap=cdrom_reinit,--wrap=syscall_gdrom_send_command,--wrap=syscall_gdrom_check_command -o $@ $^ -lm
 # KallistiOS compiles with -fno-builtin: fabsf was a call, 3,000 times in a picture, and so was every memcpy of 12 bytes. Only what draws: the arithmetic of the car must not be regrouped (fastmath.c)
 viewer.o citydraw.o scenery.o light.o chars.o ride.o fx.o: KOS_CFLAGS += -Dfabsf=__builtin_fabsf -Dmemcpy=__builtin_memcpy
 viewer.o: zones.c zones.h pvs.c pvs.h
