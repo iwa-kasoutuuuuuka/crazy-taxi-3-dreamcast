@@ -24,6 +24,7 @@ enum { UI_F_SMALL = 9, UI_F_BIG = 14 };                         /* HUD の素材
 int  ui_text_width(int font, const char *s, float scale, float spacing);
 void ui_text(int font, float x, float y, int align, float scale, float spacing, uint32_t top, uint32_t bottom, const char *s);
 void ui_put(uint32_t tcw, uint32_t tsp, float x, float y, float w, float h, float sx, float sy, float sw, float sh, uint32_t c);     /* 別の素材の一部を置く (乗算済み、ja.h の ja_put_t) */
+float ui_pulse(int frame);                                       /* 選んだ行の帯の濃さ (0x61210) */
 void ui_line(float x0, float y0, float x1, float y1, float width, uint32_t c);          /* 太さのある線。半透明リスト */
 void ui_photo(int slot, int dest, float x, float y, float size);  /* 目的地の写真を縁なしで置く。hud_landmark の番号が合う時だけ */
 const char *ui_dest_name(int city, int d);                        /* 目的地の名前。無ければ "" */
@@ -92,7 +93,8 @@ enum { MENU_SND_NONE, MENU_SND_MOVE, MENU_SND_OK, MENU_SND_CANCEL, MENU_SND_END 
 typedef struct {
     int city, mode, minutes, another_day, driver, ride;                 /* 答え。city 0 AC 1 LV 2 SA、mode 0 通常ルール 1 時間制(minutes=3/5/10)、driver 0..11 (AC 0-3, SA 4-7, LV 8-11) */
     int screen, cursor, frame, all_drivers, unlock_day, sound;    /* sound = このステップで鳴らす音 */
-    float car_x, car_v, name_x;
+    float car_x, car_v, name_x, name_v;
+    int   leaving;                  /* 題名: デモの前に黒くなる何ステップ目か (0 = まだ、17 = 黒)。呼ぶ側が進める */
     int advice, pad_b;                                            /* クレイジーX の説明: 0 RULE、1 ADVICE (Y で切り替え)。pad_b = 操作の型 B (呼ぶ側が入れる) */
     uint32_t open, cleared; int rides;                            /* クレイジーX の選べるステージとクリアしたステージ (ビット)、乗り物 12-14 を選べる。呼ぶ側が毎ステップ入れる (progress.h の prog_open_stages など) */
     int dest, photo; uint32_t held;                               /* 街の MAP (dest.h)。呼ぶ側が毎ステップ入れる: dest = 開いていて素材もある、photo = 読み込めた写真 (DEST_PHOTO)、held = 押し続けている UI_BTN_* */

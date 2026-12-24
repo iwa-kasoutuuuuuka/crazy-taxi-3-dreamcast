@@ -15,7 +15,7 @@ typedef int file_t; typedef void *pvr_ptr_t; typedef pthread_t kthread_t;
 typedef struct { pthread_mutex_t m; pthread_cond_t c; int n; } semaphore_t;
 #define FILEHND_INVALID -1
 #define O_RDONLY 0
-enum { PVR_LIST_OP_POLY, PVR_FILTER_BILINEAR, PVR_CULLING_NONE, PVR_TXRENV_MODULATE, PVR_CMD_VERTEX, PVR_CMD_VERTEX_EOL, PVR_TXRFMT_RGB565 = 1 << 27, PVR_TXRFMT_YUV422 = 3 << 27, PVR_TXRFMT_VQ_ENABLE = 1 << 30, PVR_TXRFMT_TWIDDLED = 0 };
+enum { PVR_LIST_TR_POLY = 2 }; enum { PVR_LIST_OP_POLY, PVR_FILTER_BILINEAR, PVR_CULLING_NONE, PVR_TXRENV_MODULATE, PVR_CMD_VERTEX, PVR_CMD_VERTEX_EOL, PVR_TXRFMT_RGB565 = 1 << 27, PVR_TXRFMT_YUV422 = 3 << 27, PVR_TXRFMT_VQ_ENABLE = 1 << 30, PVR_TXRFMT_TWIDDLED = 0 };
 typedef struct { uint32_t flags; float x, y, z, u, v; uint32_t argb, oargb; } pvr_vertex_t; typedef struct { struct { int culling; } gen; struct { int env; } txr; } pvr_poly_cxt_t; typedef struct { int a[8]; } pvr_poly_hdr_t; typedef struct { uint32_t buttons; } cont_state_t;
 file_t fs_open(const char *, int); int fs_close(file_t); size_t fs_total(file_t); off_t fs_seek(file_t, off_t, int); ssize_t fs_read(file_t, void *, size_t);
 uint64_t timer_us_gettime64(void); pvr_ptr_t pvr_mem_malloc(size_t); void pvr_mem_free(pvr_ptr_t); void pvr_txr_load(const void *, pvr_ptr_t, uint32_t); void pvr_prim(const void *, size_t);

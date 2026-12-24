@@ -306,7 +306,7 @@ static void *read_thread(void *a) {
 }
 
 int movie_play(const char *path, const movie_opts *o) {
-    static const movie_opts none = { 0, 255, 0, 0, 0, 0, NULL, 0, 0, NULL, NULL, NULL, NULL };
+    static const movie_opts none = { 0, 255, 0, 0, 0, 0, NULL, 0, 0, NULL, NULL, NULL, NULL, NULL };
     reader r;
     kthread_t *th;
     uint32_t old = ~0u, now;
@@ -340,6 +340,7 @@ int movie_play(const char *path, const movie_opts *o) {
         }
         if(o->w > 0) movie_draw(r.m, o->x, o->y, o->w, o->h, 1, 0xFFFFFFFF); else movie_draw(r.m, 0, 0, 640, 480, 1, 0xFFFFFFFF);
         pvr_list_finish();
+        if(o->over) { pvr_list_begin(PVR_LIST_TR_POLY); o->over((last < 0 ? 0 : last) * 2); pvr_list_finish(); }
         pvr_scene_finish();
         now = 0;
         MAPLE_FOREACH_BEGIN(MAPLE_FUNC_CONTROLLER, cont_state_t, c)
