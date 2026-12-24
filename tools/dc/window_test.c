@@ -14,7 +14,7 @@ static void P(const char *n, int replay, int cur, int ask, int no, int blink, in
 static void M(const char *n, int stage, uint32_t cleared, uint32_t open) { float z = 1000; tn = 0; int k = map_draw(stage, open, cleared, 1, &z, &dr); assert((size_t)k == tn); printf("%s %d bytes\n", n, k); out(n); }
 static uint32_t rnd(void) { static uint32_t s = 7; s = s * 1103515245 + 12345; return s >> 12; }
 static void masks(const SaveData *d, uint32_t *open, uint32_t *clr) { *open = *clr = 0; for(int i = 0; i < 25; i++) { *open |= (uint32_t)save_open(d, i) << i; *clr |= (uint32_t)save_cleared(d, i) << i; } }
-static void mark(SaveData *d, uint32_t set) { save_default(d); for(int i = 0; i < 25; i++) if(set >> i & 1) { SaveRec r = { 1000, 20030101, (uint8_t)(i % 12), (uint8_t)(i % 4) }; save_insert(d->crazy[i], &r, save_lower_better(i)); } }
+static void mark(SaveData *d, uint32_t set) { save_default(d); for(int i = 0; i < 25; i++) if(set >> i & 1) { SaveRec r = { 1000, 20030101, (uint8_t)(i % 12), (uint8_t)(i % 4) }; save_insert(d->crazy[i], SAVE_RANKS, &r, save_lower_better(i)); } }
 static int reach(uint32_t open, int ways) {
     uint32_t seen = 1, exit_ = 0; int q[32], n = 1; q[0] = 0;
     static const uint32_t dir[8] = { UI_BTN_LEFT, UI_BTN_RIGHT, UI_BTN_UP, UI_BTN_DOWN, UI_BTN_LEFT | UI_BTN_UP, UI_BTN_RIGHT | UI_BTN_UP, UI_BTN_LEFT | UI_BTN_DOWN, UI_BTN_RIGHT | UI_BTN_DOWN };
@@ -36,7 +36,7 @@ int main(void) {
     { static uint8_t b[40000] __attribute__((aligned(32))); FILE *f = fopen("data/map.pak", "rb"); size_t n = fread(b, 1, sizeof b, f); fclose(f); assert(!win_load_mem(WIN_PAUSE, b, n)); for(size_t k = 0; k < n; k += 97) assert(!win_load_mem(WIN_MAP, b, k)); for(int i = 0; i < 3000; i++) { size_t at = rnd() % 96; uint8_t o = b[at]; b[at] ^= 1 << rnd() % 8; win_load_mem(WIN_MAP, b, n); b[at] = o; } assert(win_load_mem(WIN_MAP, b, n)); }
     for(int c = 0; c < 4; c++) { char n[16]; snprintf(n, sizeof n, "p%d", c); P(n, 0, c, 0, 0, 0, 1, 1); snprintf(n, sizeof n, "r%d", c); P(n, 1, c, 0, 0, 0, 1, 1); }
     P("p3off", 0, 3, 0, 0, 0, 1, 0); P("ptry", 0, 1, 2, 0, 0, 1, 1); P("pmenu", 0, 2, 1, 1, 0, 1, 1); P("pblink", 0, 0, 0, 0, 40, 1, 1); P("rnosave", 1, 1, 0, 0, 0, 0, 1); P("ragain", 1, 1, 4, 0, 0, 1, 1); P("rsave", 1, 2, 3, 0, 0, 1, 1);
-    SaveData d, e; uint32_t o, c; static uint8_t buf[SAVE_SIZE];
+    SaveData d, e; uint32_t o, c; static uint8_t buf[SAVE_MAX];
     mark(&d, 0); masks(&d, &o, &c); M("m_first", 0, c, o); assert(o == 0xfff && !c);
     mark(&d, 0x1ffffff); masks(&d, &o, &c); M("m_all", 24, c, o); assert(o == 0x1ffffff && c == o);
     mark(&d, 1 | 2 | 4 | 8 | 64 | 128); masks(&d, &o, &c); M("m_some", 12, c, o); assert(o == (0xfffu | 7u << 12 | 1u << 17));

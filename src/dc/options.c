@@ -293,10 +293,10 @@ static void who(const SaveRec *r, float y) {
     t9(0x1ec, y, UI_CENTER, WHITE, b);
 }
 static void money(char *b, size_t n, int v) { int d = v / 100, c = v % 100; if(v <= 0) snprintf(b, n, "-. - -"); else if(d >= 1000) snprintf(b, n, "%d,%03d.%02d", d / 1000, d % 1000, c); else snprintf(b, n, "%d.%02d", d, c); }        /* 0x3f1c0 */
-static void draw_city(int city, int rule) {     /* 0x78f40。元は 10 位まで。保存しているのは 5 位まで */
+static void draw_city(int city, int rule) {     /* 0x791f0、0x792d0、0x78f40。10 位まで1画面 */
     static const char *const CLS[11] = { "MENTAL", "LOCO", "CRAZY", "AWESOME", "S", "A", "B", "C", "D", "E", "--" }; char b[24];
-    table(150, SAVE_RANKS, 1);
-    for(int i = 0; i < SAVE_RANKS; i++) {
+    table(150, SAVE_PLACES, 1);
+    for(int i = 0; i < SAVE_PLACES; i++) {
         const SaveRec *r = &prog_data()->arcade[city][rule][i]; float y = 0xa6 + 16.0f * (float)i; int v = r->cabbie == SAVE_EMPTY ? 0 : (int)r->value;
         t9(0xaf, y, UI_CENTER, WHITE, CLS[game_rank(v)]); t9(0xe2, y, UI_CENTER, WHITE, "$"); money(b, sizeof b, v); t9(0x146, y, UI_RIGHT, WHITE, b); who(r, y);
     }

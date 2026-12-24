@@ -13,7 +13,7 @@
 #define FREE_BLK 0xfffcu
 #define LAST_BLK 0xfffau
 #define DIR_MAX  16                                               /* 目次のブロック数の上限(普通は13) */
-#define SAVE_BLOCKS 4                                             /* CT3_SAVE.A と .B の1本分 */
+#define SAVE_ONE 4                                                /* CT3_SAVE.A と .B の1本分 */
 #define SLOW_MS 400                                               /* 1ブロックにこれより長くかかったら、カードが替わっていないか調べる */
 _Static_assert(sizeof(vmu_root_t) == 512 && sizeof(vmu_dir_t) == 32 && sizeof(vmu_hdr_t) == 128, "memory card layout");
 
@@ -46,7 +46,11 @@ static RcErr mount(void) {
 static int entries(void) { return M.root.dir_size * 16; }
 static int find(const char *name) { for(int i = 0; i < entries(); i++) if(M.dir[i].filetype && !strncmp(M.dir[i].filename, name, 12)) return i; return -1; }
 static int freeBlocks(void) { int n = 0; for(int i = 0; i < M.root.blk_cnt; i++) n += M.fat[i] == FREE_BLK; return n; }
-static int room(void) { int n = freeBlocks() - 2 * SAVE_BLOCKS + SAVE_BLOCKS * ((find("CT3_SAVE.A") >= 0) + (find("CT3_SAVE.B") >= 0)); return n < 0 ? 0 : n; }
+static int room(void) {                                           /* まだ無い分を残す。1本が大きければ (まれに 5)、もう1本も同じになる分を残す */
+    int n = freeBlocks(), a = find("CT3_SAVE.A"), b = find("CT3_SAVE.B"), sa = a < 0 ? 0 : M.dir[a].filesize, sb = b < 0 ? 0 : M.dir[b].filesize, one = sa > sb ? sa : sb;
+    if(one < SAVE_ONE) one = SAVE_ONE;
+    n -= 2 * one - sa - sb; return n < 0 ? 0 : n;
+}
 /* ファイルのブロックを順に list へ。目次の長さと合わなければ 0 */
 static int chain(const vmu_dir_t *d, uint8_t *list) {
     unsigned b = d->firstblk; int n;

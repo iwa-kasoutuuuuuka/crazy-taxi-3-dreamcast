@@ -9,12 +9,12 @@ card_t C[8] = { { .plug = 1, .freeb = 200 } }; int delay_us, nwrite; static mapl
 static card_t *cd(maple_device_t *m) { return &C[m - M]; }
 maple_device_t *maple_enum_dev(int p, int u) { int i = p * 2 + u - 1; return __atomic_load_n(&C[i].plug, __ATOMIC_ACQUIRE) ? &M[i] : NULL; }
 static void slow(void) { if(delay_us) usleep((unsigned)delay_us); }
-int vmufs_read(maple_device_t *m, const char *f, void **o, int *l) { card_t *c = cd(m); int i = f[9] - 'A'; slow(); *o = 0; *l = 0; if(!c->plug || c->rderr) return -1; if(!c->on[i]) return -2; *o = malloc(2048); memcpy(*o, c->d[i], 2048); *l = 2048; return 0; }
+int vmufs_read(maple_device_t *m, const char *f, void **o, int *l) { card_t *c = cd(m); int i = f[9] - 'A'; slow(); *o = 0; *l = 0; if(!c->plug || c->rderr) return -1; if(!c->on[i]) return -2; int n = c->blk[i] * 512; *o = malloc(n); memcpy(*o, c->d[i], n); *l = n; return 0; }
 int vmufs_free_blocks(maple_device_t *m) { slow(); return cd(m)->plug ? cd(m)->freeb : -1; }
 int vmufs_write(maple_device_t *m, const char *f, void *b, int l, int fl) {
-    card_t *c = cd(m); int i = f[9] - 'A', cut = -1; (void)fl; nwrite++; slow(); if(!c->plug) return -1; if(!c->on[i] && c->freeb < 4) return -7;
+    card_t *c = cd(m); int i = f[9] - 'A', cut = -1, need = (l + 511) / 512, had = c->on[i] ? c->blk[i] : 0; (void)fl; nwrite++; slow(); if(!c->plug) return -1; if(need > 5 || c->freeb + had < need) return -7;
     if(c->wrerr > 0) { c->wrerr--; cut = rand() % l; } if(c->pull) { cut = rand() % l; c->plug = 0; c->pull = 0; }
-    if(!c->on[i]) { c->freeb -= 4; }
+    c->freeb += had - need; c->blk[i] = need;
     c->on[i] = 1; memcpy(c->d[i], b, cut < 0 ? l : cut); slow(); return cut < 0 ? 0 : -4; }
 int vmu_pkg_build(vmu_pkg_t *s, uint8_t **d, int *k) { *k = 640 + s->data_len; *d = calloc(1, *k); memcpy(*d + 128, s->icon_data, 512); memcpy(*d + 640, s->data, s->data_len); return 0; }
 /* 同じカードのブロック単位の中身(replay_card.c 用)。上のファイル単位の CT3_SAVE とは別の入れ物で、互いに見えない */

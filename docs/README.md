@@ -585,7 +585,7 @@ PY=<Pythonの場所> bash tools/setup/build_cd.sh build/disc/ct3cd_new/ct3cd.cdi
 | 変更の前後を79場面で比べる(約40秒) | `bash tools/regress/run.sh` | Git Bash か WSL |
 | 空のカードから全部を開くまでを通す(約30秒) | `bash tools/regress/unlock.sh` | 同上 |
 | クレイジーX 25ステージの記録した走りが、今も全部成功するか | `bash tools/clear/replay.sh プログラム データ 出力先` | WSL |
-| 保存中にカードを抜く、替える、壊す(約15秒) | `bash tools/regress/save_test.sh` | 同上 |
+| 保存中にカードを抜く、替える、壊す(約1分) | `bash tools/regress/save_test.sh` | 同上 |
 | 自動操作の通し試験、約13時間分(実時間で約6分) | 先に `python tools/soak/scen.py build/work_soak/s` で台本を作る。`bash tools/soak/build_host.sh`、続けて `bash tools/soak/run.sh live all`。データは上の `tools/regress/run.sh` が用意する([SOAK.md](SOAK.md)) | WSL |
 | 読み取りやメモリーの失敗を282通り起こす | `bash tools/soak/fault.sh live 40` | WSL |
 | 手書きのSH-4命令を実行してC版と比べる(約1分) | `bash tools/hw/asm_test/run.sh` | WSL |

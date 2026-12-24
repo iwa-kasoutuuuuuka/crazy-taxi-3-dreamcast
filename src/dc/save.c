@@ -1,5 +1,5 @@
 /* VMU にセーブを置く薄い層。形式と検査は src/reference/save_ref.c、宣言は save_ref.h の末尾。説明: docs/MODES.md
-   CT3_SAVE.A と CT3_SAVE.B (各 4 ブロック) に交互に書く。書き込み中に電源が切れたり抜かれたりしても片方は残る。
+   CT3_SAVE.A と CT3_SAVE.B (各 4 ブロック。まれに 5: docs/MODES.md) に交互に書く。書き込み中に電源が切れたり抜かれたりしても片方は残る。
    ただし FAT とディレクトリの更新中の事故は防げない (vmufs の制限)。実機・エミュレーターでは未確認。 */
 #include <kos.h>
 #include <dc/vmu_pkg.h>
@@ -8,8 +8,7 @@
 #include <string.h>
 #include "save_ref.h"
 
-#define HDR 640                       /* 見出し 128B + 絵 1 枚 512B。必ずこの形で書くので vmu_pkg_parse は使わない */
-#define BLOCKS ((HDR + SAVE_SIZE + 511) / 512)
+#define HDR SAVE_VMU                     /* 見出し 128B + 絵 1 枚 512B。必ずこの形で書くので vmu_pkg_parse は使わない */
 static const char *const NAME[2] = { "CT3_SAVE.A", "CT3_SAVE.B" };
 
 static maple_device_t *card(int port, int unit) {
@@ -17,13 +16,14 @@ static maple_device_t *card(int port, int unit) {
     return v && (v->info.functions & MAPLE_FUNC_MEMCARD) ? v : NULL;
 }
 
-typedef struct { int which, found[2]; SaveErr e[2]; } state;
+typedef struct { int which, found[2], blocks[2]; SaveErr e[2]; } state;      /* blocks = 今のファイルの大きさ。読めなければ 0 */
 static SaveVmu scan(maple_device_t *v, SaveData *d, state *s) {
     void *b[2] = { NULL, NULL }; int n[2] = { 0, 0 };
     for(int i = 0; i < 2; i++) {
         int r = vmufs_read(v, NAME[i], &b[i], &n[i]);
         if(r == -1) { free(b[0]); return SV_IO; }                      /* カードの管理領域が読めない */
         s->found[i] = r != -2;                                         /* -2 = ファイルなし、-3 = 読めない */
+        s->blocks[i] = n[i] / 512;
         if(n[i] < HDR) { free(b[i]); b[i] = NULL; }
     }
     s->which = save_pick(d, b[0] ? (uint8_t *)b[0] + HDR : NULL, b[0] ? n[0] - HDR : 0, b[1] ? (uint8_t *)b[1] + HDR : NULL, b[1] ? n[1] - HDR : 0, &s->e[0], &s->e[1]);
@@ -41,16 +41,18 @@ SaveVmu save_vmu_load(int port, int unit, SaveData *d) {
 int (*save_vmu_check)(SaveVmu st, const SaveData *old);
 SaveVmu save_vmu_store(int port, int unit, SaveData *d, const uint16_t pal[16], const uint8_t icon[512]) {
     static SaveData old, back;                                         /* 大きいのでスタックに置かない。複数スレッドから呼ばないこと */
-    static uint8_t raw[SAVE_SIZE];
-    maple_device_t *v = card(port, unit); state s; vmu_pkg_t p; uint8_t *out = NULL; int len = 0, w, r, was; uint32_t serial = d->serial;
+    static uint8_t raw[SAVE_MAX];
+    maple_device_t *v = card(port, unit); state s; vmu_pkg_t p; uint8_t *out = NULL; int len = 0, w, r, was, need, size; uint32_t serial = d->serial;
     if(!v) return SV_NOCARD;
+    if(!(size = (int)save_encode(d, raw, sizeof raw))) return SV_IO;   /* 長さは通し番号では変わらない */
+    need = SAVE_BLOCKS(size);
     was = r = scan(v, &old, &s);
     if(r == SV_IO || r == SV_NEWER) return r;
     w = s.which == 0;                                                  /* 使用中でない方。両方だめなら A */
-    if(!s.found[w]) {
+    if(!s.found[w] || s.blocks[w] < need) {                            /* 新しいファイルか、前より大きくなる。vmufs_write は前の分を空けてから数える */
         const int n = vmufs_free_blocks(v), w0 = w;
         if(n < 0) return SV_IO;                                        /* 読めないのは満杯ではない */
-        if(n < BLOCKS) return SV_FULL;
+        if(n + s.blocks[w] < need) return SV_FULL;
         was = r = scan(v, &old, &s);                                   /* 数える間にも替わりうる。確認は書く直前の中身で */
         if(r == SV_IO || r == SV_NEWER) return r;
         if((w = s.which == 0) != w0) return SV_CHANGED;
@@ -60,8 +62,8 @@ SaveVmu save_vmu_store(int port, int unit, SaveData *d, const uint16_t pal[16], 
     strcpy(p.desc_short, "CRAZY TAXI 3"); strcpy(p.desc_long, "CRAZY TAXI 3 OPTIONS & RECORDS"); strcpy(p.app_id, "CT3DC");
     p.icon_cnt = 1; memcpy(p.icon_pal, pal, sizeof p.icon_pal); p.icon_data = (uint8_t *)icon;
     p.eyecatch_type = VMUPKG_EC_NONE; p.eyecatch_data = raw;           /* 長さ 0 の memcpy に渡るだけ */
-    p.data = raw; p.data_len = SAVE_SIZE;
-    if(!save_encode(d, raw, sizeof raw) || vmu_pkg_build(&p, &out, &len) < 0) { d->serial = serial; return SV_IO; }
+    p.data = raw; p.data_len = need * 512 - HDR;                       /* size より後ろは 0 */
+    if(save_encode(d, raw, sizeof raw) != (size_t)size || vmu_pkg_build(&p, &out, &len) < 0) { d->serial = serial; return SV_IO; }
     if(save_vmu_check && !save_vmu_check(was, &old)) { free(out); d->serial = serial; return SV_CHANGED; }
     r = vmufs_write(v, NAME[w], out, len, VMUFS_OVERWRITE);
     free(out);
