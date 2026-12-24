@@ -71,13 +71,13 @@ static void stop_song(int s) {                              /* with the lock */
 }
 static int plays(int s) { return aud_stream_active(SONG[s]); }
 static void open_song(const char *fn, int vol, int early) { /* with the lock: on the other stream, the song before goes on */
-    int s = cur ^= 1;
+    int s = plays(cur) ? cur ^= 1 : cur;                /* a stream that could not be opened is used again, the song before goes on */
     stop_song(s); song_vol[s] = vol; ahead = early;
-    if((music[s] = fs_open(fn, O_RDONLY)) == FILEHND_INVALID || aud_stream_open(SONG[s], rd, &music[s], mute || song_want != NOTHING ? 0 : (vol * music_set + 127) / 255)) { printf("CT3DC: no music %s\n", fn); tries++; } else { tries = 0; aud_stream_wait(SONG[s], waiting || ahead); if(!waiting && !ahead) aud_stream_wait(SONG[s], 0); }      /* asked again: sound_go or sound_frame may have come in between */
+    if((music[s] = fs_open(fn, O_RDONLY)) == FILEHND_INVALID || aud_stream_open(SONG[s], rd, &music[s], mute || song_want != NOTHING ? 0 : (vol * music_set + 127) / 255)) { printf("CT3DC: no music %s\n", fn); tries++; ahead = 0; } else { tries = 0; aud_stream_wait(SONG[s], waiting || ahead); if(!waiting && !ahead) aud_stream_wait(SONG[s], 0); }      /* asked again: sound_go or sound_frame may have come in between */
 }
 static void play_list(void) {                               /* with the lock: song number at of the list */
     char fn[24];
-    int early = plays(cur) && aud_stream_left_ms(SONG[cur]) > OVERLAP;
+    int o = plays(cur) ? cur : cur ^ 1, early = plays(o) && aud_stream_left_ms(SONG[o]) > OVERLAP;
     sprintf(fn, "/cd/bgm%02d.str", list[at]);
     open_song(fn, level(list[at], !at && nlist != 9), early);
     printf("CT3DC: song %d of %d: %s\n", at + 1, nlist, fn);

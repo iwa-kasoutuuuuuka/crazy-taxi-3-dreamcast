@@ -21,7 +21,7 @@ int  pause_step(pause_t *p, uint32_t pressed, int frames);        /* 描画1回�
 int  pause_draw(const pause_t *p, pvr_dr_state_t *dr);
 
 int  loading_draw(pvr_dr_state_t *dr);                            /* NOW LOADING の文字 (0x5E2A0)。読み込み中の動画 (0x243A0) と一緒に出す */
-extern int press_steps;                                          /* 0x215598: PRESS START を出す所(題名、街の動画、デモ)で進めるステップ数。どこでも 0 に戻さない */
+extern int press_steps;                                          /* 0x215598: PRESS START を出す所(題名、街の動画、デモ)で進めるステップ数。0 に戻るのは題名の始め (0x1175C) と街の動画の始め (0x1164D) だけ */
 int  press_draw(int step, pvr_dr_state_t *dr);                /* PRESS START。半透明リスト。step = press_steps */
 int  replay_draw(pvr_dr_state_t *dr);                             /* 右上の REPLAY。HUD の素材を載せないデモ用 (viewer.c の replay_text と同じ形) */
 

@@ -16,6 +16,7 @@ int vmufs_write(maple_device_t *m, const char *f, void *b, int l, int fl) {
     c->freeb += had - need; c->blk[i] = need;
     c->on[i] = 1; memcpy(c->d[i], b, cut < 0 ? l : cut); slow(); return cut < 0 ? 0 : -4; }
 int vmu_pkg_build(vmu_pkg_t *s, uint8_t **d, int *k) { *k = 640 + s->data_len; *d = calloc(1, *k); memcpy(*d + 128, s->icon_data, 512); memcpy(*d + 640, s->data, s->data_len); return 0; }
-/* save.c が壊れた見出しを消す時だけ使う。ファイル単位のこの模型には見出しが無いので、いつも読めない。本物の vmufs.c での試験は tools/regress/card_test.sh */
-int vmufs_root_read(maple_device_t *m, vmu_root_t *r) { (void)m; (void)r; return -1; } int vmufs_dir_blocks(vmu_root_t *r) { return r->dir_size * 512; }
+/* save.c が壊れた見出しを探して消す時に使う。ファイル単位のこの模型には FAT も見出しも無い (fat_size 0) ので、調べずに進み、消すことはできない。本物の vmufs.c での試験は tools/regress/card_test.sh */
+int vmufs_root_read(maple_device_t *m, vmu_root_t *r) { (void)m; memset(r, 0, sizeof *r); return 0; } int vmufs_dir_blocks(vmu_root_t *r) { return r->dir_size * 512; }
 int vmufs_dir_read(maple_device_t *m, vmu_root_t *r, vmu_dir_t *d) { (void)m; (void)r; (void)d; return -1; } int vmufs_dir_write(maple_device_t *m, vmu_root_t *r, vmu_dir_t *d) { (void)m; (void)r; (void)d; return -1; }
+int vmufs_fat_read(maple_device_t *m, vmu_root_t *r, uint16_t *f) { (void)m; (void)r; (void)f; return -1; } int vmufs_dir_find(vmu_root_t *r, vmu_dir_t *d, const char *n) { (void)r; (void)d; (void)n; return -1; }

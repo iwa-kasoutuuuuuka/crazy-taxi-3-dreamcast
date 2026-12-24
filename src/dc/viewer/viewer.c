@@ -2200,7 +2200,7 @@ static int show_movie(const char *fn, int frames, int song) {     /* song: the p
     while(land_ask >= 0) thd_pass();
     if(song) sound_city(play.city, SOUND_DEMO);
     idle_pvr(); pvr_set_bg_color(0, 0, 0);
-    film_last = 0;
+    film_last = 0; if(song) press_steps = 0;            /* 0x1164D */
     int r = song && (pad_press(NULL) & CONT_START) ? MOVIE_SKIPPED : movie_play(fn, &o);      /* START while the disc was read for it */
     press_steps += film_last;
     ra_eager(0); ra_hold(0);
@@ -2437,9 +2437,10 @@ static int tape_driver(int city, int car) {
     static const uint8_t rider[3][3] = { { 8, 9, 10 }, { 0, 1, 2 }, { 4, 5, 6 } };
     return car >= 12 && car < 15 ? rider[city % 3][car - 12] : car;
 }
+static int scene_driver(int car) { return car >= 0 && car < 12 ? car : !RIDE_IS(car) ? 8 : rp_file ? tape_driver(play.city, car) : rp_rider; }
 static void replay_who(int car) {                       /* 0..11 = taxi and its driver, 12..14 = vehicle; its rider in the bundled replays: 0x1A2B84[city * 4 + (car & 3)] */
     play.ride = RIDE_IS(car) ? car : 0;
-    play.driver = car >= 0 && car < 12 ? car : !play.ride ? 8 : rp_file ? tape_driver(play.city, car) : rp_rider;
+    play.driver = scene_driver(car);
 }
 static int replay_row(int row) { row -= rec_ok; return row < 0 ? -1 : row >= 1 && row <= 15 ? row - 1 : -3; }       /* of the list, run_menu(): number as below; -3 = the memory card, EXIT */
 static int replay_city(int n) { return n >= 0 ? REPLAY[n].city : cx_stage(rec_stage) ? 3 + rec_stage : rec.city >= 0 && rec.city < 3 ? rec.city : 0; }
@@ -2562,7 +2563,7 @@ static void record_stop(void) {
     if(rrec.k) printf("RECORD %lu points of trains, %lu dropped\n", (unsigned long)rrec.count, (unsigned long)rrec.lost);
 }
 static void replay_car(int n) {                         /* the demonstrations change cars between scenes */
-    if(n < 0 || n > 14 || n == vehicle()) return;
+    if(n < 0 || n > 14 || (n == vehicle() && play.driver == scene_driver(n))) return;      /* an ending begins with the player's own driver on the bike; the scenes have the rider of the table (0x7B773) */
     while(io_chunk >= 0) thd_sleep(1);                  /* both read through fd */
     file_t city = fd;
     idle_pvr(); replay_who(n);
@@ -2599,7 +2600,7 @@ static void ahead_scenes(void) {
     static const char *const city[3] = { "ac.pak", "lv.pak", "sa.pak" };
     static const char *const film[3][3] = { { "ac1.ctm", "ac2.ctm", "ac3.ctm" }, { "lv1.ctm", "lv2.ctm", "lv3.ctm" }, { "sa3.ctm", "sa1.ctm", "sa2.ctm" } };      /* film_show */
     int films = film_n;
-    int ride = play.ride, driver = play.driver, scenes = 0, car = vehicle();
+    int ride = play.ride, driver = play.driver, scenes = 0, car = vehicle(), man = play.driver;
     if(!rp || !rp_file || rp->scene < 0) return;
     q = *rp; ra_age(); ndue = 0;
     const int begins = rp->tick <= (float)rp->first;    /* the first scene is still to come, too */
@@ -2620,8 +2621,8 @@ static void ahead_scenes(void) {
         if(b->cam == RPC_FIXED) memcpy(at, b->camPos, sizeof(at));
         else if(b->track && b->track <= q.tracks) memcpy(at, q.trackPt + 6 * q.track[b->track - 1].first, sizeof(at));
         else r += 300.0f;                                                       /* the camera is somewhere around the car */
-        if(b->car >= 0 && b->car < 15 && b->car != car) {                      /* as replay_car */
-            car = b->car; snprintf(fn, sizeof(fn), "car%02d.pak", b->car); ra_want(fn, 0, 0, RA_SCENE | RA_PACKED);
+        if(b->car >= 0 && b->car < 15 && (b->car != car || scene_driver(b->car) != man)) {                      /* as replay_car */
+            car = b->car; man = scene_driver(car); snprintf(fn, sizeof(fn), "car%02d.pak", b->car); ra_want(fn, 0, 0, RA_SCENE | RA_PACKED);
             replay_who(b->car); snprintf(fn, sizeof(fn), "d%02d.pak", ct_person(play.driver & 15)); ra_want(fn, 0, 0, RA_SCENE | RA_PACKED);
             if(carsound_bank(b->car)) ra_want(carsound_bank(b->car), 0, 0, RA_SCENE | RA_PACKED);
             play.ride = ride; play.driver = driver;
@@ -3236,7 +3237,7 @@ bench:
 load_failed:
         printf("CT3DC: round not loaded: %s\n", !have_car ? "car" : !have_col ? "city" : "rules");
         ahead_end();
-        load_close();
+        load_close(); if(showing) { replay_close(); showing = 0; open_main = 1; }      /* not the same ending again and again */
         note_frame("DISC READ ERROR - BACK TO THE TITLE"); thd_sleep(3000);
         goto new_round;
     }

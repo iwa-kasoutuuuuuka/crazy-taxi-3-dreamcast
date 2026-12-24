@@ -53,6 +53,21 @@ static int drop_entry(maple_device_t *v, const char *name, int keep) {
     }
     vmufs_mutex_unlock(); return r;
 }
+/* 1 = その名前の見出しが他のファイルのブロックを指している (FAT とディレクトリの間で電源が切れ、その後に他のファイルがそこへ保存された)。そのまま vmufs_write すると他のファイルを壊す。-1 = 読めない */
+static int shared(maple_device_t *v, const char *name) {
+    static vmu_root_t root; vmu_dir_t *dir = NULL; uint16_t *fat = NULL; uint8_t mine[256] = { 0 }; int r = -1, me, i, k; unsigned b;
+    vmufs_mutex_lock();
+    if(vmufs_root_read(v, &root)) { vmufs_mutex_unlock(); return -1; }
+    if(root.fat_size != 1) r = 0;                                      /* FAT が1ブロックでないカードは調べない */
+    else if((dir = malloc(vmufs_dir_blocks(&root))) && (fat = malloc(512)) && vmufs_dir_read(v, &root, dir) == 0 && vmufs_fat_read(v, &root, fat) == 0) {
+        r = 0;
+        if((me = vmufs_dir_find(&root, dir, name)) >= 0) {
+            for(b = dir[me].firstblk, k = 0; b < 256 && k < 256; b = fat[b], k++) mine[b] = 1;
+            for(i = 0; i < root.dir_size * 16; i++) if(dir[i].filetype && strncmp(dir[i].filename, name, 12)) for(b = dir[i].firstblk, k = 0; b < 256 && k < 256; b = fat[b], k++) r |= mine[b];
+        }
+    }
+    free(dir); free(fat); vmufs_mutex_unlock(); return r;
+}
 int (*save_vmu_check)(SaveVmu st, const SaveData *old);
 SaveVmu save_vmu_store(int port, int unit, SaveData *d, const uint16_t pal[16], const uint8_t icon[512]) {
     static SaveData old, back;                                         /* 大きいのでスタックに置かない。複数スレッドから呼ばないこと */
@@ -80,7 +95,10 @@ SaveVmu save_vmu_store(int port, int unit, SaveData *d, const uint16_t pal[16], 
     p.data = raw; p.data_len = need * 512 - HDR;                       /* size より後ろは 0 */
     if(save_encode(d, raw, sizeof raw) != (size_t)size || vmu_pkg_build(&p, &out, &len) < 0) { d->serial = serial; return SV_IO; }
     if(save_vmu_check && !save_vmu_check(was, &old)) { free(out); d->serial = serial; return SV_CHANGED; }
+    r = s.found[w] ? shared(v, NAME[w]) : 0;
+    if(r < 0 || (r && drop_entry(v, NAME[w], 0))) { free(out); d->serial = serial; return SV_IO; }
     r = vmufs_write(v, NAME[w], out, len, VMUFS_OVERWRITE);
+    if((r == -3 || r == -4) && save_vmu_check && !save_vmu_check(was, &old)) { free(out); d->serial = serial; return SV_CHANGED; }      /* カードが替わっていないか、もう一度 */
     if((r == -3 || r == -4) && s.found[w] && drop_entry(v, NAME[w], r == -4) == 0) r = vmufs_write(v, NAME[w], out, len, VMUFS_OVERWRITE);
     free(out);
     if(r == 0 && scan(v, &back, &s) == SV_OK && s.which == w && back.serial == d->serial) return SV_OK;

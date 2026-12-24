@@ -635,7 +635,7 @@ static const uint8_t FIRST_DRIVER[3] = { 0, 8, 4 };                      /* 都�
 static const uint8_t ORDER12[12] = { 0, 1, 2, 3, 8, 9, 10, 11, 4, 5, 6, 7 };
 
 static struct { int cab, ride; } cx;                                    /* [+0x70]、[+0x6C]: クレイジーX の CABBIE と CAB。電源を切るまで残る。cab = ORDER12 の番号 */
-static void go_screen(menu_t *m, int s) { m->screen = s; m->gesture = 0; m->cursor = 0; m->frame = 0; m->car_x = 640; m->car_v = m->name_v = 0; m->name_x = s == MENU_STAGES ? 500 : -550; if(s == MENU_STAGES) { m->driver = ORDER12[cx.cab]; m->ride = cx.ride; } if(s != MENU_LOADING) m->hard = 0; /* 0x6A028、0x6BCBB */ }
+static void go_screen(menu_t *m, int s) { if(s == MENU_TITLE) press_steps = 0; /* 0x1175C */ m->screen = s; m->gesture = 0; m->cursor = 0; m->frame = 0; m->car_x = 640; m->car_v = m->name_v = 0; m->name_x = s == MENU_STAGES ? 500 : -550; if(s == MENU_STAGES) { m->driver = ORDER12[cx.cab]; m->ride = cx.ride; } if(s != MENU_LOADING) m->hard = 0; /* 0x6A028、0x6BCBB */ }
 void menu_init(menu_t *m, int unlock_day, int all) { memset(m, 0, sizeof(*m)); m->stage = -1; m->unlock_day = unlock_day; m->all_drivers = all; go_screen(m, MENU_TITLE); }
 int menu_sets(int s) { return 1 << UI_SET_MENU | (s == MENU_TITLE || s == MENU_LOADING ? 1 << UI_SET_TITLE : s == MENU_DRIVER ? 1 << UI_SET_SELECT : 0); }
 enum { ROW_DAY = 4, ROW_MAP, ROW_EXIT };                                /* [+0x2F4]: ANOTHER DAY と MAP は開いた時だけ */
