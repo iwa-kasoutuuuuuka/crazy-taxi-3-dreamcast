@@ -163,17 +163,18 @@ def report(t, fn):
     if d["id"] != ident: p("**注意: 予測の表が、このプログラムの物と違います。** その版の src/dc/measure_data.h を --table で渡してください。下の比較は使えません。")
     p("\n## 速さ(ミリ秒。1コマは 16.67 まで)\n一番重い場所だけを選んで測った値。「予測」は PC の模型(tools/hw)。\n")
     p("| 場所 | CPU 平均 | 予測 | 比 | CPU 最大 | 予測 | GPU 平均 | 予測 | 比 | GPU 最大 | 予測 | 遅れたコマ |\n|---|---|---|---|---|---|---|---|---|---|---|---|")
-    S = {}; allc, alld, allg, allh = [], [], [], []
+    S, late = {}, {}; allc, alld, allg, allh = [], [], [], []
     for l, q in zip(legs, d["spots"]):
         rows = [(i, m, s[5:]) for i, (m, s) in enumerate(zip(q, l[2])) if m[4]]
         for i, m, e in rows: p("| %s %d | %.2f | %.2f | %.2f | %.1f | %.1f | %.2f | %.2f | %.2f | %.1f | %.1f | %d%% |" % (l[0], i + 1, m[0], e[0], m[0] / max(e[0], .01), m[1], e[1], m[2], e[2], m[2] / max(e[2], .01), m[3], e[3], round((m[4] - 1) / 34 * 100)))
         if len(rows) < len(q): p("| %s | %d か所は測っていない |||||||||||" % (l[0], len(q) - len(rows)))
+        late[l[0]] = max([round((m[4] - 1) / 34 * 100) for _, m, e in rows], default=0)
         a, b, g, h = ([m[0] for _, m, e in rows], [e[0] for _, m, e in rows], [m[2] for _, m, e in rows], [e[2] for _, m, e in rows]); S[l[0]] = (mean(a), mean(b), len(rows) == len(q)); allc += a; alld += b; allg += g; allh += h
     if allc and mean(alld) and mean(allh): p("\n全体: CPU は予測の %.2f 倍、GPU は %.2f 倍。" % (mean(allc) / mean(alld), mean(allg) / mean(allh)))
     p("\n## 判定")
     a, b, full = S.get("SA", (0, 0, False))
     if not a or not b or d["id"] != ident: p("- SMALL APPLE の駐車中の車: 判定できない(数字か、合う予測が無い)")
-    else: p("- SMALL APPLE の駐車中の車: CPU の平均が予測の **%.2f 倍**(目安は 1.10 倍以内)→ **%s**%s" % (a / b, "このまま出す" if a / b <= 1.1 else "出すのをやめる", "" if full else "  ただし一部の場所だけの値"))
+    else: p("- SMALL APPLE の駐車中の車: CPU の平均は予測の %.2f 倍、遅れたコマは一番多い所で **%d%%**(目安は 5%% 以内)→ **%s**%s" % (a / b, late["SA"], "このまま出す" if late["SA"] <= 5 else "減らすことを考える", "" if full else "  ただし一部の場所だけの値"))
     p("\n## ディスク(カード)\n- 続けて読む速さ %d KB/s、別の場所へ飛ぶ時間 平均 %.1f ms、最大 %.1f ms" % (d["seq"], d["seek"] / 10, d["seekmax"] / 10))
     p("- 全部の命令から: %d KB/s、続きの命令 +%.1f ms、飛ぶ命令 +%.1f ms(docs/LOAD.md の仮定は 1500 KB/s、1 ms、10 ms)" % (d["kbs"], d["next"] / 10, d["jump"] / 10))
     p("- 電源から題名の準備が終わるまで %.1f 秒" % (d["boot"] / 10)); p("\n| 読み込み | 秒 | 読んだ KB | 一番長い命令 ms |\n|---|---|---|---|")
