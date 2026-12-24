@@ -63,9 +63,11 @@ void cx_arrow_target(const CxGame *g, const float car[3], const GDest *t, float 
     k = t->idx < k ? k - 5 : k + 5; cp3(out, q[k < 0 ? 0 : k >= s->nway ? s->nway - 1 : k]);     /* 3dbe0: 5点先。目的地の近くでも線を指す */
 }
 static void arrow(CxGame *g, const GameIn *in, GameOut *o, const GDest *t, int inside, float dist) {   /* 式と色はアーケードと同じ */
-    static const float RGB[5][3] = {{1,0,0},{1,.4f,0},{1,1,0},{.7f,1,.1f},{.01f,1,.35f}};
+    const float (*RGB)[3];
     float P[3], u = (dist - 200.0f) * 0.0025f, f; int a, k, i; int16_t df;
-    if (g->gd) game_arrow_target(g->gd, in->pos, g->nline, g->nidx, (int)(t - g->gd->dest), P); else cx_arrow_target(g, in->pos, t, P);
+    if (in->arrow_key) g->straight ^= 1;                                             /* 3d156 */
+    RGB = game_arrow_rgb[g->straight];
+    if (g->straight) cp3(P, t->c); else if (g->gd) game_arrow_target(g->gd, in->pos, g->nline, g->nidx, (int)(t - g->gd->dest), P); else cx_arrow_target(g, in->pos, t, P);
     a = (int)(atan2f(P[0] - in->pos[0], P[2] - in->pos[2]) * 10430.378f); df = (int16_t)(a - g->arrow);
     g->arrow = (uint16_t)(g->arrow + (df > 0 ? (int)((float)df * 0.08f) : -(int)((float)-df * 0.08f)));
     o->arrow_mode = !inside ? GA_ARROW : in->other_layer ? GA_OTHER_LAYER : fabsf(in->pos[1] - t->c[1]) < 40.0f ? GA_STOP : GA_ARROW;

@@ -1005,7 +1005,7 @@ static int load_pack(pack_t *p, const char *fn) {
 }
 
 /* ---- people and street furniture */
-#define PEOPLE 20
+#define PEOPLE 32
 static pack_t prp, pedpak;                              /* xx.prp: props and distant people; peds.pak: figures w25..w43 */
 static ct_motions pedmots;
 static ct_char figure[20];
@@ -1056,6 +1056,8 @@ static CxObjs cxobj;                                    /* the moving things of 
 static uint32_t cx_seed;                                /* theirs */
 static CxCam batcam;                                    /* 1-B: the ball is watched from beside the home base */
 static struct { float c[4]; int on; } thing_c[sizeof(thing) / sizeof(thing[0])];
+static PedPair tennis[PAIRS];                           /* 0x24698: the courts on the hill of WEST COAST, in every game there */
+static int tennis_on(void);
 static void add_thing(int chunk, float m[4][3]);
 static void collect_cx(void) {
     const float back[3] = { -fwd[0], -fwd[1], -fwd[2] };
@@ -1132,6 +1134,7 @@ static void collect_people(void) {
     if(!prp.mem) return;
     collect_cx();
     int n = drive_ped_view(pd, PED_MAX);
+    if(tennis_on()) { const PrpVec e = { eye[0], eye[1], eye[2] }; n += pairsVisible(tennis, &e, 1000.0f, pd + n, PED_MAX - n); }
     for(int i = 0; i < n; i++) {
         PedDraw *d = &pd[i];
         if(d->flags & PED_BILLBOARD) { if(d->chunk != PRP_NOCHUNK) add_thing(d->chunk, d->m); continue; }
@@ -1197,7 +1200,7 @@ static void load_game(int city) {
 static CxGame cxg;
 static CxOut cx;
 static GameData cxgd;                                   /* 3-A 3-B S-S: destinations of the city */
-static struct { int city, driver, minutes, quick, another, place, ride, drivin; } play;     /* drivin = CRAZY DRIVIN', starting point 1..5, 0 = another game; place = driver's place in the menu, another = ANOTHER DAY; driver = original number; minutes: 0 = normal rules, 3/5/10 = WORK; quick: short round for tests */
+static struct { int city, driver, minutes, quick, another, place, ride, drivin, hard; } play;     /* hard: 1 = no arrows, 2 = no destination mark, 3 = both, chosen with the driver; drivin = CRAZY DRIVIN', starting point 1..5, 0 = another game; place = driver's place in the menu, another = ANOTHER DAY; driver = original number; minutes: 0 = normal rules, 3/5/10 = WORK; quick: short round for tests */
 static hud_state_t hs;
 static int msg_left;
 static void hud_events(void);
@@ -1447,7 +1450,8 @@ static int roof_at(int city, const float p[3], int attr) {
 }
 #include "drivin.h"
 #include "tape_glue.h"
-static int noise_off;
+static int tennis_on(void) { return !cx_own() && (cx_now >= 0 ? cx_stage(cx_now)->city : play.city) == 0; }
+static int noise_off, arrow_key;                        /* arrow_key: the button of the arrow went down in this step */
 static void step_world(int placed) {
     drive_info_t d;
     fx_car_t f;
@@ -1475,6 +1479,7 @@ static void step_world(int placed) {
         ride_now.lamps = night ? !lamps_off : -1;
         ride_step(&ride, &ride_now);
     }
+    if(tennis_on()) pairsStep(tennis, (const PrpVec *)(const void *)d.pos, (const PrpVec *)(const void *)d.vel, in_view);
     if(placed && have_pass) pcam_off();
     if(placed) fx_reset();
     memset(&f, 0, sizeof(f)); f.car = vehicle();
@@ -1490,6 +1495,7 @@ static void step_world(int placed) {
     in.other_layer = car_layer != 0;                        /* 0x223590 */
     in.on_ground = d.grounded; in.air_contact = (d.hit & 0x80fffffe) != 0;
     { float v; int q = drive_passed(&v); in.crash = q < 0; in.near_miss = q > 0 ? v : 0; }
+    in.arrow_key = (uint8_t)arrow_key; arrow_key = 0;       /* 0x3D156 */
     static uint8_t done[2];
     int was = go.phase;
     if(have_pass) { in.board_done = done[0]; in.alight_done = done[1]; }
@@ -1547,7 +1553,7 @@ static void goal_draw(void) {
 /* events of one rules step for the screen */
 static void hud_events(void) {
     static int phase, dest, leave;
-    hs.time = go.time; hs.clock_mode = play.minutes != 0; hs.clock_run = (cx_now >= 0 ? cxg.clock_mode : game.clock_mode) == 1; hs.total = go.total; hs.fare = go.fare;
+    hs.hard = play.hard; hs.time = go.time; hs.clock_mode = play.minutes != 0; hs.clock_run = (cx_now >= 0 ? cxg.clock_mode : game.clock_mode) == 1; hs.total = go.total; hs.fare = go.fare;
     hs.money = go.money_state; hs.money_count = go.money_count; hs.money_t = go.money_timer; hs.fare_on = go.money_state == 2 || go.money_state == 3 || go.money_state >= 6;
     hs.tip = go.tip_now; hs.combo = go.tip_combo; hs.tip_kind = go.tip_now > 0 ? go.tip_kind : -1; hs.tip_level = go.tip_level; hs.tip_count = cx_now >= 0 ? 0 : go.aboard; hs.rating = (go.rating == HUD_RATE_BAD && go.time <= 0) || (cx_now < 0 && go.rating >= 0 && game.left > 0) ? HUD_RATE_NONE : go.rating;      /* 0x5A14D; of a group only the last one is rated on the screen (0x59FC7, 0x57B61) */
     if(play.drivin) { hs.total = -1; hs.fare_on = 0; }                  /* 0x1CB4C4: no boards with money while it is recorded */
@@ -1668,6 +1674,7 @@ static void mark_game(uint32_t t60) {
         fx_ring(n->pos, n->radius, n->color, h[s]);
     }
     goal_draw();
+    if(play.hard & 2) return;                               /* 0x58250 */
     if(cx_now < 0) {
         if(go.phase == GP_CARRY) for(int k = 0; k < game.party; k++) if(game.alive[k]) {       /* 59730..5988f: the outline of every place of the group nearer than 2000 */
             const GDest *t = game.d.dest + game.cdest[k];
@@ -1709,12 +1716,13 @@ static const CxWorld cx_world = { NULL, drive_ground_n, drive_sweep };
 /* car at a route point and a new round of the rules */
 static void start_game(int seg, float *cam) {
     lamps_off = 0;                                      /* 0x22FA0 */
+    pairsInit(tennis);                                  /* 0x24204, 0x248EA */
     if(trfbuf) drive_traffic(trfbuf, trflen, ++tseed);
     if(trfbuf) rail_start(cx_now < 0 ? play.city : cx_stage(cx_now)->city, tseed);
     start_car(seg, cam); if(have_game) drive_hold(2);   /* 0x23035: the first step of a round comes before the rules (0x24670), the car is held already */
     GameCfg cfg;
     int lv[4];
-    prog_game_cfg(&cfg, play.another, play.driver); cfg.work = play.minutes != 0; prog_traffic(1, lv); drive_traffic_level(lv);
+    prog_game_cfg(&cfg, play.another, play.driver); cfg.work = play.minutes != 0; cfg.no_arrow = play.hard & 1; prog_traffic(1, lv); drive_traffic_level(lv);
     if(cx_now < 0 && play.city < 2) drive_placed(play.city);      /* the cars that stand about: 0x87440 calls 0x86690 in every mode. Not in SMALL APPLE: up to 15.1 ms of processor time by the model, too near to 16.7 (docs/TRAFFIC.md) */
     if((cx_now < 0 || cx_tour() || (cx_own() && cx_stage(cx_now)->ncust > 0)) && have_game && pass_open()) cfg.ext_anim = 1;
     memset(&cx, 0, sizeof(cx));
@@ -2266,7 +2274,7 @@ static int replay_open(int n) {                         /* number in REPLAY, -1 
     rpySeek(rp, rp->first, &c);
     if(n == -2) { int car; uint32_t date; rcUnpack(rp->user, &car, &rp_rider, &rp_stage, &rp_night, &date); }
     else { rp_rider = rec_driver; rp_stage = rec_stage; rp_night = rec_night; }
-    play.city = rp->city >= 0 && rp->city < 3 ? rp->city : 0; replay_who(c.car); play.minutes = play.drivin = 0; play.another = n < 0 ? rp_night : 0;
+    play.city = rp->city >= 0 && rp->city < 3 ? rp->city : 0; replay_who(c.car); play.minutes = play.drivin = play.hard = 0; play.another = n < 0 ? rp_night : 0;
     cx_now = n < 0 && cx_stage(rp_stage) ? rp_stage : -1;
     rpyCamInit(&rcam, 1); rp_chosen = 0; rp_first = 1; bat.launch = 0; bat_off();
     printf("REPLAY %d city %d stage %d car %ld ticks %lu..%lu, %lu blocks\n", n, play.city, cx_now, (long)c.car, (unsigned long)rp->first, (unsigned long)rp->end, (unsigned long)rp->count);
@@ -2540,7 +2548,8 @@ static int run_menu(void) {
     uint64_t last = timer_us_gettime64();
     uint32_t p = 0;                                     /* kept until a step takes it: some pictures have none */
     for(;;) {
-        p |= ui_buttons(pad_press(NULL));
+        cont_state_t trig;
+        p |= ui_buttons(pad_press(&trig));
         if(quit_all) { if(m.screen == MENU_TITLE) leave_game(); idle_pvr(); return 1; }
         if(diag_jump) return 1;                         /* benchmark */
         if(m.screen == MENU_STAGES && !m.kind && (p & 15)) p |= ui_buttons(pad_old) & 15;      /* the map has diagonal ways too */
@@ -2554,7 +2563,7 @@ static int run_menu(void) {
                 if(m.frame == 200) p |= m.screen == MENU_TITLE ? UI_BTN_START : UI_BTN_A;
             }
             progress(1); m.unlock_day = prog_unlock_day(); m.all_drivers = prog_unlock_drivers(); m.pad_b = prog_opt()->pad_layout == 1;
-            m.open = prog_open_stages(); m.cleared = prog_cleared_stages(); m.rides = prog_free_rides(); m.dest = prog_dest_map() && dest_loaded(); m.held = ui_buttons(pad_old); m.talking = sound_talking();
+            m.open = prog_open_stages(); m.cleared = prog_cleared_stages(); m.rides = prog_free_rides(); m.dest = prog_dest_map() && dest_loaded(); m.held = ui_buttons(pad_old) | (trig.ltrig > 128 ? UI_BTN_L : 0) | (trig.rtrig > 128 ? UI_BTN_R : 0); m.talking = sound_talking();
             int ev = menu_step(&m, p);
             fig_step(&m, sound_turn());
             if(auto_menu && m.screen == MENU_MODE && m.frame == 60 && shown_options < 2) ev = shown_options++ ? MENU_EV_RECORDS : MENU_EV_OPTIONS;
@@ -2568,7 +2577,7 @@ static int run_menu(void) {
             if(ev == MENU_EV_START) {
                 cx_now = m.stage >= 0 ? cx_by_stage(m.stage) : -1;
                 play.another = m.another_day; play.place = m.driver % 12;
-                play.city = m.city; play.driver = number[m.driver % 12]; play.minutes = m.mode ? m.minutes : 0; play.ride = m.ride ? 11 + m.ride : 0; play.drivin = m.drivin > 0 ? m.drivin : 0;
+                play.city = m.city; play.driver = number[m.driver % 12]; play.minutes = m.mode ? m.minutes : 0; play.ride = m.ride ? 11 + m.ride : 0; play.drivin = m.drivin > 0 ? m.drivin : 0; play.hard = m.hard;
                 printf("MENU start city %d driver %d minutes %d\n", play.city, play.driver, play.minutes);
                 if(play.drivin) printf("DRIVIN start %d vehicle %d\n", play.drivin, play.ride);
                 if(m.stage >= 0 || play.drivin) { sound_fade(300); for(int i = 0; i < 20; i++) ui_frame(&m, NULL); }       /* 0x24421 */
@@ -2583,7 +2592,7 @@ static int run_menu(void) {
                 last = timer_us_gettime64(); idle = 0; p = 0; break;
             }
             if(ev == MENU_EV_OPTIONS || ev == MENU_EV_RECORDS) { run_options(ev == MENU_EV_OPTIONS ? OPT_OPTIONS : OPT_RECORDS); last = timer_us_gettime64(); idle = 0; p = 0; break; }
-            if(m.screen == MENU_TITLE && ++idle > 300) { static int c; play.another = 0; cx_now = -1; play.city = c; c = (c + 1) % 3; play.driver = number[play.city == 0 ? 0 : play.city == 1 ? 8 : 4]; play.ride = play.minutes = play.drivin = 0; return 0; }
+            if(m.screen == MENU_TITLE && ++idle > 300) { static int c; play.another = 0; cx_now = -1; play.city = c; c = (c + 1) % 3; play.driver = number[play.city == 0 ? 0 : play.city == 1 ? 8 : 4]; play.ride = play.minutes = play.drivin = play.hard = 0; return 0; }
         }
         if(m.screen == MENU_DEST) menu_land(&m);
         if(m.screen != seen) {                          /* 1.1 MB only the choice of the driver needs: not before the title */
@@ -3186,6 +3195,7 @@ load_failed:
                 if(istep < got) { held &= b; b &= ~held; }
                 prog_pad(q0->rtrig, q0->ltrig, !!(b & CONT_A), !!(b & CONT_B), !!(b & CONT_Y), &pad);
                 st = wheel = pad_wheel(wheel, q0->joyx, !!(b & CONT_DPAD_LEFT), !!(b & CONT_DPAD_RIGHT)); ac = pad.accel; br = pad.brake; hs.dest_key = !!(b & CONT_X);
+                { static int down; const int y = (b & CONT_DPAD_UP) && !(q0->ltrig > 128 && q0->rtrig > 128); arrow_key = y && !down; down = y; }      /* the original's White, which is no button here; both triggers with it are diag.c's */
                 drive_pose(p, r);
                 if(nscript) {                               /* recorded input, for comparing machines */
                     const uint8_t *q = script + 4 * steps;

@@ -374,14 +374,17 @@ static void waiting(Game *g, const GameIn *in, GameOut *o, const GCust *C, int n
             q->color = COL[c->nd[s] == 1 ? (int)(k * 4.0f) : c->nd[s] + 3]; q->ring = d < 450.0f && !g->boarding; }
     }
 }
+const float game_arrow_rgb[2][5][3] = {{{1,0,0},{1,.4f,0},{1,1,0},{.7f,1,.1f},{.01f,1,.35f}}, {{1,0,0},{1,0,.4f},{1,0,.7f},{.7f,0,1},{0,0,1}}};
 static void arrow(Game *g, const GameIn *in, GameOut *o, const GDest *t, int inside, float dist) {
-    static const float RGB[5][3] = {{1,0,0},{1,.4f,0},{1,1,0},{.7f,1,.1f},{.01f,1,.35f}};   /* 1cbb4c */
+    const float (*RGB)[3];
     float P[3], u = (dist - 200.0f) * 0.0025f, f; int a, k, i; int16_t df;
-    game_arrow_target(&g->d, in->pos, g->nline, g->nidx, (int)(t - g->d.dest), P);
+    if (in->arrow_key) g->straight ^= 1;                                             /* 3d156: 矢印が出ている間だけ効く */
+    RGB = game_arrow_rgb[g->straight]; if (g->straight) cp3(P, t->c); else game_arrow_target(&g->d, in->pos, g->nline, g->nidx, (int)(t - g->d.dest), P);      /* 3d1b9 */
     a = (int)(atan2f(P[0] - in->pos[0], P[2] - in->pos[2]) * 10430.378f); df = (int16_t)(a - g->arrow);
     g->arrow = (uint16_t)(g->arrow + (df > 0 ? (int)((float)df * 0.08f) : -(int)((float)-df * 0.08f)));   /* 71ff0 */
+    o->arrow_yaw = g->arrow; if (g->cfg.no_arrow) return;                            /* 599db: 59180 を全部飛ばす */
     o->arrow_mode = !inside ? GA_ARROW : in->other_layer ? GA_OTHER_LAYER : fabsf(in->pos[1] - t->c[1]) < 40.0f || (g->d.h->city == 0 && t->id == 15) ? GA_STOP : GA_ARROW;
-    o->arrow_yaw = g->arrow; if (u < 0) u = 0; k = (int)u;
+    u = u < 0 ? 0 : u; k = (int)u;
     if (k >= 4) { cp3(o->arrow_rgb, RGB[4]); o->arrow_scale = 2.8f; }
     else { f = u - (float)k; for (i = 0; i < 3; i++) o->arrow_rgb[i] = RGB[k][i] + (RGB[k+1][i] - RGB[k][i]) * f;
         g->pulse += (float)(0x120 - (int)(dist - 1800.0f)) * 9.58738e-5f; if (g->pulse > 6.2831853f) g->pulse -= 6.2831853f; o->arrow_scale = 3.8f + sinf(g->pulse); }

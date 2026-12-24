@@ -55,7 +55,7 @@ typedef struct {
     int count, carrying, ride, combo;                           /* 2bf138 2bb324 2bb364 2bb160 */
     int near_snd, end_snd;
     uint8_t slot[8]; int parity, boarding, cust, cstate, anim;  /* 2bf140 2c16d4 2c1224 */
-    int nidx, wrong; uint16_t arrow; float pulse;
+    int nidx, wrong, straight; uint16_t arrow; float pulse;
     int air_cnt, air_lv, air_bad, drift_cnt, drift_lv;
     /* ここから追加 */
     CxObjs *ob; const GameData *gd;                             /* cx_bind で渡す */

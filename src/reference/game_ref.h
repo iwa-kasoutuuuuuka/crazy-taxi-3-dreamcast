@@ -37,6 +37,7 @@ typedef struct {
     uint8_t board_done;           /* 乗車アニメーション終了。cfg.ext_anim=1 の時だけ使う */
     uint8_t alight_done;          /* 降車・逃走アニメーション終了。同上 */
     float near_miss;              /* 他車すり抜けの速さ値 (交通の +0x74、最大2.5)。0=なし */
+    uint8_t arrow_key;            /* 1=矢印の指し方を替えるボタンが今押された (元は White、0x3d156) */
 } GameIn;
 
 typedef struct { int idx, type, state, ring; uint32_t color; float pos[3], radius, dist; } GNear;   /* state: 1待ち 3/4停車成立。ring=輪を描く */
@@ -57,7 +58,7 @@ typedef struct {
     int nsound; uint32_t sound[G_MAXSND];  /* 0x11090 に渡る効果音番号。0x01xxxxxx は音声 (0x82330) */
 } GameOut;
 
-typedef struct { int variant, difficulty, time_index, ext_anim, driver, work;   /* work=1: 3/5/10分営業 */ uint32_t seed; int board_frames, alight_frames, flee_frames; } GameCfg;
+typedef struct { int variant, difficulty, time_index, ext_anim, driver, work;   /* work=1: 3/5/10分営業 */ uint32_t seed; int board_frames, alight_frames, flee_frames; int no_arrow; /* 1=矢印、停車標識、逆走の警告を出さない (2c16d8、0x599db) */ } GameCfg;
 
 typedef struct {
     GameData d; GameCfg cfg; uint32_t rnd;
@@ -72,7 +73,7 @@ typedef struct {
     int combo; struct { int t, cents; } fly[G_MAXTIP];
     int air_cnt, air_lv, air_bad, drift_cnt, drift_lv;                            /* 2b8a10 2b89ac 2b8940 2b89a0 2b8980 */
     int cust, cstate, party, left, cur, hold, anim; int8_t cdest[4], alive[4]; int tslot; /* 客オブジェクト (0x59690) */
-    int nline, nidx; uint16_t arrow; float pulse; int wrong;
+    int nline, nidx; uint16_t arrow; float pulse; int wrong, straight;       /* straight: 1=道でなく目的地をまっすぐ指す (2c16e8) */
     int served, result; int last_rating;
     int (*seen)(int region); int16_t region[G_MAXCUST];                          /* game_regions。seen=NULL なら距離だけ。[2bf140]+4 */
     float trip, trip_at[2], away[G_MAXCUST / 4];    /* 元コードに無い控え。車が動いた長さの合計と、客4人ごとに、合計がそこまで行かなければ誰も700以内に居ない値 */
@@ -86,6 +87,7 @@ void game_regions(Game *g, int (*at)(const float pos[3]), int (*seen)(int region
 void game_cfg_default(GameCfg *c);
 
 /* 検証用に公開 */
+extern const float game_arrow_rgb[2][5][3];                                       /* 1cbb4c 道を指す時、1cbb88 目的地を指す時 */
 int   game_data(GameData *d, const void *gam);
 int   game_fare_time(float D, int difficulty, int elapsed);
 int   game_fare_cents(float D);
