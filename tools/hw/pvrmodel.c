@@ -34,8 +34,8 @@ static uint32_t texel_index(uint32_t x, uint32_t y, uint32_t w, uint32_t h) {   
 static const uint32_t MVQ[11] = { 0, 1, 2, 6, 0x16, 0x56, 0x156, 0x556, 0x1556, 0x5556, 0x15556 };
 static const uint32_t M16[11] = { 3, 4, 8, 0x18, 0x58, 0x158, 0x558, 0x1558, 0x5558, 0x15558, 0x55558 };
 
-static uint32_t tline[1024], cline[1024]; static uint32_t tstamp[1024], cstamp[1024], stamp;
-static int look(uint32_t *l, uint32_t *s, int n, uint32_t key) {
+static uint32_t tline[1024], cline[1024]; static uint64_t tstamp[1024], cstamp[1024], stamp;      /* 64 bits: with 32 the order was lost after 1,400 pictures, and pictures seemed to take up to 21 ms */
+static int look(uint32_t *l, uint64_t *s, int n, uint32_t key) {
     int o = 0;
     for(int i = 0; i < n; i++) { if(l[i] == key) { s[i] = ++stamp; return 1; } if(s[i] < s[o]) o = i; }
     l[o] = key; s[o] = ++stamp; return 0;

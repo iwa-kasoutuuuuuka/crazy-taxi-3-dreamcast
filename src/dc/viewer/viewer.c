@@ -66,12 +66,17 @@ static void big_free(void *p);
 #include <malloc.h>
 
 #define VBUF_BYTES   (1077 * 1024)  /* most ever stored: 943 KB of 1,077 in the regression runs */
-/* What is sent has 32 bytes for every vertex, what the chip stores of it is less: 24 for a vertex, 12 for up to 6 triangles, nothing for headers and what is beside the screen. At most
- * 27.8 for each one sent in the 13,000 places that were measured (docs/GPU.md 12): 27.8 * (CAP_HARD + 600 for the effects + 600 for the display) < VBUF_BYTES */
-#define CAP_OP       36000          /* TA vertices allowed after each list */
-#define CAP_PT       37400
-#define CAP_TR       38000
-#define CAP_HARD     38400
+/* What is sent has 32 bytes for every vertex, what the chip stores of it is less: 24 for a vertex, 12 for up to 6 triangles, nothing for headers and what is beside the screen: at most
+ * 27.8 for each one sent in the 13,000 places that were measured (docs/GPU.md 12), 34 at worst.  CAP_SURE of them fit in any case; how many more, more_room() asks the chip */
+#define CAP_SURE     (32400 - cap_tail)     /* 34 * 32400 < VBUF_BYTES */
+#define TAIL         2000           /* what comes after the city whatever the limits say: 400 of a mesh begun, effects 630, display 690 at most in the regression runs */
+#define TAIL_SHOW    4200           /* the show at the end of a game: 2813 instead of 690 */
+static int cap_tail = TAIL;
+static int cap_l[4];     /* TA vertices allowed after each list, in any list */
+#define CAP_OP       cap_l[0]
+#define CAP_PT       cap_l[1]
+#define CAP_TR       cap_l[2]
+#define CAP_HARD     cap_l[3]
 #define ROOM_LESS    36500          /* the far edge of a city comes nearer from here on, and goes back below the second one */
 #define ROOM_MORE    35000
 #define RAM_BUDGET   (4 * 1024 * 1024 + (cx_own() ? 0 : hd.reserved[1]))        /* + what the light data of a city takes (tools/look/city_light.py) */
@@ -595,10 +600,13 @@ static void join_reads(int best) {
 }
 
 static int stream(void) {
-    int best = -1, pending = 0, busy = 0;
+    static int pending;
+    int best = -1, busy = 0;
     float bd = 1e9f, room = 1e9f;
     if(far_dist <= idle_far && fabsf(eye[0] - idle_x) < idle_free && fabsf(eye[2] - idle_z) < idle_free) return 0;
     idle_far = -1.0f;
+    if(io_chunk >= 0) return pending;                   /* being read: the next one is looked for when it is there */
+    pending = 0;
     for(uint32_t i = 0; i < hd.chunk_count; i++) {
         if(slot[i].state == 0) {
             /* most are far away: no square root for them */
@@ -710,6 +718,21 @@ static uint32_t mixc(uint32_t a, uint32_t b, float t) {
     return r;
 }
 
+/* A list is at its limit: how many vertices more?  The chip knows how much it has stored: what is left in the buffer, without the share of the lists that follow, at 34 bytes each, the most that
+ * anything takes (long strips), so the buffer can not run over.  Asked again whenever the limit is reached: far below it nothing is asked */
+#ifndef vbuf_used
+#define vbuf_used() (PVR_GET(PVR_TA_VERTBUF_POS) - PVR_GET(PVR_TA_VERTBUF_START))
+#endif
+static int list_now;
+static int more_room(int cap) {
+    static const int later[3] = { 2000 * 28, 600 * 28, 0 }, usual[3] = { 36000, 37400, 38000 };
+    const uint32_t used = vbuf_used() + 1024;                                /* what is still on its way */
+    const int n = used > VBUF_BYTES || (int)used < sent * 12 ? usual[list_now] : sent + (VBUF_BYTES - (int)used - later[list_now]) / 34 - cap_tail;     /* no sensible answer (an emulator): 27.8 bytes */
+    if(n > cap_l[list_now]) { cap_l[list_now] = n; cap_l[3] = n + 400; }
+    return cap_l[list_now] > cap ? cap_l[list_now] : cap;
+}
+static int full(int n) { return sent + n > CAP_HARD && (more_room(0), sent + n > CAP_HARD); }
+
 static void clip_tri(const cv_t *in, float zk) {
     cv_t o[4];
     int n = 0;
@@ -722,7 +745,7 @@ static void clip_tri(const cv_t *in, float zk) {
             o[n].u = a->u + (b->u - a->u) * t; o[n].v = a->v + (b->v - a->v) * t; o[n++].c = mixc(a->c, b->c, t);
         }
     }
-    if(n < 3 || sent + n > CAP_HARD) return;
+    if(n < 3 || full(n)) return;
     static const uint8_t ord[2][4] = { { 0, 1, 2, 0 }, { 0, 1, 3, 2 } };       /* polygon -> strip */
     for(int i = 0; i < n; i++) {
         const cv_t *p = &o[ord[n == 4][i]];
@@ -758,6 +781,15 @@ CD_NEAR static void send_header(const ctpk_mesh_t *m) {
     sent++;                                             /* headers use the vertex buffer too */
 }
 
+/* the ball around a mesh lies behind the near plane or beside the picture.  A customer behind the camera, standing at the car, cost 1.3 ms */
+static int unseen(const ctpk_mesh_t *m) {
+    static float focal, mx, my;
+    float x = m->center[0], y = m->center[1], z = m->center[2], w = 1.0f, r = m->radius * cur_scale * 1.01f + 0.1f;
+    if(focal != cd_focal) { focal = cd_focal; mx = fsqrt(320.0f * 320.0f + focal * focal); my = fsqrt(240.0f * 240.0f + focal * focal); }
+    mat_trans_nodiv(x, y, z, w);
+    return w + r < NEAR_W || x < -r * mx || x - 640.0f * w > r * mx || y < -r * my || y - 480.0f * w > r * my;
+}
+
 static int draw_direct(const ctpk_chunk_t *c, const ctpk_mesh_t *m) {
     float x = m->center[0], y = m->center[1], z = m->center[2], w = 1.0f;
     mat_trans_nodiv(x, y, z, w);
@@ -778,18 +810,20 @@ static inline cv_t corner(const ctpk_vertex_t *p, float us, float vs) {
 }
 /* a strip that reaches behind the near plane: what lies in front stays a strip, only the triangles across the plane are cut.  A strip begins with an even triangle, for the winding */
 static __attribute__((noinline)) void cut_strip(const ctpk_vertex_t *vb, const uint16_t *ix, int n, float us, float vs, float zk) {
-    cv_t t[3];                                          /* the last three corners, i at t[i % 3] */
+    cv_t t[4];                                          /* the last three corners and the next one, i at t[i & 3] */
     int open = 0;
+    t[0] = corner(&vb[ix[0] & CTPK_INDEX_MASK], us, vs);
     for(int i = 0; i < n; i++) {
-        t[i % 3] = corner(&vb[ix[i] & CTPK_INDEX_MASK], us, vs);
+        if(i + 1 < n) t[(i + 1) & 3] = corner(&vb[ix[i + 1] & CTPK_INDEX_MASK], us, vs);
         if(i < 2) continue;
-        const cv_t *a = &t[(i - 2) % 3], *b = &t[(i - 1) % 3], *c = &t[i % 3];
+        const cv_t *a = &t[(i - 2) & 3], *b = &t[(i - 1) & 3], *c = &t[i & 3];
+        if(!open && !(a->w > NEAR_W) && !(b->w > NEAR_W) && !(c->w > NEAR_W)) continue;
         if(a->w > NEAR_W && b->w > NEAR_W && c->w > NEAR_W && (open || !(i & 1))) {
             if(!open) {
-                if(sent + n > CAP_HARD) return;
+                if(full(n)) return;
                 put(PVR_CMD_VERTEX, a->X / a->w, a->Y / a->w, zk / a->w, a->u, a->v, a->c); put(PVR_CMD_VERTEX, b->X / b->w, b->Y / b->w, zk / b->w, b->u, b->v, b->c);
             }
-            open = i + 1 < n && corner(&vb[ix[i + 1] & CTPK_INDEX_MASK], us, vs).w > NEAR_W;
+            open = i + 1 < n && t[(i + 1) & 3].w > NEAR_W;
             put(open ? PVR_CMD_VERTEX : PVR_CMD_VERTEX_EOL, c->X / c->w, c->Y / c->w, zk / c->w, c->u, c->v, c->c);
             continue;
         }
@@ -797,8 +831,15 @@ static __attribute__((noinline)) void cut_strip(const ctpk_vertex_t *vb, const u
         clip_tri(q, zk);
     }
 }
+static void begin_list(int l, int show) {
+    list_now = l; cap_tail = show ? TAIL_SHOW : TAIL; cap_l[l] = CAP_SURE; cap_l[3] = CAP_SURE + 400;
+    if(sent > CAP_SURE - 7000) more_room(0);
+    pvr_list_begin(l == CTPK_LIST_OP ? PVR_LIST_OP_POLY : l == CTPK_LIST_PT ? PVR_LIST_PT_POLY : PVR_LIST_TR_POLY);
+}
+
 CD_NEAR static void draw_mesh(const ctpk_chunk_t *c, const ctpk_mesh_t *m) {
     if(c->magic != CTPK_READY_MAGIC) cd_ready_chunk((ctpk_chunk_t *)c);
+    if(unseen(m)) return;
     odd = li_on && (m->flags & CTPK_MESH_LIT) && !m->reserved;
     if((!mul_on || m->reserved) && !odd && draw_direct(c, m)) return;
     const ctpk_vertex_t *vb = (const ctpk_vertex_t *)((const uint8_t *)c + c->vertex_offset) + m->first_vertex;
@@ -829,13 +870,13 @@ CD_NEAR static void draw_mesh(const ctpk_chunk_t *c, const ctpk_mesh_t *m) {
         k = (int)(ix - s);
         if(front == k) continue;
         if((front || s > from) && !head) { head = 1; send_header(m); tris += m->triangle_count; }
-        if(s > from && sent + (s - from) <= CAP_HARD) cd_indexed(vb, from, (int)(s - from), us, vs, zk, 0, 0);
+        if(s > from && !full((int)(s - from))) cd_indexed(vb, from, (int)(s - from), us, vs, zk, 0, 0);
         from = ix;
         if(front) cut_strip(vb, s, k, us, vs, zk);
     }
     if(end > from) {
         if(!head) { send_header(m); tris += m->triangle_count; }
-        if(sent + (end - from) <= CAP_HARD) cd_indexed(vb, from, (int)(end - from), us, vs, zk, 0, 0);
+        if(!full((int)(end - from))) cd_indexed(vb, from, (int)(end - from), us, vs, zk, 0, 0);
     }
 }
 
@@ -1317,6 +1358,22 @@ static int pas_load(void *u, const char *file, void *dst, uint32_t max) {
 }
 static void pas_texture(void *u, uint32_t vram, const void *src, uint32_t n) { (void)u; pvr_txr_load(src, (pvr_ptr_t)(uintptr_t)vram, n); }
 static void read_voice(void) { if(have_pass) vo_io(&vo); }      /* disc thread */
+/* the colours of a figure that was just read, here and not when it is drawn for the first time (0.4 ms at once).  A file with anything odd in it stays as it is: pasLoaded() decides about it */
+static void ready_figure(uint8_t *f, size_t n) {
+    const ctpk_header_t *h = (const ctpk_header_t *)f;
+    if(n < sizeof(*h) || h->magic != CTPK_MAGIC || h->version != CTPK_VERSION || h->chunk_dir_offset & 3 || h->chunk_dir_offset > n || h->chunk_count > (n - h->chunk_dir_offset) / sizeof(ctpk_dir_t)) return;
+    const ctpk_dir_t *d = (const ctpk_dir_t *)(f + h->chunk_dir_offset);
+    for(uint32_t i = 0, some = 0; i < h->chunk_count; i++) {
+        ctpk_chunk_t *c = (ctpk_chunk_t *)(f + d[i].offset);
+        if(d[i].offset & 3 || d[i].offset > n || d[i].size > n - d[i].offset || d[i].size < sizeof(*c)) return;
+        const uint32_t z = d[i].size;
+        if(c->magic != CTPK_CHUNK_MAGIC || c->mesh_count > (z - sizeof(*c)) / sizeof(ctpk_mesh_t) || c->vertex_offset & 3 || c->vertex_offset > z || c->vertex_count > (z - c->vertex_offset) / sizeof(ctpk_vertex_t)) return;
+        const ctpk_mesh_t *m = (const ctpk_mesh_t *)(c + 1);
+        for(uint32_t k = 0; k < c->mesh_count; k++) if(m[k].first_vertex > c->vertex_count || m[k].vertex_count > c->vertex_count - m[k].first_vertex) return;
+        if((some += c->vertex_count) > 700) { some = c->vertex_count; thd_sleep(8); }      /* not all of it in one picture */
+        cd_ready_chunk(c);
+    }
+}
 static void read_pass(void) {                           /* disc thread. A voice first: 12 KB against up to 230 KB of movements for the same moment */
     read_voice();
     if(pas_ask == 1) {
@@ -1331,6 +1388,7 @@ static void read_pass(void) {                           /* disc thread. A voice 
             read_voice();
         }
         if(f != FILEHND_INVALID) fs_close(f);
+        ready_figure(pas_dst, n);
         pas_got = n; pas_ask = 2;
         read_voice();
     }
@@ -3038,6 +3096,8 @@ static int steps_now(int due, float work_ms, float step_ms) {
 /* ---------------------------------------------------------------- main */
 int main(void) {
     static const char *city[3] = { "ac", "lv", "sa" };
+    int more_lines = 0;
+    cd_more = more_room;
     pvr_init_params_t pp = { { PVR_BINSIZE_32, PVR_BINSIZE_0, PVR_BINSIZE_16, PVR_BINSIZE_0, PVR_BINSIZE_16 }, VBUF_BYTES, 0, 0, 0, 2, 0 };     /* spare tile lists: 2 x 76800 bytes; the ball of 1-C in front of the camera wants 135296, all else below 63 KB */
     int ci = 0, frame = 0, mode, seg = 0, demo = 1, stuck = 0, resets = 0, steps = 0, posed = 0;
     float acc = 0, cam[2] = { 0, 1 }, far_from_route = 0;
@@ -3401,7 +3461,8 @@ load_failed:
                 resets += fell; step_world(fell);
                 if(cx_now >= 0) cxo_camera(&batcam, &cxobj);
                 if(rec_on) { RpyCar c; drive_replay_get(&c); c.aux[0] = go.total; c.aux[1] = go.time; pass_keep(c.aux); record_things(rec.tick); record_knocks(rec.tick); rpyRecTick(&rec, &c, fell || rec_on == 2); rec_on = 1; record_sky();
-                    if(rec.acts && (rec.tick - 1) % RPA_STEP == 0) { static RpaCar l[RPA_MAX]; rpaRecTick(&arec, rec.tick - 1, c.pos, l, drive_acts_get(l, RPA_MAX)); record_rail(rec.tick - 1); } }
+                    if(rec.acts && (rec.tick - 1) % RPA_STEP) rpaRecMore(&arec);       /* the cars of one moment, spread over four steps */
+                    if(rec.acts && (rec.tick - 1) % RPA_STEP == 0) { static RpaCar l[RPA_MAX]; rpaRecFlush(&arec); rpaRecStart(&arec, rec.tick - 1, c.pos, l, drive_acts_get(l, RPA_MAX)); record_rail(rec.tick - 1); } }
                 steps++;
                 if(istep + 1 < nstep) step_view(steps - posed);
             }
@@ -3491,9 +3552,9 @@ load_failed:
         if(mode == 0) { fx_begin(view_m, eye, rgt, upv); mark_fires(); mark_game((uint32_t)(now * 3 / 50000)); }
         pvr_scene_begin();
         pvr_dr_init(&dr);
-        pvr_list_begin(PVR_LIST_OP_POLY); sent += scenery_draw(CTPK_LIST_OP, &dr, CAP_OP - sent); if(mode == 0) { draw_car(CTPK_LIST_OP); draw_cars(CTPK_LIST_OP); draw_rail(CTPK_LIST_OP); draw_people(CTPK_LIST_OP); draw_pass(CTPK_LIST_OP); } cd_draw_city(CTPK_LIST_OP, CAP_OP); if(have_game && mode == 0) { ui_begin(&dr, UI_OP); hud_solid(); sent += ui_end() / 32; } diag_draw(&dr); pvr_list_finish();
-        pvr_list_begin(PVR_LIST_PT_POLY); sent += scenery_draw(CTPK_LIST_PT, &dr, CAP_PT - sent); if(mode == 0) { draw_car(CTPK_LIST_PT); draw_cars(CTPK_LIST_PT); draw_rail(CTPK_LIST_PT); draw_people(CTPK_LIST_PT); draw_pass(CTPK_LIST_PT); } cd_draw_city(CTPK_LIST_PT, CAP_PT); pvr_list_finish();
-        pvr_list_begin(PVR_LIST_TR_POLY); sent += scenery_draw(CTPK_LIST_TR, &dr, CAP_TR - sent); if(mode == 0) { draw_car(CTPK_LIST_TR); draw_cars(CTPK_LIST_TR); draw_rail(CTPK_LIST_TR); draw_people(CTPK_LIST_TR); draw_pass(CTPK_LIST_TR); } cd_draw_city(CTPK_LIST_TR, CAP_TR); if(mode == 0) sent += fx_draw(&dr, CAP_TR + 600 - sent); sent += li_under_draw(&dr); if(showing) sent += end_show_draw(&show, &dr, UI_TR) / 32; if(cx_now >= 0 && have_game && mode == 0 && end_loaded(END_STAGE)) sent += stage_over_draw() / 32; if(rp && !showing && mode == 0) { ui_begin(&dr, UI_TR); replay_text(!attract && steps - rp_step0 < 600); ui_end(); if(tape_loaded()) sent += tape_show() / 32; } if(have_game && mode == 0) { ui_begin(&dr, UI_TR); hud_draw(&hs); if(cx_now >= 0) stage_text(); sent += ui_end() / 32; if(play.drivin) sent += tape_draw_rec(&tape, go.time, go.phase == GP_COUNTDOWN, &dr) / 32; } if(mode || (paused && !(rp && win_loaded(WIN_PAUSE))) || attract || diag_test) note_draw(); if(paused && !mode) sent += pause_draw(&pz, &dr) / 32; pvr_list_finish();
+        begin_list(CTPK_LIST_OP, showing); sent += scenery_draw(CTPK_LIST_OP, &dr, CAP_OP - sent); if(mode == 0) { draw_car(CTPK_LIST_OP); draw_cars(CTPK_LIST_OP); draw_rail(CTPK_LIST_OP); draw_people(CTPK_LIST_OP); draw_pass(CTPK_LIST_OP); } cd_draw_city(CTPK_LIST_OP, CAP_OP); if(have_game && mode == 0) { ui_begin(&dr, UI_OP); hud_solid(); sent += ui_end() / 32; } diag_draw(&dr); pvr_list_finish();
+        begin_list(CTPK_LIST_PT, showing); sent += scenery_draw(CTPK_LIST_PT, &dr, CAP_PT - sent); if(mode == 0) { draw_car(CTPK_LIST_PT); draw_cars(CTPK_LIST_PT); draw_rail(CTPK_LIST_PT); draw_people(CTPK_LIST_PT); draw_pass(CTPK_LIST_PT); } cd_draw_city(CTPK_LIST_PT, CAP_PT); pvr_list_finish();
+        begin_list(CTPK_LIST_TR, showing); sent += scenery_draw(CTPK_LIST_TR, &dr, CAP_TR - sent); if(mode == 0) { draw_car(CTPK_LIST_TR); draw_cars(CTPK_LIST_TR); draw_rail(CTPK_LIST_TR); draw_people(CTPK_LIST_TR); draw_pass(CTPK_LIST_TR); } cd_draw_city(CTPK_LIST_TR, CAP_TR); if(mode == 0) sent += fx_draw(&dr, CAP_TR + 600 - sent); sent += li_under_draw(&dr); if(showing) sent += end_show_draw(&show, &dr, UI_TR) / 32; if(cx_now >= 0 && have_game && mode == 0 && end_loaded(END_STAGE)) sent += stage_over_draw() / 32; if(rp && !showing && mode == 0) { ui_begin(&dr, UI_TR); replay_text(!attract && steps - rp_step0 < 600); ui_end(); if(tape_loaded()) sent += tape_show() / 32; } if(have_game && mode == 0) { ui_begin(&dr, UI_TR); hud_draw(&hs); if(cx_now >= 0) stage_text(); sent += ui_end() / 32; if(play.drivin) sent += tape_draw_rec(&tape, go.time, go.phase == GP_COUNTDOWN, &dr) / 32; } if(mode || (paused && !(rp && win_loaded(WIN_PAUSE))) || attract || diag_test) note_draw(); if(paused && !mode) sent += pause_draw(&pz, &dr) / 32; pvr_list_finish();
         pvr_dr_finish();
         bigscreen_upload();
         uint64_t e = timer_us_gettime64();
@@ -3508,6 +3569,15 @@ load_failed:
           picture_steps = 0; picture_step_us = 0; }
         if(sent > worst) worst = sent;
         frame++;
+        if(more_lines) {                                /* one picture later: all the lines at once are 0.35 ms */
+            const uint64_t from = timer_us_gettime64();
+            printf("STEP %s\n", drive_profile());
+            printf("WORK %d us with one step, step %d us, far edge %d\n", (int)(work_ms * 1000.0f), (int)(step_ms * 1000.0f), (int)far_dist);
+#ifdef _arch_dreamcast
+            { static unsigned was; printf("PADS %u in %d pictures\n", pads_seen - was, more_lines); was = pads_seen; }
+#endif
+            more_lines = 0; rep += timer_us_gettime64() - from; if(rep > now) rep = now;       /* the serial port */
+        }
         if(now - rep >= 1000000) {
             char s[64];
             int n = frame - f0;
@@ -3518,11 +3588,7 @@ load_failed:
             printf("CT3DC: %s verts %d worst %d dropped %d resident %lu pending %d seg %d fail %d eye %d %d %d resets %d offroute %d attr %d ground %d hits %d pvrerr %lu late %lu music %d held %d step %luus cars %ld parts %d things %d people %d\n", s, sent, worst, dropped,
                    (unsigned long)resident, pend, seg, failed_reads, (int)eye[0], (int)eye[1], (int)eye[2], resets, (int)fsqrt(far_from_route), drive_attr(), drive_grounded(), drive_hits(), (unsigned long)pvr_err, (unsigned long)pvr_late, sound_ms(), sound_holds(),
                    (unsigned long)(steps > step0 ? step_us / (steps - step0) : 0), drive_cars() ? (long)((const Traffic *)drive_cars())->count : 0L, ntpart, nthing, npeople);
-            printf("STEP %s\n", drive_profile());
-            printf("WORK %d us with one step, step %d us, far edge %d\n", (int)(work_ms * 1000.0f), (int)(step_ms * 1000.0f), (int)far_dist);
-#ifdef _arch_dreamcast
-            { static unsigned was; printf("PADS %u in %d pictures\n", pads_seen - was, n); was = pads_seen; }
-#endif
+            more_lines = n;
             { const Traffic *tr = drive_cars();
               diag_sec_t q = { here, here == DIAG_STAGE ? place : city[ci], { (int)eye[0], (int)eye[1], (int)eye[2] }, worst, tris, dropped, pend, failed_reads, seg, mode ? 0 : (int)drive_kmh(), tr ? tr->count : 0, nthing, npeople,
                                (int)(steps > step0 ? step_us / (steps - step0) : 0), sound_ms(), sound_holds(), (int)pvr_err, (int)pvr_late };
