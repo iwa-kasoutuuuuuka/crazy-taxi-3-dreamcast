@@ -1756,7 +1756,7 @@ static uint16_t note_buf[512 * 32] __attribute__((aligned(32)));
 static void note_text(const char *s) {
     if(!note_tex) return;
     memset(note_buf, 0, sizeof(note_buf));
-    if(!ja_note(s, note_buf, 512)) bfont_draw_str_ex(note_buf, 512, 0xffff, 0x0000, 16, true, s);
+    if(!diag_note(s, note_buf, 512) && !ja_note(s, note_buf, 512)) bfont_draw_str_ex(note_buf, 512, 0xffff, 0x0000, 16, true, s);
     pvr_txr_load(note_buf, note_tex, sizeof(note_buf));
 }
 
@@ -2930,7 +2930,7 @@ int main(void) {
     int have_car;
     diag_boot("MEMORY CARD"); prog_start(); sound_volume(prog_volume(PROG_VOL_MUSIC), prog_volume(PROG_VOL_SE), prog_volume(PROG_VOL_VOICE));
     diag_boot("MOVIE"); diag_boot(NULL);
-    { static const diag_calls_t c = { diag_tick, wait_pvr, diag_mute }; diag_ready(&c); }
+    { static const diag_calls_t c = { diag_tick, wait_pvr, diag_mute, note_text }; diag_ready(&c); }
     int menus0 = 1;                                     /* before the benchmark */
     { char d[3] = ""; if(small_file("/cd/start.txt", d, 2) == 2 && d[0] == 'e' && d[1] >= '0' && d[1] < '3') { play.city = d[1] - '0'; ending_open(); }     /* e0..e2: the ending of that city, then the menu */
       if(d[0] == 'n' && d[1] == '0') { run_notices(0, 4); run_over(); open_main = 1; } }                                    /* n0: the four notices and GAME OVER */
@@ -3187,6 +3187,7 @@ load_failed:
             cont_state_t each[16];
             int nstep = !rp && !paused ? steps_now((int)acc, work_ms, step_ms) : 0, got = 0, istep = 0;
             if(nstep > 16) nstep = 16;
+            if(diag_test) { nstep = 1; acc = 1; }
             if(!rp) picture_steps = nstep;
             if(nstep) got = pads_take(each, nstep); else if(rp || paused) pads_drop();
             for(; !rp && istep < nstep; acc -= 1.0f, istep++) {
@@ -3197,7 +3198,17 @@ load_failed:
                 st = wheel = pad_wheel(wheel, q0->joyx, !!(b & CONT_DPAD_LEFT), !!(b & CONT_DPAD_RIGHT)); ac = pad.accel; br = pad.brake; hs.dest_key = !!(b & CONT_X);
                 { static int down; const int y = (b & CONT_DPAD_UP) && !(q0->ltrig > 128 && q0->rtrig > 128); arrow_key = y && !down; down = y; }      /* the original's White, which is no button here; both triggers with it are diag.c's */
                 drive_pose(p, r);
-                if(nscript) {                               /* recorded input, for comparing machines */
+                int put = 0;
+                if(diag_test) {                             /* the measuring run (diag.c): always the same places and the same steps */
+                    const float *q = NULL;
+                    int k = diag_test_step(&q);
+                    if(k == 1) { drive_start(vehicle(), q, (float[3]){ q[3], 0, q[4] }); fx_reset(); put = 1; }
+                    if(k == 2) { fill(6000.0f, 200); last = timer_us_gettime64(); }
+                    if(k >= 0 && cx_now >= 0) { cxg.time = 3000; if(cxg.state != CX_RUN) { cxg.state = CX_RUN; cxg.frames = 0; cxg.falling = 0; } }      /* no end of the stage */
+                    if(k >= 0 && cx_now < 0) game.time = 3000;
+                    st = 128; ac = k < 0 ? 0 : 255; br = 0;
+                }
+                else if(nscript) {                          /* recorded input, for comparing machines */
                     const uint8_t *q = script + 4 * steps;
                     if(steps < nscript) { st = q[0]; ac = q[1]; br = q[2]; pad.gear_d = q[3] & 1; pad.gear_r = q[3] >> 1 & 1; pad.hop = q[3] >> 2 & 1; }
                     if(steps % 60 == 0 && steps <= nscript) printf("PHYS %d %d %d %d %d %d\n", steps, (int)(p[0] * 100.0f), (int)(p[1] * 100.0f), (int)(p[2] * 100.0f), (int)(drive_kmh() * 10.0f), drive_state());
@@ -3225,7 +3236,7 @@ load_failed:
                     if(stuck > 180) { stuck = 0; resets++; seg = seg + 3 < npath - 1 ? seg + 3 : 0; start_car(seg, cam); }
                 }
                 if(have_game && go.phase == GP_COUNTDOWN && go.countdown == 1) drive_hold(0);      /* 0x245F0: the rules come before the physics, the car is free in the step of GO */
-                int fell = drive_step(st, ac, br, pad.gear_d, pad.gear_r, pad.hop);
+                int fell = drive_step(st, ac, br, pad.gear_d, pad.gear_r, pad.hop) || (put && cx_now < 0);
                 resets += fell; step_world(fell);
                 if(cx_now >= 0) cxo_camera(&batcam, &cxobj);
                 if(rec_on) { RpyCar c; drive_replay_get(&c); c.aux[0] = go.total; c.aux[1] = go.time; pass_keep(c.aux); record_things(rec.tick); record_knocks(rec.tick); rpyRecTick(&rec, &c, fell || rec_on == 2); rec_on = 1; record_sky();
@@ -3279,7 +3290,7 @@ load_failed:
         }
         /* the processor.  A limit of 16.7 ms: from 15.2 on (smoothed, single slow pictures do not count) the far edge comes nearer, thin 0..1, to the 3000 that the vertex limit below
            allows itself as well.  Only if that is not enough, thin 1..2, on to 2600.  Under 14 ms it goes back, 4 s for each: far slower than it came, so that nothing flickers */
-        if(work_ms > 15.2f) { if(thin < 1.0f || work_ms > 15.4f) thin = thin < 1.95f ? thin + 0.05f : 2.0f; } else if(work_ms < 14.0f && thin > 0) { thin -= pic_steps * (1.0f / 240.0f); if(thin < 0) thin = 0; }
+        if(diag_test) { thin = 0; cd_detail_far = 900.0f; } else if(work_ms > 15.2f) { if(thin < 1.0f || work_ms > 15.4f) thin = thin < 1.95f ? thin + 0.05f : 2.0f; } else if(work_ms < 14.0f && thin > 0) { thin -= pic_steps * (1.0f / 240.0f); if(thin < 0) thin = 0; }
         if(mode == 0 && !cx_own()) {                    /* how far to look. In the outer part of LV the original sees further than in town (0x2C100, docs/LOOK.md) */
             static float room = 6000.0f;                /* gets smaller while the vertex buffer is nearly full, so that nothing is left out */
             float want = hd.draw_distance;
@@ -3321,7 +3332,7 @@ load_failed:
         pvr_dr_init(&dr);
         pvr_list_begin(PVR_LIST_OP_POLY); sent += scenery_draw(CTPK_LIST_OP, &dr, CAP_OP - sent); if(mode == 0) { draw_car(CTPK_LIST_OP); draw_cars(CTPK_LIST_OP); draw_rail(CTPK_LIST_OP); draw_people(CTPK_LIST_OP); draw_pass(CTPK_LIST_OP); } cd_draw_city(CTPK_LIST_OP, CAP_OP); if(have_game && mode == 0) { ui_begin(&dr, UI_OP); hud_solid(); sent += ui_end() / 32; } diag_draw(&dr); pvr_list_finish();
         pvr_list_begin(PVR_LIST_PT_POLY); sent += scenery_draw(CTPK_LIST_PT, &dr, CAP_PT - sent); if(mode == 0) { draw_car(CTPK_LIST_PT); draw_cars(CTPK_LIST_PT); draw_rail(CTPK_LIST_PT); draw_people(CTPK_LIST_PT); draw_pass(CTPK_LIST_PT); } cd_draw_city(CTPK_LIST_PT, CAP_PT); pvr_list_finish();
-        pvr_list_begin(PVR_LIST_TR_POLY); sent += scenery_draw(CTPK_LIST_TR, &dr, CAP_TR - sent); if(mode == 0) { draw_car(CTPK_LIST_TR); draw_cars(CTPK_LIST_TR); draw_rail(CTPK_LIST_TR); draw_people(CTPK_LIST_TR); draw_pass(CTPK_LIST_TR); } cd_draw_city(CTPK_LIST_TR, CAP_TR); if(mode == 0) sent += fx_draw(&dr, CAP_TR + 600 - sent); sent += li_under_draw(&dr); if(showing) sent += end_show_draw(&show, &dr, UI_TR) / 32; if(cx_now >= 0 && have_game && mode == 0 && end_loaded(END_STAGE)) sent += stage_over_draw() / 32; if(rp && !showing && mode == 0) { ui_begin(&dr, UI_TR); replay_text(!attract && steps - rp_step0 < 600); ui_end(); if(tape_loaded()) sent += tape_show() / 32; } if(have_game && mode == 0) { ui_begin(&dr, UI_TR); hud_draw(&hs); if(cx_now >= 0) stage_text(); sent += ui_end() / 32; if(play.drivin) sent += tape_draw_rec(&tape, go.time, go.phase == GP_COUNTDOWN, &dr) / 32; } if(mode || (paused && !(rp && win_loaded(WIN_PAUSE))) || attract) note_draw(); if(paused && !mode) sent += pause_draw(&pz, &dr) / 32; pvr_list_finish();
+        pvr_list_begin(PVR_LIST_TR_POLY); sent += scenery_draw(CTPK_LIST_TR, &dr, CAP_TR - sent); if(mode == 0) { draw_car(CTPK_LIST_TR); draw_cars(CTPK_LIST_TR); draw_rail(CTPK_LIST_TR); draw_people(CTPK_LIST_TR); draw_pass(CTPK_LIST_TR); } cd_draw_city(CTPK_LIST_TR, CAP_TR); if(mode == 0) sent += fx_draw(&dr, CAP_TR + 600 - sent); sent += li_under_draw(&dr); if(showing) sent += end_show_draw(&show, &dr, UI_TR) / 32; if(cx_now >= 0 && have_game && mode == 0 && end_loaded(END_STAGE)) sent += stage_over_draw() / 32; if(rp && !showing && mode == 0) { ui_begin(&dr, UI_TR); replay_text(!attract && steps - rp_step0 < 600); ui_end(); if(tape_loaded()) sent += tape_show() / 32; } if(have_game && mode == 0) { ui_begin(&dr, UI_TR); hud_draw(&hs); if(cx_now >= 0) stage_text(); sent += ui_end() / 32; if(play.drivin) sent += tape_draw_rec(&tape, go.time, go.phase == GP_COUNTDOWN, &dr) / 32; } if(mode || (paused && !(rp && win_loaded(WIN_PAUSE))) || attract || diag_test) note_draw(); if(paused && !mode) sent += pause_draw(&pz, &dr) / 32; pvr_list_finish();
         pvr_dr_finish();
         bigscreen_upload();
         uint64_t e = timer_us_gettime64();
@@ -3329,6 +3340,7 @@ load_failed:
         cpu += timer_us_gettime64() - c0;
         {
           float b = (float)(uint32_t)(e - now - waited_us) * 0.001f;
+          if(diag_test) diag_test_frame((uint32_t)(e - now - waited_us));
           if(picture_steps) step_ms += ((float)picture_step_us * 0.001f / picture_steps - step_ms) * 0.2f;
           if(picture_steps > 1) b -= (float)picture_step_us * 0.001f * (picture_steps - 1) / picture_steps;     /* a picture that makes up for a late one says nothing about the place */
           { static float was; float c = b < was ? b : was; was = b; work_ms += (c - work_ms) * (c > work_ms ? 0.4f : 0.1f); }        /* loading at a cut is one slow picture */

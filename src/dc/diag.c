@@ -19,6 +19,8 @@
 #include "diag.h"
 #include "pads.h"
 #include "qr.h"
+#include "ja.h"
+#include "measure_data.h"
 
 #define WHITE  0xffff
 #define YELLOW 0xffe0
@@ -48,7 +50,7 @@ static int direct;                                      /* crashed: no interrupt
 static void keep_line(void) {
     part[npart] = 0; npart = 0;
     while(part[0] == ' ' && part[1] == ' ') memmove(part, part + 1, strlen(part));
-    if(!part[0] || !strncmp(part, "STEP ", 5) || !strncmp(part, "CRASH: ", 7) || !strncmp(part, "QR: ", 4) || (!strncmp(part, "CT3DC: ", 7) && strstr(part, "fps cpu"))) return;     /* these are on their own pages */
+    if(!part[0] || !strncmp(part, "STEP ", 5) || !strncmp(part, "CRASH: ", 7) || !strncmp(part, "QR: ", 4) || !strncmp(part, "MEAS ", 5) || (!strncmp(part, "CT3DC: ", 7) && strstr(part, "fps cpu"))) return;     /* these are on their own pages */
     memcpy(line_text[nlines % LINES], part, LINE);
     line_sec[nlines++ % LINES] = (uint16_t)(now_us() / 1000000);
 }
@@ -188,6 +190,11 @@ static diag_sec_t cur;                                  /* the last second, also
 static uint64_t t_frame, t_sec, t_ready, t_load;
 static int skip = 1;                                    /* the time since the last second is not a drive */
 static struct { int frames, slow, maxframe, vbuf; uint32_t gpu, gpumax; } f;
+/* the measuring run, further down */
+int diag_test;
+static int meas;                                        /* it was chosen, not the four long drives of !b */
+static struct { int load, kb, longest; } m_leg[M_LEGS];
+static int m_now, m_vram, m_ram;                        /* which leg */
 uint32_t diag_wait_us;
 
 static void new_second(uint64_t t) { memset(&f, 0, sizeof(f)); memset(&disc_sec, 0, sizeof(disc_sec)); diag_wait_us = 0; t_sec = t; skip = 0; }
@@ -286,7 +293,7 @@ void diag_second(const diag_sec_t *s) {
     uint64_t t = now_us();
     rec_t r;
     cur = *s;
-    if(skip || !f.frames || t <= t_sec) { new_second(t); return; }
+    if(skip || diag_test || !f.frames || t <= t_sec) { new_second(t); return; }      /* the numbers of the measuring run are its own */
     float us = (float)(t - t_sec), n = f.frames;
     memset(&r, 0, sizeof(r));
     r.s = *s; r.fps = n * 1e6f / us; r.wait = diag_wait_us * 0.001f / n; r.cpu = us * 0.001f / n - r.wait; r.gpu = f.gpu * 0.001f / n; r.gpumax = f.gpumax * 0.001f;
@@ -310,7 +317,14 @@ void diag_second(const diag_sec_t *s) {
 void diag_load(int on, int place) {
     if(on) { t_load = now_us(); memset(&disc_load, 0, sizeof(disc_load)); loading = 1; return; }
     loading = 0;
-    if(place >= 0 && place < DIAG_PLACES) {
+    if(diag_test) {
+        int fr = free_ram(), v = pvr_mem_available();
+        m_leg[m_now].load = (int)((now_us() - t_load) / 1000); m_leg[m_now].kb = disc_load.bytes >> 10; m_leg[m_now].longest = disc_load.max / 1000;
+        if(!m_ram || fr < m_ram) m_ram = fr;
+        if(!m_vram || v < m_vram) m_vram = v;
+        printf("MEAS load %d %d ms\n", m_now, m_leg[m_now].load);
+    }
+    else if(place >= 0 && place < DIAG_PLACES) {
         int fr = free_ram(), v = pvr_mem_available();
         stat_t *a = &sums[place];
         a->load_ms = (int)((now_us() - t_load) / 1000); a->load = disc_load;
@@ -509,6 +523,111 @@ static void crash_qr(void) {
     qr_show(qr_text, qr_len - 1, QR_MAX_VER, 4);
 }
 
+/* ---------------------------------------------------------------- the measuring run: the car is put on the places of measure_data.h (tools/dc/measure.py makes it), full throttle, one step in every picture, so
+ * that the console computes exactly what the model computed. Then one page: a verdict, the numbers beside those of the model, one QR code with everything (letters: tools/dc/measure.py) */
+#define M_STEPS  110                                    /* on every place */
+#define M_SETTLE 20                                     /* the first ones do not count: the streets are read, other cars appear */
+#define M_LAST   150                                    /* s; later than this no other city is loaded */
+#define M_END    170                                    /* s; later than this no other place */
+static struct { int n, late, cpumax, gpumax; uint32_t cpu, gpu; } m_got[M_SPOTS];
+static int m_state;                                     /* 0 none, 1 in progress, 2 broken off, 3 finished */
+static int m_cards, m_blocks, m_packs, m_secs, m_spot, m_step;
+static uint64_t m_t0, m_prev;
+static uint16_t *m_frame(void) { return (uint16_t *)(0xa5000000u + (PVR_GET(PVR_FB_ADDR) & 0x7ffffc)); }
+static int m_say(int id, int x, int y, uint16_t color, uint16_t *buf, int stride) {        /* a line of measure_data.h in the language of the console; returns its width */
+    int k = 2 * id + !ja_on();
+    for(int j = 0; j < M_PIC_H; j++) for(int i = 0; i < M_PIC[k].w; i++) if(M_BITS[M_PIC[k].at + j * ((M_PIC[k].w + 7) >> 3) + (i >> 3)] >> (7 - (i & 7)) & 1) buf[(y + j) * stride + x + i] = color;
+    return M_PIC[k].w;
+}
+int diag_note(const char *s, uint16_t *buf, int stride) {
+    if(!meas || (strcmp(s, "MEASURING") && strcmp(s, "BENCHMARK") && strcmp(s, "LOADING"))) return 0;
+    char q[8]; int k = m_now + 1 + (s[0] == 'B'); snprintf(q, sizeof(q), "%d/%d", k > M_LEGS ? M_LEGS : k, M_LEGS);
+    int x = m_say(M_P_RUN, 0, 0, WHITE, buf, stride) + 12;
+    for(int i = 0; q[i]; i++) { const uint8_t *g = crash_glyph(q[i]); for(int r = 0; r < 24; r++) { int b = r / 2 * 3, w = r & 1 ? (g[b + 1] & 15) << 8 | g[b + 2] : g[b] << 4 | g[b + 1] >> 4; for(int c = 0; c < 12; c++) if(w >> (11 - c) & 1) buf[r * stride + x + 12 * i + c] = YELLOW; } }
+    return 1;
+}
+int diag_test_step(const float **at) {
+    int first = 0, n = m_step++ - M_LEG[m_now].wait;
+    for(int i = 0; i < m_now; i++) first += M_LEG[i].spots;
+    if(n < 0) return -1;
+    int k = n / M_STEPS; n %= M_STEPS;
+    if(k >= M_LEG[m_now].spots || (!n && k && now_us() - m_t0 > M_END * 1000000ull)) { m_spot = -1; diag_jump = 1; return 0; }
+    m_spot = n >= M_SETTLE ? first + k : -1;
+    *at = M_SPOT[first + k].at;
+    return n == 0 ? 1 : n == 1 ? 2 : 0;
+}
+void diag_test_frame(uint32_t us) {
+    pvr_stats_t p;
+    uint64_t t = now_us();
+    int d = (int)(t - m_prev);
+    m_prev = t;
+    if(m_spot < 0 || diag_jump) return;
+    int g = pvr_get_stats(&p) < 0 ? 0 : (int)(p.rnd_last_time / 1000);
+    m_got[m_spot].n++; m_got[m_spot].cpu += us; m_got[m_spot].gpu += g; m_got[m_spot].late += d > 17500;
+    if((int)us > m_got[m_spot].cpumax) m_got[m_spot].cpumax = us;
+    if(g > m_got[m_spot].gpumax) m_got[m_spot].gpumax = g;
+}
+static int m_mean(int from, int n, int what) {          /* over places that have numbers, 1/100 ms: 0 measured cpu, 1 the model's, 2 and 3 the same of the graphics chip */
+    int64_t s = 0; int k = 0;
+    for(int i = from; i < from + n; i++) if(m_got[i].n) { k++; s += what == 0 ? m_got[i].cpu / m_got[i].n / 10 : what == 1 ? M_SPOT[i].cpu : what == 2 ? m_got[i].gpu / m_got[i].n / 10 : M_SPOT[i].gpu; }
+    return k ? (int)(s / k) : 0;
+}
+static char m_code[M_SPOTS * 9 + 128];                  /* numbers to the base 36, always the same count of digits: measure.py knows the order */
+static int m_len;
+static void m_put(int v, int digits) {
+    int top = 1;
+    for(int i = 0; i < digits; i++) top *= 36;
+    if(v < 0) v = 0;
+    if(v >= top) v = top - 1;
+    for(int i = digits - 1; i >= 0; i--, v /= 36) m_code[m_len + i] = v % 36 < 10 ? '0' + v % 36 : 'A' + v % 36 - 10;
+    m_len += digits;
+}
+static void m_collect(void) {
+    int k, n, j, sum = 0, boots = nboot ? boot[nboot - 1].ms : 0;
+    static const char mon[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
+    char m[4] = { build[0], build[1], build[2], 0 };
+    disc_fit(&k, &n, &j);
+    m_len = 0; memcpy(m_code, "CT3M" M_VERSION, 5); m_len = 5;
+    m_put(atoi(build + 7) % 36, 1); m_put((int)(strstr(mon, m) - mon) / 3 + 1, 1); m_put(atoi(build + 4), 1); m_put(atoi(build + 12) * 3600 + atoi(build + 15) * 60 + atoi(build + 18), 4);
+    m_put(M_ID, 4); m_put(m_state, 1);
+    m_put(vid_check_cable(), 1); m_put(flashrom_get_region(), 1); m_put(ja_on(), 1); m_put(m_cards, 1); m_put(m_blocks, 2); m_put(m_packs, 1);
+    m_put(m_secs, 2); m_put(boots / 100, 2);
+    m_put(seq_speed, 3); m_put(seek_ms, 3); m_put(seek_max, 3); m_put(k, 3); m_put(n, 2); m_put(j, 3);
+    m_put(m_ram >> 10, 3); m_put(m_vram >> 10, 3);
+    m_put(cur.pvrerr, 1); m_put(cur.late, 1); m_put(cur.dropped, 1); m_put(disc_errors, 1); m_put(cur.failed, 1); m_put(cur.held, 1); m_put(bad_files, 1); m_put(no_mem, 1);
+    for(int i = 0; i < M_LEGS; i++) { m_put(m_leg[i].load / 10, 3); m_put(m_leg[i].kb / 16, 2); m_put(m_leg[i].longest / 10, 2); }
+    for(int i = 0; i < M_SPOTS; i++) { int c = m_got[i].n ? m_got[i].n : 1; m_put((int)(m_got[i].cpu / c + 10) / 20, 2); m_put((m_got[i].cpumax + 25) / 50, 2); m_put((int)(m_got[i].gpu / c + 10) / 20, 2); m_put((m_got[i].gpumax + 25) / 50, 2); m_put(m_got[i].n ? 1 + m_got[i].late * 34 / c : 0, 1); }
+    for(int i = 0; i < m_len; i++) sum = (sum * 37 + m_code[i]) % 46649;
+    m_put(sum, 3);
+    printf("MEAS code %.*s\n", m_len, m_code);
+}
+static void m_page(void) {
+    int pics = 0, late = 0, load = 0, bad = cur.pvrerr || disc_errors || cur.failed || bad_files || no_mem;
+    char s[COLS + 1];
+    uint16_t *fb = m_frame();
+    for(int i = 0; i < M_SPOTS; i++) { pics += m_got[i].n; late += m_got[i].late; }
+    for(int i = 0; i < M_LEGS; i++) if(m_leg[i].load > load) load = m_leg[i].load;
+    m_say(M_P_PHOTO, 32, 24, YELLOW, fb, 640);
+    m_say(!pics ? M_P_NONE : late * 100 < pics ? M_P_FAST : late * 10 < pics ? M_P_ALMOST : M_P_SLOW, 32, 48, WHITE, fb, 640);
+    if(bad) m_say(M_P_ERROR, 32, 72, RED, fb, 640);
+    else if(m_state == 2 && pics) m_say(M_P_BROKEN, 32, 72, GREY, fb, 640);
+    else if(load > 9000) m_say(M_P_CARD, 32, 72, GREY, fb, 640);
+    else { snprintf(s, sizeof(s), "DISC %dKB/S SEEK %d.%dMS LOAD %d.%dS CARD%d VIB%d", seq_speed, seek_ms / 10, seek_ms % 10, load / 1000, load / 100 % 10, m_cards, m_packs); crash_text(32, 72, 1, GREY, s); }
+    int q = qr_make(m_code, m_len, 11), y = 98, x = 32 + (q + 8) * 5 + 14;
+    if(q) {
+        crash_box(32, y, (q + 8) * 5, (q + 8) * 5, WHITE);
+        for(int b = 0; b < q; b++) for(int a = 0; a < q; a++) if(qr_dark(a, b)) crash_box(32 + (a + 4) * 5, y + (b + 4) * 5, 5, 5, 0);
+    }
+    crash_text(x, y, 1, GREY, "MS    CPU  GPU");
+    for(int i = 0, from = 0; i < M_LEGS; from += M_LEG[i++].spots) {
+        int c = m_mean(from, M_LEG[i].spots, 0), d = m_mean(from, M_LEG[i].spots, 1), g = m_mean(from, M_LEG[i].spots, 2), h = m_mean(from, M_LEG[i].spots, 3);
+        if(c) snprintf(s, sizeof(s), "%-4s%5.1f%5.1f", M_LEG[i].name, c * 0.01, g * 0.01); else snprintf(s, sizeof(s), "%-4s    -    -", M_LEG[i].name);
+        crash_text(x, y + 24 + 48 * i, 1, c * 10 > d * 11 || g * 10 > h * 13 ? RED : WHITE, s);
+        if(c) { snprintf(s, sizeof(s), "   (%5.1f%5.1f)", d * 0.01, h * 0.01); crash_text(x, y + 48 + 48 * i, 1, GREY, s); }
+    }
+    m_say(M_P_BACK, x, y + 24 + 48 * M_LEGS, GREY, fb, 640);
+}
+
 /* ---------------------------------------------------------------- crash screen: crash.c shows the registers, then these, again and again */
 static void hold(int seconds) {                         /* without interrupts: count pictures of the TV */
     for(int i = 0; i < seconds * 60; i++) {
@@ -638,16 +757,20 @@ static void pages(int only) {                           /* only: after the bench
     for(;;) {
         int logs = 1;
         { int rows = 0; for(unsigned i = nlines > LINES ? nlines - LINES : 0; i < nlines; i++) rows += strlen(line_text[i % LINES]) > LOGCOLS ? 2 : 1; logs = (rows + LOGROWS - 1) / LOGROWS; if(!logs) logs = 1; }
+        int all = page;                                 /* after a measuring run its page is the first one */
+        if(m_state > 1) page--;
         int count = TOP_PAGES + qr_parts + logs, p0 = page > qr_parts ? page - qr_parts : 0;      /* p0 = the page without the codes */
-        if(page != was) {
-            page_clear(0); was = page;
-            if(page && !p0) page_qr(page - 1);
+        if(all != was) {
+            page_clear(0); was = all;
+            if(page < 0) m_page();
+            else if(page && !p0) page_qr(page - 1);
             else {
                 put(0, YELLOW, "%s %d/%d  %s", p0 == 0 ? (benched ? "BENCHMARK" : "RESULT") : p0 < 4 ? "SLOWEST" : p0 == 4 ? "BOOT" : "LOG", page + 1, count, build);
                 if(p0 == 0) page_result(); else if(p0 < 4) page_worst((p0 - 1) * 8); else if(p0 == 4) page_boot(); else log_rows(1, (p0 - TOP_PAGES) * LOGROWS, LOGROWS);
                 put(17, GREY, page ? "PHOTO PLEASE.  LEFT/RIGHT: PAGE  B: BACK" : "PHOTO PLEASE.  RIGHT: QR CODES  B: BACK");
             }
         }
+        if(m_state > 1) { page = all; count++; }
         pause16();
         cont_state_t s = pad_now();
         uint32_t p = s.buttons & ~old;
@@ -760,8 +883,35 @@ static void disc_test(void) {
     free(b);
     printf("DIAG disc %d KB/s, seek %d (max %d) x 0.1 ms\n", seq_speed, seek_ms, seek_max);
 }
+extern int cx_by_stage(int);
+static int m_next(int *city, int *stage) {
+    if(bench == 1) {
+        bench = 2; m_now = -1; m_state = 1; m_t0 = now_us(); m_ram = m_vram = m_cards = m_blocks = m_packs = 0;
+        memset(m_got, 0, sizeof(m_got)); memset(m_leg, 0, sizeof(m_leg)); ov_switch(0);
+        for(int p = 0; p < MAPLE_PORT_COUNT; p++) for(int u = 0; u < MAPLE_UNIT_COUNT; u++) {
+            maple_device_t *d = maple_enum_dev(p, u);
+            if(!d) continue;
+            if(d->info.functions & MAPLE_FUNC_MEMCARD && !m_cards++) { crash_watchdog(20); m_blocks = vmufs_free_blocks(d); }
+            if(d->info.functions & MAPLE_FUNC_PURUPURU && !m_packs++) { purupuru_rumble_raw(d, 0x11u | 7u << 12 | 40u << 16 | 1u << 24); thd_sleep(700); purupuru_rumble_raw(d, 0x10u); }
+        }
+        crash_watchdog(60); disc_test(); crash_watchdog(60);
+    }
+    m_now++; m_step = 0; m_spot = -1; diag_test = 1;
+    if(m_state == 1 && (m_now >= M_LEGS || (m_now && now_us() - m_t0 > M_LAST * 1000000ull))) m_state = 3;
+    if(m_state > 1) {
+        diag_test = bench = meas = 0; m_secs = (int)((now_us() - m_t0) / 1000000);
+        for(int i = 0; i < M_SPOTS; i++) if(m_got[i].n) printf("MEAS spot %d cpu %d max %d gpu %d max %d late %d of %d\n", i, (int)(m_got[i].cpu / m_got[i].n), m_got[i].cpumax, (int)(m_got[i].gpu / m_got[i].n), m_got[i].gpumax, m_got[i].late, m_got[i].n);
+        m_collect();
+        if(has_opt('x')) { fflush(stdout); for(int i = 0; ser_out != ser_in && i < 10000000; i++) drain(); exit(0); }      /* the model of tools/hw has what it needs */
+        pages(1);
+        return 0;
+    }
+    *city = M_LEG[m_now].city; *stage = M_LEG[m_now].stage < 0 ? -1 : cx_by_stage(M_LEG[m_now].stage);
+    return 1;
+}
 int diag_bench_next(int *city, int *stage) {
     diag_jump = 0; leg_end = 0;
+    if(meas) return m_next(city, stage);
     if(bench == 1) { bench = 2; leg = -1; benched = 1; memset(sums, 0, sizeof(sums)); nworst = 0; disc_test(); }
     if(++leg >= DIAG_PLACES) {
         for(int i = 0; i < DIAG_PLACES; i++) if(sums[i].secs) printf("DIAG result %s fps %d low %d slow %d of %d cpu %d wait %d gpu %d max %d us, verts %d load %d ms\n", place_name[i], (int)(sums[i].frames * 1e7f / sums[i].us), sums[i].lowfps, sums[i].slow, sums[i].frames,
@@ -777,6 +927,7 @@ int diag_bench_next(int *city, int *stage) {
 void diag_ready(const diag_calls_t *c) {
     cb = *c; t_ready = now_us();
     if(has_opt('b')) bench = 1;
+    if(has_opt('m')) { bench = meas = 1; m_now = -1; }
     if(has_opt('o')) ov_switch(1);
 #ifdef DIAG_TIMING                                      /* test: what the module itself and the serial port cost */
     static char b[601];
@@ -832,8 +983,10 @@ void diag_pad(cont_state_t *in) {
     else if(opt[0] && !t_place) { static int once; if(!once++) t_place = t; }
     if(bench == 2) {                                    /* nobody else drives; START = next part */
         static uint32_t was;
-        if(!leg_end) leg_end = t + (has_opt('s') ? 15 : 60) * 1000000ull;
-        if(t > leg_end || (in->buttons & ~was & CONT_START)) diag_jump = 1;
+        if(!leg_end) { leg_end = t + (has_opt('s') ? 15 : 60) * 1000000ull; if(meas && cb.note) cb.note("MEASURING"); }
+        if(t > leg_end || (in->buttons & ~was & CONT_START && !meas)) diag_jump = 1;
+        if(meas && (in->buttons & CONT_B || (has_opt('q') && t - m_t0 > 40000000))) {      /* q: a test image */
+            m_state = 2; diag_jump = 1; }
         was = in->buttons;
         memset(in, 0, sizeof(*in));
     }
@@ -841,7 +994,7 @@ void diag_pad(cont_state_t *in) {
     if(press & CONT_DPAD_UP) { if(cb.gpu_idle) cb.gpu_idle(); ov_switch(!ov_on); }
     else if(press & CONT_DPAD_DOWN) pages(0);
     else if(press & CONT_DPAD_LEFT) hardware();
-    else if(!bench) { bench = 1; diag_jump = 1; close_page(); }
+    else if(!bench) { bench = meas = 1; m_now = -1; diag_jump = 1; close_page(); }
     pads_drop();
     memset(in, 0, sizeof(*in));
 }
