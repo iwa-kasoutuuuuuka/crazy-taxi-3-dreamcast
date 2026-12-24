@@ -1,6 +1,8 @@
 #!/bin/bash
 # viewer.elf + city packs -> build/disc/ct3dc.iso (bootable layout: IP.BIN + ISO9660, 1ST_READ.BIN)
 P="/mnt/g/Crazy Taxi 3"; . ~/dc/kos/environ.sh; H=~/dc/host
+# x2i.pvs counts the meshes of one x2i.pak only: with another one leaves are missing. leaf_cells.py writes the sums of both
+( cd "$P/build/work_cx" && [ "$(grep -c '  x2i\.p[av][ks]$' x2i.pvs.md5)" = 2 ] && md5sum --status -c x2i.pvs.md5 ) || { echo "STOPPED: build/work_cx/x2i.pak and x2i.pvs do not belong together (x2i.pvs.md5): run tools/gpu/leaf_cells.py again"; exit 1; }
 L=$(dirname "$(find $H -name 'libpng*.so*' | head -1)"); I=$(dirname "$(find $H -name png.h | head -1)")
 export LD_LIBRARY_PATH="$L:$(dirname "$(find $H -name 'libisofs.so*' | head -1)")"
 cd ~/dc/kos/utils/makeip/src && { [ -x ../makeip ] || make CFLAGS="-O2 -DMAKEIP_VERSION=\\\"2.0.0\\\" -I$I" LDFLAGS="-L$L -lpng -lz -lm" 2>&1 | tail -5; }
