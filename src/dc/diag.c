@@ -858,11 +858,13 @@ static uint64_t leg_end;
 int diag_jump;
 int diag_bench_on(void) { return bench != 0; }
 
+extern void ra_drop(int tags) __attribute__((weak));
 static void disc_test(void) {
     enum { BIG = 128 * 1024, N = 24, SEEKS = 24 };
     file_t fd = fs_open("/cd/sa.pak", O_RDONLY);
     uint8_t *b = memalign(32, BIG);
     seq_speed = seek_ms = seek_max = 0;
+    if(ra_drop) ra_drop(2 | 4);                         /* RA_CITY | RA_DRIVER of viewer/readahead.h: what is there already would be measured as very fast */
     if(fd != FILEHND_INVALID && b) {
         int size = fs_total(fd), ok = 1;
         fs_read(fd, b, 2048);                           /* the way there does not count */

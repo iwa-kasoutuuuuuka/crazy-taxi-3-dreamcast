@@ -20,6 +20,7 @@ void (*crash_more)(int step, const irq_context_t *c);
 
 void crash_stage(const char *name) { before = stage; stage = name; }
 void crash_watchdog(int seconds) { dog = seconds * 60; }
+void crash_patience(int seconds) { if(dog && dog < seconds * 60) dog = seconds * 60; }
 void crash_trap(jmp_buf *j) { trap = j; trap_thd = thd_get_current(); }
 const char *crash_why(void) { return why; }
 

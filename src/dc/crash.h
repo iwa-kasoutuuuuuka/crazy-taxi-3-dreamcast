@@ -9,6 +9,7 @@
 void crash_init(void);
 void crash_stage(const char *name);             /* name must stay valid (string constant) */
 void crash_watchdog(int seconds);               /* show the crash screen unless called again in time; 0 = off */
+void crash_patience(int seconds);                /* not before these seconds are over, if it is on */
 
 /* carry on after a failure instead of stopping: if(!setjmp(j)) { crash_trap(&j); work(); } else puts(crash_why()); crash_trap(NULL);
  * only for the calling thread. A hang always stops. What the failed code had locked or allocated stays that way. */
