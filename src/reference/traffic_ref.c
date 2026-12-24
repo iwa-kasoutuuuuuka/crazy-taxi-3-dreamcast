@@ -173,7 +173,7 @@ static uint32_t occupied(const Traffic *t, int line, int i, int alt, int count) 
 /* occupied() != 0 だけを答える。車を置く時に1ステップで数千回呼ばれる(街へ入った最初のステップで 3 ms)。語ごとに見て、最初の1で終わる */
 static int busy(const Traffic *t, int line, int i, int count) {
     int left = (count < 0 ? -count : count) + 1, alt = 0, a = 0, l2, m, b; const TfLine *l = &t->line[line]; const uint32_t *o = t->occ + l->occ;
-    if (count >= 0 && i < 0) return occupied(t, line, i, 0, count) != 0;
+    if ((count >= 0 && i < 0) || i >= l->n) return occupied(t, line, i, 0, count) != 0;
     if (count >= 0) for (;;) {
         for (m = l->n - i < left ? l->n - i : left, left -= m; m > 0; ) {
             uint32_t w = o[i >> 5] >> (b = i & 31); b = 32 - b;

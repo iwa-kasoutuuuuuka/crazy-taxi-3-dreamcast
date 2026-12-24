@@ -1862,7 +1862,10 @@ static int demo_game(const float *p, float *tx, float *tz, float *lim) {
 }
 
 static int start_no(void) { return city_start(play.drivin, play.another); }
+#define FRESH 8                                        /* so many pictures after a cut or loading steps_now() goes by the picture before */
+static int fresh;
 static void start_car(int seg, float *cam) {
+    fresh = FRESH;
     float a[3] = { path[seg + 1][0] - path[seg][0], 0, path[seg + 1][2] - path[seg][2] };
     norm(a);
     drive_start(vehicle(), path[seg], a);
@@ -3111,8 +3114,9 @@ static float last_ms, last_step;                        /* the picture before wi
 static int steps_now(int due, float work_ms, float step_ms) {
     int n = due;
     if(n > 1) {
-        /* work_ms and step_ms are smoothed: after a cut they still tell of the place before, and one late picture was followed by up to four with two steps, 17 to 18 ms each. Longer than 40: loading */
-        if(last_ms < 40.0f) { if(work_ms < last_ms) work_ms = last_ms; if(step_ms < last_step) step_ms = last_step; }
+        /* work_ms and step_ms are smoothed: after a cut they still tell of the place before, and one late picture was followed by up to four with two steps, 17 to 18 ms each. Longer than 40: loading.
+           Only then: always in force, one long picture in a busy street would keep the waiting steps waiting */
+        if(fresh && last_ms < 40.0f) { if(work_ms < last_ms) work_ms = last_ms; if(step_ms < last_step) step_ms = last_step; }
         int fit = work_ms < 16.0f ? 1 + (int)((16.0f - work_ms) / (step_ms + 0.1f)) : 1;
         if(fit > 3) fit = 3;
         if(n > fit) n = fit;
@@ -3497,7 +3501,8 @@ load_failed:
                 }
                 if(have_game && go.phase == GP_COUNTDOWN && go.countdown == 1) drive_hold(0);      /* 0x245F0: the rules come before the physics, the car is free in the step of GO */
                 int fell = drive_step(st, ac, br, pad.gear_d, pad.gear_r, pad.hop) || (put && cx_now < 0);
-                resets += fell; step_world(fell);
+                resets += fell; if(fell) fresh = FRESH;
+                step_world(fell);
                 if(cx_now >= 0) cxo_camera(&batcam, &cxobj);
                 if(rec_on) { RpyCar c; drive_replay_get(&c); c.aux[0] = go.total; c.aux[1] = go.time; pass_keep(c.aux); record_things(rec.tick); record_knocks(rec.tick); rpyRecTick(&rec, &c, fell || rec_on == 2); rec_on = 1; record_sky();
                     if(rec.acts && (rec.tick - 1) % RPA_STEP) rpaRecMore(&arec);       /* the cars of one moment, spread over four steps */
@@ -3513,7 +3518,7 @@ load_failed:
             cd_view_angle(fov);
             for(int i = 0; i < 3; i++) fwd[i] = r[0][i] - eye[i];
             norm(fwd);
-            if(cut) { fill(1500.0f, 200); ahead_scenes(); last = timer_us_gettime64(); }        /* another place: at most a second */
+            if(cut) { fill(1500.0f, 200); ahead_scenes(); last = timer_us_gettime64(); fresh = FRESH; }        /* another place: at most a second */
         }
         else if(mode == 2) {
             float v = (in.rtrig - in.ltrig) * (1200.0f / 255.0f) * dt;
@@ -3604,7 +3609,7 @@ load_failed:
           if(diag_test) diag_test_frame((uint32_t)(e - now - waited_us));
           if(picture_steps) { last_step = (float)picture_step_us * 0.001f / picture_steps; step_ms += (last_step - step_ms) * 0.2f; }
           if(picture_steps > 1) b -= (float)picture_step_us * 0.001f * (picture_steps - 1) / picture_steps;     /* a picture that makes up for a late one says nothing about the place */
-          last_ms = b;
+          last_ms = b; if(b > 40.0f) fresh = FRESH; else if(fresh) fresh--;
           { static float was; float c = b < was ? b : was; was = b; work_ms += (c - work_ms) * (c > work_ms ? 0.4f : 0.1f); }        /* loading at a cut is one slow picture */
           picture_steps = 0; picture_step_us = 0; }
         if(sent > worst) worst = sent;
