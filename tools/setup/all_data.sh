@@ -23,7 +23,7 @@ step("sa_light", "city_sa", 4, f"look/city_light.py sa {K}/sa_full.pak {K}/sa_li
 step("zones", "city_ac city_lv sa_light", 1, f"dc/convert_zones.py {D}")
 for c in "ac", "sa": step("hidden_" + c, "zones col_" + c, 1, f"dc/convert_pvs.py {c} {D}/{c}.pvs")      # needs a graphics card, 15 to 55 minutes each; without the file everything is drawn
 step("hidden_lv", "zones col_lv lv_lit", 1, f"dc/convert_pvs.py lv {D}/lv.pvs {K}/lv_whole.npz", f"[ ! -f {K}/lv_whole.npz ] || {{ mv {D}/v2/lv.pak {K}/lv_whole.pak && \"$PY\" tools/gpu/split_meshes.py make {K}/lv_whole.pak {K}/lv.split {K}/lv_whole.npz && "
-     f"\"$PY\" tools/gpu/split_meshes.py {K}/lv_whole.pak {D}/v2/lv.pak {K}/lv.split {D}/lv.lit {D}/lv.lit {K}/lv_whole.npz {K}/lv_parts.npz && \"$PY\" tools/dc/convert_pvs.py lv {D}/lv.pvs {K}/lv_parts.npz; }}")      # docs/GPU.md 12
+     f"\"$PY\" tools/gpu/split_meshes.py {K}/lv_whole.pak {D}/v2/lv.pak {K}/lv.split {D}/lv.lit {D}/lv.lit {K}/lv_whole.npz {K}/lv_parts.npz && \"$PY\" tools/dc/convert_pvs.py lv {D}/lv.pvs {K}/lv_parts.npz; }}", f"gpu/bake_floor.py {D}/v2/lv.pak {D}/v2/lv.pak")      # docs/GPU.md 12
 step("cx_ground", "", 1, "dc/convert_crazyx.py all --only col,wal"); step("cx2_ground", "", 1, "dc/convert_cx2.py all --only col,wal"); step("cx_things", "", 1, "dc/convert_cxobj.py")
 for c in CX: step(c, "cx2_ground" if c in NEW else "cx_ground", 1, f"look/convert_fix.py {c} {K}/cx --jobs 1 {'--no-layers' if c == 'x2h' else ''}")      # 2-H: with the layers the clouds take too long to draw
 step("cx_light", " ".join(CX) + " cx_things", 4, f"mkdir -p {K}/t", f"cp {K}/cx/x??.pak {K}/cx/x??.sky build/work_cx/", f"cp build/work_cx/x1h.prp {K}/t/", f"dc/thin_leaves.py {K}/cx/x2i.pak {K}/t/x2i.pak",      # docs/GPU.md 6
