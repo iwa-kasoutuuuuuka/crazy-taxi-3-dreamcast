@@ -2942,8 +2942,8 @@ int main(void) {
     diag_boot("MEMORY CARD"); prog_start(); sound_volume(prog_volume(PROG_VOL_MUSIC), prog_volume(PROG_VOL_SE), prog_volume(PROG_VOL_VOICE));
     diag_boot("MOVIE"); diag_boot(NULL);
     { static const diag_calls_t c = { diag_tick, wait_pvr, diag_mute }; diag_ready(&c); }
-    ra_hurry(0); boot_end();
     int menus0 = 1;                                     /* before the benchmark */
+    ra_hurry(0); boot_end();
     { char d[3] = ""; if(small_file("/cd/start.txt", d, 2) == 2 && d[0] == 'e' && d[1] >= '0' && d[1] < '3') { play.city = d[1] - '0'; ending_open(); }     /* e0..e2: the ending of that city, then the menu */
       if(d[0] == 'n' && d[1] == '0') { run_notices(0, 4); run_over(); open_main = 1; } }                                    /* n0: the four notices and GAME OVER */
     by_menu = menus; ahead_from = city_start(0, 0);
