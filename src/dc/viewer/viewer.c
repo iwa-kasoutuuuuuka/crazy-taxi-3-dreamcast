@@ -3096,9 +3096,12 @@ static void choose_50hz(void) { }
    second for as long as the street is busy, although a picture with one step would be in time (docs/SPEED.md).  So only as many as the time allows, the others wait until a
    picture has room for them.  At most four wait, else the game would run slower than the clock; the picture that has to make up for them is late anyway, so it does
    all that fits into its second sixtieth, and the next ones have a new chance */
+static float last_ms, last_step;                        /* the picture before with one step, and one of its steps */
 static int steps_now(int due, float work_ms, float step_ms) {
     int n = due;
     if(n > 1) {
+        /* work_ms and step_ms are smoothed: after a cut they still tell of the place before, and one late picture was followed by up to four with two steps, 17 to 18 ms each. Longer than 40: loading */
+        if(last_ms < 40.0f) { if(work_ms < last_ms) work_ms = last_ms; if(step_ms < last_step) step_ms = last_step; }
         int fit = work_ms < 16.0f ? 1 + (int)((16.0f - work_ms) / (step_ms + 0.1f)) : 1;
         if(fit > 3) fit = 3;
         if(n > fit) n = fit;
@@ -3584,8 +3587,9 @@ load_failed:
         {
           float b = (float)(uint32_t)(e - now - waited_us) * 0.001f;
           if(diag_test) diag_test_frame((uint32_t)(e - now - waited_us));
-          if(picture_steps) step_ms += ((float)picture_step_us * 0.001f / picture_steps - step_ms) * 0.2f;
+          if(picture_steps) { last_step = (float)picture_step_us * 0.001f / picture_steps; step_ms += (last_step - step_ms) * 0.2f; }
           if(picture_steps > 1) b -= (float)picture_step_us * 0.001f * (picture_steps - 1) / picture_steps;     /* a picture that makes up for a late one says nothing about the place */
+          last_ms = b;
           { static float was; float c = b < was ? b : was; was = b; work_ms += (c - work_ms) * (c > work_ms ? 0.4f : 0.1f); }        /* loading at a cut is one slow picture */
           picture_steps = 0; picture_step_us = 0; }
         if(sent > worst) worst = sent;
