@@ -3,6 +3,8 @@
 #include "fly_ref.h"
 #include "boat_ref.h"
 #include "yard_ref.h"
+#include "sea_ref.h"
+#include "volcano_ref.h"
 #include "sky_play.h"
 static pack_t railpak;                                  /* xx.ral: models, coarse copies, then the table of the lines */
 static uint32_t *railtcw;
@@ -23,38 +25,64 @@ static void sky_open(int city, uint32_t seed, void (*idle)(void)) {
     else { sky_drop(); sky_ok = -1; }
 }
 static BoatSpray spray;
-static struct { const ctpk_dir_t *d; float m[4][3]; int paint; } railpart[RAIL_LIVE * RAIL_CARS * 3 + FLY_PARTS + BOAT_PARTS + 3 * 4 + YARD_TRAINS * YARD_CARS + YARD_BEAMS];
+static struct { const ctpk_dir_t *d; float m[4][3]; int paint; } railpart[RAIL_LIVE * RAIL_CARS * 3 + FLY_PARTS + BOAT_PARTS + 3 * 4 + YARD_TRAINS * YARD_CARS + YARD_BEAMS + SEA_FISH + 2 + NESS_BONES + VOLC_ROCKS];
 static int nrailpart, rail_paint;                       /* colour table of the next part: 0x44C of the renderer */
 static Yard yard;
+static Ness ness; static ct_motions nessmot; static int ness_here;      /* the sea serpent in the lake of GLITTER OASIS */
+static uint32_t volc_t;
+static Volcano volc;                                    /* WEST COAST */
+static Sea sea; static int sea_on;                      /* the fish; 1: the taxi was in the water in the step before (0x22358C) */
 /* Running lights: textures of the city with 4 or 8 colour tables. The original counts the table up every 4 frames (0x2CF39, 0x2D059); here the picture for every table lies in the .ral
- * file and is copied over the texture, a quarter of them in each frame. The entries fit textures of the city pack by source number, size and format */
+ * file. The picture before may still be drawn from the texture (wait_pvr returns when that begins), so there are two in VRAM: the new one goes into the copy that is not in use, then the
+ * headers get its address (cd_swap). A quarter of the lights has its turn in each frame, so a copy rests for 4 frames before it is written again. The entries fit textures of the city pack by
+ * source number, size and format */
 typedef struct { uint16_t src, w, h, form; uint32_t tables, size, at; } RunLight;
-static struct { pvr_ptr_t to; const uint8_t *from; uint32_t size, tables, speed; } runlight[16];
+static struct { pvr_ptr_t second; const uint8_t *from; uint32_t size, tables, speed, now, word[2]; void *at[2]; } runlight[16];
+static uint32_t runpair[16][2];                         /* for cd_swap */
 static int nrunlight;
+static uint8_t *runmem;                                 /* x??.run: the same block for a stage of Crazy X */
 static void run_lights(uint32_t frame) {
     static uint32_t was; static int turn;       /* not frame & 3: at 30 frames a second that would skip the same half for ever */
     if(frame == was) return;
     was = frame;
     turn = (turn + 1) & 3;
-    for(int i = turn; i < nrunlight; i += 4) pvr_txr_load(runlight[i].from + (frame >> 2 & 31) * runlight[i].speed / 16 % runlight[i].tables * runlight[i].size, runlight[i].to, runlight[i].size);
+    for(int i = turn; i < nrunlight; i += 4) {
+        uint32_t k = (frame >> 2 & 31) * runlight[i].speed / 16 % runlight[i].tables; int to = runpair[i][1] == runlight[i].word[0];
+        if(k == runlight[i].now) continue;
+        pvr_txr_load(runlight[i].from + k * runlight[i].size, runlight[i].at[to], runlight[i].size);
+        runpair[i][1] = runlight[i].word[to]; runlight[i].now = k;
+    }
 }
+static void run_close(void) { cd_swap(NULL, 0); for(int i = 0; i < nrunlight; i++) pvr_mem_free(runlight[i].second); nrunlight = 0; }    /* like the other textures: nothing is being drawn */
 static void run_open(const uint8_t *p, uint32_t left) { /* p = the block "CTRN" */
     const uint32_t *h = (const uint32_t *)p; const RunLight *r = (const RunLight *)(h + 4);
-    nrunlight = 0;
+    run_close();
     if(left < 16 || memcmp(p, "CTRN", 4) || h[1] > left) return;
     for(uint32_t n = 0; n < h[2]; n++) for(uint32_t i = 0; i < hd.texture_count && nrunlight < 16; i++)
         if(tex[i].source_index == r[n].src && tex[i].width == r[n].w && tex[i].height == r[n].h && (tex[i].format | tex[i].vq << 8) == r[n].form && ((tex[i].size + 31) & ~31u) == r[n].size && txaddr[i]) {
-            runlight[nrunlight].to = txaddr[i]; runlight[nrunlight].from = (const uint8_t *)(r + h[2]) + r[n].at; runlight[nrunlight].size = r[n].size; runlight[nrunlight].speed = r[n].tables >> 16; runlight[nrunlight++].tables = r[n].tables & 0xffff;
+            pvr_ptr_t two = pvr_mem_malloc(r[n].size);
+            if(!two) continue;                          /* no room: this one stands still */
+            runlight[nrunlight].second = two; runlight[nrunlight].at[0] = txaddr[i]; runlight[nrunlight].at[1] = two; runlight[nrunlight].now = ~0u;
+            for(int k = 0; k < 2; k++) runlight[nrunlight].word[k] = cd_tcw(&tex[i], runlight[nrunlight].at[k]);
+            runpair[nrunlight][0] = runpair[nrunlight][1] = runlight[nrunlight].word[0];
+            runlight[nrunlight].from = (const uint8_t *)(r + h[2]) + r[n].at; runlight[nrunlight].size = r[n].size; runlight[nrunlight].speed = r[n].tables >> 16; runlight[nrunlight++].tables = r[n].tables & 0xffff;
         }
+    cd_swap(runpair, nrunlight); run_mark++;
 }
 static struct { uint32_t sound; float at[3]; } railsay[4];
 static int nrailsay;
 static int zone_now;                                    /* part of the city the camera is in, -1 = none: 0x223570 */
 
-static void rail_drop(void) { drive_rail(NULL, 0); drop_pack(&railpak); free(railtcw); railtcw = NULL; fly_on = nrailpart = nrailsay = nrunlight = 0; yard.h = NULL; }
+static void rail_drop(void) { run_close(); drive_rail(NULL, 0); drop_pack(&railpak); free(railtcw); railtcw = NULL; fly_on = nrailpart = nrailsay = ness_here = nessmot.count = 0; yard.h = NULL; free(runmem); runmem = NULL; }
 static void load_rail(int city) {                       /* after load_traffic: the lines need the table of the traffic */
     static const char *fn[3] = { "/cd/ac.ral", "/cd/lv.ral", "/cd/sa.ral" };
     rail_drop();
+    if(cx_own() && !nscript) for(uint32_t i = 0; i < hd.texture_count; i++) if(tex[i].width == 64 && tex[i].height == 8) {       /* 1-A 1-K 1-L 2-B 2-F: only they have this shape */
+        char name[24]; size_t n = 0;
+        snprintf(name, sizeof(name), "/cd/%s.run", cx_stage(cx_now)->file);
+        if((runmem = whole_file(name, &n))) run_open(runmem, n);
+        break;
+    }
     if(nscript || cx_own() || !trfbuf || !load_pack(&railpak, fn[city])) return;
     uint32_t n = railpak.h->texture_count;
     if(!(railtcw = calloc(n + 1, sizeof(*railtcw)))) { rail_drop(); return; }
@@ -62,11 +90,16 @@ static void load_rail(int city) {                       /* after load_traffic: t
     for(uint32_t i = 0; i < railpak.h->chunk_count; i++) cd_light_chunk(railpak.mem + railpak.dir[i].offset);
     const uint8_t *p = railpak.mem + railpak.h->reserved[1] - railpak.moved, *end = railpak.mem + railpak.size;        /* behind the lines: "CTYD", "CTRN" */
     p += ((const RailHead *)p)->size;
-    if(yardInit(&yard, p, (uint32_t)(end - p), 1)) { p += yard.h->size; run_open(p, (uint32_t)(end - p)); }
+    if(yardInit(&yard, p, (uint32_t)(end - p), 1)) {
+        p += yard.h->size; run_open(p, (uint32_t)(end - p));
+        for(; end - p >= 16 && (size_t)(end - p) >= ((const uint32_t *)p)[1] && ((const uint32_t *)p)[1] >= 16; p += ((const uint32_t *)p)[1]) if(!memcmp(p, "CTNS", 4)) { if(!ct_motions_open(&nessmot, p + 16, ((const uint32_t *)p)[1] - 16)) nessmot.count = 0; break; }
+    }
     printf("CT3DC: rails %lu bytes, VRAM free %lu\n", (unsigned long)railpak.size, (unsigned long)pvr_mem_available());
 }
 static void rail_start(int city, uint32_t seed) {       /* after every drive_traffic */
-    fly_on = nrailsay = 0; spray.n = 0;
+    fly_on = nrailsay = 0; spray.n = 0; ness.on = ness_here = 0; ness.seed = seed; volcReset(&volc, seed); volc_t = 0; sea.seed = seed; sea_on = 0;
+    /* the trains go back whenever the camera is far away (0x382B8), as it is at every start; here also their waiting times begin the same each round, so a replay from the start shows what was driven */
+    if(yard.h) yardInit(&yard, yard.h, (uint32_t)yard.h->size, 1);
     if(!railpak.mem) return;
     const RailHead *h = (const RailHead *)(railpak.mem + railpak.h->reserved[1] - railpak.moved);
     drive_rail(h, h->size); flyInit(&fly, city, fly_seed = seed); fly_on = 1;
@@ -77,6 +110,14 @@ static void rail_step(void) {                           /* 1/60 s, after drive_s
     drive_rail_layer(car_layer);
     if(fly_on) drive_blow(p, a);
     yardStep(&yard, eye);
+    if(taxi_wet && fly_on) {                         /* 0x361E0 */
+        int kind = seaKind(fly.city, wet_y);
+        if(!sea_on) seaReset(&sea);
+        if(kind && eye[1] < wet_y) seaStep(&sea, eye, fwd, rgt, 60.0f, wet_y, kind, drive_ground_kind, NULL);
+    }
+    sea_on = taxi_wet;
+    if(nessmot.count && fly_on) { if(ness_here) nessClock(&ness); ness_here = nessStep(&ness, eye, drive_ground_kind, NULL); }
+    if(fly_on && fly.city == 0) volcStep(&volc, eye, p[1], volc_t++);
     if(fly_on) sky_open(fly.city, fly_seed, NULL);
     if(fly_on && rp && sky_ok > 0) { Boats *b = (Boats *)drive_boats(); skyGo(sky, (uint32_t)(rp->tick + 0.5f), p, a, car_layer, eye, &fly, b); if(b) b->horn = sky->horn; }
     else if(fly_on) flyStep(&fly, p, a, car_layer, eye);
@@ -141,11 +182,30 @@ static void collect_rail(uint32_t run_frame) {           /* run_frame: 1/60 s, 0
             yardRamp(&yard.ramp[i], m); rail_paint = i % 5; rail_part(0x07000045, m, 1e9f); rail_paint = 0; rail_part(0x07000046, m, 1500.0f);
             if(run_frame & 0x10) rail_part(0x07000047, m, 1e9f);
         }
+        if(sea_on && fly_on && eye[1] < wet_y) for(int i = 0; i < SEA_FISH; i++) if(sea.f[i].state == 2) rail_part(0x07000000 + sea.f[i].model, (const float (*)[3])sea.f[i].m, far_dist);
+        if(fly_on && fly.city == 2 && fabsf(eye[0] + 1381) < 2000 && fabsf(eye[2] - 29) < 2000) for(int i = 0; i < 2; i++) { seaHand(i, run_frame, m); rail_part(i ? 0x07000005 : 0x07000009, m, far_dist); }
+        if(ness_here && nessmot.count && in_view(ness.at, 300.0f)) {
+            float ch[NESS_CH], b[NESS_BONES][4][3]; const ct_motion *q = ct_motion_find(&nessmot, nessMotion[ness.state]);
+            if(q && ct_motion_eval(&nessmot, q, ness.time, NESS_CH, ch) == NESS_CH) { nessBones((const float (*)[3])ness.root, ch, b); for(int i = 0; i < NESS_BONES; i++) rail_part(0x07001930 + i, (const float (*)[3])b[i], far_dist); }
+        }
+        if(fly_on && !fly.city) {                       /* 0x35060 */
+            if(volc.near) for(int i = 0; i < VOLC_ROCKS; i++) if(!volc.rock[i].wait && volc.rock[i].p[0] != 0) {
+                static const float one[3][3] = { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } };
+                memcpy(m, one, sizeof(one)); memcpy(m[3], volc.rock[i].p, 12); rail_part(0x1900002B + volc.rock[i].model, (const float (*)[3])m, far_dist);
+            }
+        }
         if(yard.near) for(int i = 0; i < yard.h->lines; i++) for(int k = 0; k < YARD_CARS; k++) {       /* 0x38240 */
             static const uint32_t CAR[YARD_CARS] = { 0x46000012, 0x46000014, 0x46000011 };
             yardCar(&yard, i, k, m); if(in_view(m[3], 200.0f)) rail_part(CAR[k], m, 1e9f);
         }
         if(fly_on && fly.city == 1) for(int i = 0; i < YARD_BEAMS; i++) if(yardBeam(&yard, i, run_frame, m)) rail_part(0x1500001E + yard.colour[i], m, far_dist);        /* beams of the mirror ball */
+    }
+}
+static void rail_fires(void) {                          /* after fx_begin: fire and smoke of the volcano */
+    if(!fly_on || fly.city || !railpak.mem) return;
+    if(volc.flame >= 0) { float f[3] = { volcAt[0], volcAt[1] - 100.0f, volcAt[2] }; fx_plume(f, 3.6f * 30.0f, 720.0f, -1 - volc.flame, 0xffffffff); }
+    for(int old = 0; old <= 600; old += 30) for(int i = 0; i < VOLC_SMOKE; i++) if(volc.smoke[i].age >= old && volc.smoke[i].age < old + 30) {      /* the youngest first: they are at the fire */
+        float a, w = volcPuff(&volc.smoke[i], &a); fx_plume(volc.smoke[i].p, w, w, volc.smoke[i].tile, (uint32_t)(a * 255.0f) << 24 | 0x5f5f5f);
     }
 }
 static void draw_rail(int l) {

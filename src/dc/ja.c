@@ -86,7 +86,7 @@ static const struct { const char *en; uint16_t pic; } T[] = {
     { "No memory card", J_S_NOCARD }, { "No saved game", J_S_NONE }, { "There is no saved game", J_S_NONE }, { "This game is saved here", J_S_HERE }, { "Another saved game", J_S_ANOTHER }, { "Save of a newer version", J_S_NEWER },      /* 元に無い文 (ja_own.py) */
     { "OVERWRITE THE SAVED GAME?", J_S_OVER }, { "LOAD THE SAVED GAME?", J_S_LOAD }, { "Changes that are not saved", J_S_LOSE }, { "Records and options are replaced", J_S_REPLACE }, { "AUTOSAVE: OFF", J_S_AUTOOFF }, { "AUTOSAVE:", J_S_AUTO },
     { "The game has been saved", J_S_SAVED }, { "The game has been loaded", J_S_LOADED }, { "Please wait", J_S_WAIT }, { "ALL OPEN", J_O_ALL }, { "ORIGINAL", J_O_RULES },
-    { "X:  TAXI", J_X_TAXI }, { "X:  RICKSHAW", J_X_BIKE }, { "X:  BABY CARRIAGE", J_X_BABY }, { "X:  HORSE CARRIAGE", J_X_HORSE }, { "A B X Y L R: CAMERA", J_R_KEYS }, { "STICK: SPEED", J_R_TAPE },
+    { "X:  CARRIAGE", J_X_HORSE }, { "X:  CAR", J_X_TAXI }, { "X:  BIKE", J_X_BIKE }, { "X:  STROLLER", J_X_BABY }, { "A B X Y L R: CAMERA", J_R_KEYS }, { "STICK: SPEED", J_R_TAPE },
     { "Checking...", J_LOADING }, { "The save is damaged", J_DAMAGED }, { "Unable to read", J_LOADFAIL }, { "Free blocks", J_FREE },      /* SAVE & LOAD */
     { "Return to Menu?", J_TOMENUQ }, { "Return to Menu", J_TOMENU }, { "Replay the last run", J_WATCHRUN }, { "Save the last run", J_SAVERUN }, { "Delete this replay?", J_DELETEQ }, { "Do you wish to delete this replay?", J_DELETEQ },
     { "Delete the highlighted replay and then save", J_DELSAVE }, { "Delete the highlighted replay", J_DELETE }, { "Watch the highlighted replay", J_WATCH }, { "Not enough room for the replay", J_RPFULL }, { "YES", J_YES }, { "NO", J_NO },

@@ -54,6 +54,7 @@ static struct { float pos[3], r; uint32_t c; const float *h; } ring[MAX_RING];
 static struct { const float (*p)[3]; int n; uint32_t frame; } dest[MAX_DEST];
 static struct { float pos[3], fx, fz, w, l; } blob[MAX_BLOB];
 static struct { float pos[3], size; } fire[12];
+static struct { float at[3], w, h; uint32_t c; int tile; } plume[24]; static int nplume;
 static struct { float pos[3], a; } bub[96]; static int nbub;
 static struct { float pos[3], vel[3], ax, az, size; int life; } air[MAX_AIR];     /* 471e0: bubbles under water */
 static struct { float pos[3], s, c, w, len; int life; } wake[MAX_WAKE];           /* 47070 */
@@ -471,7 +472,7 @@ enum { H_ALPHA = 1, H_ADD, H_FLAT, H_FLATADD, H_FLATRING, H_FLATONE, H_LAMP, H_A
 
 void fx_begin(const matrix_t view, const float e[3], const float r[3], const float u[3]) {
     memcpy(vm, view, sizeof vm); memcpy(eye, e, 12); memcpy(rgt, r, 12); memcpy(upv, u, 12);
-    ncoin = 0; nfire = nring = ndest = nblob = nbub = arrow.n = 0;
+    ncoin = 0; nfire = nplume = nring = ndest = nblob = nbub = arrow.n = 0;
 }
 
 void fx_ring(const float p[3], float r, uint32_t c, const float *h) {
@@ -915,6 +916,20 @@ static void draw_bubble(int i) {                                          /* tex
     polygon(H_FLAT, s, 6, 1.0f);
 }
 
+/* fire and smoke of the volcano (docs/SCENERY.md): large pictures far away, with a limit of pixels of their own. The caller gives the important ones first */
+void fx_plume(const float at[3], float w, float h, int tile, uint32_t argb) {
+    if(nplume < (int)(sizeof plume / sizeof plume[0])) { memcpy(plume[nplume].at, at, 12); plume[nplume].w = w; plume[nplume].h = h; plume[nplume].tile = tile; plume[nplume++].c = argb; }
+}
+static void draw_plume(int i) {                                           /* tile < 0: flame, picture -1 - tile of 24, foot at at[]; otherwise smoke, middle at at[] */
+    float p[4][3]; int t = -1 - plume[i].tile, fire = t >= 0, m = fire && (t >> 1) * 5 >> 2 & 1;
+    float q = frsqrt(rgt[0] * rgt[0] + rgt[2] * rgt[2] + 1e-6f);         /* [P] the smoke stands upright too and a little behind the flame: the PVR sorts every pixel, pictures that cut each other would show stripes */
+    for(int k = 0; k < 4; k++) {
+        float x = ((k == 1 || k == 2) == m ? -plume[i].w : plume[i].w) * q, y = k < 2 ? plume[i].h : -plume[i].h;
+        p[k][0] = plume[i].at[0] + rgt[0] * x; p[k][1] = plume[i].at[1] + (!fire ? y : k < 2 ? 0 : plume[i].h); p[k][2] = plume[i].at[2] + rgt[2] * x;
+    }
+    quad(fire ? H_ADD : H_ALPHA, p, fire ? FX_T_FLAME + (t >> 1) % 3 : FX_T_SMOKE + plume[i].tile, plume[i].c, plume[i].c, fire ? 1.0f : .97f - .002f * (float)i);
+}
+
 static struct { float at[3], a, w, h; int tile; } cloud[2];                 /* 99070, 98FB0, 98EC0 */
 void fx_dust(const float pos[3], const float vel[3]) {
     float p[3] = { pos[0], pos[1] - 2.0f, pos[2] };
@@ -982,6 +997,7 @@ int fx_draw(pvr_dr_state_t *d, int max_verts) {
             if(hop_fire && hop_fire < 14) draw_hop();
         }
         for(int pass = 0; pass < 2; pass++) for(int i = npart - 1; i >= 0; i--) if(KIND[part[i].kind].add == !pass) draw_part(&part[i]);     /* flames, then smoke: two headers */
+        for(int i = 0; i < nplume; i++) { if(!i || plume[i - 1].tile < 0) limit = fx_pixels + (plume[i].tile < 0 ? 160000 : level == 2 ? 100000 : level ? 60000 : 25000); draw_plume(i); }      /* the flame, if there is one, comes first and is always drawn */
     }
     return sent;
 }

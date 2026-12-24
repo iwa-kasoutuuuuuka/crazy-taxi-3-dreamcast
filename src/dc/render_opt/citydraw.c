@@ -62,6 +62,19 @@ uint32_t cd_tcw(const ctpk_texture_t *t, pvr_ptr_t addr) { return t->tcw | ((((u
 static const uint32_t *own_tcw;
 static int own_paint;
 void cd_textures(const uint32_t *t, int paint) { own_tcw = t; own_paint = paint; }
+static const uint32_t (*swaps)[2];
+static int nswap;
+void cd_swap(const uint32_t (*pair)[2], int n) { swaps = pair; nswap = n; }
+static __attribute__((noinline)) uint32_t live(uint32_t tcw) { for(int i = 0; i < nswap; i++) if(swaps[i][0] == tcw) return swaps[i][1]; return tcw; }
+void cd_swap_chunk(void *chunk) {
+    ctpk2_chunk_t *c = chunk;
+    ctpk2_mesh_t *m = (ctpk2_mesh_t *)(c + 1);
+    for(int i = 0; i < c->mesh_count; i++, m++) {
+        int k = 0;
+        while(k < nswap && swaps[k][0] != m->tcw) k++;
+        if(k < nswap) m->flags |= CTPK2_SWAP; else m->flags &= ~CTPK2_SWAP;
+    }
+}
 
 int cd_fix_chunk(void *chunk, uint32_t size, const ctpk_texture_t *tex, const pvr_ptr_t *addr) {
     ctpk2_chunk_t *c = chunk;
@@ -258,7 +271,7 @@ CD_NEAR static __attribute__((noinline)) void header_own(int list, const ctpk2_m
     if(last_hdr[0] == isp && last_hdr[1] == m->tsp && last_hdr[2] == tcw && last_hdr[3] == hue) return;
     last_hdr[0] = isp; last_hdr[1] = m->tsp; last_hdr[2] = tcw; last_hdr[3] = hue;
     uint32_t *h = (uint32_t *)pvr_dr_target(cd_dr);
-    h[0] = pcw; h[1] = isp; h[2] = li_tsp(m->tsp); h[3] = tcw;
+    h[0] = pcw; h[1] = isp; h[2] = li_tsp(m->tsp); h[3] = !own_tcw && m->flags & CTPK2_SWAP ? live(tcw) : tcw;
     if(hue) { h[0] |= 0x20; li_face(h, hue, NULL); } else h[4] = h[5] = h[6] = h[7] = 0;
     pvr_dr_commit(h);
     cd_stat.sent++; cd_stat.headers++;
@@ -272,7 +285,7 @@ CD_NEAR static __attribute__((noinline)) void header(int list, const ctpk2_mesh_
     if(last_hdr[2] == tcw && last_hdr[1] == tsp && last_hdr[0] == isp && !last_hdr[3]) return;
     last_hdr[0] = isp; last_hdr[1] = tsp; last_hdr[2] = tcw; last_hdr[3] = 0;
     uint32_t *h = (uint32_t *)pvr_dr_target(cd_dr);
-    h[0] = 0x808C0002u + (uint32_t)(list ? 6 - 2 * list : 0) * 0x1000000u + (t << 2); h[1] = isp; h[2] = li_tsp(tsp); h[3] = tcw; h[4] = h[5] = h[6] = h[7] = 0;
+    h[0] = 0x808C0002u + (uint32_t)(list ? 6 - 2 * list : 0) * 0x1000000u + (t << 2); h[1] = isp; h[2] = li_tsp(tsp); h[3] = f & CTPK2_SWAP ? live(tcw) : tcw; h[4] = h[5] = h[6] = h[7] = 0;
     pvr_dr_commit(h);
     cd_stat.sent++; cd_stat.headers++;
 }
@@ -1168,7 +1181,7 @@ CD_NEAR static void draw_chunk(const ctpk2_chunk_t *c, int list, const float e[3
     const ctpk2_mesh_t *m = (const ctpk2_mesh_t *)(c + 1);
     const job_t j = { (const ctpk2_cluster_t *)((const uint8_t *)c + c->cluster_offset), (const ctpk2_vertex_t *)((const uint8_t *)c + c->vertex_offset), e, s, list, cap };
     int left = list == 0 ? c->op_count : list == 1 ? c->pt_count : c->tr_count;
-    const uint32_t special = CTPK2_HUE | CTPK2_SUM | (li_on ? CTPK2_LIT : 0);        /* flags of the meshes that go through header() */
+    const uint32_t special = CTPK2_HUE | CTPK2_SUM | CTPK2_SWAP | (li_on ? CTPK2_LIT : 0);        /* flags of the meshes that go through header() */
     const uint32_t pcw = 0x808C0002u + (uint32_t)(list ? 6 - 2 * list : 0) * 0x1000000u, isp1 = (6u << 29 | 1u << 23) + ((uint32_t)cd_cull << 27);
     const int own = own_tcw != NULL;
     m += list == 0 ? 0 : list == 1 ? c->op_count : c->op_count + c->pt_count;

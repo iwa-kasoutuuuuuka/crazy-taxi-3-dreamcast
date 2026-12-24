@@ -49,7 +49,7 @@ static int actsGet(RpaCar *o, int max) {
     for (k = 0; k < traf.count && n < max; k++) {
         const TfCar *c = &traf.car[traf.order[k]]; RpaCar *q = &o[n]; if (!(c->flags & TF_ALIVE)) continue;
         q->id = c->serial; q->type = (uint8_t)c->type; q->variant = (int8_t)c->variant; q->color = (int16_t)c->color; memcpy(q->pos, &c->pos, 12); memcpy(q->fwd, &c->o.fwd, 12); memcpy(q->up, &c->o.up, 12);
-        q->flags = (uint8_t)((c->flags & TF_BRAKE ? RPA_BRAKE : 0) | (c->flags & TF_BLINK1 ? RPA_BLINK1 : 0) | (c->flags & TF_BLINK2 ? RPA_BLINK2 : 0) | (c->flags & TF_LIGHTS ? RPA_LIGHTS : 0) | (c->flags & (TF_TUMBLE | TF_TILTED) ? RPA_FREE : 0)); n++;
+        q->flags = (uint8_t)((c->brake > .01f ? RPA_BRAKE : 0) | (c->flags & (TF_BLINK1 | TF_LANE_L) ? RPA_BLINK1 : 0) | (c->flags & (TF_BLINK2 | TF_LANE_R) ? RPA_BLINK2 : 0) | (c->flags & TF_LIGHTS ? RPA_LIGHTS : 0) | (c->flags & (TF_TUMBLE | TF_TILTED) ? RPA_FREE : 0)); n++;
     }
     return n;
 }
@@ -66,7 +66,7 @@ static void actsSet(RpaPlay *p, float tick) {
         float y, v2 = q->vel[0]*q->vel[0] + q->vel[2]*q->vel[2];
         traf.order[k] = (uint8_t)q->id;
         if (!(c->flags & TF_ALIVE) || c->type != q->type || c->color != q->color) tfShow(c, q->type, q->color, q->variant, f);
-        c->flags = f; memcpy(&c->pos, q->pos, 12); memcpy(&c->vel, q->vel, 12); memcpy(&c->o.fwd, q->fwd, 12); memcpy(&c->o.up, q->up, 12); c->o.angVel = (TfVec){ 0, 0, 0 };
+        c->flags = f; c->brake = q->flags & RPA_BRAKE ? 1.f : 0; memcpy(&c->pos, q->pos, 12); memcpy(&c->vel, q->vel, 12); memcpy(&c->o.fwd, q->fwd, 12); memcpy(&c->o.up, q->up, 12); c->o.angVel = (TfVec){ 0, 0, 0 };
         c->groundY = c->pos.y; c->normal = (TfVec){ 0, 1.f, 0 };
         if (groundAt(&W, V(c->pos.x, c->pos.y + 4.f, c->pos.z), 0, &y) != -1) {
             memcpy(&c->normal, &groundN, 12); c->groundY = y;

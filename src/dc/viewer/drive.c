@@ -165,7 +165,7 @@ static void place(Vec3 p, int32_t yaw) {
     if (groundAt(&W, V(p.x, p.y + 20.f, p.z), 0, &y) != -1 && !(p.y > y - 3.f && p.y < y + 5.f)) p.y = y + 5.f;
     C.pos = C.prevPos = C.colPos = p; C.rot[1] = C.prevRot[1] = C.heading = yaw & 0xffff; C.state = 1; safe = p; safeYaw = yaw;
 #ifdef CT3_HIT
-    hitInit(id); hitStuck = 0; camHold = 0; camReset(&cam); camChase(&cam, &chase, &C, &T, &W, 1);
+    hitInit(id); hitStuck = 0; camHold = 0; camReset(&cam); camChase(&cam, &chase, &C, &T, &W, 1); camApply(&cam);
 #endif
 }
 static int actsOn;                                          /* the other cars of this replay come from the file */
@@ -226,9 +226,6 @@ int drive_step(int steer, int accel, int brake, int d, int r, int hop) {
     Pad p; int bad;
     p.steer = steer; p.accel = accel; p.brake = brake; p.pad = 0; p.d = d; p.r = r; p.hop = hop;
     p.dPress = d && !old.d; p.rPress = r && !old.r; p.hopPress = hop && !old.hop; p.hopRelease = !hop && old.hop; old = p;
-#ifdef CT3_HIT
-    if (!camHold) camApply(&cam);
-#endif
     profT = timer_us_gettime64(); profN++;
     treads(); bad = carFrame(&C, &T, &W, &p); LAP(P_CAR);
     /* Ours: gas and gear pressed "at once" are a dash too if the gas was up to 3 steps earlier. The controller answers in 3 of 4 vertical blanks, so their order is chance */
@@ -236,7 +233,7 @@ int drive_step(int steer, int accel, int brake, int d, int r, int hop) {
     gas[2] = gas[1]; gas[1] = gas[0]; gas[0] = C.accel;
 #ifdef CT3_HIT
     others(0);
-    if (bad && nSpot) { camHold = 0; camChase(&cam, &chase, &C, &T, &W, 0); return 1; }
+    if (bad && nSpot) { camHold = 0; camChase(&cam, &chase, &C, &T, &W, 0); camApply(&cam); return 1; }
 #endif
     if (!(fabsf(C.pos.y) < 20000.f)) bad = 1;
     if (bad) { place(safe, safeYaw); return 1; }             /* only without respawn points, or if the position is no longer a number */
@@ -244,7 +241,8 @@ int drive_step(int steer, int accel, int brake, int d, int r, int hop) {
     spin[0] += C.axleF * (6.283185f / 3600.f); spin[1] += C.axleR * (6.283185f / 3600.f);      /* rpm -> rad per 1/60 s */
     for (int i = 0; i < 2; i++) { if (spin[i] > 6.283185f) spin[i] -= 6.283185f; if (spin[i] < 0) spin[i] += 6.283185f; }
 #ifdef CT3_HIT
-    if (!camHold) camChase(&cam, &chase, &C, &T, &W, 0);
+    /* The original goes on to its next frame here: it moves the camera (0x16330), draws the car as it is now (0x1A380) and only then moves the car. Before, the car in the picture was one step ahead */
+    if (!camHold) { camChase(&cam, &chase, &C, &T, &W, 0); camApply(&cam); }
 #endif
     return 0;
 }
@@ -278,6 +276,7 @@ void drive_wheel(int i, float p[3], float r[3][3]) {
     memcpy(p, last[i].p, 12); memcpy(r, last[i].r, 36);
 }
 int drive_ground(float x, float y, float z, float *o) { return groundAt(&W, V(x, y, z), 5.f, o) != -1; }
+int drive_ground_kind(void *u, const float p[3], float *o) { (void)u; return groundAt(&W, V(p[0], p[1], p[2]), 0, o); }
 void drive_hold(int on) { if (on) C.state = on == 2 ? 3 : 0; else if (C.state == 0 || C.state == 3) C.state = 1; }
 void drive_info(drive_info_t *d) {
     Mtx m = rotm(C.rot[0], C.rot[1], C.rot[2]); int i;

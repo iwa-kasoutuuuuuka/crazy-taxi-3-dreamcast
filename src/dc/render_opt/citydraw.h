@@ -63,6 +63,10 @@ void cd_draw_chunk(const void *chunk, int list, const float rot[3][3], const flo
 /* packs whose chunks were not passed to cd_fix_chunk(): table texture number -> TCW word, paint = colour of the car, 0 = the taxi's: added to the number of textures with colour variants.  NULL = back to normal */
 void cd_textures(const uint32_t *tcw, int paint);
 uint32_t cd_tcw(const ctpk_texture_t *t, pvr_ptr_t addr);
+/* pictures that change while driving lie in VRAM twice: n pairs { word in the chunks (cd_tcw), word of the copy to draw now }, read whenever a header of a marked mesh is sent. The table stays the caller's; n = 0: none.
+ * cd_swap_chunk(): marks the meshes with these pictures, for every chunk of the city once after cd_swap(), before it is drawn. The other meshes cost nothing */
+void cd_swap(const uint32_t (*pair)[2], int n);
+void cd_swap_chunk(void *chunk);
 void cd_put(uint32_t cmd, float x, float y, float z, float u, float v, uint32_t argb);
 /* version 1 packs. cd_ready_chunk(): once per chunk, puts the finished ARGB8888 colour over alpha and normal of its vertices (they must not be used any other way afterwards).
  * cd_indexed(): n indices of a mesh, everything in front of the near plane, matrix loaded, header sent; u0, v0 are added to the place in the picture */

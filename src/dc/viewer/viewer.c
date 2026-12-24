@@ -87,7 +87,7 @@ KOS_INIT_FLAGS(INIT_DEFAULT);
 #define dr      cd_dr
 #define cull_mode cd_cull
 
-typedef struct { uint8_t *data; int state; } slot_t;    /* 0 empty, 1 loading, 2 ready, 3 failed */
+typedef struct { uint8_t *data; int state; uint32_t marked; } slot_t;    /* 0 empty, 1 loading, 2 ready, 3 failed */
 
 static ctpk_header_t hd;
 static ctpk_dir_t *dir;
@@ -179,6 +179,7 @@ static void *io_thread(void *p) {
         for(int k = 0; k < join_n; k++) {
             int i = join_list[k];
             if(ok) memcpy(slot[i].data, join_buf + (dir[i].offset - join_from), dir[i].size);
+            slot[i].marked = 0;
             slot[i].state = ok && cd_fix_chunk(slot[i].data, dir[i].size, tex, txaddr) ? 2 : 3;
         }
         io_chunk = -1;
@@ -647,7 +648,12 @@ static void fill(float dist, int tries) {               /* waits until everythin
 }
 
 /* ---------------------------------------------------------------- drawing */
-static const void *ready_chunk(int i) { return slot[i].state == 2 && zone_shows(i, dir[i].origin[1]) && pvs_chunk(i, slot[i].data) ? slot[i].data : NULL; }
+static uint32_t run_mark;                               /* counts up with every table of running lights: a chunk that has another number gets its marks */
+static const void *ready_chunk(int i) {
+    if(slot[i].state != 2 || !zone_shows(i, dir[i].origin[1]) || !pvs_chunk(i, slot[i].data)) return NULL;
+    if(slot[i].marked != run_mark) { cd_swap_chunk(slot[i].data); slot[i].marked = run_mark; }
+    return slot[i].data;
+}
 static void *chunk_data(int i) { return i < (int)hd.chunk_count && slot[i].state == 2 ? slot[i].data : NULL; }
 #include "cxlight.h"
 static int cxl_on;                                      /* 1-H */
@@ -896,9 +902,12 @@ static uint32_t round_seed(void);
 static const ctpk_dir_t *tdir;
 static int ntcar;
 static struct { const ctpk_dir_t *d; int lists; TfPart p; float at[3]; } tpart[160];     /* lists: bit 0 opaque, 1 punch-through, 2 translucent: spares two of three looks at the chunk */
-static uint8_t tfind[256];              /* model id -> 1 + place in tdir */
-#define TFIND(id) (((id) * 0x9E3779B1u) >> 24)
+static uint16_t tfind[1024];            /* model id -> 1 + place in tdir */
+#define TFIND(id) (((id) * 0x9E3779B1u) >> 22)
 static int ntpart;
+#define LAMP_FAR 700.0f                                 /* a lamp is less than two pixels high there */
+static struct { float at[3], r; } tflare[64];           /* head lamps of cars far away at night */
+static int ntflare;
 
 static uint32_t tcar_from; static int tcar_parts;       /* where the shapes begin in trafcar.pak, how many of them SMALL APPLE takes */
 static uint32_t traffic_needs(int city) { return tcar && ntcar && (city >= 0 && city < 2 ? ntcar > tcar_parts : ntcar == tcar_parts) ? tcar_from : 0; }       /* so much from the beginning: only the textures, if the shapes are still there. 0 = all of it */
@@ -913,7 +922,7 @@ static void load_traffic(int city) {
     int ok = 0;
     tex_file = "trafcar.pak"; coming(tex_file, 0, 0);
     if((fd = fs_open("/cd/trafcar.pak", O_RDONLY)) != FILEHND_INVALID) {
-        if(read_at(0, &h, sizeof(h)) && h.magic == CTPK_MAGIC && h.version == CTPK2_VERSION && h.chunk_count < 224) {
+        if(read_at(0, &h, sizeof(h)) && h.magic == CTPK_MAGIC && h.version == CTPK2_VERSION && h.chunk_count < 640) {
             uint32_t end = 0, full = 0, use = !cx_own() && city < 2 ? h.chunk_count : h.reserved[0] ? h.reserved[0] : h.chunk_count;      /* the last parts only stand about in WEST COAST and GLITTER OASIS */
             if(tcar && ntcar != (int)use) { tcar = NULL; free((void *)tdir); tdir = NULL; ntcar = 0; }
             free(ttex); free(ttx); free(ttcw);
@@ -928,7 +937,7 @@ static void load_traffic(int city) {
                 for(uint32_t i = 0; ok && i < use; i++) d[i].offset -= h.chunk_data_offset;
                 tdir = d; ntcar = ok ? use : 0; tcar_from = h.chunk_data_offset; tcar_parts = (int)h.reserved[0];
                 memset(tfind, 0, sizeof(tfind));
-                for(int i = 0; i < ntcar; i++) { uint32_t q = TFIND(d[i].id); while(tfind[q]) q = (q + 1) & 255; tfind[q] = i + 1; }
+                for(int i = 0; i < ntcar; i++) { uint32_t q = TFIND(d[i].id); while(tfind[q]) q = (q + 1) & 1023; tfind[q] = i + 1; }
             }
             if(!ok) { tcar = NULL; free((void *)tdir); tdir = NULL; ntcar = 0; }      /* nothing half read may stay for the next round */
             ttexn = h.texture_count; tex_mask = cx_falls() ? 7u : cx_own() ? 1u | 4u : 1u << city | (city < 2 ? 8u : 0u);      /* the trucks of 1-F are cars of SMALL APPLE */
@@ -953,7 +962,7 @@ static void load_traffic(int city) {
 
 static const ctpk_dir_t *find_part(uint32_t id) {
     if(!tdir) return NULL;
-    for(uint32_t j = TFIND(id); tfind[j]; j = (j + 1) & 255) if(tdir[tfind[j] - 1].id == id) return &tdir[tfind[j] - 1];
+    for(uint32_t j = TFIND(id); tfind[j]; j = (j + 1) & 1023) if(tdir[tfind[j] - 1].id == id) return &tdir[tfind[j] - 1];
     return NULL;
 }
 
@@ -973,9 +982,9 @@ static int under_street(const TfVec *p) {
 }
 /* once a frame: parts of the cars in view, their shadows go to fx */
 static int in_view(const float *p, float r);
-static void collect_cars(void) {
+static void collect_cars(uint32_t t60) {
     const Traffic *t = drive_cars();
-    ntpart = 0;
+    ntpart = ntflare = 0;
     if(!t) return;
     for(int k = 0; k < t->count; k++) {
         const TfCar *c = &t->car[t->order[k]];
@@ -983,10 +992,17 @@ static void collect_cars(void) {
         float d[3] = { c->pos.x - eye[0], c->pos.y - eye[1], c->pos.z - eye[2] }, f = dot(d, fwd), s = dot(d, rgt), u = dot(d, upv);
         if(f < -90.0f || fabsf(s) > (f > 0 ? f * 0.78f * WIDE : 0) + 120.0f || fabsf(u) > (f > 0 ? f * 0.6f * WIDE : 0) + 120.0f || (t->city == 2 && under_street(&c->pos))) continue;
         int far = f * WIDE > (cx_own() || (c->flags & (TF_PLACED | TF_DYNAMIC)) == TF_PLACED ? 150.0f : 450.0f), n = tfParts(c, far, q);     /* 1-F has 59 cars at once, a car park up to 47 */
+        int body = !(c->flags & TF_TUMBLE);             /* the shadow comes first */
+        uint32_t lamp = f * WIDE < LAMP_FAR ? tfLamp(c, t60) : 0;
+        if(ntflare + 2 <= (int)(sizeof(tflare) / sizeof(tflare[0]))) {
+            float g[2][3], r = tfFlares(c, f, fwd, (const float (*)[3])q[body].m, g);
+            if(r > 0) for(int i = 0; i < 2; i++) { memcpy(tflare[ntflare].at, g[i], 12); tflare[ntflare++].r = 2.0f * r; }
+        }
+        if(lamp && n < TF_PARTS) { q[n] = q[body]; q[n].id = lamp; q[n++].slot = 0; }
         for(int i = 0; i < n && ntpart < (int)(sizeof(tpart) / sizeof(tpart[0])); i++) {
             const ctpk_dir_t *t = find_part(q[i].id), *few;
             if(!t) continue;
-            if(f < 90.0f && t->half[1] > 1.0f && eye_inside(t, (const float (*)[3])q[i].m)) break;       /* the shadow is flat and comes first */
+            if(f < 90.0f && t->half[1] > 1.0f && q[i].id != lamp && eye_inside(t, (const float (*)[3])q[i].m)) break;       /* the shadow is flat and comes first */
             if(far && t->radius * FOCAL < 8.0f * f && (few = find_part(t->id + (t->radius * FOCAL < 4.0f * f ? 0x200000 : 0x100000)))) t = few;     /* a few pixels wide: coarser copy, corners move by less than a pixel (convert_parts2.py) */
             const ctpk2_chunk_t *h = (const ctpk2_chunk_t *)((const uint8_t *)tcar + t->offset);
             tpart[ntpart].lists = (h->op_count != 0) | (h->pt_count != 0) << 1 | (h->tr_count != 0) << 2;
@@ -996,6 +1012,21 @@ static void collect_cars(void) {
             if(!in_view(p, t->radius)) continue;        /* most parts of the cars beside the picture */
             tpart[ntpart].d = t; tpart[ntpart++].p = q[i];
         }
+    }
+}
+
+/* 0x181A2: beyond 150 the head lamps are white discs that face the camera, hardly smaller with the distance; here six corners */
+static void draw_flares(void) {
+    static const uint32_t hdr[8] __attribute__((aligned(8))) = { 0x808C0002u, 6u << 29 | 1u << 23, 1u << 29 | 2u << 22, 0, 0, 0, 0, 0 };       /* opaque, no texture, both sides, no fog */
+    static const float c[6][2] = { { -1, 0 }, { -0.5f, 0.866f }, { -0.5f, -0.866f }, { 0.5f, 0.866f }, { 0.5f, -0.866f }, { 1, 0 } };
+    int first = 1;
+    for(int i = 0; i < ntflare && sent < CAP_OP - 2000; i++) {
+        float d[3] = { tflare[i].at[0] - eye[0], tflare[i].at[1] - eye[1], tflare[i].at[2] - eye[2] }, w = dot(d, fwd) - tflare[i].r, r = tflare[i].r;
+        if(w < 100.0f) continue;                        /* the disc lies its radius before the lamp */
+        float q = 1.0f / w, x = 320.0f + FOCAL * dot(d, rgt) * q, y = 240.0f - FOCAL * dot(d, upv) * q; r *= FOCAL * q;
+        if(x < -r || x > 640.0f + r || y < -r || y > 480.0f + r) continue;
+        if(first) { pvr_vertex_t *o = pvr_dr_target(dr); memcpy(o, hdr, 32); pvr_dr_commit(o); sent++; first = 0; }
+        for(int k = 0; k < 6; k++) put(k == 5 ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX, x + r * c[k][0], y + r * c[k][1], q, 0, 0, 0xffffffff);
     }
 }
 
@@ -1009,6 +1040,7 @@ static void draw_cars(int l) {
         cd_draw_chunk(c, l, (const float (*)[3])tpart[i].p.m, tpart[i].at, d->scale, most + 900);
     }
     cd_textures(NULL, 0);
+    if(l == CTPK_LIST_OP && ntflare) draw_flares();
 }
 
 /* a version 1 pack in RAM without its texture data: header, tables, then everything behind the textures, offsets corrected */
@@ -1710,6 +1742,7 @@ static void read_land(void) {                           /* disc thread */
 
 /* waiting customers, destination; heights of a ring are looked up once per customer */
 static void mark_fires(void) {
+    rail_fires();
     for(int i = 0; i < spray.n; i++) fx_bubble(spray.b[i].p, sprayAlpha(&spray, i));       /* the screws of the ship, seen from under water */
     static const float at[8][3] = { { 25, 105, -1925 }, { -1600, 105, -2825 }, { -500, 105, -4575 }, { -2250, 105, -5500 }, { -500, 105, -6425 }, { -500, 355, -9200 }, { 1100, 355, -6650 }, { -650, 355, -5675 } };
     for(int i = 0; i < nbonfire; i++) fx_fire(bonfire[i], bonfire[i][3]);
@@ -1801,6 +1834,7 @@ static void start_game(int seg, float *cam) {
     if((cx_now < 0 || cx_tour() || (cx_own() && cx_stage(cx_now)->ncust > 0)) && have_game && pass_open()) cfg.ext_anim = 1;
     memset(&cx, 0, sizeof(cx));
     if(cx_now >= 0) {
+        game.cust = -1;                                 /* not the customer of the last city round: without pass_open() nobody else clears it, and the signs would be half as large */
         if(ttexn && !(cx_own() ? cx_falls() ? drive_fall(++tseed) : drive_rush(++tseed) : drive_placed(cx_stage(cx_now)->city))) printf("CT3DC: no cars\n");
         cx_init(&cxg, cx_now, &cfg);
         if(!cx_own() && (!gambuf || game_data(&cxgd, gambuf))) printf("CT3DC: bad game data\n");
@@ -1975,7 +2009,7 @@ static void ahead_rest(void) {                          /* what comes behind the
     if(town || s->stage == 3 || s->stage == 5) ra_want("trafcar.pak", 0, traffic_needs(!s ? ahead_place : s->city), RA_COMMON);
     ahead_part("%s.trf"); ahead_part("%s.prp");
     if(town) { if(!pedmots.count) ra_want("ped.mot", 0, 0, RA_COMMON); ra_want("peds.pak", 0, 0, RA_COMMON); ra_want("pw.mot", 0, 0, RA_COMMON); }
-    ahead_part("%s.ral");
+    ahead_part(town ? "%s.ral" : "%s.run");              /* a stage: its running lights, five have some */
     if(town) ra_want("pass.vox", 0, 84 * 1024, RA_COMMON);        /* its table */
     if(s) ra_want("stage.pak", 0, 0, RA_CITY);
 }
@@ -3473,7 +3507,7 @@ load_failed:
         if(mode == 0) pass_frame(steps - posed);
         posed = steps;
         begin_scenery((uint32_t)(now * 3 / 50000));
-        if(mode == 0) { collect_cars(); collect_people(); collect_rail((uint32_t)(now * 3 / 50000)); }
+        if(mode == 0) { collect_cars((uint32_t)(now * 3 / 50000)); collect_people(); collect_rail((uint32_t)(now * 3 / 50000)); }
         if(nrunlight) run_lights((uint32_t)(now * 3 / 50000));
         if(mode == 0) { fx_begin(view_m, eye, rgt, upv); mark_fires(); mark_game((uint32_t)(now * 3 / 50000)); }
         pvr_scene_begin();

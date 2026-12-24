@@ -69,7 +69,7 @@ static void place(const char *c, int town, const float *at, const float (*other)
     for(int i = 0; i < 7; i++) { snprintf(fn, sizeof(fn), a[i], c); want(fn, 0, i == 2 ? LZ_MAX : 0); }
     snprintf(fn, sizeof(fn), "%s.pak", c); if(town) chunks(fn, at); else want(fn, 0, 0);
     snprintf(fn, sizeof(fn), "scr_%s.ctm", c); want(fn, 0, LZ_MAX);
-    for(int i = 0; i < 9; i++) if(town || b[i][0] == '%' || (i == 2 && (!strcmp(c, "x1f") || !strcmp(c, "x1d")))) { snprintf(fn, sizeof(fn), b[i], c); want(fn, 0, 0); }
+    for(int i = 0; i < 9; i++) if(town || b[i][0] == '%' || (i == 2 && (!strcmp(c, "x1f") || !strcmp(c, "x1d")))) { snprintf(fn, sizeof(fn), i == 8 && !town ? "%s.run" : b[i], c); want(fn, 0, 0); }
     if(town) want("pass.vox", 0, 84 * 1024);
     snprintf(fn, sizeof(fn), "%s.pak", c); for(int i = 0; other && i < 3; i++) chunks(fn, other[i]);      /* what is new there */
 }

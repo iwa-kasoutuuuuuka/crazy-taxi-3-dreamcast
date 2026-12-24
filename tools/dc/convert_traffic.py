@@ -40,13 +40,16 @@ USES = [{*range(1, 5), *range(9, 20), 24, 25, 26}, {*range(5, 19), 20, 21, 24, 2
 def cities(ts): return sum(1 << c for c in range(3) if USES[c] & ts) | (8 if max(ts) > 26 else 0)        # 8 = 27-34, what stands about in Crazy X 3-A and 3-B only
 def record(t): return u32(0x12BA98 + 0x94*t, 37)
 def modelid(t, i): return (7 if i >> 24 == 7 else BANK8[t]) << 24 | i & 0xFFFFFF
+def lamps(t):
+    """灯のモデル(0x180F0): 方向指示、止まる時、夜の組み合わせ16通り。C側は tfLamps"""
+    p = record(t)[32]; return {i for i in u32(p, 16) if i} if p else set()
 def objects():
-    """{(bank, 番号): 使う種類}。近い用、遠い用(車輪つき)、影、車輪、追加部品"""
+    """{(bank, 番号): 使う種類}。近い用、遠い用(車輪つき)、影、車輪、追加部品、灯"""
     need = {}
     for t in range(1, 35):
         r = record(t); v = []
         if r[33]: v = list(u32(r[33] + 4, u32(r[33])[0]*(3 if t == 15 else 1)))       # 種類15は都市ごとに3個
-        for i in [r[0], r[2], r[6], *r[12:18], *v]:
+        for i in [r[0], r[2], r[6], *r[12:18], *v, *sorted(lamps(t))]:
             if i: need.setdefault((7 if i >> 24 == 7 else BANK8[t], i & 0xFFFFFF), set()).add(t)
     return need
 def palettes(ts):
@@ -83,6 +86,7 @@ def pak():
         return c, n
     C.shade = shade2
     shadows = {(7 if r[6] >> 24 == 7 else BANK8[t], r[6] & 0xFFFFFF) for t in range(1, 35) for r in [record(t)] if r[6]}
+    glow = {modelid(t, i) for t in range(1, 35) for i in lamps(t)}
     need = objects(); chunks = []; recs = []; index = {}; data = b""; size = collections.Counter(); vr = collections.Counter(); ram = collections.Counter(); st = collections.Counter()
     def add(bank, art, es, key, ts):
         """テクスチャを登録して番号を返す。色違いは連番"""
@@ -109,6 +113,8 @@ def pak():
             _, ch, s, *_, tk = C.convert_object(i); st.update(s)
             if ch is None or not ch["recs"]: print("empty", bank, i); continue
             if (b, i) in shadows: ch = flat_shadow(C, ch); tk = []
+            if b << 24 | i in glow:         # 車体の面に重なる板なので、少し手前へ
+                for r in ch["recs"]: r[7] = (*r[7][:5], 8, *r[7][6:])
             for k in tk: use[k[0]] |= ts; kinds[k[0]] = max(kinds.get(k[0], ("", 0)), k[1:])       # 不透明(op)、型抜き(pt)、半透明(tr)で別々に持たず、1枚を共用する
             done.append((i, ch))
         for i, ch in done:

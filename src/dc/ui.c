@@ -850,7 +850,8 @@ static void driver_screen(const menu_t *m) {
     for(int i = 0; i < 6; i++) spr(cs[d] + i, floorf(m->car_x) + car[i][0], car[i][1], WHITE);
     if(cur_list == UI_OP && drp) { sent += fig_draw(d, zq, drp); last[0] = last[1] = last[2] = 0; }       /* 0x7E7B0。元も絵 (0xAC0F0) の後、文字の前 */
     zq += FIG_DEPTH;
-    if(m->rides) { static const char *const v[4] = { "X:  TAXI", "X:  RICKSHAW", "X:  BABY CARRIAGE", "X:  HORSE CARRIAGE" }; if(!ja_text(v[m->ride & 3], 606, 438, UI_RIGHT, WHITE, ui_put)) for(int i = 0; i < 5; i++) text_i(F_4, 606 + (i < 4 ? (i & 1 ? 2.f : -2.f) : 0), 440 + (i < 4 ? (i & 2 ? 2.f : -2.f) : 0), UI_RIGHT, .9f, 0, i < 4 ? WHITE : BLACK, i < 4 ? WHITE : BLACK, v[m->ride & 3]); }      /* 白い縁: 車の影の上でも読める */
+    if(m->rides) { static const char *const v[4] = { "X:  CAR", "X:  BIKE", "X:  STROLLER", "X:  CARRIAGE" };       /* names of 0x1B2710 */
+        if(!ja_text(v[m->ride & 3], 606, 438, UI_RIGHT, WHITE, ui_put)) for(int i = 0; i < 5; i++) text_i(F_4, 606 + (i < 4 ? (i & 1 ? 2.f : -2.f) : 0), 440 + (i < 4 ? (i & 2 ? 2.f : -2.f) : 0), UI_RIGHT, .9f, 0, i < 4 ? WHITE : BLACK, i < 4 ? WHITE : BLACK, v[m->ride & 3]); }      /* 白い縁: 車の影の上でも読める */
     if(!ja_help_kind(all12(m) ? 1 : 3, help_tile, ui_put)) help(HELP);
 }
 /* クレイジーX の一覧。元は図の上で選ぶ画面 (0x6F0A0 付近)。ここでは7行の窓にして、下に元の RULE と ADVICE を元の位置で出す */
@@ -885,7 +886,7 @@ void menu_draw(const menu_t *m) {
         case MENU_TITLE:                        /* 0x5e150。文は元の "Press START" の位置 */
             title(m->frame); if(m->frame > 17 && m->frame % 60 < 40) text_i(F_15, 320, 372, UI_CENTER, 1.25f, 0, WHITE, WHITE, "PRESS START BUTTON"); break;
         case MENU_MODE: backdrop(S_H_MODE); rows(m, 8); help(HELP); break;
-        case MENU_STAGES: if(map_on(m)) paper(); else backdrop(S_H_MODE);      /* 0x1CCCF0 の 3 番は空: 地図には見出しが無い */
+        case MENU_STAGES: if(map_on(m)) paper(); else if(m->kind) backdrop_tape(0); else backdrop(S_H_MODE);      /* 0x1CCCF0 の 3 番は空: 地図には見出しが無い */
             if(map_on(m)) { stage_map(m); if(m->cursor < MAP_EXIT) ja_brief(stage_id(m->stages[m->cursor]), m->advice, m->pad_b, ui_put, help_line); help(m->cursor > MAP_EXIT ? HELP_CHANGE : HELP); break; }
             if(!m->kind) { stage_list(m); help(HELP); break; }
             int rows_all = list_n(m) + 1, top = clampi(m->cursor - 6, 0, rows_all > 13 ? rows_all - 13 : 0);      /* 13 rows, the rest scrolls */
@@ -1067,7 +1068,7 @@ static void panel_text(float y, float k, uint32_t c, const char *s) {       /* �
     }
 }
 void ui_panel_draw(const char *head, const char *const *row, int n, int cursor, const uint8_t *off, int frame, const char *l1, const char *l2, float part) {
-    backdrop(S_H_MODE);
+    backdrop_tape(0);                                   /* replays on the memory card */
     panel_text(128, .75f, 0xff777777, head);
     for(int i = 0; i < n; i++) { float y = 156 + 21.0f * (float)i; uint32_t c = off[i] ? 0xff999999 : i == cursor ? WHITE : BLACK; if(i == cursor) bar(320, y, 48, .72f - .22f * fsin((float)(frame % 60) * .10472f)); panel_text(y, .8f, c, row[i]); }
     if(part >= 0) {

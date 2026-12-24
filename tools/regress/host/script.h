@@ -10,7 +10,7 @@ static double moved_at;
 int host_left = -1;                                      /* "set left=N": N seconds on the clock of the city from now on (steps.h) */
 #ifdef SOAK
 #include "window.h"
-static double pressed_at; static int n_back, n_again;    /* sections of the script left out because the game refused the round and went back to its title; buttons pressed once more */
+static double pressed_at, at_ease; static int n_back, n_again;    /* sections of the script left out because the game refused the round and went back to its title; buttons pressed once more */
 #endif
 int host_printf(const char *f, ...) {
     char b[2048]; va_list a; va_start(a, f); int n = vsnprintf(b, sizeof b, f, a); va_end(a);
@@ -108,6 +108,8 @@ static void script(void) {
         
 #ifdef SOAK
         /* the menus take no button while something slides: wait as a player does, except in "repeat" (button mashing) */
+        /* a monkey left the game at its title: the demonstration may begin at any moment and would take the START. After it the title is there anew */
+        if(!strcmp(a[0], "press") && !press_n && at_ease && clk < t0 + 400) { if(moved_at <= at_ease) return; at_ease = 0; }
         if(!strcmp(a[0], "press") && !press_n && !nloop && (clk < moved_at + 1.0 || clk < pressed_at + (screen_now == 3 ? 1.2 : 0.3))) return;
         if(!strcmp(a[0], "press")) { pressed_at = clk; static char lp_[16]; snprintf(lp_, sizeof lp_, "%s", a[1]); last_press = lp_; }
         else if(strcmp(a[0], "log") && strcmp(a[0], "wait")) last_press = NULL;
@@ -122,7 +124,7 @@ static void script(void) {
         if(!strcmp(a[0], "end")) { if(--loop[nloop - 1].left > 0) { pc = loop[nloop - 1].from; fresh = 1; continue; } nloop--; NEXT }
         if(!strcmp(a[0], "monkey")) { if(clk - t0 < atof(a[2])) { snprintf(mk_kind, 16, "%s", a[1]); monkey(); return; } memset(pad, 0, sizeof pad); NEXT }
         if(!strcmp(a[0], "title")) {                    /* from anywhere back to the title with buttons a player would use */
-            if(screen_now == 0) { memset(pad, 0, sizeof pad); lp = ln; NEXT }
+            if(screen_now == 0) { at_ease = !press_n && pc && !strncmp(line[pc - 1], "monkey", 6) ? clk : 0; memset(pad, 0, sizeof pad); lp = ln; NEXT }
             if(clk - t0 > tmo) { printf("SCRIPT [%.2f] line %d: no way back to the title\n", clk, pc + 1); finish(5); }
 #ifdef SOAK
             {   /* in the menus B; else the pause menu, by turns the way of a round (DOWN DOWN = MENU) and of a replay (UP = MENU), then YES; after a long time the buttons that always lead to the title */
