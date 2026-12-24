@@ -378,14 +378,17 @@ static void draw_time(const hud_state_t *s) {
     spr(S_GAMETIME, (s->clock_mode ? 85 : 57) + X_GAMETIME, 98 + Y_GAMETIME, WHITE);
 }
 
-static void digit(const float q[4][2], float p, float dy, uint32_t c) {     /* 物体22。上下を暗くして円筒に見せる (画像9の代わり) */
-    uint32_t tcw, tsp; int kind; vt_t v[4]; float o = -p * .0625f, vm = (QUV[0][1] + QUV[2][1]) * .5f + o; uint32_t e = (c & 0xff000000u) | 0x707070;
+static void digit(const float q[4][2], float p, float dy, uint32_t c) {     /* 物体22。上下を暗くして円筒に見せる: 画像9 (黒、濃さは縦だけに変わる) を 3 枚の帯で写す。差は 32 段で最大 .052、平均 .027 */
+    static const float at[4] = { 0, .29f, .51f, 1 };
+    uint32_t tcw, tsp, a = c & 0xff000000u; int kind; vt_t v[4]; float o = -p * .0625f;
     if(!spr_tex(S_STRIP, 0, &tcw, &tsp, &kind)) return;
-    float mx0 = (q[0][0] + q[2][0]) * .5f, my0 = (q[0][1] + q[2][1]) * .5f + dy, mx1 = (q[1][0] + q[3][0]) * .5f, my1 = (q[1][1] + q[3][1]) * .5f + dy;
-    v[0] = (vt_t){ q[0][0], q[0][1] + dy, QUV[0][0], QUV[0][1] + o, e }; v[1] = (vt_t){ q[1][0], q[1][1] + dy, QUV[1][0], QUV[1][1] + o, e }; v[2] = (vt_t){ mx0, my0, QUV[0][0], vm, c }; v[3] = (vt_t){ mx1, my1, QUV[1][0], vm, c };
-    poly4(tcw, tsp, kind, v);
-    v[0] = v[2]; v[1] = v[3]; v[2] = (vt_t){ q[2][0], q[2][1] + dy, QUV[2][0], QUV[2][1] + o, e }; v[3] = (vt_t){ q[3][0], q[3][1] + dy, QUV[3][0], QUV[3][1] + o, e };
-    poly4(tcw, tsp, kind, v);
+    for(int i = 0; i < 4; i++) {
+        float t = at[i], b = 1 - t; uint32_t k = a | (i % 3 ? 0xf5f5f5 : 0x333333);
+        v[2] = (vt_t){ q[0][0] * b + q[2][0] * t, q[0][1] * b + q[2][1] * t + dy, QUV[0][0], QUV[0][1] * b + QUV[2][1] * t + o, k };
+        v[3] = (vt_t){ q[1][0] * b + q[3][0] * t, q[1][1] * b + q[3][1] * t + dy, QUV[1][0], QUV[1][1] * b + QUV[3][1] * t + o, k };
+        if(i) poly4(tcw, tsp, kind, v);
+        v[0] = v[2]; v[1] = v[3];
+    }
 }
 static void intro(int id, float x, float y, float k) {          /* 回りながら現れる (0x528d0, 0x556a0): 20 待って 40 で2回転 */
     float w = SPR[id].w, h = SPR[id].h;
@@ -493,17 +496,18 @@ uint32_t hud_arrow_color(float dist, float rgb[3]) {            /* 0x59180、色
     for(int k = 0; k < 3; k++) rgb[k] = C[i][k] + (C[i + 1][k] - C[i][k]) * p;
     return 0xff000000u | (uint32_t)(rgb[0] * 255) << 16 | (uint32_t)(rgb[1] * 255) << 8 | (uint32_t)(rgb[2] * 255);
 }
-static void draw_arrow(const hud_state_t *s) {  /* 物体164 を (0, .65, -1) に置く */
+/* 物体164 を (0, .65, -1) に置く。光 0x5C3E0 はカメラに付いている: 向き (-.15, -.4, -.5)、環境 .8、拡散 .9。物体の環境色は .498 (元の色に掛ける: 0xA4899) */
+static void draw_arrow(const hud_state_t *s) {
     float rgb[3] = { s->arrow_rgb[0], s->arrow_rgb[1], s->arrow_rgb[2] }, k = s->arrow_scale, a = (float)((s->arrow_yaw + 0x8000) & 0xffff) * TURN /* the model points at the viewer */, c = fcos(a), n = fsin(a); int i, j;
     if(rgb[0] + rgb[1] + rgb[2] <= 0) hud_arrow_color(s->ndest > 0 ? s->dist[0] : 1e9f, rgb);
     if(!(k > 0) || k > 8) k = s->ndest > 0 && s->dist[0] < 1800 ? 3.8f + fsin(H.pulse) : 2.8f;
     if(!begin_poly(0, 0, 3, 1)) return;
     for(i = 0; i < N(ARROW); i++) {
-        float nx = ARROW[i][3][0] * c + ARROW[i][3][2] * n, ny = ARROW[i][3][1], nz = ARROW[i][3][2] * c - ARROW[i][3][0] * n, l = nx * .3f + ny * .8f - nz * .5f, p[3][3];
+        float nx = ARROW[i][3][0] * c + ARROW[i][3][2] * n, ny = ARROW[i][3][1], nz = ARROW[i][3][2] * c - ARROW[i][3][0] * n, l = nx * .2281f + ny * .6083f + nz * .7603f, p[3][3];
         for(j = 0; j < 3; j++) { const float *q = ARROW[i][j]; float x = (q[0] * c + q[2] * n) * k, y = q[1] * k + .65f, z = (q[2] * c - q[0] * n) * k - 1, w = 1 / (1 - z); p[j][0] = 320 + FOCAL * x * w; p[j][1] = 240 - FOCAL * y * w; p[j][2] = w; }
         /* 裏向きは送らない: 並べ替えの負担を減らす */
         { const float *q = ARROW[i][0]; float x = (q[0] * c + q[2] * n) * k, y = q[1] * k + .65f, z = (q[2] * c - q[0] * n) * k - 1; if(nx * -x + ny * -y + nz * (1 - z) <= 0) continue; }
-        l = .45f + .55f * (l > 0 ? l : 0); uint32_t col = 0xff000000u | (uint32_t)(clampi((int)(rgb[0] * l * 255), 0, 255)) << 16 | (uint32_t)(clampi((int)(rgb[1] * l * 255), 0, 255)) << 8 | (uint32_t)clampi((int)(rgb[2] * l * 255), 0, 255);
+        l = .398f + .9f * (l > 0 ? l : 0); uint32_t col = 0xff000000u | (uint32_t)(clampi((int)(rgb[0] * l * 255), 0, 255)) << 16 | (uint32_t)(clampi((int)(rgb[1] * l * 255), 0, 255)) << 8 | (uint32_t)clampi((int)(rgb[2] * l * 255), 0, 255);
         for(j = 0; j < 3; j++) vert(p[j][0], p[j][1], zq + p[j][2] * .4f, 0, 0, col, j == 2);
     }
 }
@@ -696,7 +700,7 @@ static void drive_in(menu_t *m) {               /* 0x6EBD4、0x6ECB8: 毎ステ�
 static void start_in(menu_t *m) { m->car_x = 640; m->name_x = -550; m->car_v = m->name_v = 0; m->frame = 0; }      /* 0x6AAC0 */
 int menu_step(menu_t *m, uint32_t p) {
     int n = m->screen == MENU_STAGES ? list_n(m) + 1 : m->screen == MENU_MODE ? 8 : m->screen == MENU_RULES ? rules(m) : m->screen == MENU_REPLAY ? 4 : 0, c0 = m->cursor, ok = (p & (UI_BTN_A | UI_BTN_START)) != 0, ev = MENU_EV_NONE;
-    m->sound = MENU_SND_NONE; m->drivin = 0; if(m->frame < 1000000) m->frame++;
+    m->sound = MENU_SND_NONE; m->drivin = 0; if(m->frame < 1000000) m->frame++; if(m->screen == MENU_TITLE) press_steps++;
     if(m->wait) {                                                   /* 0x3FF30: 元はボタンを見ない。ここでは半秒の後の A と START で残りを飛ばせる (移植版だけ) */
         if(ok && m->waited >= 30) m->waited = m->wait;
         if(m->screen == MENU_DRIVER) {
@@ -894,8 +898,8 @@ void menu_draw(const menu_t *m) {
     static const uint16_t head[3] = { S_H_WC, S_H_GO, S_H_SA };
     switch(m->screen) {
         case MENU_TITLE:                        /* 0x11380: 消える間 (0x215591) は文が出ない */
-            title(m->leaving); if(!m->leaving && cur_list == UI_TR && drp) { sent += press_draw(m->frame, drp); last[0] = last[1] = last[2] = 0; }
-            if(!m->leaving && !win_loaded(WIN_PAUSE) && m->frame % 60 < 30) text_i(F_15, 320, 372, UI_CENTER, 1.25f, 0, WHITE, WHITE, "PRESS START");      /* no pause.pak */
+            title(m->leaving); if(!m->leaving && cur_list == UI_TR && drp) { sent += press_draw(press_steps, drp); last[0] = last[1] = last[2] = 0; }
+            if(!m->leaving && !win_loaded(WIN_PAUSE) && press_steps % 60 < 30) text_i(F_15, 320, 372, UI_CENTER, 1.25f, 0, WHITE, WHITE, "PRESS START");      /* no pause.pak */
             break;
         case MENU_MODE: backdrop(S_H_MODE); rows(m, 8); help(HELP); break;
         case MENU_STAGES: if(map_on(m)) paper(); else if(m->kind) backdrop_tape(0); else backdrop(S_H_MODE);      /* 0x1CCCF0 の 3 番は空: 地図には見出しが無い */

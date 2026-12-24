@@ -14,7 +14,6 @@
 #define sound_frame(d, h, n) ((void)(d), (void)(h), (void)(n))
 #define sound_step(d, w) ((void)(d), (void)(w))
 #define sound_place(r, u) ((void)(r), (void)(u))
-#define sound_fade(n) ((void)(n))
 #define sound_freeze() ((void)0)
 #define sound_traffic(n) ((void)(n))
 #define sound_at(id, p, e, r) ((void)(id), (void)(p), (void)(e), (void)(r))
@@ -60,7 +59,6 @@ void sound_quiet(void);                 /* before a movie and before loading: wh
    Driving: the song is made ready while loading and begins with the control over the car (0x57509), stops 150 steps after TIME UP (0x57734), is silent but runs on in the pause (0x84630) */
 void sound_music(int song);         /* game thread, may be called every frame: that song again and again, -1 = silence. At once silent, the disc thread does the rest */
 void sound_go(void);                /* begins what sound_city made ready */
-void sound_fade(int ms);            /* the music gets silent in that time and stays so until the next sound_city, sound_quiet or change of sound_music. Go on calling sound_frame */
 void sound_freeze(void);            /* before loading, instead of sound_quiet: sound_city(.., SOUND_DEMO) afterwards goes on with the song at the same place (up to 12 s) */
 void sound_mute(int on);            /* the music runs on unheard. Every frame */
 /* driving music of city 0 ac, 1 lv, 2 sa.  songs = setting of that city (prog_opt()->bgm): 0 THE OFFSPRING, 1 SILVER BULLIT, 2 BAD RELIGION: its three

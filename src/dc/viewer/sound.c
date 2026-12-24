@@ -18,6 +18,7 @@ static uint32_t fount_id;
 static file_t music[2] = { FILEHND_INVALID, FILEHND_INVALID };      /* as in the original two streams take turns (1D2160): a song begins while the last 8 s of the one before are still playing */
 static const int SONG[2] = { 0, AUD_SONG2 };                /* streams only for songs: 1 and 2 belong to movies, speech, crowds */
 static int cur;                                             /* the newest song, 0 or 1 */
+static volatile int ahead;                                  /* the newest song is open and filled (83CD1), it begins when the other one has OVERLAP left */
 #define OVERLAP 7350                                        /* ms: 352800 samples of 48 kHz (83B5E) */
 #define FADE 11025                                          /* 529200: from here the old song gets quieter (83ADC), silent at 3675 */
 #define NOTHING (-2)
@@ -69,15 +70,16 @@ static void stop_song(int s) {                              /* with the lock */
     aud_stream_close(SONG[s]); fs_close(music[s]); music[s] = FILEHND_INVALID;
 }
 static int plays(int s) { return aud_stream_active(SONG[s]); }
-static void open_song(const char *fn, int vol) {            /* with the lock: on the other stream, the song before goes on */
+static void open_song(const char *fn, int vol, int early) { /* with the lock: on the other stream, the song before goes on */
     int s = cur ^= 1;
-    stop_song(s); song_vol[s] = vol;
-    if((music[s] = fs_open(fn, O_RDONLY)) == FILEHND_INVALID || aud_stream_open(SONG[s], rd, &music[s], mute || song_want != NOTHING ? 0 : (vol * music_set + 127) / 255)) { printf("CT3DC: no music %s\n", fn); tries++; } else { tries = 0; aud_stream_wait(SONG[s], waiting); if(!waiting) aud_stream_wait(SONG[s], 0); }      /* asked again: sound_go may have come in between */
+    stop_song(s); song_vol[s] = vol; ahead = early;
+    if((music[s] = fs_open(fn, O_RDONLY)) == FILEHND_INVALID || aud_stream_open(SONG[s], rd, &music[s], mute || song_want != NOTHING ? 0 : (vol * music_set + 127) / 255)) { printf("CT3DC: no music %s\n", fn); tries++; } else { tries = 0; aud_stream_wait(SONG[s], waiting || ahead); if(!waiting && !ahead) aud_stream_wait(SONG[s], 0); }      /* asked again: sound_go or sound_frame may have come in between */
 }
 static void play_list(void) {                               /* with the lock: song number at of the list */
     char fn[24];
+    int early = plays(cur) && aud_stream_left_ms(SONG[cur]) > OVERLAP;
     sprintf(fn, "/cd/bgm%02d.str", list[at]);
-    open_song(fn, level(list[at], !at && nlist != 9));
+    open_song(fn, level(list[at], !at && nlist != 9), early);
     printf("CT3DC: song %d of %d: %s\n", at + 1, nlist, fn);
 }
 void sound_scene(int car) {
@@ -98,17 +100,16 @@ void sound_volume(int m, int e, int v) {
 }
 void sound_mute(int m) { mute = m; }
 void sound_music(int song) { if(on && song != asked) { asked = song; __sync_synchronize(); song_want = song; } }
-void sound_fade(int ms) { if(on && song_ms) { fade_at = song_ms; fade_ms = (uint32_t)ms; } }
 void sound_freeze(void) { if(!on || !nlist) return; frozen = 1; aud_stream_freeze(SONG[0], 1); aud_stream_freeze(SONG[1], 1); }
 void sound_song(void) { if(first == 1) first = 2; }
-void sound_go(void) { if(!on) return; sound_song(); if(waiting) printf("CT3DC: music begins, %d ms ready\n", sound_ms()); waiting = 0; aud_stream_wait(SONG[0], 0); aud_stream_wait(SONG[1], 0); }
+void sound_go(void) { if(!on) return; sound_song(); if(waiting) printf("CT3DC: music begins, %d ms ready\n", sound_ms()); waiting = 0; for(int s = 0; s < 2; s++) if(!ahead || s != cur) aud_stream_wait(SONG[s], 0); }
 void sound_quiet(void) {                                 /* no music and no engine: the disc is free */
     if(!on) return;
     carsound_stop(); stage_sound_stop(); sound_place(0, 0);
     if(tick) { aud_stop(tick); tick = 0; }
     sound_spin(0); sound_fountain(-1, 0, NULL, NULL); for(int k = 0; k < 4; k++) sound_loop(k, 0, NULL, NULL, NULL, 0);
     mutex_lock(&lock);
-    song_ms = fade_at = 0; frozen = 0; nlist = 0; first = 0; asked = -1; song_want = NOTHING; mute = waiting = 0;
+    song_ms = fade_at = 0; frozen = 0; nlist = 0; first = 0; asked = -1; song_want = NOTHING; mute = waiting = ahead = 0;
     stop_song(0); stop_song(1);
     say_want = say_got = long_want = load_want = 0; long_hold = 0; aud_stream_close(1);
     if(speech != FILEHND_INVALID) { fs_close(speech); speech = FILEHND_INVALID; }
@@ -128,7 +129,7 @@ void sound_city(int city, int songs) {
         static const uint32_t demo[3] = { 69127, 65599, 76999 }, ending[3] = { 113950, 114681, 116000 };
         fade_at = (songs == SOUND_DEMO ? demo : ending)[city % 3]; fade_ms = songs == SOUND_DEMO ? 7350 : 10000;
     }
-    at = tries = 0; asked = song_want = NOTHING; mute = 0; waiting = 1;
+    at = tries = 0; asked = song_want = NOTHING; mute = ahead = 0; waiting = 1;
     stop_song(0); stop_song(1);
     if(songs == SOUND_DEMO || songs == SOUND_ENDING) { nlist = 1; list[0] = (uint8_t)(city * 5 + (songs == SOUND_DEMO ? 2 : 5)); }     /* 1170F, 24EB5 */
     else if(songs >= 0 && songs < SOUND_SHUFFLE) { nlist = 3; for(int i = 0; i < 3; i++) list[i] = (uint8_t)(songs * 5 + 2 + i); }     /* 83CFB */
@@ -144,10 +145,10 @@ void sound_city(int city, int songs) {
     if(songs >= 0) first = 1; else { first = 0; play_list(); }      /* the drive begins without waiting for its song: sound_song */
     mutex_unlock(&lock);
 }
-static int song_over(void) {                                /* time for the next one: 8 s before the end when there is a list, at the end when one song repeats */
+static int song_over(void) {                                /* time to open the next one: 11 s before the end when there is a list (83CD1; sound_frame lets it begin 7.35 s before), at the end when one song repeats */
     if(!nlist || first || tries >= nlist) return 0;                  /* all files missing: silence */
     if(!plays(cur)) return 1;
-    return nlist > 1 && !plays(cur ^ 1) && aud_stream_left_ms(SONG[cur]) <= OVERLAP;
+    return nlist > 1 && !plays(cur ^ 1) && aud_stream_left_ms(SONG[cur]) <= FADE;
 }
 static int low(int s) { s = SONG[s]; return aud_stream_active(s) && aud_stream_ms(s) < LOW && aud_stream_left_ms(s) > aud_stream_ms(s); }      /* nothing to read any more at the end of a song */
 /* Stream 1 has three users: long speech (this thread), movies and the crowd (main thread, from RAM). Only the one that opened it may fill it:
@@ -171,7 +172,7 @@ void sound_io(void (*between)(void)) {
     if(load_want) { uint32_t id = load_want; load_want = 0; if(aud_vox_load(say, id)) printf("CT3DC: line %x not loaded\n", (unsigned)id); }
     int want = song_want;
     if(want != NOTHING) {
-        nlist = 0; first = 0; waiting = 0; stop_song(0); stop_song(1); song_ms = fade_at = 0;
+        nlist = 0; first = 0; waiting = ahead = 0; stop_song(0); stop_song(1); song_ms = fade_at = 0;
         if(want >= 0) {
             list[0] = (uint8_t)want; at = tries = 0; nlist = 1; play_list();
             if(tries && want != 1) { list[0] = 1; tries = 0; play_list(); }       /* a disc without bgm00, 06, 11 */
@@ -207,6 +208,7 @@ void sound_frame(const drive_info_t *d, unsigned hit, int steps) {
     if(!d) for(int k = 0; k < 4; k++) sound_loop(k, 0, NULL, NULL, NULL, 0);
     if(!d && fount) { aud_stop(fount); fount = 0; }         /* menus and results after a stage in a city */
     if(tick && now - tick_at >= 16) { aud_stop(tick); tick = 0; }
+    if(ahead && !waiting && !frozen && (!plays(cur ^ 1) || aud_stream_left_ms(SONG[cur ^ 1]) <= OVERLAP)) { ahead = 0; __sync_synchronize(); aud_stream_wait(SONG[cur], 0); }      /* 83B5E */
     for(int s = 0; s < 2; s++) aud_stream_volume(SONG[s], music_vol(s));       /* pause, end of a song; no command while nothing changes */
     aud_update();
     if(say_got) { say_h = aud_play(say, say_got, CARSOUND_2D, 128, 256, AUD_STEAL); say_got = 0; }

@@ -21,7 +21,8 @@ int  pause_step(pause_t *p, uint32_t pressed, int frames);        /* 描画1回�
 int  pause_draw(const pause_t *p, pvr_dr_state_t *dr);
 
 int  loading_draw(pvr_dr_state_t *dr);                            /* NOW LOADING の文字 (0x5E2A0)。読み込み中の動画 (0x243A0) と一緒に出す */
-int  press_draw(int step, pvr_dr_state_t *dr);                /* PRESS START。半透明リスト。題名とデモの始めから数えたステップ */
+extern int press_steps;                                          /* 0x215598: PRESS START を出す所(題名、街の動画、デモ)で進めるステップ数。どこでも 0 に戻さない */
+int  press_draw(int step, pvr_dr_state_t *dr);                /* PRESS START。半透明リスト。step = press_steps */
 int  replay_draw(pvr_dr_state_t *dr);                             /* 右上の REPLAY。HUD の素材を載せないデモ用 (viewer.c の replay_text と同じ形) */
 
 /* ---- 地図。番号はどれもステージ 0..24 (1-A..1-L 2-A..2-J 3-A 3-B S-S)、25 = EXIT、26 = CABBIE、27 = CAB (乗り物の行。MAP_RIDES がある時だけ)。open / cleared はステージ番号のビット */

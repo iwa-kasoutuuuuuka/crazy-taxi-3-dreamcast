@@ -22,6 +22,7 @@ static const float FLAT[3][3] = { { -.8879f, 0, -.4601f }, { -.2515f, .0008f, .4
 static struct { int person; uint8_t *pak; size_t size; int ntx; pvr_ptr_t tx[MAXTX]; const ctpk_texture_t *t; ct_char c; } F = { .person = -1 };
 static struct { int n, age; pvr_ptr_t tx[MAXTX]; } gone;                  /* textures a picture may still be using */
 static void *mot; static ct_motions set;
+static int fresh;                                                          /* steps since this figure came: up to 5 = from motion 0 to its dance */
 static float slide = 20, turn; static int still, seen = -1, waited, clock_;
 static int step_cursor = -1, gesture;
 
@@ -61,7 +62,7 @@ static void open_figure(int person, const void *map, size_t map_size) {
         F.ntx = (int)i + 1;
         pvr_txr_load(F.pak + h->texture_data_offset + F.t[i].offset, F.tx[i], n);
     }
-    slide = 20;
+    slide = 20; fresh = 0;
 }
 
 void fig_menu(const menu_t *m, const void *map, size_t map_size) {
@@ -87,9 +88,9 @@ void fig_menu(const menu_t *m, const void *map, size_t map_size) {
 void fig_step(const menu_t *m, int t) {
     static const uint16_t LOOP[4] = { 598, 572, 618, 425 };                 /* steps: bgm01, bgm06, bgm11, bgm00; for the PC and while the song is not heard yet */
     int p = menu_person(m);
-    if(m->screen != MENU_DRIVER || p < 0) { step_cursor = -1; slide = 20; gesture = 0; return; }
-    if(p != step_cursor) { step_cursor = p; slide = 20; }                   /* 0x6EFC9 */
-    if(F.person == p) { if(slide > P[p].x) slide -= 1; else slide = P[p].x; }
+    if(m->screen != MENU_DRIVER || p < 0) { step_cursor = -1; slide = 20; fresh = 0; gesture = 0; return; }
+    if(p != step_cursor) { step_cursor = p; slide = 20; fresh = 0; }                   /* 0x6EFC9 */
+    if(F.person == p) { if(fresh < 6) fresh++; if(slide > P[p].x) slide -= 1; else slide = P[p].x; }
     gesture = m->gesture;
     if(gesture) return;                                                     /* the dance stops where it is, the gesture takes over */
     clock_++;
@@ -157,7 +158,12 @@ int fig_draw(int p, float zq, pvr_dr_state_t *dr) {
     int n, rig;
     float now = turn * P[p].speed * (float)m->frames + 2;                   /* 0x95ED0 */
     if(gesture < 6) {
-        n = ct_motion_eval(&set, m, now, CT_MAX_CH, ch); rig = m->rig;
+        const ct_motion *z = fresh < 6 ? ct_motion_find(&set, 0) : NULL;
+        n = ct_motion_eval(&set, m, z ? 0 : now, CT_MAX_CH, ch); rig = m->rig;
+        if(z) {                                                             /* 0x7EAC0: cleared, that is motion 0; the song sets its time, the dance waits at 0 */
+            int k = ct_motion_eval(&set, z, turn * P[p].speed * (float)z->frames + 2, CT_MAX_CH, b);
+            ct_motion_blend(ch, b, fresh > 1 ? 1 - .2f * (float)(fresh - 1) : 1, n < k ? n : k, rig);
+        }
         if(gesture > 1) {                                                   /* 0x960F0: five steps from one to the other */
             int k = ct_motion_eval(&set, g, 0, CT_MAX_CH, b);
             ct_motion_blend(ch, b, .2f * (float)(gesture - 1), n < k ? n : k, rig);
