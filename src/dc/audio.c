@@ -22,6 +22,7 @@
 #endif
 #define START    8                  /* frames in the ring before key-on */
 #define HOLD     2048               /* samples left when the stream is held */
+#define SPREAD   3                  /* frames for the ring in one picture, besides those played since the last one: 12 KB of a stereo song, .5 ms. The whole ring at once takes 2.4 ms */
 #define VSIZE    32768              /* the longest voice line */
 #define VPOOL    (3 * VSIZE)        /* sound RAM for lines; more does not fit next to drive.snd, hud.snd, traf.snd, the rails and any engine bank */
 #define VLEND    (2 * SLOTS * BLK)  /* ring of the cheers right before it: also for lines while there is no crowd (aud_vox_wide) */
@@ -487,9 +488,17 @@ static void put_frame(stream *t, const uint8_t *src) {
     t->put++;
 }
 
+static int fluent;                                          /* pictures are running: the next call comes in time. Else (loading) the ring gets all there is */
+/* 1 = enough for a key-on: as much in the ring as it takes, or the first pictures' share of it with the rest at hand: 3 frames last .28 s, each picture brings 3 more */
+static int enough(const stream *t) {
+    uint32_t n = t->in - t->rdp, here = t->put - t->done;
+    if(t != &S[AUD_CHEER] && here >= SPREAD) return here + n >= START || (t->eof && t->in == t->eof);
+    return here >= START || (t->eof && t->rdp == t->eof);
+}
+
 static void pump(stream *t) {
     uint32_t fb = t->h.ch * BLK, pos = 0, c;
-    int left, more = 4;
+    int left, more = t == &S[AUD_CHEER] ? 4 : fluent ? SPREAD : SLOTS;
     aica_channel_t k = {0};
     uint64_t now = timer_ms_gettime64();
     if(t->playing) {
@@ -501,18 +510,19 @@ static void pump(stream *t) {
         /* still the place of the song before (a busy sound processor): believed, a second of the new one would be left out */
         if(now - t->t0 < 1000 && pos > (now - t->t0 + 60) * t->h.rate / 1000) return;
         if(pos >= SLOTS * FSMP) pos = SLOTS * FSMP - 1;
-        t->done += (pos / FSMP + SLOTS - t->lastslot) % SLOTS; t->lastslot = pos / FSMP;
+        c = (pos / FSMP + SLOTS - t->lastslot) % SLOTS; t->done += c; t->lastslot = pos / FSMP;
+        if(t != &S[AUD_CHEER]) more += c;       /* never less than was played: the ring only gets fuller */
         if(t->eof && t->done >= t->eof) { sstop(t); t->open = 0; return; }
         if(t->held && t->done >= t->put) { sstop(t); t->cut = 1; t->open = 0; return; }       /* held for 12 s: old data again, as above; later put - done would be negative and nothing would ever be put */
     }
     /* the frame being played is never overwritten */
-    while(t->put - t->done < SLOTS && (t != &S[AUD_CHEER] || more--)) {         /* a cheer begins in the middle of a drive: spread the copying over some pictures */
+    while(t->put - t->done < SLOTS && more-- > 0) {         /* a song or a cheer begins in the middle of a drive: spread the copying over some pictures */
         if(t->rdp != t->in) { put_frame(t, t->fifo + (t->rdp % t->size) * fb); __sync_synchronize(); t->rdp++; }
         else if(t->eof && t->put >= t->eof && t->put < t->eof + 3) put_frame(t, NULL);
         else break;
     }
     if(!t->playing) {
-        if(t->wait || t->frozen || (t->put < START && !(t->eof && t->rdp == t->eof))) return;
+        if(t->wait || t->frozen || !enough(t)) return;
         k.type = AICA_SM_ADPCM_LS; k.length = SLOTS * FSMP; k.loop = 1; k.loopend = AUD_LOOPEND(SLOTS * FSMP, 0); k.freq = t->h.rate; k.vol = t->vol * t->h.vol / 255;
         snd_sh4_to_aica_stop();
         for(c = 0; c < t->h.ch; c++) {
@@ -527,7 +537,7 @@ static void pump(stream *t) {
     left = (int)(t->put - t->done) * FSMP - (int)(pos % FSMP); t->left = left; t->seen = now;
     if(t->frozen) return;
     if(!t->held && left < HOLD) { aud_underruns++; hold(t, 1); }
-    else if(t->held && (left >= START * FSMP || (t->eof && t->rdp == t->eof))) hold(t, 0);
+    else if(t->held && enough(t) && (left >= (SPREAD - 1) * FSMP || t->eof)) hold(t, 0);
 }
 
 int aud_stream_ms(int s) {
@@ -564,9 +574,11 @@ void aud_stream_freeze(int s, int on) {
 int  aud_stream_cut(int s) { return S[s].cut; }
 
 void aud_update(void) {
+    static uint64_t was;
     uint64_t now = timer_ms_gettime64();
     int i;
     if(!ready) return;
+    fluent = now - was < 40; was = now;
     probe(now);
     for(i = 0; i < VOICES; i++) if(V[i].on && !V[i].loop && now >= V[i].end) vstop(&V[i]);
     room_step(now); more(now);

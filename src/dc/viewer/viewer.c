@@ -87,7 +87,6 @@ KOS_INIT_FLAGS(INIT_DEFAULT);
 #define dr      cd_dr
 #define cull_mode cd_cull
 
-typedef struct { float x, y, iz, w; } tv_t;             /* w <= NEAR_W: x,y are not divided */
 typedef struct { uint8_t *data; int state; } slot_t;    /* 0 empty, 1 loading, 2 ready, 3 failed */
 
 static ctpk_header_t hd;
@@ -109,7 +108,7 @@ static int cx_rule(int r) { return cx_now >= 0 && cx_stage(cx_now)->rule == r; }
 static int cx_falls(void) { return cx_now >= 0 && cx_stage(cx_now)->stage == 3; }      /* 1-D: cars fall from the sky */
 static float (*path)[3];
 static int npath; static float path_jump;                /* 1 / the longest way in x between a point of path[] and the fourth after it */
-static tv_t tv[MAX_VERTS] __attribute__((aligned(32)));
+static ctpk_vertex_t tinted[MAX_VERTS] __attribute__((aligned(32)));      /* the vertices of a mesh with the colours of this place, draw_mesh() */
 static size_t resident;
 static int failed_reads;
 static float eye[3], fwd[3], rgt[3], upv[3], far_dist;
@@ -763,44 +762,71 @@ static int draw_direct(const ctpk_chunk_t *c, const ctpk_mesh_t *m) {
     return 1;
 }
 
+static inline cv_t corner(const ctpk_vertex_t *p, float us, float vs) {
+    float x = p->x, y = p->y, z = p->z, w = 1.0f;
+    mat_trans_nodiv(x, y, z, w);
+    return (cv_t){ x, y, w, p->u * us, p->v * vs, argb(p) };
+}
+/* a strip that reaches behind the near plane: what lies in front stays a strip, only the triangles across the plane are cut.  A strip begins with an even triangle, for the winding */
+static __attribute__((noinline)) void cut_strip(const ctpk_vertex_t *vb, const uint16_t *ix, int n, float us, float vs, float zk) {
+    cv_t t[3];                                          /* the last three corners, i at t[i % 3] */
+    int open = 0;
+    for(int i = 0; i < n; i++) {
+        t[i % 3] = corner(&vb[ix[i] & CTPK_INDEX_MASK], us, vs);
+        if(i < 2) continue;
+        const cv_t *a = &t[(i - 2) % 3], *b = &t[(i - 1) % 3], *c = &t[i % 3];
+        if(a->w > NEAR_W && b->w > NEAR_W && c->w > NEAR_W && (open || !(i & 1))) {
+            if(!open) {
+                if(sent + n > CAP_HARD) return;
+                put(PVR_CMD_VERTEX, a->X / a->w, a->Y / a->w, zk / a->w, a->u, a->v, a->c); put(PVR_CMD_VERTEX, b->X / b->w, b->Y / b->w, zk / b->w, b->u, b->v, b->c);
+            }
+            open = i + 1 < n && corner(&vb[ix[i + 1] & CTPK_INDEX_MASK], us, vs).w > NEAR_W;
+            put(open ? PVR_CMD_VERTEX : PVR_CMD_VERTEX_EOL, c->X / c->w, c->Y / c->w, zk / c->w, c->u, c->v, c->c);
+            continue;
+        }
+        cv_t q[3] = { i & 1 ? *b : *a, i & 1 ? *a : *b, *c };
+        clip_tri(q, zk);
+    }
+}
 CD_NEAR static void draw_mesh(const ctpk_chunk_t *c, const ctpk_mesh_t *m) {
     if(c->magic != CTPK_READY_MAGIC) cd_ready_chunk((ctpk_chunk_t *)c);
     odd = li_on && (m->flags & CTPK_MESH_LIT) && !m->reserved;
     if((!mul_on || m->reserved) && !odd && draw_direct(c, m)) return;
     const ctpk_vertex_t *vb = (const ctpk_vertex_t *)((const uint8_t *)c + c->vertex_offset) + m->first_vertex;
     const uint16_t *ix = (const uint16_t *)((const uint8_t *)c + c->index_offset) + m->first_index, *end = ix + m->index_count;
-    int n = m->vertex_count, near = 0;
+    int n = m->vertex_count;
     float us = m->u_scale, vs = m->v_scale, zk = 1.0f + m->z_bias * 0.0004f;
     if(n > MAX_VERTS) { dropped++; return; }
-    for(int i = 0; i < n; i++) {
-        register float x __asm__("fr12") = vb[i].x, y __asm__("fr13") = vb[i].y, z __asm__("fr14") = vb[i].z, w __asm__("fr15") = 1.0f;
-        mat_trans_nodiv(x, y, z, w);
-        tv[i].w = w;
-        if(w > NEAR_W) { float q = 1.0f / w; tv[i].x = x * q; tv[i].y = y * q; tv[i].iz = q * zk; }
-        else { near++; tv[i].x = x; tv[i].y = y; }
-    }
-    if(near == n) return;
-    send_header(m);
-    tris += m->triangle_count;
-    if(!near) {
-        for(; ix < end; ix++) {
-            int k = *ix & CTPK_INDEX_MASK;
-            put((*ix & CTPK_STRIP_END) ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX, tv[k].x, tv[k].y, tv[k].iz, vb[k].u * us, vb[k].v * vs, argbx(&vb[k]));
+    if(!m->index_count) return;
+    if((mul_on && !m->reserved) || odd) {               /* first the colours, then like all the others */
+        uint32_t was = argb(vb), now;
+        lit = m->reserved != 0; now = argbx(vb);
+        for(int i = 0; i < n; i++) {
+            const ctpk_argb_t *q = (const ctpk_argb_t *)&vb[i]; ctpk_argb_t *o = (ctpk_argb_t *)&tinted[i];
+            if(argb(&vb[i]) != was) { was = argb(&vb[i]); now = argbx(&vb[i]); }
+            o[0] = q[0]; o[1] = q[1]; o[2] = q[2]; CTPK_ARGB(&tinted[i]) = now;
         }
-        return;
+        vb = tinted;
     }
-    for(int s = 0; ix < end; ix++) {
-        if(++s >= 3) {
-            cv_t t[3];
-            for(int j = 0; j < 3; j++) {
-                int k = ix[j - 2] & CTPK_INDEX_MASK, d = (s & 1) ? j : (j == 0 ? 1 : j == 1 ? 0 : 2);
-                float q = tv[k].w > NEAR_W ? tv[k].w : 1.0f;
-                t[d].X = tv[k].x * q; t[d].Y = tv[k].y * q; t[d].w = tv[k].w;
-                t[d].u = vb[k].u * us; t[d].v = vb[k].v * vs; t[d].c = argbx(&vb[k]);
-            }
-            clip_tri(t, zk);
-        }
-        if(*ix & CTPK_STRIP_END) s = 0;
+    float x = m->center[0], y = m->center[1], z = m->center[2], w = 1.0f;
+    mat_trans_nodiv(x, y, z, w);
+    if(w - m->radius * cur_scale > NEAR_W) { send_header(m); tris += m->triangle_count; cd_indexed(vb, ix, m->index_count, us, vs, zk, 0, 0); return; }
+    const uint16_t *from = ix;                          /* strips wholly in front, still to be sent */
+    int head = 0;
+    while(ix < end) {
+        const uint16_t *s = ix;
+        int front = 0, k;
+        do { const ctpk_vertex_t *p = &vb[*ix & CTPK_INDEX_MASK]; x = p->x; y = p->y; z = p->z; w = 1.0f; mat_trans_nodiv(x, y, z, w); front += w > NEAR_W; } while(!(*ix++ & CTPK_STRIP_END) && ix < end);
+        k = (int)(ix - s);
+        if(front == k) continue;
+        if((front || s > from) && !head) { head = 1; send_header(m); tris += m->triangle_count; }
+        if(s > from && sent + (s - from) <= CAP_HARD) cd_indexed(vb, from, (int)(s - from), us, vs, zk, 0, 0);
+        from = ix;
+        if(front) cut_strip(vb, s, k, us, vs, zk);
+    }
+    if(end > from) {
+        if(!head) { send_header(m); tris += m->triangle_count; }
+        if(sent + (end - from) <= CAP_HARD) cd_indexed(vb, from, (int)(end - from), us, vs, zk, 0, 0);
     }
 }
 
