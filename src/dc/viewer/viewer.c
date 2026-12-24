@@ -1944,7 +1944,8 @@ static void note_draw(void) {
 }
 
 /* PVR trouble: error interrupts (ISP memory, strip halt, vertex buffer full, OPB full, input error, input overflow) and render timeouts */
-static volatile uint32_t pvr_err, pvr_kind[6];          /* all, and each kind */
+static volatile uint32_t pvr_err;
+volatile uint32_t pvr_kind[6];          /* all, and each kind */
 static uint32_t pvr_late;
 #ifndef CT3_HOST
 static void pvr_err_count(uint32_t code, void *data) { (void)data; pvr_err++; code -= ASIC_EVT_PVR_ISP_OUTOFMEM; if(code < 6) pvr_kind[code]++; }
@@ -3563,7 +3564,8 @@ load_failed:
         zone_now = -1; if(mode) zone_bits = NULL; else zone_now = zones_at(eye);      /* the free camera sees everything */
         pvs_at(mode ? NULL : eye);
         if(cxl_on && cx_now >= 0) cxl_frame(steps - posed);
-        cd_begin(eye, fwd, rgt, upv, far_dist);
+        cd_guard = diag_var & DIAG_CLIP;
+        cd_begin(eye, fwd, rgt, upv, diag_var & DIAG_NEAR ? 1500.0f : far_dist);
         cd_collect(dir, hd.chunk_count, ready_chunk);
         { float tp[3], tr[3][3]; if(mode == 0) { drive_pose(tp, tr); li_at(tp); } else li_at(eye); li_under(cx_own() ? 3 : ci, mode == 0 && taxi_wet ? wet_y - eye[1] : 0); if(!cx_own()) { li_mall(chunk_data); li_city(cd_picked); } }
         if(mode == 0 && play.ride) pose_ride(); else if(mode == 0 && have_man) pose_man(steps - posed);
@@ -3575,9 +3577,9 @@ load_failed:
         if(mode == 0) { fx_begin(view_m, eye, rgt, upv); mark_fires(); mark_game((uint32_t)(now * 3 / 50000)); }
         pvr_scene_begin();
         pvr_dr_init(&dr);
-        begin_list(CTPK_LIST_OP, showing); sent += scenery_draw(CTPK_LIST_OP, &dr, CAP_OP - sent); if(mode == 0) { draw_car(CTPK_LIST_OP); draw_cars(CTPK_LIST_OP); draw_rail(CTPK_LIST_OP); draw_people(CTPK_LIST_OP); draw_pass(CTPK_LIST_OP); } cd_draw_city(CTPK_LIST_OP, CAP_OP); if(have_game && mode == 0) { ui_begin(&dr, UI_OP); hud_solid(); sent += ui_end() / 32; } diag_draw(&dr); pvr_list_finish();
-        begin_list(CTPK_LIST_PT, showing); sent += scenery_draw(CTPK_LIST_PT, &dr, CAP_PT - sent); if(mode == 0) { draw_car(CTPK_LIST_PT); draw_cars(CTPK_LIST_PT); draw_rail(CTPK_LIST_PT); draw_people(CTPK_LIST_PT); draw_pass(CTPK_LIST_PT); } cd_draw_city(CTPK_LIST_PT, CAP_PT); pvr_list_finish();
-        begin_list(CTPK_LIST_TR, showing); sent += scenery_draw(CTPK_LIST_TR, &dr, CAP_TR - sent); if(mode == 0) { draw_car(CTPK_LIST_TR); draw_cars(CTPK_LIST_TR); draw_rail(CTPK_LIST_TR); draw_people(CTPK_LIST_TR); draw_pass(CTPK_LIST_TR); } cd_draw_city(CTPK_LIST_TR, CAP_TR); if(mode == 0) sent += fx_draw(&dr, CAP_TR + 600 - sent); sent += li_under_draw(&dr); if(showing) sent += end_show_draw(&show, &dr, UI_TR) / 32; if(cx_now >= 0 && have_game && mode == 0 && end_loaded(END_STAGE)) sent += stage_over_draw() / 32; if(attract && !showing && mode == 0) { press_steps += steps - press_seen; press_seen = steps; sent += press_draw(press_steps, &dr) / 32; } if(rp && !showing && mode == 0) { ui_begin(&dr, UI_TR); replay_text(!attract && steps - rp_step0 < 600); ui_end(); if(tape_loaded()) sent += tape_show() / 32; } if(have_game && mode == 0) { ui_begin(&dr, UI_TR); hud_draw(&hs); if(cx_now >= 0) stage_text(); sent += ui_end() / 32; if(play.drivin) sent += tape_draw_rec(&tape, go.time, go.phase == GP_COUNTDOWN, &dr) / 32; } if(mode || (paused && !(rp && win_loaded(WIN_PAUSE))) || (attract && !win_loaded(WIN_PAUSE)) || diag_test) note_draw(); if(paused && !mode) sent += pause_draw(&pz, &dr) / 32; pvr_list_finish();
+        begin_list(CTPK_LIST_OP, showing); if(!(diag_var & DIAG_NO_OP)) { sent += scenery_draw(CTPK_LIST_OP, &dr, CAP_OP - sent); if(mode == 0) { draw_car(CTPK_LIST_OP); draw_cars(CTPK_LIST_OP); draw_rail(CTPK_LIST_OP); draw_people(CTPK_LIST_OP); draw_pass(CTPK_LIST_OP); } cd_draw_city(CTPK_LIST_OP, CAP_OP); if(have_game && mode == 0) { ui_begin(&dr, UI_OP); hud_solid(); sent += ui_end() / 32; } diag_draw(&dr); } pvr_list_finish();
+        begin_list(CTPK_LIST_PT, showing); if(!(diag_var & DIAG_NO_PT)) { sent += scenery_draw(CTPK_LIST_PT, &dr, CAP_PT - sent); if(mode == 0) { draw_car(CTPK_LIST_PT); draw_cars(CTPK_LIST_PT); draw_rail(CTPK_LIST_PT); draw_people(CTPK_LIST_PT); draw_pass(CTPK_LIST_PT); } cd_draw_city(CTPK_LIST_PT, CAP_PT); } pvr_list_finish();
+        begin_list(CTPK_LIST_TR, showing); if(!(diag_var & DIAG_NO_TR)) { sent += scenery_draw(CTPK_LIST_TR, &dr, CAP_TR - sent); if(mode == 0) { draw_car(CTPK_LIST_TR); draw_cars(CTPK_LIST_TR); draw_rail(CTPK_LIST_TR); draw_people(CTPK_LIST_TR); draw_pass(CTPK_LIST_TR); } cd_draw_city(CTPK_LIST_TR, CAP_TR); if(mode == 0) sent += fx_draw(&dr, CAP_TR + 600 - sent); sent += li_under_draw(&dr); if(showing) sent += end_show_draw(&show, &dr, UI_TR) / 32; if(cx_now >= 0 && have_game && mode == 0 && end_loaded(END_STAGE)) sent += stage_over_draw() / 32; if(attract && !showing && mode == 0) { press_steps += steps - press_seen; press_seen = steps; sent += press_draw(press_steps, &dr) / 32; } if(rp && !showing && mode == 0) { ui_begin(&dr, UI_TR); replay_text(!attract && steps - rp_step0 < 600); ui_end(); if(tape_loaded()) sent += tape_show() / 32; } if(have_game && mode == 0) { ui_begin(&dr, UI_TR); hud_draw(&hs); if(cx_now >= 0) stage_text(); sent += ui_end() / 32; if(play.drivin) sent += tape_draw_rec(&tape, go.time, go.phase == GP_COUNTDOWN, &dr) / 32; } if(mode || (paused && !(rp && win_loaded(WIN_PAUSE))) || (attract && !win_loaded(WIN_PAUSE)) || diag_test) note_draw(); if(paused && !mode) sent += pause_draw(&pz, &dr) / 32; } pvr_list_finish();
         pvr_dr_finish();
         bigscreen_upload();
         uint64_t e = timer_us_gettime64();

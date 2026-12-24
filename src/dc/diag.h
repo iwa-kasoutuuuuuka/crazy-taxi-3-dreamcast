@@ -17,6 +17,8 @@ typedef struct {
     void (*note)(const char *s);                /* the line of text at the bottom of the picture */
 } diag_calls_t;
 
+enum { DIAG_NO_OP = 1, DIAG_NO_PT = 2, DIAG_NO_TR = 4, DIAG_PRESORT = 8, DIAG_CLIP = 16, DIAG_NEAR = 32 };     /* diag_var */
+
 #ifdef CT3_HOST
 #define diag_start() ((void)0)
 #define diag_boot(s) ((void)0)
@@ -33,6 +35,9 @@ typedef struct {
 #define diag_bench_next(c, s) ((void)(c), (void)(s), 0)
 #define diag_jump 0
 #define diag_test 0
+#ifndef diag_var                                /* tests of the switches set their own */
+#define diag_var 0
+#endif
 #define diag_test_step(at) ((void)(at), 0)
 #define diag_test_frame(us) ((void)0)
 #define diag_note(s, buf, stride) 0
@@ -54,6 +59,8 @@ int  diag_bench_next(int *city, int *stage);    /* the next part, stage -1 = the
 file_t diag_opened(const char *fn, file_t f);   /* gdrom.c: every file opened; returns f */
 void diag_disc(int sector, int cnt, uint32_t us, int err);      /* gdrom.c: every command to the drive */
 extern int diag_jump;                           /* 1 = leave the drive or the menu now, the benchmark goes on */
+extern int diag_var;                            /* how the pictures of the measuring run differ from the normal ones, to find what raises the PVR errors; 0 outside of it */
+extern volatile uint32_t pvr_kind[6];           /* viewer.c: error interrupts of the PVR by kind */
 extern int diag_test;                           /* 1 = the measuring run drives: one step in every picture, nothing adapts itself to the load */
 int  diag_test_step(const float **at);          /* before every step of it: 1 = put the car on at[0..2], looking along at[3], at[4]; 2 = the step after that; 0 = full throttle; -1 = wait for the start of the round */
 void diag_test_frame(uint32_t us);              /* after every picture of it: what it cost the processor, without waiting */

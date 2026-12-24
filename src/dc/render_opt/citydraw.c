@@ -573,6 +573,9 @@ CD_NEAR void cd_indexed(const ctpk_vertex_t *vb, const uint16_t *ix, int n, floa
 /* ---------------------------------------------------------------- near-plane path */
 typedef struct { float X, Y, w, u, v; uint32_t c, out; } cv_t;             /* out: on which sides of the picture the vertex lies outside, see slow_strips(); BEHIND = not in front of the near plane */
 #define BEHIND 16u
+#define WIDE   32u                      /* far beside the picture; only with cd_guard */
+#define GUARD  1000.0f
+int cd_guard;
 
 static uint32_t mixc(uint32_t a, uint32_t b, float t) {
     uint32_t r = 0;
@@ -587,10 +590,36 @@ static inline void put_cv(uint32_t cmd, const cv_t *p, float zk) { float q = frs
     else put(cmd, p->X * q, p->Y * q, q * zk, p->u, p->v, p->c, 0);
 }
 
+/* a polygon in front of the near plane against x = -GUARD .. 640 + GUARD, y = -GUARD .. 480 + GUARD, then a strip */
+static __attribute__((noinline)) void guard_cut(const cv_t *p, int n, float zk) {
+    cv_t a[8], b[8], *in = a, *out = b;
+    memcpy(a, p, n * sizeof(*p));
+    for(int k = 0; k < 4 && n; k++) {
+        #define SIDE(v) (k == 0 ? (v)->X + GUARD * (v)->w : k == 1 ? (640.0f + GUARD) * (v)->w - (v)->X : k == 2 ? (v)->Y + GUARD * (v)->w : (480.0f + GUARD) * (v)->w - (v)->Y)
+        int m = 0;
+        for(int i = 0; i < n; i++) {
+            const cv_t *c = &in[i], *d = &in[i + 1 < n ? i + 1 : 0];
+            float s = SIDE(c), t = SIDE(d);
+            if(s >= 0) out[m++] = *c;
+            if((s >= 0) != (t >= 0)) {
+                float f = s / (s - t);
+                cv_t *o = &out[m++];
+                o->X = c->X + (d->X - c->X) * f; o->Y = c->Y + (d->Y - c->Y) * f; o->w = c->w + (d->w - c->w) * f;
+                o->u = c->u + (d->u - c->u) * f; o->v = c->v + (d->v - c->v) * f; o->c = mixc(c->c, d->c, f); o->out = 0;
+            }
+        }
+        #undef SIDE
+        cv_t *h = in; in = out; out = h; n = m;
+    }
+    if(n < 3) return;
+    for(int i = 0; i < n; i++) put_cv(i == n - 1 ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX, &in[i & 1 ? (i + 1) / 2 : i ? n - i / 2 : 0], zk);
+}
+
 static void clip_tri(const cv_t *const in[3], float zk) {
     cv_t o[4];
     int n = 0, f = (in[0]->w > NEAR_W) + (in[1]->w > NEAR_W) + (in[2]->w > NEAR_W);
     if(!f) return;
+    if(f == 3 && cd_guard) { const cv_t q[3] = { *in[0], *in[1], *in[2] }; guard_cut(q, 3, zk); return; }
     if(f == 3) { put_cv(PVR_CMD_VERTEX, in[0], zk); put_cv(PVR_CMD_VERTEX, in[1], zk); put_cv(PVR_CMD_VERTEX_EOL, in[2], zk); return; }
     for(int i = 0; i < 3; i++) {
         const cv_t *a = in[i], *b = in[(i + 1) % 3];
@@ -602,6 +631,7 @@ static void clip_tri(const cv_t *const in[3], float zk) {
         }
     }
     if(n < 3) return;
+    if(cd_guard) { guard_cut(o, n, zk); return; }
     static const uint8_t ord[2][4] = { { 0, 1, 2, 0 }, { 0, 1, 3, 2 } };       /* polygon -> strip */
     for(int i = 0; i < n; i++) put_cv(i == n - 1 ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX, &o[ord[n == 4][i]], zk);
 }
@@ -615,18 +645,18 @@ static __attribute__((noinline)) int over(int n, int cap) { return !cd_more || c
 #define BESIDE(all, any) (all)
 #endif
 /* one strip.  A triangle with all corners outside of the same side is not in the picture (this also holds for corners behind the eye); the others in front of the near plane stay strips */
-static void piece(const cv_t *t, int n, uint32_t any, float zk, int cap) {
+static inline __attribute__((always_inline)) void piece(const cv_t *t, int n, uint32_t any, float zk, int cap, const uint32_t cut) {      /* cut: vertices with these marks are looked at one by one */
     if(cd_stat.sent + 4 * n > cap && over(4 * n, cap)) { cd_stat.dropped++; return; }
-    if(!(any & BEHIND)) { for(int i = 0; i < n; i++) put_cv(i == n - 1 ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX, &t[i], zk); return; }
+    if(!(any & cut)) { for(int i = 0; i < n; i++) put_cv(i == n - 1 ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX, &t[i], zk); return; }
     for(int i = 2; i < n; i++) {
-        if(t[i - 2].out & t[i - 1].out & t[i].out) continue;
-        if((i & 1) || ((t[i - 2].out | t[i - 1].out | t[i].out) & BEHIND)) {
+        if(t[i - 2].out & t[i - 1].out & t[i].out & ~WIDE) continue;
+        if((i & 1) || ((t[i - 2].out | t[i - 1].out | t[i].out) & cut)) {
             const cv_t *a[3] = { &t[i - 2 + (i & 1)], &t[i - 1 - (i & 1)], &t[i] };
             clip_tri(a, zk);
             continue;
         }
         int j = i;
-        while(j + 1 < n && !(t[j + 1].out & BEHIND) && !(t[j - 1].out & t[j].out & t[j + 1].out)) j++;
+        while(j + 1 < n && !(t[j + 1].out & cut) && !(t[j - 1].out & t[j].out & t[j + 1].out)) j++;
         for(int k = i - 2; k <= j; k++) put_cv(k == j ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX, &t[k], zk);
         i = j;
     }
@@ -637,11 +667,12 @@ static inline void dress(cv_t *t, const ctpk2_vertex_t *p, int n, float us, floa
     const int tint = odd == 1;
     for(; n; n--, p++, t++) { t->u = p->u * us; t->v = p->v * vs; t->c = tint ? li_mul(p->argb) : p->argb; }
 }
-static __attribute__((noinline)) void slow_strips(const ctpk2_vertex_t *p, int n, float us, float vs, float zk, int cap) {
+static inline __attribute__((always_inline)) void strips(const ctpk2_vertex_t *p, int n, float us, float vs, float zk, int cap, const int guard) {
+    const uint32_t cut = guard ? BEHIND | WIDE : BEHIND;
     static cv_t t[MAX_STRIP];
     const ctpk2_vertex_t *from = p;                     /* t[0] */
     cv_t *q = t;
-    uint32_t all = ~0u, any = 0;
+    uint32_t all = ~WIDE, any = 0;
     cd_stat.slow += n;
     for(; n; n--) {
         float x = p->x, y = p->y, z = p->z, w = 1.0f;
@@ -649,14 +680,18 @@ static __attribute__((noinline)) void slow_strips(const ctpk2_vertex_t *p, int n
         p++;
         mat_trans_nodiv(x, y, z, w);
         uint32_t o = (x < 0.0f ? 1u : 0u) | (x > 640.0f * w ? 2u : 0u) | (y < 0.0f ? 4u : 0u) | (y > 480.0f * w ? 8u : 0u) | (w > NEAR_W ? 0u : BEHIND);
+        if(guard && w > NEAR_W && (x < -GUARD * w || x > (640.0f + GUARD) * w || y < -GUARD * w || y > (480.0f + GUARD) * w)) o |= WIDE;
         q->X = x; q->Y = y; q->w = w; q->out = o; q++; all &= o; any |= o;
-        if(last) { if(!BESIDE(all, any)) { dress(t, from, q - t, us, vs); piece(t, q - t, any, zk, cap); } q = t; from = p; all = ~0u; any = 0; }
+        if(last) { if(!BESIDE(all, any)) { dress(t, from, q - t, us, vs); piece(t, q - t, any, zk, cap, cut); } q = t; from = p; all = ~WIDE; any = 0; }
         else if(q == t + MAX_STRIP) {                   /* an even number of vertices keeps the winding */
-            if(!BESIDE(all, any)) { dress(t, from, MAX_STRIP, us, vs); piece(t, MAX_STRIP, any, zk, cap); }
-            t[0] = q[-2]; t[1] = q[-1]; q = t + 2; from = p - 2; all = t[0].out & t[1].out; any = t[0].out | t[1].out;
+            if(!BESIDE(all, any)) { dress(t, from, MAX_STRIP, us, vs); piece(t, MAX_STRIP, any, zk, cap, cut); }
+            t[0] = q[-2]; t[1] = q[-1]; q = t + 2; from = p - 2; all = t[0].out & t[1].out & ~WIDE; any = t[0].out | t[1].out;
         }
     }
 }
+
+static __attribute__((noinline)) void slow_strips(const ctpk2_vertex_t *p, int n, float us, float vs, float zk, int cap) { strips(p, n, us, vs, zk, cap, 0); }
+static __attribute__((noinline, cold)) void slow_strips_guard(const ctpk2_vertex_t *p, int n, float us, float vs, float zk, int cap) { strips(p, n, us, vs, zk, cap, 1); }
 
 /* ---------------------------------------------------------------- culling */
 enum { OUT = 0, CUT = 1, NEAR = 2, INSIDE = 4 };        /* CUT: crosses a side plane; NEAR: may cross the near plane */
@@ -1177,6 +1212,7 @@ static __attribute__((noinline)) void mesh_careful(const job_t *j, const ctpk2_m
             z = r + 1;
             if(tight && cd_stat.sent + one + 8 > j->cap && over(one + 8, j->cap)) { cd_stat.dropped++; continue; }
             if(first) { header(j->list, q); start = cd_stat.sent; first = 0; }
+            if(cd_guard) { slow_strips_guard(r->v, one, us, vs, zk, j->cap); continue; }
             if(r->n < 0 || odd) { slow(r->v, one, us, vs, zk, j->cap); continue; }
             if(tight) n = one; else for(z = r; z->n > 0; z++) n += z->n;
             if(cd_stat.sent + n + 8 > j->cap && over(n + 8, j->cap)) { cd_stat.dropped++; continue; }      /* slow() makes up to 4 vertices of a cut triangle: more than nverts said */
@@ -1188,6 +1224,17 @@ static __attribute__((noinline)) void mesh_careful(const job_t *j, const ctpk2_m
     if(!first) cd_stat.tris += (int)(((uint32_t)(cd_stat.sent - start) * (lit ? 0xa000u : q->tri_ratio)) >> 16);
 }
 
+static __attribute__((noinline, cold)) void draw_chunk_guard(const ctpk2_chunk_t *c, int list, const float e[3], float s, int cap) {        /* cd_guard: every mesh through mesh_careful() */
+    const ctpk2_mesh_t *m = (const ctpk2_mesh_t *)(c + 1) + (list == 0 ? 0 : list == 1 ? c->op_count : c->op_count + c->pt_count);
+    const job_t j = { (const ctpk2_cluster_t *)((const uint8_t *)c + c->cluster_offset), (const ctpk2_vertex_t *)((const uint8_t *)c + c->vertex_offset), e, s, list, cap };
+    int left = list == 0 ? c->op_count : list == 1 ? c->pt_count : c->tr_count;
+    cd_stat.meshes += left;
+    while(left) {
+        int batch = left > MAX_SEEN ? MAX_SEEN : left, n = pick(m, batch, s);
+        m += batch; left -= batch; cd_stat.meshes_in += n;
+        for(int i = 0; i < n; i++) mesh_careful(&j, seen[i].m, seen[i].in, NULL);
+    }
+}
 CD_NEAR static void draw_chunk(const ctpk2_chunk_t *c, int list, const float e[3], float s, int cap) {
     const ctpk2_mesh_t *m = (const ctpk2_mesh_t *)(c + 1);
     const job_t j = { (const ctpk2_cluster_t *)((const uint8_t *)c + c->cluster_offset), (const ctpk2_vertex_t *)((const uint8_t *)c + c->vertex_offset), e, s, list, cap };
@@ -1247,7 +1294,7 @@ CD_NEAR void cd_draw_chunk(const void *chunk, int list, const float rot[3][3], c
     float o[3] = { eye[0] - pos[0], eye[1] - pos[1], eye[2] - pos[2] }, k = 1.0f / scale, e[3] = { dot3(o, rot[0]) * k, dot3(o, rot[1]) * k, dot3(o, rot[2]) * k };
     cd_matrix(rot, pos, scale);
     last_hdr[0] = 0;
-    draw_chunk(chunk, list, e, scale, cap);
+    if(cd_guard) draw_chunk_guard(chunk, list, e, scale, cap); else draw_chunk(chunk, list, e, scale, cap);
     last_hdr[0] = 0;
 }
 
@@ -1262,7 +1309,7 @@ CD_NEAR void cd_draw_city(int list, int cap) {
         float k = 1.0f / d->scale, e[3] = { (eye[0] - d->origin[0]) * k, (eye[1] - d->origin[1]) * k, (eye[2] - d->origin[2]) * k };
         cd_matrix(same, d->origin, d->scale);
         if(cd_stat.sent + 2000 > cap && cd_more) cap = cd_more(cap);
-        draw_chunk(c, list, e, d->scale, cap);
+        if(cd_guard) draw_chunk_guard(c, list, e, d->scale, cap); else draw_chunk(c, list, e, d->scale, cap);
     }
     last_hdr[0] = 0;
 }
