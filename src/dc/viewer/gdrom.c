@@ -100,6 +100,58 @@ void boot_end(void) {
     on = fresh = 0; crash_hint = "";
 }
 
+/* ---------------------------------------------------------------- every command of the drive (-Wl,--wrap=syscall_gdrom_send_command, syscall_gdrom_check_command).  docs/LOAD.md
+ * The BIOS tells once how a command ended, afterwards only "no such command", and KallistiOS takes that for success: during a DMA the interrupt hears the answer, the thread it wakes asks
+ * again, and a read broken off by the lid counts as good. Here the last answer is kept with its number and given again.
+ * KallistiOS also waits for ever. After the limit the command is broken off, a second later the drive is reset; whoever waits gets an error and tries again (ra_drive).
+ * One command at a time: KallistiOS holds its lock from the sending to the end. No streams (CMD_*_STREAM) in this program: they would need another limit.
+ * A BIOS call that does not come back cannot be ended from here */
+#define LIMIT      20000                                /* ms, and 4 for every sector: 0.5 MB/s */
+#define LIMIT_INIT 8000                                 /* and the second for the reset: KallistiOS gives up after 10 s, breaks off with its lock held, which takes the lock again, and hangs */
+static volatile uint32_t cmd, since, limit, end_cmd, seen_ms, turns; static volatile int broken, was_reset, end_r; static int32_t end_st[4];
+uint32_t __real_syscall_gdrom_send_command(uint32_t c, void *p);
+uint32_t __wrap_syscall_gdrom_send_command(uint32_t c, void *p);
+int __real_syscall_gdrom_check_command(uint32_t h, int32_t st[4]);
+int __wrap_syscall_gdrom_check_command(uint32_t h, int32_t st[4]);
+/* the first command comes before main() with interrupts off: the clock of KallistiOS then runs through the same second again and again */
+static uint32_t clock_ms(void) {
+    uint32_t t = (uint32_t)timer_ms_gettime64(), s = seen_ms;
+    if(t < s && s - t > 500) turns += 1000;             /* less: an interrupt has looked meanwhile */
+    seen_ms = t;
+    return t + turns;
+}
+uint32_t __wrap_syscall_gdrom_send_command(uint32_t c, void *p) {
+    cmd = end_cmd = 0;                                  /* the numbers begin again after a reset */
+    uint32_t h = __real_syscall_gdrom_send_command(c, p);
+    if((int)h > 0) {
+        broken = 0; since = clock_ms();
+        limit = c == CMD_INIT ? LIMIT_INIT : LIMIT + (c == CMD_DMAREAD || c == CMD_PIOREAD ? 4 * ((const uint32_t *)p)[1] : 0);
+        cmd = h;
+    }
+    return h;
+}
+int __wrap_syscall_gdrom_check_command(uint32_t h, int32_t st[4]) {      /* also in the interrupt */
+    const int mine = h && h == cmd;
+    if(mine) {
+        uint32_t t = clock_ms() - since;
+        if(t > 3000) crash_patience(30);                /* this wait has its own end */
+        if(!broken && t > limit) { broken = 1; syscall_gdrom_abort_command(h); syscall_gdrom_exec_server(); }
+        else if(broken == 1 && t > limit + 1000) { broken = 2; was_reset = 1; syscall_gdrom_reset(); syscall_gdrom_init(); }
+    }
+    int irq = irq_disable(), r;                         /* between the answer and its place here nobody else may ask */
+    if(h && h == end_cmd) { memcpy(st, end_st, sizeof(end_st)); r = end_r; }
+    else {
+        r = __real_syscall_gdrom_check_command(h, st);
+        if(mine && broken == 2) r = FAILED;             /* after the reset nobody knows it any more */
+        if(mine && r != BUSY && r != PROCESSING && r != STREAMING) {
+            if(broken) { st[0] = 0; r = FAILED; }       /* broken off: not read, whatever the BIOS says */
+            memcpy(end_st, st, sizeof(end_st)); end_r = r; end_cmd = h; cmd = 0;
+        }
+    }
+    irq_restore(irq);
+    return r;
+}
+
 /* The file system's block cache is not safe with two threads: a read takes a block number under the lock and copies from the block after giving the lock
  * back; the disc thread and the game thread both read files.  One of them at a time (-Wl,--wrap=fs_open, fs_read) */
 static mutex_t disc_lock = RECURSIVE_MUTEX_INITIALIZER;
