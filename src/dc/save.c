@@ -96,6 +96,7 @@ SaveVmu save_vmu_store(int port, int unit, SaveData *d, const uint16_t pal[16], 
     if(save_encode(d, raw, sizeof raw) != (size_t)size || vmu_pkg_build(&p, &out, &len) < 0) { d->serial = serial; return SV_IO; }
     if(save_vmu_check && !save_vmu_check(was, &old)) { free(out); d->serial = serial; return SV_CHANGED; }
     r = s.found[w] ? shared(v, NAME[w]) : 0;
+    if(r > 0 && s.e[w] == SAVE_OK && vmufs_free_blocks(v) < need) r = 0;      /* 中身が正しければブロックは自分の物。空きが足りないカードで見出しを消すと、もう保存できない */
     if(r < 0 || (r && drop_entry(v, NAME[w], 0))) { free(out); d->serial = serial; return SV_IO; }
     r = vmufs_write(v, NAME[w], out, len, VMUFS_OVERWRITE);
     if((r == -3 || r == -4) && save_vmu_check && !save_vmu_check(was, &old)) { free(out); d->serial = serial; return SV_CHANGED; }      /* カードが替わっていないか、もう一度 */

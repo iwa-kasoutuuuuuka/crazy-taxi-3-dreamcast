@@ -312,7 +312,7 @@ static int set_machine(const char *s) {
 #endif
     else if(!strncmp(s, "card", 4) && isdigit((unsigned char)s[4])) {
         card_t *c = &C[s[4] - '0']; const char *v = s + 6;
-        if(!strcmp(v, "plug")) c->plug = 1; else if(!strcmp(v, "unplug")) c->plug = 0; else if(!strcmp(v, "pull")) c->pull = 1; else if(!strncmp(v, "free", 4)) c->freeb = atoi(v + 4); else if(!strcmp(v, "rderr")) c->rderr = 1; else if(!strcmp(v, "ok")) c->rderr = c->wrerr = 0;
+        if(!strcmp(v, "plug")) { c->pull = 0; c->plug = 1; } else if(!strcmp(v, "unplug")) c->plug = 0; else if(!strcmp(v, "pull")) c->pull = 1; else if(!strncmp(v, "free", 4)) c->freeb = atoi(v + 4); else if(!strcmp(v, "rderr")) c->rderr = 1; else if(!strcmp(v, "ok")) c->rderr = c->wrerr = 0;
         else if(!strncmp(v, "wrerr", 5)) c->wrerr = atoi(v + 5); else if(!strcmp(v, "garble")) for(int i = 0; i < 2; i++) { if(c->on[i]) memset(c->d[i] + 700, 0x5a, 64); } else if(!strcmp(v, "empty")) { memset(c->on, 0, sizeof c->on); c->freeb = 200; } else if(!strcmp(v, "swap")) { card_t t = C[0]; C[0] = C[1]; C[1] = t; C[0].plug = 1; C[1].plug = 0; }     /* another card in the same place; the first one waits in C[1] */
         else if(!strncmp(v, "ver", 3)) { for(int i = 0; i < 2; i++) if(c->on[i]) c->d[i][640 + 4] = (uint8_t)atoi(v + 3); }     /* number of the format */
         else return 0; }
