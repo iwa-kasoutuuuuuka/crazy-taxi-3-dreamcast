@@ -241,6 +241,7 @@ static void stored(void) {
     size_t h = largest(); if(h < hole_min) hole_min = h, hole_at = frame + 1;
     if(sp_now[0] > opb_room) { static int said; if(!said++) check("tile lists: %zu bytes of spare blocks wanted, %zu there", sp_now[0], opb_room); }
 }
+uint32_t host_vbuf(void) { stored(); return (uint32_t)st_now[0]; }
 static void memory_file(void) {
     char b[600]; snprintf(b, sizeof b, "%s/memory.txt", out); FILE *f = fopen(b, "w"); if(!f) return;
     fprintf(f, "stored %zu %zu %zu %zu %zu at %d\nspare %zu %zu %zu %zu %zu at %d\nspace %zu\nlowest %zu hole %zu at %d\nsmallest_hole_drawing %zu at %d\n", st_max[0], st_max[1], st_max[2], st_max[3], st_max[4], st_at, sp_max[0], sp_max[1], sp_max[2], sp_max[3], sp_max[4], sp_at, vlimit, vlow, low_hole, low_at, hole_min, hole_at);

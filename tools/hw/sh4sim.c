@@ -33,7 +33,7 @@ static double HK = 1.0;         /* factor for the assumed costs of replaced call
 static int perfect;             /* 1 = no cache misses */
 
 static u8 *ram; static u8 vram[8 << 20]; static u32 mmr[1 << 14];
-static u32 sq[16];
+static u32 sq[16]; static u32 ta_now;
 static u32 text0, text1;
 static FILE *lg; static const char *prefix, *data; static char start_txt[17] = "ac";
 
@@ -187,6 +187,7 @@ static u8 *io(u32 a) {
     static u32 dummy[2];
     if(a >= 0xe0000000u && a < 0xe4000000u) return (u8 *)sq + (a & 63);
     if((a & 0x1f800000) == 0x04000000 || (a & 0x1f800000) == 0x05000000) return vram + (a & 0x7fffff);
+    if((a & 0x1fffffff) == 0x005f8138) { dummy[0] = ta_now; return (u8 *)dummy; }          /* what the chip has stored of the picture: 26 bytes for 32, the usual share (docs/GPU.md 12) */
     if(bad_io++ < 60) fprintf(lg, "IO %08x pc %08x %s\n", a, C->pc, C->pc >= text0 && C->pc < text1 ? SY[fidx[(C->pc - text0) >> 1]].name : "?");
     dummy[0] = dummy[1] = 0; return (u8 *)dummy;
 }
@@ -225,7 +226,7 @@ static void sqflush(u32 a) {
 #ifdef SH4_STRICT
     last_sq = a;
 #endif
-    if(in_scene && tn + 32 <= sizeof(ta)) { memcpy(ta + tn, sq + q * 8, 32); tn += 32; }
+    if(in_scene && tn + 32 <= sizeof(ta)) { memcpy(ta + tn, sq + q * 8, 32); tn += 32; ta_now = (u32)(tn / 32 * 26); }
 }
 
 /* ---- statistics */

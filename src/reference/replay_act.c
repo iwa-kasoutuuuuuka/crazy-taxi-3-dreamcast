@@ -65,20 +65,30 @@ static void begin(RpaRec *r, uint32_t t) {                            /* 新し�
     for(i = 0; i < RPA_MAX; i++) if(r->s[i].on) { int n = o.n; car(&o, i, &r->s[i], b->org); if(o.over) { o.over = 0; o.n = n; memset(o.p + n, 0, (size_t)(RPA_BLOCK - n)); r->s[i].on = 0; r->lost++; continue; } b->snap++; restart(&r->s[i], 0); }
     r->used = o.n; b->bytes = (uint16_t)o.n;
 }
+/* 1回の標本。車を何回かに分けて見られるように、途中の状態を持つ。結果は一度に見た時と同じ */
+static struct {
+    RpaRec *r; const RpaCar *c; float eye[3]; uint32_t t, at, keys, news, lost; Out o; int n, i, next, ngone, used, kept, quota;
+    uint8_t gone[RPA_MAX], took[RPA_MAX * 2], on[RPA_MAX]; RpaSlot keep[RPA_MAX];
+} J;
 int rpaRecInit(RpaRec *r, void *mem, size_t bytes) {
+    if(J.r == r) J.r = NULL;
     memset(r, 0, sizeof *r); if(!mem || (uintptr_t)mem & 3 || bytes / RPA_BLOCK < 2) return 0;
     r->mem = mem; r->cap = (uint32_t)(bytes / RPA_BLOCK); return (int)r->cap;
 }
-static int sample(RpaRec *r, uint32_t t, const float eye[3], const RpaCar *c, int n) {     /* 0 = 区画に入らない */
-    Out o; int i, k, ngone = 0; uint8_t gone[RPA_MAX]; const RpaBlock *b = (const RpaBlock *)(const void *)cur(r); const int32_t tb = (int32_t)(t - b->first); uint8_t took[RPA_MAX * 2];
-    if(tb > 30000) return 0;
-    o.p = cur(r); o.n = r->used; o.max = RPA_BLOCK; o.over = 0; memset(took, 0, sizeof took); if(n > RPA_MAX * 2) n = RPA_MAX * 2;
-    for(i = 0; i < RPA_MAX; i++) {
+static void first(RpaRec *r) {
+    J.o.p = cur(r); J.o.n = r->used; J.o.max = RPA_BLOCK; J.o.over = 0; J.i = J.next = J.ngone = 0; memset(J.took, 0, sizeof J.took);
+}
+static void look(RpaRec *r, int most) {                               /* most = 見る車の数 */
+    const RpaCar *const c = J.c; const float *const eye = J.eye; const int n = J.n; int k, next = J.next; uint8_t *const took = J.took;
+    const RpaBlock *b = (const RpaBlock *)(const void *)cur(r); const int32_t tb = (int32_t)(J.t - b->first);
+    for(; J.i < RPA_MAX && most > 0; J.i++) {
+        const int i = J.i;
         RpaSlot *s = &r->s[i]; int32_t q[4]; int8_t qq[4] = { 0, 0, 0, 0 }; int fl, need; float tol[4], d, x;
         if(!s->on) continue;
-        for(k = 0; k < n; k++) if(!took[k] && c[k].id == s->id) break;
-        if(k == n) { if((int32_t)(r->last - b->first) > s->kt) point(r, &o, i, r->last); gone[ngone++] = (uint8_t)i; s->on = 0; continue; }
-        took[k] = 1; fl = c[k].flags & 31; d = 0;
+        most--;
+        if(next < n && c[next].id == s->id) k = next; else for(k = 0; k < n; k++) if(c[k].id == s->id) break;      /* 番号は1台に1つ。たいてい前の車の次に居る */
+        if(k == n) { if((int32_t)(r->last - b->first) > s->kt) point(r, &J.o, i, r->last); J.gone[J.ngone++] = (uint8_t)i; s->on = 0; continue; }
+        took[k] = 1; next = k + 1; fl = c[k].flags & 31; d = 0;
         for(int j = 0; j < 3; j++) { q[j] = half(c[k].pos[j]); x = c[k].pos[j] - eye[j]; d += x * x; }
         d = sqrtf(d); x = d * (1.f / 120.f); x = x > 1.f ? x < 8.f ? x : 8.f : 1.f; tol[0] = tol[1] = tol[2] = 2.f * x; tol[3] = 6.f + 1.f * x;      /* 1/2 単位、1/1024 周: 0.1〜0.8m、2.5〜5度 */
         if(fl & RPA_FREE) { toQ(&c[k], qq); q[3] = 0; }
@@ -86,7 +96,7 @@ static int sample(RpaRec *r, uint32_t t, const float eye[3], const RpaCar *c, in
         /* 前の点から今の位置まで直線にしてよいか */
         need = fl != s->flags || tb - s->kt > 250 || ((fl & RPA_FREE) && tb - s->kt > 2);
         for(int j = 0; j < 4 && !need; j++) { float sl = (float)(j < 3 ? q[j] - s->key[j] : yawDiff(q[3], s->key[3])) / (float)(tb - s->kt); need = sl < s->lo[j] || sl > s->hi[j]; }
-        if(need) { s->now = (uint8_t)fl; if((fl ^ s->flags) & RPA_FREE) { memcpy(s->pq, qq, 4); if(!(fl & RPA_FREE)) s->prev[3] = q[3]; } point(r, &o, i, r->last); }
+        if(need) { s->now = (uint8_t)fl; if((fl ^ s->flags) & RPA_FREE) { memcpy(s->pq, qq, 4); if(!(fl & RPA_FREE)) s->prev[3] = q[3]; } point(r, &J.o, i, r->last); }
         for(int j = 0; j < 4; j++) {
             float w = 1.f / (float)(tb - s->kt), v = (float)(j < 3 ? q[j] - s->key[j] : yawDiff(q[3], s->key[3])), a = (v - tol[j]) * w, e = (v + tol[j]) * w;
             if(a > s->lo[j]) s->lo[j] = a;
@@ -94,8 +104,13 @@ static int sample(RpaRec *r, uint32_t t, const float eye[3], const RpaCar *c, in
         }
         memcpy(s->prev, q, sizeof q); memcpy(s->pq, qq, 4);
     }
-    for(i = 0; i < ngone; i++) { clock(r, &o, t); put(&o, 0x80 | gone[i]); }
-    for(k = 0; k < n && !o.over; k++) if(!took[k]) {
+    J.next = next;
+}
+static int last(RpaRec *r) {                                          /* 消えた車と新しい車。0 = 区画に入らない */
+    const RpaCar *const c = J.c; const uint32_t t = J.t; const int n = J.n; int i, k; Out o = J.o;
+    const RpaBlock *b = (const RpaBlock *)(const void *)cur(r); const int32_t tb = (int32_t)(t - b->first);
+    for(i = 0; i < J.ngone; i++) { clock(r, &o, t); put(&o, 0x80 | J.gone[i]); }
+    for(k = 0; k < n && !o.over; k++) if(!J.took[k]) {
         RpaSlot *s; for(i = 0; i < RPA_MAX && r->s[i].on; i++) {}
         if(i == RPA_MAX) { r->lost++; break; }
         s = &r->s[i]; memset(s, 0, sizeof *s); s->on = 1; s->id = c[k].id; s->type = c[k].type & 31; s->variant = c[k].variant < -1 ? -1 : c[k].variant > 14 ? 14 : c[k].variant; s->color = c[k].color < -1 ? -1 : c[k].color > 254 ? 254 : c[k].color; s->now = c[k].flags & 31;
@@ -106,24 +121,34 @@ static int sample(RpaRec *r, uint32_t t, const float eye[3], const RpaCar *c, in
     if(o.over) return 0;
     r->used = o.n; ((RpaBlock *)(void *)cur(r))->bytes = (uint16_t)o.n; return 1;
 }
-void rpaRecTick(RpaRec *r, uint32_t tick, const float eye[3], const RpaCar *c, int n) {
+static void finish(RpaRec *r) {
+    if(J.r != r) return;
+    J.r = NULL;
+    look(r, RPA_MAX);
+    if(!last(r) && J.kept) {
+        for(int i = 0; i < RPA_MAX; i++) if(J.on[i]) r->s[i] = J.keep[i]; else r->s[i].on = 0;
+        r->at = J.at; r->keys = J.keys; r->news = J.news; r->lost = J.lost; memset(cur(r) + J.used, 0, (size_t)(RPA_BLOCK - J.used));
+        begin(r, r->last); first(r); look(r, RPA_MAX); last(r);
+    }
+    r->last = J.t;
+}
+void rpaRecStart(RpaRec *r, uint32_t tick, const float eye[3], const RpaCar *c, int n) {
     uint32_t t = tick / RPA_STEP;
+    if(J.r) finish(J.r);
     if(!r->mem || tick % RPA_STEP) return;
     if(r->have && t != r->last + 1) { int i; if(t <= r->last) return; for(i = 0; i < RPA_MAX; i++) r->s[i].on = 0; r->have = 0; }     /* 間が空いた */
     if(!r->have) { begin(r, t); r->last = t; r->have = 1; }
     if(n < 0) n = 0;
     int live = 0, i; for(i = 0; i < RPA_MAX; i++) live += r->s[i].on;
-    if(t - ((const RpaBlock *)(const void *)cur(r))->first <= 30000 && r->used + 40 + (n + live) * 24 <= RPA_BLOCK) sample(r, t, eye, c, n);       /* 1台は多くて 24 バイト */
-    else {                                                            /* 入らないかもしれない: 戻せるように写しておく */
-        RpaSlot keep[RPA_MAX]; uint32_t at = r->at, a = r->keys, b = r->news, l = r->lost; const int used = r->used; memcpy(keep, r->s, sizeof keep);
-        if(!sample(r, t, eye, c, n)) {
-            memcpy(r->s, keep, sizeof keep); r->at = at; r->keys = a; r->news = b; r->lost = l; memset(cur(r) + used, 0, (size_t)(RPA_BLOCK - used));
-            begin(r, r->last); sample(r, t, eye, c, n);
-        }
-    }
-    r->last = t;
+    if(t - ((const RpaBlock *)(const void *)cur(r))->first > 30000) begin(r, r->last);
+    J.r = r; J.t = t; J.c = c; J.n = n > RPA_MAX * 2 ? RPA_MAX * 2 : n; memcpy(J.eye, eye, sizeof J.eye); J.quota = live / 3 + 1; first(r);
+    J.kept = r->used + 40 + (n + live) * 24 > RPA_BLOCK;              /* 1台は多くて 24 バイト。入らないかもしれない: 戻せるように写しておく(空きの中身は読まれない) */
+    if(J.kept) { J.at = r->at; J.keys = r->keys; J.news = r->news; J.lost = r->lost; J.used = r->used; for(i = 0; i < RPA_MAX; i++) if((J.on[i] = r->s[i].on) != 0) J.keep[i] = r->s[i]; }
 }
-void rpaRecEnd(RpaRec *r) { if(r->mem && r->have) { int i; begin(r, r->last); for(i = 0; i < RPA_MAX; i++) r->s[i].on = 0; r->have = 0; } }
+void rpaRecMore(RpaRec *r) { if(J.r != r) return; if(J.i < RPA_MAX) look(r, J.quota); else finish(r); }
+void rpaRecFlush(RpaRec *r) { finish(r); }
+void rpaRecTick(RpaRec *r, uint32_t tick, const float eye[3], const RpaCar *c, int n) { rpaRecStart(r, tick, eye, c, n); finish(r); }
+void rpaRecEnd(RpaRec *r) { finish(r); if(r->mem && r->have) { int i; begin(r, r->last); for(i = 0; i < RPA_MAX; i++) r->s[i].on = 0; r->have = 0; } }
 
 /* ================= 再生 */
 typedef struct { const uint8_t *p; int n, end, bad; } In;

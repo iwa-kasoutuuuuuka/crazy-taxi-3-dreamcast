@@ -23,6 +23,9 @@ int host_printf(const char *, ...) __attribute__((format(printf, 1, 2)));
 #undef pvr_get_stats
 #define pvr_get_stats(s) ((s)->rnd_last_time = host_rnd())
 uint64_t host_rnd(void);
+#undef vbuf_used
+#define vbuf_used() host_vbuf()          /* what the chip has stored of this picture so far */
+uint32_t host_vbuf(void);
 #include "pads.h"
 #include "sound.h"
 int host_pads_take(cont_state_t *d, int n); void host_pads_drop(void); uint32_t host_pads_taps(void);

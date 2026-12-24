@@ -11,8 +11,7 @@ static void rgSweep(void *u, float p[3], float d[3], float radius, int bounce) {
 }
 static int rgCast(void *u, const float p[3], const float d[3], float *t) { (void)u; return cast(&W, V(p[0], p[1], p[2]), V(d[0], d[1], d[2]), 0, t) != -1; }
 static int rgPath(void *u, const float p[3], float o[3]) {   /* 元の 0x4F120 は路線の組を選ぶ。ここでは復帰地点と同じ全部の点から選ぶ */
-    float best = FMAX; int i, k = -1; (void)u;
-    for (i = 0; i < nSpot; i++) { Vec3 e = sub(V(p[0], p[1], p[2]), V(spot[i*3], spot[i*3+1], spot[i*3+2])); float d = dot(e, e); if (d < best) { best = d; k = i; } }
+    int i, k = nearSpot(V(p[0], p[1], p[2])); (void)u;
     if (k < 0) return 0;
     for (i = 0; i < 3; i++) o[i] = spot[k*3+i];
     return 1;

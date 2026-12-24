@@ -6,11 +6,11 @@ static double kv(const char *s) { const char *q = strchr(s, '='); return q ? ato
 static char lg[LOGN + 4096]; static size_t ln, lp;      /* everything the game said; the script has read up to lp */
 static int script_over, screen_now = -1;                             /* menu picture on show, -1 = something else */
 static void heard(const char *s);
-static double moved_at;
+static double moved_at, at_ease;
 int host_left = -1;                                      /* "set left=N": N seconds on the clock of the city from now on (steps.h) */
 #ifdef SOAK
 #include "window.h"
-static double pressed_at, at_ease; static int n_back, n_again;    /* sections of the script left out because the game refused the round and went back to its title; buttons pressed once more */
+static double pressed_at; static int n_back, n_again;    /* sections of the script left out because the game refused the round and went back to its title; buttons pressed once more */
 #endif
 int host_printf(const char *f, ...) {
     char b[2048]; va_list a; va_start(a, f); int n = vsnprintf(b, sizeof b, f, a); va_end(a);

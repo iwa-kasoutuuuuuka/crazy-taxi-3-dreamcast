@@ -56,6 +56,7 @@ enum { CONT_A = 4, CONT_START = 8, CONT_Y = 512, CONT_B = 2, CONT_X = 1024, CONT
 #define fcos cosf
 #define PVR_SET(r, v) ((void)(v))
 #define pvr_set_bg_color(r, g, b) ((void)0)
+#define vbuf_used() (1u << 30)           /* no such register here */
 #define bfont_draw_str_ex(...) ((void)0)
 #define pvr_get_stats(s) ((s)->rnd_last_time = 0)
 #define pvr_dr_init(s) (*(s) = 0)

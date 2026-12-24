@@ -52,6 +52,9 @@ typedef struct {
 } RpaRec;
 int  rpaRecInit(RpaRec *r, void *mem, size_t bytes);                   /* mem は4バイト境界。区画の数、0 = 小さすぎる */
 void rpaRecTick(RpaRec *r, uint32_t tick, const float eye[3], const RpaCar *c, int n);      /* tick が4の倍数の時だけ働く。eye = 自車。近い車ほど細かい */
+void rpaRecStart(RpaRec *r, uint32_t tick, const float eye[3], const RpaCar *c, int n);     /* 同じ事を分けて: Start、次の3ステップに More。c はそれまで変えない(変える前に Flush) */
+void rpaRecMore(RpaRec *r);
+void rpaRecFlush(RpaRec *r);
 void rpaRecEnd(RpaRec *r);                                             /* 再生と保存の前に */
 
 typedef struct { int32_t p[4]; int8_t q[4]; uint16_t t; int16_t next; uint8_t flags; } RpaKey;

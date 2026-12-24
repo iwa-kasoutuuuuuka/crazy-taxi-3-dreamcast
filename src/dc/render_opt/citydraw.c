@@ -606,13 +606,17 @@ static void clip_tri(const cv_t *const in[3], float zk) {
     for(int i = 0; i < n; i++) put_cv(i == n - 1 ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX, &o[ord[n == 4][i]], zk);
 }
 
-/* one strip.  A triangle with all corners outside of the same side is not in the picture (this also holds for corners behind the eye); the others in front of the near plane stay strips */
-static void piece(const cv_t *t, int n, uint32_t all, uint32_t any, float zk, int cap) {
+int (*cd_more)(int cap);
+static __attribute__((noinline)) int over(int n, int cap) { return !cd_more || cd_stat.sent + n > cd_more(cap); }      /* the limit is reached: also after asking? */
+
 #ifdef CD_AS_CONSOLE                                     /* asm_test: slow() of the console gives a strip that is wholly in front to fast(), which does not look at the sides */
-    if(!(any & BEHIND) && !odd) all = 0;
+#define BESIDE(all, any) ((all) && ((any) & BEHIND || odd))
+#else
+#define BESIDE(all, any) (all)
 #endif
-    if(all) return;
-    if(cd_stat.sent + 4 * n > cap) { cd_stat.dropped++; return; }
+/* one strip.  A triangle with all corners outside of the same side is not in the picture (this also holds for corners behind the eye); the others in front of the near plane stay strips */
+static void piece(const cv_t *t, int n, uint32_t any, float zk, int cap) {
+    if(cd_stat.sent + 4 * n > cap && over(4 * n, cap)) { cd_stat.dropped++; return; }
     if(!(any & BEHIND)) { for(int i = 0; i < n; i++) put_cv(i == n - 1 ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX, &t[i], zk); return; }
     for(int i = 2; i < n; i++) {
         if(t[i - 2].out & t[i - 1].out & t[i].out) continue;
@@ -628,21 +632,28 @@ static void piece(const cv_t *t, int n, uint32_t all, uint32_t any, float zk, in
     }
 }
 
+/* many of the strips are wholly beside the picture: texture place and colour are worked out for the others only */
+static inline void dress(cv_t *t, const ctpk2_vertex_t *p, int n, float us, float vs) {
+    const int tint = odd == 1;
+    for(; n; n--, p++, t++) { t->u = p->u * us; t->v = p->v * vs; t->c = tint ? li_mul(p->argb) : p->argb; }
+}
 static __attribute__((noinline)) void slow_strips(const ctpk2_vertex_t *p, int n, float us, float vs, float zk, int cap) {
     static cv_t t[MAX_STRIP];
-    int k = 0;
+    const ctpk2_vertex_t *from = p;                     /* t[0] */
+    cv_t *q = t;
     uint32_t all = ~0u, any = 0;
     cd_stat.slow += n;
-    for(; n; n--, p++) {
+    for(; n; n--) {
         float x = p->x, y = p->y, z = p->z, w = 1.0f;
+        const int last = p->cmd & 0x1000;
+        p++;
         mat_trans_nodiv(x, y, z, w);
-        t[k].X = x; t[k].Y = y; t[k].w = w; t[k].u = p->u * us; t[k].v = p->v * vs; t[k].c = odd == 1 ? li_mul(p->argb) : p->argb;
         uint32_t o = (x < 0.0f ? 1u : 0u) | (x > 640.0f * w ? 2u : 0u) | (y < 0.0f ? 4u : 0u) | (y > 480.0f * w ? 8u : 0u) | (w > NEAR_W ? 0u : BEHIND);
-        t[k].out = o; all &= o; any |= o; k++;
-        if(p->cmd & 0x1000) { piece(t, k, all, any, zk, cap); k = 0; all = ~0u; any = 0; }
-        else if(k == MAX_STRIP) {                       /* an even number of vertices keeps the winding */
-            piece(t, k, all, any, zk, cap);
-            t[0] = t[k - 2]; t[1] = t[k - 1]; k = 2; all = t[0].out & t[1].out; any = t[0].out | t[1].out;
+        q->X = x; q->Y = y; q->w = w; q->out = o; q++; all &= o; any |= o;
+        if(last) { if(!BESIDE(all, any)) { dress(t, from, q - t, us, vs); piece(t, q - t, any, zk, cap); } q = t; from = p; all = ~0u; any = 0; }
+        else if(q == t + MAX_STRIP) {                   /* an even number of vertices keeps the winding */
+            if(!BESIDE(all, any)) { dress(t, from, MAX_STRIP, us, vs); piece(t, MAX_STRIP, any, zk, cap); }
+            t[0] = q[-2]; t[1] = q[-1]; q = t + 2; from = p - 2; all = t[0].out & t[1].out; any = t[0].out | t[1].out;
         }
     }
 }
@@ -709,11 +720,11 @@ CD_NEAR static __attribute__((noinline)) void slow(const ctpk2_vertex_t *p, int 
                 : "r0", "r1", "r2", "r3", "fr0", "fr1", "fr2", "fr3", "fpul", "t", "memory");
             int k = q - s;
             if(front == k) continue;                    /* the piece in front grows */
-            if(s - from >= 2 && cd_stat.sent + (s - from) + 8 <= cap) { r[0].v = from; r[0].n = s - from; r[1].v = from; r[1].n = 0; cd_stat.sent += s - from; fast(r, s - from, us, vs, zk); }
+            if(s - from >= 2 && (cd_stat.sent + (s - from) + 8 <= cap || !over(s - from + 8, cap))) { r[0].v = from; r[0].n = s - from; r[1].v = from; r[1].n = 0; cd_stat.sent += s - from; fast(r, s - from, us, vs, zk); }
             from = q;
             if(front) slow_strips(s, k, us, vs, zk, cap);
         }
-        if(end - from >= 2 && cd_stat.sent + (end - from) + 8 <= cap) { r[0].v = from; r[0].n = end - from; r[1].v = from; r[1].n = 0; cd_stat.sent += end - from; fast(r, end - from, us, vs, zk); }
+        if(end - from >= 2 && (cd_stat.sent + (end - from) + 8 <= cap || !over(end - from + 8, cap))) { r[0].v = from; r[0].n = end - from; r[1].v = from; r[1].n = 0; cd_stat.sent += end - from; fast(r, end - from, us, vs, zk); }
         return;
     }
 #endif
@@ -1164,11 +1175,11 @@ static __attribute__((noinline)) void mesh_careful(const job_t *j, const ctpk2_m
         for(run_t *r = runs, *z; r < end; r = z) {
             int n = 0, one = r->n < 0 ? -r->n : r->n;
             z = r + 1;
-            if(tight && cd_stat.sent + one + 8 > j->cap) { cd_stat.dropped++; continue; }
+            if(tight && cd_stat.sent + one + 8 > j->cap && over(one + 8, j->cap)) { cd_stat.dropped++; continue; }
             if(first) { header(j->list, q); start = cd_stat.sent; first = 0; }
             if(r->n < 0 || odd) { slow(r->v, one, us, vs, zk, j->cap); continue; }
             if(tight) n = one; else for(z = r; z->n > 0; z++) n += z->n;
-            if(cd_stat.sent + n + 8 > j->cap) { cd_stat.dropped++; continue; }      /* slow() makes up to 4 vertices of a cut triangle: more than nverts said */
+            if(cd_stat.sent + n + 8 > j->cap && over(n + 8, j->cap)) { cd_stat.dropped++; continue; }      /* slow() makes up to 4 vertices of a cut triangle: more than nverts said */
             run_t keep = *z;
             z->n = 0; fast(r, n, us, vs, zk); *z = keep; cd_stat.sent += n;
         }
@@ -1250,6 +1261,7 @@ CD_NEAR void cd_draw_city(int list, int cap) {
         if(!(list == 0 ? c->op_count : list == 1 ? c->pt_count : c->tr_count)) continue;
         float k = 1.0f / d->scale, e[3] = { (eye[0] - d->origin[0]) * k, (eye[1] - d->origin[1]) * k, (eye[2] - d->origin[2]) * k };
         cd_matrix(same, d->origin, d->scale);
+        if(cd_stat.sent + 2000 > cap && cd_more) cap = cd_more(cap);
         draw_chunk(c, list, e, d->scale, cap);
     }
     last_hdr[0] = 0;

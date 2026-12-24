@@ -14,14 +14,35 @@
 #ifdef CT3_HIT
 /* walls, poles and respawn points (.wal, tools/dc/convert_walls.py); the file stays in memory */
 static Ikenai walls; static const int16_t *spot; static int nSpot, hits; static Cam cam; static Chase chase; static int camHold;       /* 1 = another camera is shown, the chase camera waits (docs/DETAIL.md) */
+/* boxes around 32 route points each: x from, to, z from, to */
+#define SPOT_BOX 1024
+static int16_t spotBox[SPOT_BOX][4]; static int nBox;
+static void spotBoxes(void) {
+    if (nSpot > SPOT_BOX*32) nSpot = SPOT_BOX*32;
+    nBox = (nSpot + 31)/32;
+    for (int i = 0; i < nSpot; i++) {
+        int16_t *b = spotBox[i >> 5]; const int16_t *q = spot + i*3;
+        if (!(i & 31)) { b[0] = b[1] = q[0]; b[2] = b[3] = q[2]; continue; }
+        if (q[0] < b[0]) b[0] = q[0];
+        if (q[0] > b[1]) b[1] = q[0];
+        if (q[2] < b[2]) b[2] = q[2];
+        if (q[2] > b[3]) b[3] = q[2];
+    }
+}
+static float boxDist(const int16_t *b, Vec3 p) {              /* squared, height left out */
+    float x0 = b[0] - p.x, x1 = p.x - b[1], z0 = b[2] - p.z, z1 = p.z - b[3], x = x0 > x1 ? x0 : x1, z = z0 > z1 ? z0 : z1;
+    if (!(x > 0)) x = 0;
+    if (!(z > 0)) z = 0;
+    return x*x + z*z;
+}
 int drive_walls(const void *file, size_t len) {
     const int32_t *h = file; const uint8_t *b = file; size_t need;
-    walls.count = nSpot = 0;
+    walls.count = nSpot = nBox = 0;
     if (len < 40 || memcmp(b, "CTWL", 4)) return 0;
     need = 40 + (size_t)h[6]*32 + (size_t)h[7]*28 + (size_t)h[9]*6 + (size_t)h[4]*2 + (size_t)h[8]*2; if (need != len) return 0;
     walls.minx = h[1]; walls.minz = h[2]; walls.nx = h[3]; memcpy(&walls.size, h + 5, 4);
     b += 40; walls.wall = (const void *)b; b += h[6]*32; walls.pole = (const void *)b; b += h[7]*28; spot = (const void *)b; b += h[9]*6;
-    walls.grid = (const void *)b; b += h[4]*2; walls.list = (const void *)b; nSpot = h[9]; walls.count = h[4]; return 1;
+    walls.grid = (const void *)b; b += h[4]*2; walls.list = (const void *)b; nSpot = h[9]; spotBoxes(); walls.count = h[4]; return 1;
 }
 static Traffic traf; static int haveTraf, haveRail, scrape, passed; static float passSpeed; static int32_t passState[TF_MAX], passSerial[TF_MAX];
 static int trafGround(void *u, const TfVec *p, float tol, float *y, TfVec *n) {
@@ -84,9 +105,20 @@ unsigned drive_clash(float pos[3]) { unsigned r = clash; clash = 0; if (r) memcp
 static unsigned noise; static const float *noiseAt;          /* a car that goes by close (0x7600C), or a horn (0x777DF) */
 unsigned drive_noise(const float **pos) { unsigned r = noise; noise = 0; *pos = noiseAt; return r; }
 int drive_passed(float *v) { int r = passed; *v = passSpeed; passed = 0; passSpeed = 0; return r; }
+/* The first of the nearest route points, -1 = none.  There are up to 26,000, 5 ms on the console: only the points of the boxes that can hold it are looked at */
+static int nearSpot(Vec3 p) {
+    float best = FMAX, lim = FMAX; int i, k = -1, b, near = -1;
+    for (b = 0; b < nBox; b++) { float d = boxDist(spotBox[b], p); if (d < lim) { lim = d; near = b; } }
+    for (i = near*32; near >= 0 && i < near*32 + 32 && i < nSpot; i++) { Vec3 e = sub(p, V(spot[i*3], spot[i*3+1], spot[i*3+2])); float d = dot(e, e); if (d < best) best = d; }
+    lim = near >= 0 && best < 1e12f ? best*1.001f + 1.f : FMAX; best = FMAX;
+    for (b = 0; b < nBox; b++) {
+        if (lim < FMAX && boxDist(spotBox[b], p) > lim) continue;
+        for (i = b*32; i < b*32 + 32 && i < nSpot; i++) { Vec3 e = sub(p, V(spot[i*3], spot[i*3+1], spot[i*3+2])); float d = dot(e, e); if (d < best) { best = d; k = i; } }
+    }
+    return k;
+}
 static void afterFall(Car *c) {                              /* 0x3B400: nearest route point, 30 above it */
-    float best = FMAX; int i, k = -1;
-    for (i = 0; i < nSpot; i++) { Vec3 e = sub(c->pos, V(spot[i*3], spot[i*3+1], spot[i*3+2])); float d = dot(e, e); if (d < best) { best = d; k = i; } }
+    int k = nearSpot(c->pos);
     if (k < 0) return;
     c->pos = c->prevPos = V(spot[k*3], (float)spot[k*3+1] + 30.f, spot[k*3+2]); c->speed = c->speedRpm = 0; c->vel = c->prevVel = V(0, 0, 0);
 }

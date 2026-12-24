@@ -58,6 +58,7 @@ void *cd_picked(int k);
 
 /* per list, between pvr_list_begin/finish, after pvr_dr_init(&cd_dr). cap = limit for cd_stat.sent */
 void cd_draw_city(int list, int cap);
+extern int (*cd_more)(int cap);          /* asked when the limit is reached: the new one, or the same; NULL = none */
 /* one chunk with its own placement: world = v * scale * rot + pos (rot orthonormal, row vectors) */
 void cd_draw_chunk(const void *chunk, int list, const float rot[3][3], const float pos[3], float scale, int cap);
 /* packs whose chunks were not passed to cd_fix_chunk(): table texture number -> TCW word, paint = colour of the car, 0 = the taxi's: added to the number of textures with colour variants.  NULL = back to normal */

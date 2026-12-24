@@ -298,11 +298,15 @@ static void spawnAll(Traffic *t) {     /* 0x86DE0: 点15個ごとの区間が半
     t->parity ^= 1; now = t->seg[t->parity]; was = t->seg[t->parity ^ 1];
     /* 遠い線は、center が届くまで動いたかだけを見る。そこまでは now も was も0のまま。3つの差の和は、動いた長さより短くならない(足したのは丸めの分) */
     trip = t->trip + (fabsf(t->center.x - t->trackAt.x) + fabsf(t->center.y - t->trackAt.y) + fabsf(t->center.z - t->trackAt.z))*1.01f + .01f; t->trackAt = t->center;
-    if (!(trip < 60000.f)) { trip = 0; for (line = 1; line < t->lines; line++) t->awake[line] = 0; }
+    if (!(trip < 60000.f)) { trip = 0; for (line = 1; line < t->lines; line++) t->awake[line] = t->calm[line] = 0; }
     t->trip = trip;
     for (line = 1; line < t->lines; line++) {
         if (trip < t->awake[line]) continue;
-        const TfLine *l = &t->line[line]; const int16_t *p = t->pt + 3*l->first; uint32_t *b = now[line]; float rr = t->radius + l->radius + 1.f, s = l->scale, x, y, z;
+        const TfLine *l = &t->line[line]; const int16_t *p = t->pt + 3*l->first; uint32_t *b = now[line]; float rr = t->radius + l->radius + 1.f, s = l->scale, x, y, z, edge = 1e12f;
+        if (trip < t->calm[line]) {                 /* どの区間も境から遠い: 前と同じ */
+            const uint32_t *a = was[line]; if ((b[0] = a[0]) | (b[1] = a[1]) | (b[2] = a[2]) | (b[3] = a[3]) | (b[4] = a[4])) in[nIn++] = (uint16_t)line;
+            continue;
+        }
         b[0] = b[1] = b[2] = b[3] = b[4] = 0;
         x = l->org[0] - t->center.x; y = l->org[1] - t->center.y; z = l->org[2] - t->center.z;
         if (x*x + y*y + z*z > rr*rr) {              /* 元コードに無い早期判定。結果は同じ */
@@ -311,8 +315,12 @@ static void spawnAll(Traffic *t) {     /* 0x86DE0: 点15個ごとの区間が半
         }
         if (l->n < 150 && dist2(t, line, 0, t->center) > r2*50.f) continue;
         for (k = 0; k*15 < l->n && k < 160; k++, p += 45) {
-            float dx = x + p[0]*s, dy = y + p[1]*s, dz = z + p[2]*s; if (dx*dx + dy*dy + dz*dz < r2) b[k >> 5] |= 1u << (k & 31);
+            float dx = x + p[0]*s, dy = y + p[1]*s, dz = z + p[2]*s, d; d = dx*dx + dy*dy + dz*dz - r2;
+            if (d < 0) b[k >> 5] |= 1u << (k & 31);
+            d = fabsf(d); if (d < edge) edge = d;
         }
+        edge /= 3.2f*t->radius; if (edge > t->radius) edge = t->radius;       /* |距離 - 半径| はこれより短くない */
+        if (l->n >= 150 && edge > 4.f) t->calm[line] = trip + edge - 2.f;
         if (b[0] | b[1] | b[2] | b[3] | b[4]) in[nIn++] = (uint16_t)line;
     }
     for (m = 0; m < nIn; m++) {
