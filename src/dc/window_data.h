@@ -1,15 +1,15 @@
 /* tools/dc/convert_window.py が default.xbe から作る。手で直さない。window.c 用 */
-#define WIN_DATA_ID 0x399bf1a1u
+#define WIN_DATA_ID 0x28520fe1u
 typedef struct { uint8_t set, tex; uint16_t x, y, w, h; uint8_t mode; } w_spr_t;
 typedef struct { uint16_t x, y; uint8_t w, adv; } w_glyph_t;
 typedef struct { uint8_t spr, h, space; w_glyph_t g[94]; } w_font_t;
 typedef struct { uint8_t stage, col, row; int16_t x[3]; uint8_t w[3]; } w_node_t;
 #define LOAD_X 261
 #define LOAD_Y 256
-enum { W_P_END, W_P_MID, W_PF9, W_LOADING, W_MAP0, W_MAP1, W_M_END, W_M_MID, W_NODE_ON, W_NODE, W_CLEARED, W_MF10, W_MF5, W_COUNT };
+enum { W_P_END, W_P_MID, W_PF9, W_LOADING, W_PRESS, W_START, W_MAP0, W_MAP1, W_M_END, W_M_MID, W_NODE_ON, W_NODE, W_CLEARED, W_MF10, W_MF5, W_COUNT };
 static const w_spr_t WSPR[W_COUNT] = {
-    {0,0,0,0,32,64,1}, {0,0,32,0,32,64,1}, {0,0,65,0,190,50,1}, {0,0,65,88,128,22,1}, {1,0,0,0,256,256,2}, {1,1,0,0,32,256,2}, {1,1,34,0,32,64,1}, {1,1,68,0,32,64,1},
-    {1,1,102,0,64,64,1}, {1,1,168,0,64,64,1}, {1,1,34,66,64,32,1}, {1,1,100,66,150,37,1}, {1,1,34,104,220,47,1},
+    {0,0,0,0,32,64,1}, {0,0,32,0,32,64,1}, {0,0,65,0,190,50,1}, {0,0,65,88,128,22,1}, {0,0,0,64,55,23,1}, {0,0,0,88,51,23,1}, {1,0,0,0,256,256,2}, {1,1,0,0,32,256,2},
+    {1,1,34,0,32,64,1}, {1,1,68,0,32,64,1}, {1,1,102,0,64,64,1}, {1,1,168,0,64,64,1}, {1,1,34,66,64,32,1}, {1,1,100,66,150,37,1}, {1,1,34,104,220,47,1},
 };
 enum { WF_9, WF_5, WF_10, WF_COUNT };
 static const w_font_t WFNT[WF_COUNT] = {

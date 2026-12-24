@@ -111,7 +111,7 @@ static void help(const char *s) {               /* 0x60690 */
 static const char HELP_PICK[] = "Use the D-pad to select.", HELP_OK[] = "Use the D-pad to select. / Press the A button to accept.", HELP_CHANGE[] = "Use the D-pad to select. / Use the D-pad to change.";
 /* 選択の帯。x = 左端、n = 8 画素の数。右端は左右を返す */
 static void bar(float x, float y, int n, int frame) {
-    uint32_t c = (uint32_t)((.72f - .22f * fsin((float)(frame % 60) * .10472f)) * 255) << 24 | 0xffffff; const o_spr_t *s = &OSPR[O_BAR_END];
+    uint32_t c = (uint32_t)(ui_pulse(frame) * 255 + .5f) << 24 | 0xffffff; const o_spr_t *s = &OSPR[O_BAR_END];
     spr(O_BAR_END, x, y, c); const o_spr_t *m = &OSPR[O_BAR_MID]; part(m->tex, m->bank, x + 8, y, 8.0f * (float)(n - 2), m->h, m->x + 2, m->y, 4, m->h, c);      /* 引き伸ばすので端の色がにじまない内側だけ */
     part(s->tex, s->bank, x + 8.0f * (float)(n - 1), y, 8, s->h, s->x + s->w, s->y, -(float)s->w, s->h, c);
 }

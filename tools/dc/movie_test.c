@@ -58,6 +58,7 @@ static R run(movie_t *m, double speed, double seek, double at, double stall, dou
         if(now_us - t0 > limit) break; }
     movie_stats(m, &r.st); r.start -= t0; return r; }
 static void slurp(const char *fn) { FILE *f = fopen(fn, "rb"); if(!f) { printf("cannot open %s\n", fn); exit(1); } free(file.d); fseek(f, 0, 2); file.n = ftell(f); fseek(f, 0, 0); file.d = memalign(32, file.n + 32); if(fread(file.d, 1, file.n, f) != file.n) exit(1); fclose(f); }
+static int over_n, over_at, over_bad; static void over(int step) { over_n++; over_bad |= step < over_at; over_at = step; }     /* movie_opts.over: once per frame, never backwards */
 int main(int c, char **v) {
     (void)c; for(uint32_t i = 0; i < 256; i++) { uint32_t k = i; for(int j = 0; j < 8; j++) k = k & 1 ? k >> 1 ^ 0xEDB88320 : k >> 1; ctab[i] = k; }
     struct dirent *e; DIR *d = opendir(v[1]); char b[700], small[700] = ""; size_t sn = 1 << 30; if(!d) return 1;
@@ -74,7 +75,7 @@ int main(int c, char **v) {
     closedir(d); CK(!opens && !vram);
     { slurp(small); uint32_t n; memcpy(&n, file.d + 16, 4); movie_opts o = { 8, 255, 0, 0, 0, 0, tick, 0 }; /* held at the start, then pressed at frame 60 */
       tick_n = 0; press = 60; pad.buttons = 8; CK(movie_play("x", &o) == MOVIE_SKIPPED && tick_n == 60);
-      tick_n = 0; press = 0; CK(movie_play("x", &o) == MOVIE_END && movie_last.shown + movie_last.dropped == n); printf("movie_play: %u shown, %u dropped, %d screen frames\n", movie_last.shown, movie_last.dropped, tick_n);
+      tick_n = 0; press = 0; o.over = over; CK(movie_play("x", &o) == MOVIE_END && movie_last.shown + movie_last.dropped == n); o.over = NULL; CK(!over_bad && over_n > (int)n && over_at == (int)(n - 1) * 2); printf("movie_play: %u shown, %u dropped, %d screen frames\n", movie_last.shown, movie_last.dropped, tick_n);
       tick_n = 0; o.skip = 0; o.frames = 40; press = 30; CK(movie_play("x", &o) == MOVIE_END && movie_last.shown + movie_last.dropped <= 42);
       for(int k = 0; k < 3; k++) { o.frames = 0; o.tick = lid; tick_n = 0; open_s = (double[]){ 0, 5, 300 }[k]; double a = now_us; CK(movie_play("x", &o) == MOVIE_END && movie_last.shown + movie_last.dropped == n && movie_last.dropped < 6 && !froze); printf("lid open %.0f s: %u shown, %u dropped, %.1f s in all\n", open_s, movie_last.shown, movie_last.dropped, (now_us - a) / 1e6); }
       for(int k = 1; k < 8; k++) { refuse = 0; o.tick = NULL; fail_at = k; int r = movie_play("x", NULL); CK(r == (k <= 4 ? MOVIE_END : MOVIE_FAILED)); fail_at = 0; refuse = 0; }     /* a piece that is read at the 5th try, and one that never is */

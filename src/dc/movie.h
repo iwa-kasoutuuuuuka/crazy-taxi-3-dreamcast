@@ -20,6 +20,7 @@ typedef struct {
     int cue; void (*on_cue)(void);      /* called once when that picture is reached, NULL = nothing */
     void *(*take)(size_t n); void (*give)(void *p);     /* where the data that is read ahead goes, on 32 bytes: asked for less and less, down to 256 KB. NULL = memalign, all of it */
     void (*share)(int on);      /* 1: enough is read ahead, others may have the drive; 0: this film needs it. NULL = it reads whenever there is room */
+    void (*over)(int step);     /* drawn over the picture, inside the translucent list; step = 1/60 s since the film began. NULL = nothing */
 } movie_opts;
 int movie_play(const char *path, const movie_opts *o);
 /* From tick: 1 = the picture and the sound of movie_play stand still, 0 = they go on from there (the lid was open: nothing of it is left out). After more than

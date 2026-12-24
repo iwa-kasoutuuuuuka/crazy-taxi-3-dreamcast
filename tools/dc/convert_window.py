@@ -8,6 +8,15 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from convert_ui import *
 import convert_ui as C
 def text(a): return bytes(mem[a:a + 200]).split(b"\0")[0].decode("latin1")
+def press():                                     # 0x11380: 元に描かせた「PRESS START」を 2 語に分ける (枠の下の空きに入る)
+    S4(0x215598, 0); S4(0x1bbe50, 1); mem[0x2ba39c] = 1; st.clear(); flush(); call(0x11380, 1); S, _ = flush(); out = []
+    for nm, x0, x1, y in (("PRESS", 260, 312, 64), ("START", 315, 380, 88)):
+        L = [s for s in S if x0 <= s["x"] < x1]; M = np.zeros((23, max(s["x"] + s["w"] for s in L) - x0, 4), np.uint8)
+        for s in L:
+            im = art(s["art"])[s["i"]]; Hh, W = im.shape[:2]; u0, v0, u1, v1 = s["uv"]; X = ((u0 + (np.arange(s["w"]) + .5) / s["w"] * (u1 - u0)) * W).astype(int); Y = ((v0 + (np.arange(23) + .5) / 23 * (v1 - v0)) * Hh).astype(int)
+            M[:, s["x"] - x0:s["x"] - x0 + s["w"]] = im[Y][:, X]
+        out.append((nm, premul(M).round().astype(np.uint8), 0, y))
+    return out
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument("--png"); ap.add_argument("--out", default=os.path.join(R, "build", "work_end2", "out")); ap.add_argument("--header", default=os.path.join(R, "src", "dc", "window_data.h")); A = ap.parse_args()
     os.makedirs(A.out, exist_ok=True); C.OUT = A.out; H = C.H
@@ -22,7 +31,7 @@ def main():
     ch = lambda s: "".join(sorted(set(s) - {" "}))
     # ---- 一時停止: 表 0x1CE29C (走行中), 0x1CE28C (リプレイ), 0x1BF9E8 (確認)
     rows = [text(L4(a + 4*i)) for a in (0x1ce29c, 0x1ce28c) for i in range(4)]; ask = [text(L4(0x1bf9e8 + 4*i)) for i in range(1, 5)]; end = [text(L4(L4(0x1bf0c0) + 4*i)) for i in range(4)]; print("  rows", rows, ask, end)      # end = CRAZY DRIVIN' の終わりの窓 (0x73430)
-    f9 = fontblock(9, 190, ch("".join(rows + ask + end) + "PAUSEYESNOOFF")); ld = crop(upright("gSprites", 0)); one(0, 256, 128, [("P_END", f(49), 0, 0), ("P_MID", f(50), 32, 0), ("PF9", pm(f9[1][0]), 65, 0), ("LOADING", pm(ld[0]), 65, 88)]); H.append("#define LOAD_X %d\n#define LOAD_Y %d" % (261 + ld[1], 256 + ld[2]))
+    f9 = fontblock(9, 190, ch("".join(rows + ask + end) + "PAUSEYESNOOFF")); ld = crop(upright("gSprites", 0)); one(0, 256, 128, [("P_END", f(49), 0, 0), ("P_MID", f(50), 32, 0), ("PF9", pm(f9[1][0]), 65, 0), ("LOADING", pm(ld[0]), 65, 88), *press()]); H.append("#define LOAD_X %d\n#define LOAD_Y %d" % (261 + ld[1], 256 + ld[2]))
     # ---- 地図
     names = [text(L4(0x1bec38 + 4*i)) for i in range(25)]; labels = [text(L4(0x1beca0 + 4*i)) for i in range(25)]; print("  stages", list(zip(labels, names)))
     P[1].vq("MAP0", m(62), 565); f5 = fontblock(5, 220, ch("".join(names + labels))); f10 = fontblock(10, 150, ch("".join(labels)))

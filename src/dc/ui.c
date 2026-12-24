@@ -223,6 +223,7 @@ static struct {
     int pan, pan_ev, pan_p, pan_t, pan_key; float pan_x;        /* 行き先の写真 (2c16f4): 0 隠れている 1 入る 2 出ている 3 出て行く 4 大きな名前が入る 5 名前が出て行く。出来事 (1cbc30) */
     int ndest, party, dest[4], city, big, ord[4], was[4]; float swap, dist[4]; int warn, warn_t, msg, msg_t, cls; float pulse;      /* 並び順、前の並び順、入れ替えの進み */
 } H;
+float ui_pulse(int frame) { return (float)(127 + (int)(127 * fsin((float)(frame & 31) * (0x40c * 6.2831853f / 65536)))) / 255; }      /* 0x61210: 32 ステップごとに半分から全部まで */
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 void hud_reset(void) { memset(&H, 0, sizeof(H)); H.rate_t = H.tip_t = -1; H.pan_x = -300; H.swap = 1; H.pan_ev = 4; H.tip_last = 99; for(int i = 0; i < 8; i++) H.coin[i].t = -1; for(int i = 0; i < 4; i++) H.dest[i] = -1; }
 
@@ -586,9 +587,15 @@ static void draw_msg(void) {
         for(int i = 0; i <= t && i < 200; i++) { v = (v - p * .036f) * .72f; p += v; }
         a = 600.0f / 255 * (1 - fabsf(p) * .125f);
         for(int i = 0; i < 6; i++) { float x = (float)(cut[i] + cut[i + 1]) * .5f - 320, y = cy + (i & 1 ? -29.96f : 29.96f) * p; spr_part(S_TIMEUP, (float)(cut[i] - 107) / 431, (float)(cut[i + 1] - 107) / 431, 320 + x * c - y * n, 240 + x * n + y * c, (float)(cut[i + 1] - cut[i]), h, r, fade(WHITE, a)); }
-    } else if(H.msg == HUD_MSG_GAMEOVER) {      /* 0x552b0。クレイジーX の失敗 */
-        float w = SPR[S_GAMEOVER].w / .75f, h = SPR[S_GAMEOVER].h / .75f, k = clampi(t, 0, 24) / 24.0f;
-        spr_rot(S_GAMEOVER, 0, X_GAMEOVER + w * .5f, Y_GAMEOVER + h * .5f, w * k, h * k, 0, fade(WHITE, k));
+    } else if(H.msg == HUD_MSG_GAMEOVER) {      /* 0x552b0、0x53100: 8文字が奥から飛んで来て、ばねで止まる。端の字ほど遠くから (z = -500 - 300 k)、手前へ行き過ぎて戻る */
+        static const int16_t cut[9] = { 57, 125, 190, 267, 329, 404, 464, 515, 582 };                /* 字の境 (元の形を z = -20 で投影) */
+        float h = SPR[S_GAMEOVER].h / .75f, all = SPR[S_GAMEOVER].w / .75f;
+        for(int i = 0; i < 8; i++) {
+            float p = -500 - 300.0f * (float)(i < 4 ? 3 - i : i - 4), v = 0, k, a = (float)cut[i], b = (float)cut[i + 1];
+            for(int j = 0; j <= t && j < 200; j++) { v = (v - p * .078f) * .64f; p += v; }
+            k = 21 / (21 - p);                                  /* 距離 1 - z、止まる所は 21 */
+            spr_part(S_GAMEOVER, (a - (float)cut[0]) / all, (b - (float)cut[0]) / all, 320 + ((a + b) * .5f - 320) * k, 240 + (Y_GAMEOVER + h * .5f - 240) * k, (b - a) * k, h * k, 0, WHITE);
+        }
     } else if(H.msg == HUD_MSG_CLASS) {         /* 0x54cc0、画像の表 0x1cb8a0 */
         static const uint16_t w[9] = { S_WORD0, S_WORD1, S_WORD2, S_WORD3, S_WORD4, S_WORD5, S_WORD6, S_WORD7, S_WORD8 }; static const int16_t o[9][2] = { { X_WORD0, Y_WORD0 }, { X_WORD1, Y_WORD1 }, { X_WORD2, Y_WORD2 }, { X_WORD3, Y_WORD3 }, { X_WORD4, Y_WORD4 }, { X_WORD5, Y_WORD5 }, { X_WORD6, Y_WORD6 }, { X_WORD7, Y_WORD7 }, { X_WORD8, Y_WORD8 } };
         int i = H.cls > 8 ? 8 : H.cls; float k = clampi(t, 0, 16) / 16.0f, r = (k - 1) * 6.2831853f, ox = (o[i][0] + SPR[w[i]].w * .5f) * k, oy = (o[i][1] + SPR[w[i]].h * .5f) * k;
@@ -624,7 +631,7 @@ static const uint8_t FIRST_DRIVER[3] = { 0, 8, 4 };                      /* 都�
 static const uint8_t ORDER12[12] = { 0, 1, 2, 3, 8, 9, 10, 11, 4, 5, 6, 7 };
 
 static struct { int cab, ride; } cx;                                    /* [+0x70]、[+0x6C]: クレイジーX の CABBIE と CAB。電源を切るまで残る。cab = ORDER12 の番号 */
-static void go_screen(menu_t *m, int s) { m->screen = s; m->gesture = 0; m->cursor = 0; m->frame = 0; m->car_x = 640; m->car_v = 0; m->name_x = s == MENU_STAGES ? 500 : -520; if(s == MENU_STAGES) { m->driver = ORDER12[cx.cab]; m->ride = cx.ride; } if(s != MENU_LOADING) m->hard = 0; /* 0x6A028、0x6BCBB */ }
+static void go_screen(menu_t *m, int s) { m->screen = s; m->gesture = 0; m->cursor = 0; m->frame = 0; m->car_x = 640; m->car_v = m->name_v = 0; m->name_x = s == MENU_STAGES ? 500 : -550; if(s == MENU_STAGES) { m->driver = ORDER12[cx.cab]; m->ride = cx.ride; } if(s != MENU_LOADING) m->hard = 0; /* 0x6A028、0x6BCBB */ }
 void menu_init(menu_t *m, int unlock_day, int all) { memset(m, 0, sizeof(*m)); m->stage = -1; m->unlock_day = unlock_day; m->all_drivers = all; go_screen(m, MENU_TITLE); }
 int menu_sets(int s) { return 1 << UI_SET_MENU | (s == MENU_TITLE || s == MENU_LOADING ? 1 << UI_SET_TITLE : s == MENU_DRIVER ? 1 << UI_SET_SELECT : 0); }
 enum { ROW_DAY = 4, ROW_MAP, ROW_EXIT };                                /* [+0x2F4]: ANOTHER DAY と MAP は開いた時だけ */
@@ -679,11 +686,14 @@ int menu_fast(const menu_t *m) { return m->screen == MENU_STAGES && !map_on(m); 
 int menu_ready(const menu_t *m) {               /* [+0x300] = 2: 最後の左の行が止まるまで (0x6A800、行の表 0x1A2C38 0x1A2D18)、運転手は車が止まるまで (0x6E8A0) */
     return m->frame >= (m->screen == MENU_MODE ? 30 : m->screen == MENU_RULES ? 25 : m->screen == MENU_DRIVER || m->screen == MENU_REPLAY ? 16 : m->screen == MENU_DRIVIN ? 33 : map_on(m) ? 21 : 0);
 }
-static void drive_in(menu_t *m) {
-    m->car_v -= 8; m->car_x += m->car_v; if(m->car_x < 0) { m->car_x = 0; m->car_v = m->car_v < -30 ? m->car_v * -.3f : 0; }
+static void drive_in(menu_t *m) {               /* 0x6EBD4、0x6ECB8: 毎ステップ 8 ずつ速くなり、行き過ぎた所から 0.3 倍の速さで戻って止まる (車 16、名前 15 ステップ) */
+    if(m->car_v > 0) { m->car_x += m->car_v; if(m->car_x > 0) m->car_x = 0; }
+    else { m->car_v -= 8; m->car_x += m->car_v; if(m->car_x < -20) m->car_v *= -.3f; }
     if(m->stage >= 0) m->name_x = m->name_x < 0 ? 500 : m->name_x > 50 ? m->name_x - 50 : 0;      /* 0x60110: クレイジーX では右から 10 ステップで着く */
-    else { m->name_x += 8.0f * (float)(m->frame < 60 ? m->frame : 60); if(m->name_x > 0) m->name_x = 0; }
+    else if(m->name_v < 0) { m->name_x += m->name_v; if(m->name_x < 0) m->name_x = 0; }
+    else { m->name_v += 8; m->name_x += m->name_v; if(m->name_x > 0) m->name_v *= -.3f; }
 }
+static void start_in(menu_t *m) { m->car_x = 640; m->name_x = -550; m->car_v = m->name_v = 0; m->frame = 0; }      /* 0x6AAC0 */
 int menu_step(menu_t *m, uint32_t p) {
     int n = m->screen == MENU_STAGES ? list_n(m) + 1 : m->screen == MENU_MODE ? 8 : m->screen == MENU_RULES ? rules(m) : m->screen == MENU_REPLAY ? 4 : 0, c0 = m->cursor, ok = (p & (UI_BTN_A | UI_BTN_START)) != 0, ev = MENU_EV_NONE;
     m->sound = MENU_SND_NONE; m->drivin = 0; if(m->frame < 1000000) m->frame++;
@@ -767,9 +777,9 @@ int menu_step(menu_t *m, uint32_t p) {
             } else if(p & UI_BTN_LEFT) m->cursor = (m->cursor + 3) & 3; else if(p & UI_BTN_RIGHT) m->cursor = (m->cursor + 1) & 3;
             m->driver = driver_at(m);
             drive_in(m);
-            if(m->cursor != c0) { m->sound = MENU_SND_MOVE; m->car_x = 640; m->car_v = 0; m->name_x = -520; m->frame = 0; break; }
+            if(m->cursor != c0) { m->sound = MENU_SND_MOVE; start_in(m); break; }
             if(!m->rides) m->ride = 0;                                  /* [+0x355]: 開放段階 2 まではタクシーだけ */
-            if((p & UI_BTN_X) && m->rides) { m->ride = (m->ride + 1) & 3; m->sound = MENU_SND_MOVE; m->car_x = 640; m->car_v = 0; m->frame = 0; break; }      /* the original's [+0x2C0]: 0 own taxi, 1..3 = vehicles 12..14 */
+            if((p & UI_BTN_X) && m->rides) { m->ride = (m->ride + 1) & 3; m->sound = MENU_SND_MOVE; start_in(m); break; }      /* the original's [+0x2C0]: 0 own taxi, 1..3 = vehicles 12..14 */
             if(p & UI_BTN_B) { m->sound = MENU_SND_CANCEL; if(m->stage >= 0) { c0 = m->stage; go_screen(m, MENU_STAGES); m->cursor = c0; } else go_screen(m, MENU_RULES); break; }
             if((p & UI_BTN_A) && m->stage < 0) m->hard |= (m->held & UI_BTN_L ? 1 : 0) | (m->held & UI_BTN_R ? 2 : 0);       /* 0x6EDCE、0x6EDE7: White と Black */
             if(ok) { m->sound = MENU_SND_OK; if(m->stage < 0) hold_on(m, DRIVER_WAIT(m->driver % 12)); else { go_screen(m, MENU_LOADING); ev = MENU_EV_START; } }       /* クレイジーX は待たない (0x6C7D0) */
@@ -803,7 +813,7 @@ static void backdrop_tape(int k) { paper(); if(!tape_head(k, ui_put)) spr(S_H_MO
 static void rows(const menu_t *m, int n) {      /* 左右から毎フレーム45画素で中央へ (0x1cd4d4) */
     for(int i = 0; i < n; i++) {
         float d = 520.0f + 200.0f * (float)(i / 2) - 45.0f * (float)m->frame, x = 320 + (d > 0 ? (i & 1 ? d : -d) : 0), y = 135 + 28.0f * (float)i; int r = m->screen == MENU_RULES ? rule_row(m, i) : i, on = i == m->cursor; const char *s = m->screen == MENU_MODE ? ROW_MODE[r].s : m->screen == MENU_REPLAY ? ROW_REPLAY[r].s : ROW_RULE[r].s;
-        if(on) bar(x, y, m->screen == MENU_MODE ? ROW_MODE[r].n : m->screen == MENU_REPLAY ? ROW_REPLAY[r].n : ROW_RULE[r].n, m->wait ? (float)(m->waited >= 21 || m->waited % 5 < 2) : .72f - .22f * fsin((float)(m->frame % 60) * .10472f));     /* 決めた行は点滅する (0x61210) */
+        if(on) bar(x, y, m->screen == MENU_MODE ? ROW_MODE[r].n : m->screen == MENU_REPLAY ? ROW_REPLAY[r].n : ROW_RULE[r].n, m->wait ? (float)(m->waited >= 21 || m->waited % 5 < 2) : ui_pulse(m->frame));     /* 決めた行は点滅する (0x61210) */
         text_i(F_4, x, y, UI_CENTER, 1, 0, on ? WHITE : BLACK, on ? WHITE : BLACK, s);
     }
 }
@@ -821,7 +831,7 @@ static void drivin_screen(const menu_t *m) {    /* 0x6F1E0。左の列は左か�
         int r = dv_row(m, i), on = i == m->cursor, w = !m->rides && r == DV_TIME ? 10 : L[r].n, *v; float y = 135 + 28.0f * (float)i, x = -200.0f - 200.0f * (float)i + 45.0f * (float)m->frame, xv = 840.0f + 200.0f * (float)i - 45.0f * (float)m->frame;
         if(x > 270) x = 270;
         if(xv < 290) xv = 290;
-        if(on) bar(x + 11 - 4.0f * (float)w, y, w, .72f - .22f * fsin((float)(m->frame % 60) * .10472f));
+        if(on) bar(x + 11 - 4.0f * (float)w, y, w, ui_pulse(m->frame));
         text_i(F_4, x, y, UI_RIGHT, 1, 0, on ? WHITE : BLACK, on ? WHITE : BLACK, L[r].s);
         if(r >= DV_REC) continue;
         int lo = dv_range(m, r, &v), hi = lo + dv_count(m, r) - 1, lit = on && m->frame % 40 < 20; const char *s = r == DV_CAB ? WHO[clampi(*v, 0, 11)] : r == DV_RIDE ? RIDES[*v & 3] : mins[clampi(*v, 0, 2)];
@@ -830,9 +840,9 @@ static void drivin_screen(const menu_t *m) {    /* 0x6F1E0。左の列は左か�
     }
     help(dv_row(m, m->cursor) < DV_REC ? HELP_CHANGE : HELP);
 }
-static void title(int t) {                      /* 0x5e2a0。黒から明ける */
+static void title(int t) {                      /* 0x5e2a0。すぐ全部見える。デモの前だけ、1ステップに 15 ずつ黒くなる (0x5e380)。t = その何ステップ目か */
     spr(S_T_L, 0, 0, WHITE); spr(S_T_MID, 64, 0, WHITE); spr(S_T_R, 576, 0, WHITE);
-    if(t < 17) { uint32_t c = (uint32_t)(255 - 15 * t) << 24; vt_t v[4] = { { 0, 0, 0, 0, c }, { 640, 0, 0, 0, c }, { 0, 480, 0, 0, c }, { 640, 480, 0, 0, c } }; poly4(0, 0, 3, v); }
+    if(t > 0) { uint32_t c = (uint32_t)(t < 17 ? 15 * t : 255) << 24; vt_t v[4] = { { 0, 0, 0, 0, c }, { 640, 0, 0, 0, c }, { 0, 480, 0, 0, c }, { 640, 480, 0, 0, c } }; poly4(0, 0, 3, v); }
 }
 static void driver_screen(const menu_t *m) {
     static const int16_t p4[4][2] = { { 397, 56 }, { 444, 50 }, { 491, 44 }, { 538, 38 } }, p12[12][2] = { { 374, 64 }, { 405, 60 }, { 436, 56 }, { 467, 52 }, { 417, 90 }, { 448, 86 }, { 479, 82 }, { 510, 78 }, { 458, 116 }, { 489, 112 }, { 520, 108 }, { 551, 104 } };   /* 0x1d1078, 0x1d10f8 */
@@ -841,13 +851,13 @@ static void driver_screen(const menu_t *m) {
     static const uint16_t cs[12] = { S_CAR0_0, S_CAR1_0, S_CAR2_0, S_CAR3_0, S_CAR4_0, S_CAR5_0, S_CAR6_0, S_CAR7_0, S_CAR8_0, S_CAR9_0, S_CAR10_0, S_CAR11_0 }, ns[12] = { S_NAME0, S_NAME1, S_NAME2, S_NAME3, S_NAME4, S_NAME5, S_NAME6, S_NAME7, S_NAME8, S_NAME9, S_NAME10, S_NAME11 };
     const vt_t bg[4] = { { 0, 0, 0, 0, WHITE }, { 640, 0, 0, 0, WHITE }, { 0, 480, 0, 0, WHITE }, { 640, 480, 0, 0, WHITE } }; int d = clampi(m->driver, 0, 11), n = all12(m) ? 12 : 4;
     poly4(0, 0, 4, bg);
-    spr(ns[d], floorf(m->name_x), 18, WHITE);
+    spr(ns[d], (float)(int)m->name_x, 18, WHITE);
     spr(city[all12(m) ? (d < 4 ? 0 : d < 8 ? 2 : 1) : m->city], 41 + co[m->city][0], 122 + co[m->city][1], WHITE);
     for(int i = 0; i < n; i++) {
         int k = all12(m) ? ORDER12[i] : FIRST_DRIVER[m->city] + i, on = i == m->cursor;
         spr(S_FACE0 + 4 * k + (all12(m) ? 2 : 0) + !on, all12(m) ? p12[i][0] : p4[i][0], all12(m) ? p12[i][1] : p4[i][1], WHITE);
     }
-    for(int i = 0; i < 6; i++) spr(cs[d] + i, floorf(m->car_x) + car[i][0], car[i][1], WHITE);
+    for(int i = 0; i < 6; i++) spr(cs[d] + i, (float)(int)m->car_x + car[i][0], car[i][1], WHITE);
     if(cur_list == UI_OP && drp) { sent += fig_draw(d, zq, drp); last[0] = last[1] = last[2] = 0; }       /* 0x7E7B0。元も絵 (0xAC0F0) の後、文字の前 */
     zq += FIG_DEPTH;
     if(m->rides) { static const char *const v[4] = { "X:  CAR", "X:  BIKE", "X:  STROLLER", "X:  CARRIAGE" };       /* names of 0x1B2710 */
@@ -860,7 +870,7 @@ static void stage_list(const menu_t *m) {
     int n = m->nstages + 1, top = clampi(m->cursor - 3, 0, n > 7 ? n - 7 : 0);
     for(int i = top; i < n && i < top + 7; i++) {
         uint32_t c = i == m->cursor ? WHITE : BLACK; float y = 128 + 22.0f * (float)(i - top);
-        if(i == m->cursor) bar(320, y, 32, .72f - .22f * fsin((float)(m->frame % 60) * .10472f));
+        if(i == m->cursor) bar(320, y, 32, ui_pulse(m->frame));
         text_i(F_4, 320, y, UI_CENTER, .9f, 0, c, c, i < m->nstages ? m->stages[i] : "EXIT");
     }
     if(m->cursor < m->nstages) ja_brief(stage_id(m->stages[m->cursor]), m->advice, m->pad_b, ui_put, help_line);
@@ -875,7 +885,7 @@ static void stage_map(const menu_t *m) {        /* 0x6C7D0。名札は左から�
         if(x > 120) x = 120;
         if(xv < 200) xv = 200;
         if(i == 3) x += 8;
-        if(k) bar(x, y, L[i].n, .72f - .22f * fsin((float)(m->frame % 60) * .10472f));
+        if(k) bar(x, y, L[i].n, ui_pulse(m->frame));
         text_i(F_4, x, y, UI_CENTER, 1, 0, k ? WHITE : BLACK, k ? WHITE : BLACK, L[i].s);
         if(!i) value(xv, y, WHO[cx.cab], k && lit && cx.cab, k && lit && cx.cab < 11); else if(i == 1) value(xv, y, RIDES[cx.ride], k && lit && cx.ride, k && lit && cx.ride < 3);
     }
@@ -883,8 +893,9 @@ static void stage_map(const menu_t *m) {        /* 0x6C7D0。名札は左から�
 void menu_draw(const menu_t *m) {
     static const uint16_t head[3] = { S_H_WC, S_H_GO, S_H_SA };
     switch(m->screen) {
-        case MENU_TITLE:                        /* 0x5e150。文は元の "Press START" の位置 */
-            title(m->frame); if(m->frame > 17 && m->frame % 60 < 40) text_i(F_15, 320, 372, UI_CENTER, 1.25f, 0, WHITE, WHITE, "PRESS START BUTTON"); break;
+        case MENU_TITLE:                        /* 0x11380: 消える間 (0x215591) は文が出ない */
+            title(m->leaving); if(!m->leaving && cur_list == UI_TR && drp) { sent += press_draw(m->frame, drp); last[0] = last[1] = last[2] = 0; }
+            break;
         case MENU_MODE: backdrop(S_H_MODE); rows(m, 8); help(HELP); break;
         case MENU_STAGES: if(map_on(m)) paper(); else if(m->kind) backdrop_tape(0); else backdrop(S_H_MODE);      /* 0x1CCCF0 の 3 番は空: 地図には見出しが無い */
             if(map_on(m)) { stage_map(m); if(m->cursor < MAP_EXIT) ja_brief(stage_id(m->stages[m->cursor]), m->advice, m->pad_b, ui_put, help_line); help(m->cursor > MAP_EXIT ? HELP_CHANGE : HELP); break; }
@@ -892,7 +903,7 @@ void menu_draw(const menu_t *m) {
             int rows_all = list_n(m) + 1, top = clampi(m->cursor - 6, 0, rows_all > 13 ? rows_all - 13 : 0);      /* 13 rows, the rest scrolls */
             for(int i = top; i < rows_all && i < top + 13; i++) {
                 float y = 124.0f + 22.0f * (float)(i - top); uint32_t c = i == m->cursor ? WHITE : BLACK; const char *t = i < list_n(m) ? (m->kind ? m->replays : m->stages)[i] : "EXIT"; int n = ((int)width_i(F_4, t, .9f, 0) + 31) / 8;
-                if(i == m->cursor) bar(320, y, n > 15 ? n : 15, .72f - .22f * fsin((float)(m->frame % 60) * .10472f));      /* as long as the name */
+                if(i == m->cursor) bar(320, y, n > 15 ? n : 15, ui_pulse(m->frame));      /* as long as the name */
                 text_i(F_4, 320, y, UI_CENTER, .9f, 0, c, c, t);
             }
             if(rows_all > 13) { char b[16]; snprintf(b, sizeof(b), "%d/%d", m->cursor + 1 < rows_all ? m->cursor + 1 : rows_all - 1, rows_all - 1); text_i(F_4, 520, 100, UI_RIGHT, .7f, 0, BLACK, BLACK, b); }
@@ -1052,7 +1063,7 @@ void stage_result_draw(const char *name, const char *l1, const char *l2, int cur
     backdrop(S_H_RESULT);
     text_i(F_4, 320, 135, UI_CENTER, 1, 0, BLACK, BLACK, name);
     text_i(F_4, 320, 185, UI_CENTER, 1, 0, BLACK, BLACK, l1); text_i(F_4, 320, 215, UI_CENTER, 1, 0, 0xff777777, 0xff777777, l2);
-    for(int i = 0; i < 3; i++) { uint32_t c = i == cursor ? WHITE : BLACK; if(i == cursor) bar(320, 285 + 28.0f * i, 15, .72f - .22f * fsin((float)(frame % 60) * .10472f)); text_i(F_4, 320, 285 + 28.0f * i, UI_CENTER, 1, 0, c, c, row[i]); }
+    for(int i = 0; i < 3; i++) { uint32_t c = i == cursor ? WHITE : BLACK; if(i == cursor) bar(320, 285 + 28.0f * i, 15, ui_pulse(frame)); text_i(F_4, 320, 285 + 28.0f * i, UI_CENTER, 1, 0, c, c, row[i]); }
     help(HELP);
 }
 static float panel_size(const char *s, float k) { int n = (int)strlen(s); return n > 38 ? k * 38.f / (float)n : k; }       /* 枠からはみ出さない */
@@ -1070,7 +1081,7 @@ static void panel_text(float y, float k, uint32_t c, const char *s) {       /* �
 void ui_panel_draw(const char *head, const char *const *row, int n, int cursor, const uint8_t *off, int frame, const char *l1, const char *l2, float part) {
     backdrop_tape(0);                                   /* replays on the memory card */
     panel_text(128, .75f, 0xff777777, head);
-    for(int i = 0; i < n; i++) { float y = 156 + 21.0f * (float)i; uint32_t c = off[i] ? 0xff999999 : i == cursor ? WHITE : BLACK; if(i == cursor) bar(320, y, 48, .72f - .22f * fsin((float)(frame % 60) * .10472f)); panel_text(y, .8f, c, row[i]); }
+    for(int i = 0; i < n; i++) { float y = 156 + 21.0f * (float)i; uint32_t c = off[i] ? 0xff999999 : i == cursor ? WHITE : BLACK; if(i == cursor) bar(320, y, 48, ui_pulse(frame)); panel_text(y, .8f, c, row[i]); }
     if(part >= 0) {
         if(part > 1) part = 1;
         for(int k = 0; k < 2; k++) { float x1 = k ? 120 + 400 * part : 520; uint32_t c = k ? 0xffe0a000 : 0xff555555; vt_t v[4] = { { 120, 240, 0, 0, c }, { x1, 240, 0, 0, c }, { 120, 256, 0, 0, c }, { x1, 256, 0, 0, c } }; poly4(0, 0, 4, v); }
