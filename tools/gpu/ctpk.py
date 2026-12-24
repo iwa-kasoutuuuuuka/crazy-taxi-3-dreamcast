@@ -45,6 +45,12 @@ class Pack:
         if s.ver==2:
             nm,op,pt,tr,co,vo,nc,nv,sz=struct.unpack_from("<4H5I",b,o+4); return np.frombuffer(b,MESH,nm,o+32),np.frombuffer(b,CL,nc,o+co),np.frombuffer(b,VTX,nv,o+vo),(op,pt,tr)
         nm,op,pt,tr,vo,io,nv,ni,sz=struct.unpack_from("<4H5I",b,o+4); return np.frombuffer(b,MESH1,nm,o+32),np.frombuffer(b,"<u2",ni,o+io),np.frombuffer(b,np.uint8,nv*16,o+vo).reshape(-1,16),(op,pt,tr)
+    def light(s,i):
+        """what the light does to the vertices of a chunk (ctpk2_light_t, tools/look/city_light.py): None or head (32 bytes), entries (n, 12), entry of every vertex"""
+        if s.ver!=2: return None
+        o,z=s.dir[i][8:10]; c=bytes(s.b[o:o+z]); vo,_,nv=struct.unpack_from("<3I",c,16); a=vo+16*nv+31&~31
+        if c[a:a+4]!=b"LITE": return None
+        n,=struct.unpack_from("<H",c,a+4); return c[a:a+32],np.frombuffer(c,np.uint8,12*n,a+32).reshape(n,12),np.frombuffer(c,np.uint8,nv,a+32+12*n)
 def strips(cmd):
     s=0
     for e in np.nonzero(cmd==0xF000)[0]: yield s,int(e)+1; s=int(e)+1
@@ -64,7 +70,7 @@ def save(p,path,chunks=None):
         r0,=struct.unpack_from('<I',out,116)                # props, scenery: a table behind the chunks
         if p.ver==1 and r0>=p.ck: struct.pack_into('<I',out,116,r0+move)
     else:
-        big=0
+        big=0; assert not any(p.light(i) for i in range(p.nc)),"the light data behind the vertices would be lost; trim_clear.save_order keeps it"
         for d,(M,K,V,n) in zip(dirs,chunks):
             co=32+32*len(M); vo=co+16*len(K)+31&~31; sz=vo+16*len(V)+31&~31; c=bytearray(sz)
             struct.pack_into("<4s4H5I",c,0,b"CHN2",len(M),*n,co,vo,len(K),len(V),sz); c[32:co]=M.tobytes(); c[co:co+16*len(K)]=K.tobytes(); c[vo:vo+16*len(V)]=V.tobytes()
