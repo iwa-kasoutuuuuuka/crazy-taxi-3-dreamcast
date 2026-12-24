@@ -644,7 +644,7 @@ void tfSpawn(Traffic *t, const float pos[3], const float vel[3], int yaw) {
         if (++t->densStep > t->densPeriod) { t->densStep = 0; if (t->dens < t->densMax - 1) t->dens++; }       /* 0x86340 */
         if (t->riding) { if (++t->rideStep > t->ridePeriod) { t->rideStep = 0; t->rideAdd++; if (t->dens < t->densMax - 1) t->dens++; } }       /* 0x863F8: 客を乗せている間はもっと早く詰まり、降ろすと戻る */
         else { t->dens -= t->rideAdd; if (t->dens < t->densMin) t->dens = t->densMin; t->rideAdd = t->rideStep = 0; }
-        if (t->frame & 2) spawnAll(t);
+        if (!t->half || t->frame & 2) spawnAll(t);                        /* 0x87520: 条件 0x50190(2) は [2BB08C] & 2。[2BB08C] は 0x51170(0) が 2 を入れたきりで、いつも真 = 毎ステップ [確] */
     }
     t->frame++;
     t->player = vv(pos[0], pos[1], pos[2]); t->center = vv(pos[0] + 225.f*sinf(ang(yaw)), pos[1], pos[2] + 225.f*cosf(ang(yaw)));

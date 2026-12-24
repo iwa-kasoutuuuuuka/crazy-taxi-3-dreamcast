@@ -1,5 +1,5 @@
 """crazyx_ref.c を元の実行ファイルの関数(Python上のx86エミュレーター)と並べて動かし、毎フレーム比べる。
-準備: gcc -std=c99 -O2 -shared -o build/work_cx/tmp/cx.dll src/reference/crazyx_ref.c src/reference/game_ref.c -lm
+準備: gcc -std=c99 -O2 -shared -o build/work_cx/tmp/cx.dll -Isrc/dc -Isrc/reference src/reference/crazyx_ref.c src/reference/crazyx_obj.c src/reference/game_ref.c -lm
 usage: crazyx_check.py STAGE(1f..2j|all) [RUNS]
 1フレーム = 時計 0x578E0 → 客 0x5AB30 と客の物 0x59690 → ステージ 0x69F10。車の状態は台本で与える(物理は動かさない)。
 描画・音・人の動きは空。客の動作の終わり(物の +0x98 の 8)は台本が決め、C版へは board_done / alight_done で渡す。"""
@@ -8,11 +8,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import emu_ext as E
 F3 = C.c_float * 3; I, FL, U8 = C.c_int, C.c_float, C.c_uint8
 class In(C.Structure): _fields_ = [("pos", F3), ("speed", FL), ("velocity", FL), ("yaw", I), ("heading", I), ("roll", I), ("yaw_rate", I), ("wheels_air", U8), ("on_ground", U8), ("air_contact", U8), ("crash", U8), ("other_layer", U8), ("board_done", U8), ("alight_done", U8), ("near_miss", FL)]
-class Cfg(C.Structure): _fields_ = [(k, I) for k in ("variant", "difficulty", "time_index", "ext_anim", "driver")] + [("seed", C.c_uint)] + [(k, I) for k in ("board_frames", "alight_frames", "flee_frames")]
-class Stage(C.Structure): _fields_ = [("file", C.c_char_p), ("name", C.c_char_p), ("stage", I), ("time", I), ("need", I), ("axis", I), ("limit", FL), ("why", I), ("start", F3), ("yaw", I)] + [(k, I) for k in ("dest0", "ndest", "cust0", "ncust", "way0", "nway")]
-class Game(C.Structure): _fields_ = [("s", C.POINTER(Stage)), ("cfg", Cfg)] + [(k, I) for k in "phase counter clock_mode time drive state elapsed why frames falling count carrying ride combo".split()] + [("slot", U8*8)] + [(k, I) for k in "parity boarding cust cstate anim nidx wrong".split()] + [("arrow", C.c_uint16), ("pulse", FL)] + [("t", I*5)]
+class Cfg(C.Structure): _fields_ = [(k, I) for k in ("variant", "difficulty", "time_index", "ext_anim", "driver", "work")] + [("seed", C.c_uint)] + [(k, I) for k in ("board_frames", "alight_frames", "flee_frames", "no_arrow")]
+class Stage(C.Structure): _fields_ = [("file", C.c_char_p), ("name", C.c_char_p), ("stage", I), ("time", I), ("need", I), ("axis", I), ("limit", FL), ("why", I), ("start", F3), ("yaw", I)] + [(k, I) for k in ("dest0", "ndest", "cust0", "ncust", "way0", "nway", "rule", "kind", "goal", "city")]
+class Game(C.Structure): _fields_ = [("s", C.POINTER(Stage)), ("cfg", Cfg)] + [(k, I) for k in "phase counter clock_mode time drive state elapsed why frames falling count carrying ride combo near_snd end_snd".split()] + [("slot", U8*8)] + [(k, I) for k in "parity boarding cust cstate anim nidx wrong straight".split()] + [("arrow", C.c_uint16), ("pulse", FL)] + [("rest", C.c_char * 1024)]
 class Dest(C.Structure): _fields_ = [("c", F3), ("r", FL), ("line", C.c_int16), ("idx", C.c_int16), ("vfirst", C.c_uint16), ("nv", U8), ("id", U8)]
-class Out(C.Structure): _fields_ = [(k, I) for k in "state why need left elapsed record frames retry falling".split()]
+class Out(C.Structure): _fields_ = [(k, I) for k in "state why need left elapsed record frames retry falling".split()] + [("rest", C.c_char * 512)]
 L = C.CDLL(os.path.join(E.ROOT, "build", "work_cx", "tmp", "cx.dll")); L.cx_stage.restype = C.POINTER(Stage); L.cx_init.argtypes = [C.c_void_p, I, C.c_void_p]; L.cx_step.argtypes = [C.c_void_p] * 4
 IDS = {5: 0x11, 8: 0x1F, 9: 0x22, 11: 0x1E, 13: 0x2D, 15: 0x15, 16: 0x18, 18: 0x1D, 19: 0x12, 20: 0x19, 21: 0xE}
 OBJ, BUF, SPL = E.HEAP + 0x20000, E.HEAP + 0x40000, E.HEAP + 0x200000; objs = []; s32 = lambda a: E.sx(E.L4(a), 32)
@@ -50,7 +50,7 @@ def script(rnd, s, D, Cu):
         else: tgt = D[g.dest_]
         d = [t - q for t, q in zip(tgt, p)]; n = math.sqrt(sum(x*x for x in d)); v = min(n, rnd.uniform(5, 90)); p[:] = [q + x / n * v if n > 1 else q for q, x in zip(p, d)]
 def run(k, st, s, rnd, ang):
-    del objs[:]; cfg = Cfg(0, 3, 4, 1, 0, 0, 90, 90, 90); g = Game(); assert L.cx_init(C.byref(g), k, C.byref(cfg)) == 0
+    del objs[:]; cfg = Cfg(0, 3, 4, 1, 0, 0, 0, 90, 90, 90, 0); g = Game(); assert L.cx_init(C.byref(g), k, C.byref(cfg)) == 0
     E.st.clear(); E.r[1] = 0; E.call(0x57800); E.S4(0x21c878, 0); E.S4(0x21c87c, 0); E.S4(0x2b98ac, 0)
     for a in (0x2c2a74, 0x2c2a54, 0x2c28a4, 0x2c2878, 0x2c2a68, 0x2c2a5c, 0x2ba374): E.S4(a, 0)
     E.S4(0x223570, 0xffffffff); E.mem[OBJ - 0x100:OBJ] = bytes(0x100); E.call(0x5a630); assert s32(0x2c1214) == s.ncust, s32(0x2c1214)

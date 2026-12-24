@@ -654,6 +654,7 @@ static int cxl_on;                                      /* 1-H */
 
 #define WIDE (415.692f / cd_focal)                      /* 1 at the normal angle of view, less through a long lens */
 static float cur_scale;                                 /* chunk units -> world of the loaded matrix */
+static const ctpk_mesh_t *last_mesh;    /* the mesh of the last header */
 static uint32_t last_head[4];           /* same state again: no new header. Cleared by load_matrix(), so other drawing in between does no harm */
 /* world = v * scale * rot + pos (row vectors) */
 CD_NEAR static void load_matrix(const float rot[3][3], const float *pos, float s) {
@@ -729,6 +730,8 @@ static inline uint32_t log2of(uint32_t p) { union { float f; uint32_t u; } k = {
 CD_NEAR static void send_header(const ctpk_mesh_t *m) {
     static const uint32_t lists[3] = { 0, 4, 2 };       /* OP, PT, TR */
     uint32_t h1, h3 = 0, *h;
+    if(m == last_mesh && last_head[0] && !mul_on) return;
+    last_mesh = m;
     int t = m->texture != CTPK_NO_TEXTURE;
     uint32_t tsp = (uint32_t)m->src_blend << 29 | (uint32_t)m->dst_blend << 26 | 2u << 22 | (uint32_t)(m->uv_mode & 15) << 15 | (uint32_t)m->tex_env << 6;
     if(m->list != CTPK_LIST_OP) tsp |= 1u << 20;
@@ -886,6 +889,10 @@ static ctpk_texture_t *ttex;
 static pvr_ptr_t *ttx;
 static uint32_t *ttcw;                  /* texture number -> TCW word */
 static uint32_t ttexn, tseed = 1;
+static uint32_t round_seed(void);
+#ifndef ROUND_SEED_CX
+#define ROUND_SEED_CX 2
+#endif
 static const ctpk_dir_t *tdir;
 static int ntcar;
 static struct { const ctpk_dir_t *d; int lists; TfPart p; float at[3]; } tpart[160];     /* lists: bit 0 opaque, 1 punch-through, 2 translucent: spares two of three looks at the chunk */
@@ -1158,20 +1165,36 @@ static void collect_bus(ct_mtx node[][CT_NODES]) {
 /* what burns in this picture: size 4..6, 333a0 */
 static float bonfire[4][4];
 static int nbonfire;
+static uint8_t far_man[PEOPLE];                         /* too far for the strings of the racket, 4 pixels wide and translucent */
 static void collect_people(void) {
     static PedDraw pd[PED_MAX];
     static PropDraw qd[PROP_MAX];
     static ct_mtx node[PEOPLE][CT_NODES];               /* the parts point into it */
-    nthing = npeople = nbonfire = 0;
+    nthing = npeople = nbonfire = 0; memset(far_man, 0, sizeof(far_man));
     if(!prp.mem) return;
     collect_cx();
-    int n = drive_ped_view(pd, PED_MAX);
-    if(tennis_on()) { const PrpVec e = { eye[0], eye[1], eye[2] }; n += pairsVisible(tennis, &e, 1000.0f, pd + n, PED_MAX - n); }
+    static ct_mtx tnode[2 * PAIRS][CT_NODES];           /* the tennis players: their last pose, see below */
+    static struct { float t; uint32_t mot; uint8_t sel[2]; } tpose[2 * PAIRS];
+    static unsigned tick;
+    int n = drive_ped_view(pd, PED_MAX), n0 = n;
+    tick++;
+    if(tennis_on()) { const PrpVec e = { eye[0], eye[1], eye[2] }; n += pairsVisible(tennis, &e, 1000.0f, pd + n, PED_MAX - n);
+        for(int i = n0, j = n0; i < n; i++) if(pd[i].type == 15) { const PedDraw t = pd[i]; pd[i] = pd[j]; pd[j++] = t; } }      /* one kind after the other, see draw_people */
     for(int i = 0; i < n; i++) {
         PedDraw *d = &pd[i];
         if(d->flags & PED_BILLBOARD) { if(d->chunk != PRP_NOCHUNK) add_thing(d->chunk, d->m); continue; }
         const ct_motion *m = ct_motion_find(&pedmots, d->motion);
         if(npeople >= PEOPLE || d->type < 0 || d->type >= 20 || !figure[d->type].f || !m || !in_view(d->m[3], 30.0f)) continue;
+        if(i >= n0) {
+            /* a player farther than 300 (where the original turns pedestrians into boards) moves in every second picture, half of them in each: 30 pixels high there */
+            const int q = d->flags >> 2; float ch[CT_MAX_CH], e[3] = { d->m[3][0] - eye[0], d->m[3][1] - eye[1], d->m[3][2] - eye[2] }; const float far2 = dot(e, e);
+            if(far2 < 300.0f * 300.0f || ((unsigned)q + tick) & 1 || tpose[q].mot != d->motion || fabsf(tpose[q].t - d->time) > 2.0f) {
+                const int k = ct_motion_eval(&pedmots, m, d->time, CT_MAX_CH, ch);
+                ct_pose(ch, k, CT_RIG_FK39, (const ct_mtx *)d->m, tnode[q]); ct_hands(ch, k, tpose[q].sel); tpose[q].mot = d->motion; tpose[q].t = d->time;
+            }
+            far_man[npeople] = far2 > 400.0f * 400.0f;
+            nppart[npeople] = ct_char_parts(&figure[d->type], (const ct_mtx *)tnode[q], tpose[q].sel, 0xffff, ppart[npeople]); npeople++; continue;
+        }
         float ch[CT_MAX_CH], sm[4][3];
         uint8_t sel[2];
         int k = ct_motion_eval(&pedmots, m, d->time, CT_MAX_CH, ch);
@@ -1209,13 +1232,17 @@ static void draw_people(int l) {
     mul_on = 0;
     if(!pedpak.mem) return;
     cur_tex = pedpak.tex; cur_tx = pedpak.addr;
-    for(int i = 0; i < npeople; i++) for(int j = 0; j < nppart[i]; j++) {
-        ct_mtx t;
-        const ctpk_chunk_t *c = ppart[i][j].chunk;
-        const ctpk_mesh_t *m = (const ctpk_mesh_t *)(c + 1);
-        if(!(l == CTPK_LIST_OP ? c->op_count : l == CTPK_LIST_PT ? c->pt_count : c->tr_count)) continue;
-        ct_part_matrix(&ppart[i][j], t); load_matrix((const float (*)[3])t, t[3], 1.0f);
-        for(int q = 0; q < c->mesh_count; q++) if(m[q].list == l) draw_mesh(c, &m[q]);
+    for(int i = 0, e; i < npeople; i = e) {             /* figures of one kind that follow each other (the tennis players): part by part, all with the same header and the vertices still in the cache */
+        for(e = i + 1; e < npeople && nppart[i] && nppart[e] == nppart[i] && ppart[e][0].chunk == ppart[i][0].chunk && ppart[e][nppart[i] - 1].chunk == ppart[i][nppart[i] - 1].chunk; e++) { }
+        for(int j = 0; j < nppart[i]; j++) for(int k = i; k < e; k++) {
+            ct_mtx t;
+            const ctpk_chunk_t *c = ppart[k][j].chunk;
+            const ctpk_mesh_t *m = (const ctpk_mesh_t *)(c + 1);
+            if(!(l == CTPK_LIST_OP ? c->op_count : l == CTPK_LIST_PT ? c->pt_count : c->tr_count) || (l == CTPK_LIST_TR && far_man[k])) continue;
+            const uint32_t head = k > i ? last_head[0] : 0;     /* nothing else was drawn since the figure before */
+            ct_part_matrix(&ppart[k][j], t); load_matrix((const float (*)[3])t, t[3], 1.0f); last_head[0] = head;
+            for(int q = 0; q < c->mesh_count; q++) if(m[q].list == l) draw_mesh(c, &m[q]);
+        }
     }
 }
 
@@ -1297,14 +1324,14 @@ static int pass_open(void) {                            /* a new round in a city
     static const PasIo io = { NULL, pas_load, pas_texture };
     static const void *map;
     static size_t nm;
-    static uint32_t seed = 77, nv;
+    static uint32_t nv;
     aud_bank *a, *b;
     pass_wait(); have_pass = 0;
     if(!map) { map = chars_map(); nm = chars_n; }
     if(!pas_ram) pas_ram = memalign(32, PAS_RAM);
     if(!pas_vram && cx_tour()) pas_vram = pvr_mem_malloc(nv = PAS_VRAM_TOUR(cx_stage(cx_now)->city));        /* S-S: over.pak (84 KB) must still fit */
     if(!pas_vram && (pvr_mem_available() < PAS_VRAM_USUAL + 112 * 1024 || !(pas_vram = pvr_mem_malloc(nv = PAS_VRAM_USUAL)))) pas_vram = pvr_mem_malloc(nv = PAS_VRAM_MIN);
-    int e = !map || !pas_ram || !pas_vram ? -1 : pasInit(&pas, &io, pas_ram, (uintptr_t)pas_vram, nv, map, nm, cx_own() ? 2 : cx_now >= 0 ? cx_stage(cx_now)->city : play.city, play.driver, seed++,        /* the customers of the stages are SMALL APPLE's */
+    int e = !map || !pas_ram || !pas_vram ? -1 : pasInit(&pas, &io, pas_ram, (uintptr_t)pas_vram, nv, map, nm, cx_own() ? 2 : cx_now >= 0 ? cx_stage(cx_now)->city : play.city, play.driver, cx_now < 0 ? 0xD431 : 77,        /* the customers of the stages are SMALL APPLE's */
                                                                     prpGroundCol2, drive_ray, drive_col2());
     if(e) { printf("CT3DC: no customers (%d)\n", e); return 0; }
     if(play.ride) for(int i = 0; i < 6; i++) { ct_mtx m; ct_passenger_seat(play.ride, i, m); memcpy(pas.w.seat[i], m[3], 12); }
@@ -1519,6 +1546,7 @@ static void step_world(int placed) {
     f.dash = d.dash; f.dash_left = d.dash_left; f.hop = d.hop; f.nhit = 0; for(int q; f.nhit < FX_HITS && (q = drive_knock(f.nhit, f.hit[f.nhit])) > 0; ) f.sparks[f.nhit++] = q; f.lamps = night && !lamps_off; f.has_ground = d.has_ground; f.ground_y = d.ground_y; f.water = water; f.water_y = water_y;
     for(int i = 0; i < 4; i++) { memcpy(f.w[i].pos, d.contact[i], sizeof(f.w[i].pos)); f.w[i].attr = d.attr[i]; f.w[i].slip = d.slip[i >> 1]; }
     fx_step(&f);
+    { const float (*b)[2][3]; for(int i = 0, n = drive_boards(&b); i < n; i++) fx_dust(b[i][0], b[i][1]); }
     if(!have_game) return;
     GameIn in;
     memset(&in, 0, sizeof(in));
@@ -1694,7 +1722,17 @@ static void mark_fires(void) {
 static void mark_game(uint32_t t60) {
     static float h[G_MAXNEAR][12];
     static int who[G_MAXNEAR];
+    static struct { int who; uint32_t last; GMark m; } coin[G_MAXNEAR];     /* 97ca0 */
     if(!have_game) return;
+    for(int i = 0; i < go.near_n; i++) {
+        const GNear *n = &go.near_[i];
+        const int s = n->idx % G_MAXNEAR; uint32_t step = t60 - coin[s].last;
+        if(coin[s].who != n->idx + 1 || step > 120) { coin[s].who = n->idx + 1; step = 0; game_mark(&coin[s].m, 1); }
+        coin[s].last = t60;
+        for(; step; step--) game_mark(&coin[s].m, 0);
+        const float at[3] = { n->pos[0], n->pos[1] + coin[s].m.y, n->pos[2] };
+        fx_coin(at, n->people, game_mark_rgb(n->people, n->mood), coin[s].m.turn, game.cust >= 0 ? .5f : 1.0f);
+    }
     for(int i = 0; i < go.near_n; i++) {
         const GNear *n = &go.near_[i];
         int s = n->idx % G_MAXNEAR;
@@ -1746,10 +1784,14 @@ static void start_car(int seg, float *cam) {
 static const CxWorld cx_world = { NULL, drive_ground_n, drive_sweep };
 
 /* car at a route point and a new round of the rules */
+/* 0x240F5, 0x24866: every round and every RETRY begins with the same random numbers (0x50110(0x3039), 0x71BF0(0x3039), customers 0x965C0(0xD431)), so the same cars at the start.
+ * Crazy X the same each time too, but with the numbers the recorded drives of tools/clear were made with */
+static uint32_t round_seed(void) { return cx_now < 0 ? 0x3039 : ROUND_SEED_CX; }
 static void start_game(int seg, float *cam) {
+    tseed = round_seed() - 1;
     lamps_off = 0;                                      /* 0x22FA0 */
     pairsInit(tennis);                                  /* 0x24204, 0x248EA */
-    if(trfbuf) drive_traffic(trfbuf, trflen, ++tseed);
+    if(trfbuf && drive_traffic(trfbuf, trflen, ++tseed) && cx_now >= 0) drive_half();
     if(trfbuf) rail_start(cx_now < 0 ? play.city : cx_stage(cx_now)->city, tseed);
     start_car(seg, cam); if(have_game) drive_hold(2);   /* 0x23035: the first step of a round comes before the rules (0x24670), the car is held already */
     GameCfg cfg;
@@ -3043,7 +3085,7 @@ bench:
         replay_close(); drop_city(); sound_quiet(); note_frame("BENCHMARK");
         if(!diag_bench_next(&c, &x)) { menus = menus0; goto bench; }
         if(menus) { menus0 = menus; by_menu = menus = 0; }
-        attract = 0; demo = 1; tseed = 1; open_replays = 0; self_replay = -1;
+        attract = 0; demo = 1; open_replays = 0; self_replay = -1;
         memset(&play, 0, sizeof(play)); play.city = ci = c; play.driver = 8; cx_now = x;
     }
     if(quit_all) goto new_round;
@@ -3104,7 +3146,7 @@ load_failed:
         film_n = 0; film_t = -1; head_song = attract || rp_number < 0 ? -1 : ci * 5 + (rp_number > 2 ? 5 : 2); ahead_scenes(); head_song = -1;     /* behind a film the song goes on */
         while(ra_busy() && !due_ok()) { load_tick(); do_sound(NULL, 0, 0); thd_sleep(10); }      /* the first cuts come within seconds */
     }
-    sky_open(cx_now < 0 ? play.city : cx_stage(cx_now)->city, tseed + 1, load_tick);
+    sky_open(cx_now < 0 ? play.city : cx_stage(cx_now)->city, round_seed(), load_tick);
     if(rp && !rp_file) tape_begin(rp_card ? rmNumber() : -1); else if(play.drivin && !rp) drivin_open();
     load_close();
     if(rp && rp_number > 2) sound_city(ci, SOUND_ENDING); else if(attract || (rp && rp_number >= 0)) sound_city(ci, SOUND_DEMO); else drive_song(ci);     /* after the last long read: the music needs aud_update */

@@ -188,7 +188,7 @@ int pairsVisible(const PedPair p[PAIRS], const PrpVec *cam, float far, PedDraw *
     for (i = 0; i < 2*PAIRS && n < max; i++) {
         PrpVec t; float x, z; if (p[i/2].phase < -1) continue;
         k = i & 1; t.x = (float)pairAt[i/2][2*k]; t.y = 932.f; t.z = (float)pairAt[i/2][2*k + 1]; x = t.x - cam->x; z = t.z - cam->z; if (x*x + z*z > far*far) continue;
-        memset(&o[n], 0, sizeof o[n]); turn(o[n].m, 0, k ? 1.f : -1.f, &t); o[n].type = 15 + (k ? 0 : i/2 & 1); o[n].motion = p[i/2].motion[k]; o[n].time = (float)p[i/2].t; o[n].chunk = PRP_NOCHUNK; n++;
+        memset(&o[n], 0, sizeof o[n]); turn(o[n].m, 0, k ? 1.f : -1.f, &t); o[n].type = 15 + (k ? 0 : i/2 & 1); o[n].motion = p[i/2].motion[k]; o[n].time = (float)p[i/2].t; o[n].chunk = PRP_NOCHUNK; o[n].flags = (uint8_t)(i << 2); n++;
     }
     return n;
 }

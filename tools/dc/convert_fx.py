@@ -1,9 +1,10 @@
 """Effect textures of Crazy Taxi 3 -> build/data/fx.pak (docs/FX.md).
-usage: convert_fx.py [--out build/data/fx.pak] [--png atlas.png] [--hop src/dc/fx_hop.h]
+usage: convert_fx.py [--out build/data/fx.pak] [--png atlas.png] [--hop src/dc/fx_hop.h] [--coin src/dc/fx_coin.h]
 File: 32-byte head {"CTFX", version, texture count, file size, 0...}, count * 32-byte entries {tcw, width, height, offset, bytes, 0,0,0},
 texture data (twiddled 16 bit, 32-byte aligned).  Texture 0: 128x128 ARGB4444 atlas of 4x4 tiles, order = FX_T_* in src/dc/fx.c; 1: 64x64 RGB565 lamp pool;
 2: 64x64 ARGB4444, 2x2 tiles: green fire and flash of a jump, wake, bubble.
---hop: the models of the green fire (44ad0: bank25 11A..126 all wheels, 127..12D rear wheels, 12E..134 flash) as a table: flat rectangles, cut to the part of the picture that is not empty."""
+--hop: the models of the green fire (44ad0: bank25 11A..126 all wheels, 127..12D rear wheels, 12E..134 flash) as a table: flat rectangles, cut to the part of the picture that is not empty.
+--coin: the signs in the ring over the waiting customers (97CA0: bank00 31 = $, 2E 2F 30 = groups of 2, 3, 4)."""
 import argparse, os, struct, sys
 import numpy as np
 from PIL import Image
@@ -38,6 +39,20 @@ def hop_table(fn):
         + "static const struct { int8_t c[3], u[3], v[3]; uint8_t a; } HOP[%d] = {   /* middle * 4, half sides * 8, opacity */\n" % len(Q)
         + "".join("    " + " ".join("{{%d,%d,%d},{%d,%d,%d},{%d,%d,%d},%d}," % tuple(q) for q in Q[k:k + 4]) + "\n" for k in range(0, len(Q), 4)) + "};\n"); print(fn, len(Q), "rectangles")
 
+def coin_table(fn):
+    import gxmd
+    vbs, objs, _ = gxmd.parse(open(os.path.join(ROOT, "extracted", "Media", "bank00.mdl"), "rb").read()); O = {o["id"] >> 12: o for o in objs}; P = []; T = []; at = [0]
+    ring = gxmd.field(vbs[O[0x2D]["meshes"][0]["vb"]], "pos")[np.unique(gxmd.tris(O[0x2D]["meshes"][0]))].astype(float); r = np.hypot(ring[:, 0], ring[:, 1])
+    assert len(ring) == 48 and set(np.round(r, 1)) == {11.5, 16.0} and abs(np.abs(ring[:, 2]).max() - 3.7) < .01       # the ring itself is calculated in fx.c
+    for i in (0x31, 0x2E, 0x2F, 0x30):
+        m, = O[i]["meshes"]; t = np.array(gxmd.tris(m)).reshape(-1, 3); ix, inv = np.unique(t, return_inverse=True); p = gxmd.field(vbs[m["vb"]], "pos")[ix].astype(float); assert np.abs(p[:, 2]).max() < .01
+        q, back = np.unique((p[:, :2] * 8).round().astype(int), axis=0, return_inverse=True); assert np.abs(q).max() < 128
+        t = back.ravel()[inv.reshape(-1, 3)]; t = [k for k in t.tolist() if len(set(k)) == 3]; T += [[a + len(P) for a in k] for k in t]; P += q.tolist(); at.append(len(T))
+    open(fn, "w", newline="\n").write("/* made by tools/dc/convert_fx.py --coin from bank00.mdl: the signs of 97ca0 */\n"
+        "static const uint8_t SIGN_AT[5] = { %s };        /* first triangle of $, 2, 3, 4 */\n" % ", ".join(map(str, at))
+        + "static const int8_t SIGN_P[%d][2] = {              /* place * 8 */\n    " % len(P) + ", ".join("{%d,%d}" % tuple(q) for q in P) + "\n};\n"
+        + "static const uint8_t SIGN_T[%d][3] = {\n    " % len(T) + ", ".join("{%d,%d,%d}" % tuple(q) for q in T) + "\n};\n"); print(fn, len(P), "points", len(T), "triangles")
+
 def shrink(im, w, h):                             # box filter on premultiplied colour, so transparent texels do not bleed
     f = im.astype(float); a = f[..., 3:] / 255; p = np.concatenate([f[..., :3] * a, f[..., 3:]], 2)
     ky, kx = im.shape[0] / h, im.shape[1] / w
@@ -57,8 +72,9 @@ def twiddled(im, kind):
     h, w = im.shape[:2]; o = np.zeros(w * h, "<u2"); o[pvr_twiddle(w, h).ravel()] = pack(im, kind).ravel(); return o.tobytes()
 
 def main():
-    ap = argparse.ArgumentParser(); ap.add_argument("--out", default=os.path.join(ROOT, "build", "data", "fx.pak")); ap.add_argument("--png"); ap.add_argument("--hop"); A = ap.parse_args()
+    ap = argparse.ArgumentParser(); ap.add_argument("--out", default=os.path.join(ROOT, "build", "data", "fx.pak")); ap.add_argument("--png"); ap.add_argument("--hop"); ap.add_argument("--coin"); A = ap.parse_args()
     if A.hop: hop_table(A.hop)
+    if A.coin: coin_table(A.coin)
     d = open(os.path.join(ROOT, "extracted", "Media", "bank25.art"), "rb").read(); e = gxtx.offsets(d); atlas = np.zeros((128, 128, 4), np.uint8)
     for k, t in enumerate(TILES):
         src = None if t is None else gxtx.decode(d, e[t])[0]

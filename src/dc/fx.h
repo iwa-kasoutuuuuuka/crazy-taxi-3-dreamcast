@@ -28,6 +28,7 @@ int  fx_load_file(const char *fn);                      /* 0 = failed, nothing k
 int  fx_load_mem(const void *image, size_t size);       /* 32-byte aligned image, may be freed afterwards */
 void fx_free(void);                                     /* after pvr_wait_ready() */
 void fx_cloud(const float at[3]);                       /* a guest of 3-B, S-S appears: smoke in the car, at = place seen from the car (0x99070) */
+void fx_dust(const float pos[3], const float vel[3]);  /* 47760, kind 2: a board of a broken scaffold, three of four raise dust (80C96) */
 void fx_reset(void);                                    /* new game, car put back on the road */
 void fx_gpu(float ms);                                  /* what the last picture cost the graphics chip: a jump burns smaller where little is left */
 void fx_quality(int q);                                 /* 0 low, 1 normal (default), 2 particle counts of the original */
@@ -41,6 +42,8 @@ void fx_begin(const matrix_t view, const float eye[3], const float right[3], con
 /* Waiting customer: GNear.pos, radius, color.  height: NULL = flat, else ground heights at the 12 corners pos + radius * (cos, sin)(i * 30 degrees) in x, z;
  * the original takes the ground there when it is within 10 of pos (585e0) and keeps it, so look them up once.  Must stay valid until fx_draw. */
 void fx_ring(const float pos[3], float radius, uint32_t argb, const float *height);
+/* 97ca0: the ring that turns over a waiting customer, in the colour of rgb, with a sign that faces the camera: n = 1 "$", 2..4 = so many people.  pos = its middle, turn 65536 = once round, scale 1 or .5 */
+void fx_coin(const float pos[3], int n, uint32_t rgb, uint32_t turn, float scale);
 void fx_dest(const float (*poly)[3], int n, uint32_t frame);                    /* destination outline; poly must stay valid until fx_draw */
 /* 587d0: the arrow over the destination.  tri: ui_arrow_model(); pos = its middle, dir = unit vector it points along, roll in radians */
 void fx_arrow(const float (*tri)[4][3], int n, const float pos[3], const float dir[3], float roll, float scale, const float rgb[3]);

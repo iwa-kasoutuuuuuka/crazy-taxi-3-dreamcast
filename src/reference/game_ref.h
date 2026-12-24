@@ -40,7 +40,7 @@ typedef struct {
     uint8_t arrow_key;            /* 1=矢印の指し方を替えるボタンが今押された (元は White、0x3d156) */
 } GameIn;
 
-typedef struct { int idx, type, state, ring; uint32_t color; float pos[3], radius, dist; } GNear;   /* state: 1待ち 3/4停車成立。ring=輪を描く */
+typedef struct { int idx, type, state, ring, people, mood; uint32_t color; float pos[3], radius, dist; } GNear;   /* state: 1待ち 3/4停車成立。ring=輪を描く */
 typedef struct {
     int phase, can_drive;         /* can_drive=0: 車を止める (カウントダウン、乗車中、降車中、終了後) */
     int near_n; GNear near_[G_MAXNEAR];
@@ -95,6 +95,9 @@ void  game_limits(int n, int *cap, int *slow, int *fast);
 int   game_rating(int left, int slow, int fast);
 int   game_tip(int combo, int level);
 int   game_rank(int total);
+typedef struct { float y, v; uint32_t turn; } GMark;                       /* 待つ客の上で回る輪 (0x97CA0): 客からの高さ、上がる速さ、向き */
+void  game_mark(GMark *m, int start);                                       /* start: 現れた時。それ以外は1ステップ */
+uint32_t game_mark_rgb(int people, int mood);                               /* 色 (0x97C00) */
 int   game_inside(const float p[3], const float (*v)[3], int n);
 float game_nearest(const GameData *d, const float p[3], int *line, int *idx);
 float game_route(const GameData *d, const float a[3], const float b[3]);

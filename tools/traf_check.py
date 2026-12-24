@@ -13,7 +13,7 @@ class Orient(C.Structure): _fields_ = [("fwd", V), ("up", V), ("ang", V), ("near
 class Hit(C.Structure): _fields_ = [("pos", V), ("disp", V), ("dist", C.c_float), ("push", C.c_float), ("hit", C.c_uint), ("near", C.c_uint), ("group", C.c_uint), ("o", C.c_void_p), ("type", C.c_int)]
 class Car(C.Structure): _fields_ = [("hit", Hit), ("o", Orient), ("pos", V), ("vel", V), ("normal", V), ("target", V)] + [(k, C.c_int) for k in ("serial", "type", "color", "variant", "flags", "reason", "line", "idx", "swayPitch", "swayRoll")] + [(k, C.c_float) for k in ("mass", "speed", "accel", "brake", "maxAccel", "want", "groundY")] + [(k, C.c_int) for k in ("dir", "steer", "contacts", "stuck", "hitTimer", "laneTimer", "corner", "owner")] + [("wheel", C.c_float), ("horn", C.c_int), ("bob", C.c_float)]
 GF = C.CFUNCTYPE(C.c_int, C.c_void_p, C.POINTER(V), C.c_float, C.POINTER(C.c_float), C.POINTER(V))
-class Traffic(C.Structure): _fields_ = [("h", C.c_void_p), ("line", C.c_void_p), ("pt", C.c_void_p), ("ground", GF), ("user", C.c_void_p)] + [(k, C.c_int) for k in ("city", "lines", "count", "frame", "serial")] + [("seed", C.c_uint), ("player", V), ("center", V), ("radius", C.c_float)] + [(k, C.c_int) for k in ("dens", "densMin", "densMax", "densStep", "densPeriod", "parity", "occWords", "groundCalls", "maxCars")] + [("order", C.c_ubyte*100), ("nFree", C.c_ubyte), ("freeList", C.c_ubyte*100), ("occ", C.c_uint*1300), ("seg", C.c_uint*(2*330*5)), ("car", Car*100)] + [(k, C.c_int) for k in ("honk", "hornSeed", "sigLeft", "sigTurn", "riding", "under", "rideStep", "ridePeriod", "rideAdd")]
+class Traffic(C.Structure): _fields_ = [("h", C.c_void_p), ("line", C.c_void_p), ("pt", C.c_void_p), ("ground", GF), ("user", C.c_void_p)] + [(k, C.c_int) for k in ("city", "lines", "count", "frame", "serial")] + [("seed", C.c_uint), ("player", V), ("center", V), ("radius", C.c_float)] + [(k, C.c_int) for k in ("dens", "densMin", "densMax", "densStep", "densPeriod", "parity", "occWords", "groundCalls", "maxCars")] + [("order", C.c_ubyte*100), ("nFree", C.c_ubyte), ("freeList", C.c_ubyte*100), ("occ", C.c_uint*1300), ("seg", C.c_uint*(2*330*5)), ("car", Car*100)] + [(k, C.c_int) for k in ("honk", "hornSeed", "sigLeft", "sigTurn", "riding", "under", "rideStep", "ridePeriod", "rideAdd")] + [("rest", C.c_ubyte*16384)]
 F3 = C.c_float*3
 def load(dll, city, seed, ground=None):
     d = open(os.path.join(ROOT, "build", "data", ("ac", "lv", "sa")[city] + ".trf"), "rb").read(); b = C.create_string_buffer(d, len(d)); t = Traffic(); t._b = b
@@ -52,7 +52,7 @@ if __name__ == "__main__":
     for l in range(1, t.lines):
         e = SPL + 12*l
         for i in range(L4(L4(e + 4))): lib.tfPoint(C.byref(t), l, i, C.byref(v)); a = L4(e) + 12*i; SF(a, v.x); SF(a + 4, v.y); SF(a + 8, v.z)
-    del hooks[0x86340]; S4(0x2ba370, 0); call(0x86340, eax=0); S4(CAR + 0x5c, 0)
+    del hooks[0x86340]; S4(0x2ba370, 0); call(0x86340, eax=0); S4(CAR + 0x5c, 0); call(0x51170, 0)
     IF = [("serial", 0x7c), ("type", 0x80), ("color", 0x84), ("flags", 0x8c), ("reason", 0x90), ("line", 0x98), ("idx", 0x9c), ("dir", 0xec), ("steer", 0xf0), ("contacts", 0x110), ("stuck", 0x114), ("hitTimer", 0x118), ("laneTimer", 0x11c)]
     FF = [("pos", 0xa4), ("vel", 0xb0), ("fwd", 0x4c), ("up", 0x58), ("ang", 0x64)]; bad = {}; mx = {k: 0.0 for k, _ in FF}; mx["speed"] = mx["accel"] = mx["bob"] = 0.0; types = {}; reasons = {}; cars = 0; most = 0; t0 = time.time(); first = None; tum = 0; big = []
     for f in range(N):
@@ -62,7 +62,7 @@ if __name__ == "__main__":
         t.riding = ride and f % 900 >= 200; t.under = ride and f % 1000 >= 850; S4(CAR + 0x5c, 2 if t.riding else 0)
         if ride and f % 170 == 90: st.clear(); call(0x86300, -1 & 0xffffffff); lib.tfEase(C.byref(t), -1)
         mark(); st.clear()
-        if not t.under: call(0x86340, eax=1); spawn(f >> 1 & 1)
+        if not t.under: call(0x86340, eax=1); st.clear(); call(0x50190, 2); spawn(r[0] & 1)      # 0x87520
         T.setpos(p, yaw)
         lib.tfSpawn(C.byref(t), F3(*p), F3(0, 0, 0), yaw)
         if hit and f % 100 == 60 and order:

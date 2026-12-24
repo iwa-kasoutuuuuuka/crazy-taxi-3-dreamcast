@@ -64,6 +64,7 @@ typedef struct {
     int32_t rideStep, ridePeriod, rideAdd;      /* 客を乗せている間の、間隔の短縮 2D1E34 2D1E50 2D1E5C */
     /* ここから下は元コードに無い控え。同じ計算をくり返さないためだけにあり、結果は変わらない */
     TfVec trackAt; float trip, awake[TF_MAX_LINES];             /* spawnAll: center が動いた長さの合計。線は、合計が awake を超えるまで半径の外にある */
+    int32_t half;                       /* 呼ぶ側が tfInit の後に入れる: 1 = 車を4ステップのうち2ステップだけで出す。元は毎ステップ(0x87520)。CRAZY X の記録した走り(3-A 3-B S-S)はこれで作った */
     int32_t sigKey, nSig; uint16_t sig[TF_MAX_SIG];             /* signals: 今の赤の点(占有表のビットの番号)。sigKey は組の番号 + 2、全部赤は 1 */
 } Traffic;
 

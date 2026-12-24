@@ -102,7 +102,7 @@ static void customers(CxGame *g, const GameIn *in, GameOut *o) {
             d = sqrtf(d); g->slot[i] = 5; g->cust = i; g->cstate = 1; g->anim = g->cfg.board_frames; g->ride = g->time; g->carrying = 1; continue;
         }
         if (o->near_n < G_MAXNEAR) { GNear *q = &o->near_[o->near_n++];
-            q->idx = i; q->type = c->type; q->state = g->slot[i]; cp3(q->pos, c->pos); q->dist = d; q->radius = 80.0f - 48.0f * k; q->color = COL[(int)(k * 4.0f)]; q->ring = d < 450.0f && !g->boarding; }
+            q->idx = i; q->type = c->type; q->state = g->slot[i]; cp3(q->pos, c->pos); q->dist = d; q->radius = 80.0f - 48.0f * k; q->people = 1; q->mood = (int)(k * 4.0f); q->color = COL[q->mood]; q->ring = d < 450.0f && !g->boarding; }
     }
 }
 static void riding(CxGame *g, const GameIn *in, GameOut *o) {
@@ -126,7 +126,7 @@ static void riding(CxGame *g, const GameIn *in, GameOut *o) {
 
 /* ================= ステージの判定 621b0 62820 62b30 63210 638e0 64020 64210 64390 [確] ================= */
 static void fail(CxGame *g, int why) { g->clock_mode = 3; g->why = why; g->frames = 0; g->state = CX_FAIL; }   /* 69460 */
-void cx_fell(CxGame *g) { if (g->state == CX_RUN && g->s->axis == 2 && g->count < g->s->need) { fail(g, g->s->why); g->falling = 1; } }   /* [仮] 元は受け面の外で戻し先が無い (22440) */
+void cx_fell(CxGame *g) { if (g->state == CX_RUN && g->s->axis == 2 && g->count < g->s->need) { fail(g, g->s->why); g->falling = 1; } }   /* [独] 元 (2255c) はクレイジーXの戻し先の表が空なので、その場で 30 上げて速さ 0 にするだけ */
 static void clear(CxGame *g) { g->time++; g->clock_mode = 3; g->frames = 0; g->state = CX_CLEAR; }               /* 69620 */
 
 /* ---- 残りの14ステージ。[確] は CRAZYX2.md の番地を読み、元コードと並べて動かした物 */

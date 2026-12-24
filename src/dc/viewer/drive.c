@@ -75,6 +75,8 @@ int drive_prop_view(void *out, int max, const float e[3]) { PrpVec v = { e[0], e
 const float *drive_sound_pos(void) { return &peds.soundPos.x; }
 static int dust;
 int drive_dust(void) { int d = dust; dust = 0; return d; }
+static float board[8][2][3]; static int nBoard;                /* the boards of a scaffold that broke in this step: place, speed (0x80BC6..0x80CAB) */
+int drive_boards(const float (**at)[2][3]) { int n = nBoard; nBoard = 0; *at = (const float (*)[2][3])board; return n; }
 unsigned drive_sound(void) { return nSay > 0 ? say[--nSay] : 0; }
 const void *drive_cars(void) { return haveTraf ? &traf : NULL; }
 static unsigned clash; static float clashAt[3]; static int clashWait;       /* 0x2D1E4C */
@@ -127,6 +129,7 @@ _Static_assert(sizeof(TfHit) == sizeof(HitObj) && offsetof(TfHit, type) == offse
 int drive_rush(uint32_t seed) { memset(passState, 0, sizeof passState); passed = 0; return haveTraf = rushInit(&traf, trafGround, &W, seed) ? 2 : 0; }
 int drive_fall(uint32_t seed) { memset(passState, 0, sizeof passState); passed = fallClock = 0; return haveTraf = fallInit(&traf, &placed, trafGround, &W, seed) ? 3 : 0; }
 void drive_fall_clock(int c) { fallClock = c; }
+void drive_half(void) { traf.half = 1; }
 int drive_placed(int city) { if (haveTraf != 1) return 0; carsInit(&placed, city); return haveTraf = 4; }
 void drive_traffic_ease(int n) {                             /* 0x86300 */
     if (haveTraf != 1 && haveTraf != 4) return;
@@ -201,8 +204,9 @@ static void others(int watch) {
           if (actsOn) {} else if (haveTraf == 2) { float p3[3], v3[3]; memcpy(p3, &C.pos, 12); memcpy(v3, &C.vel, 12); rushMove(&traf, p3, v3, C.state != 0 && C.state != 3); } else if (haveTraf >= 3) carsMove(&traf, &placed); else tfMove(&traf); if (traf.honk) { TfCar *c = &traf.car[traf.honk - 1]; traf.honk = 0; if (!noise && (noise = tfHornSound(c->type))) noiseAt = &c->pos.x; } railHits(watch); LAP(P_MOVE);
       }
       if (havePeople) {
-          propsStep(&props, (const PrpVec *)(const void *)&C.pos); pins(); LAP(P_PROP); nSay = 0;
+          int seq = props.fragSeq; propsStep(&props, (const PrpVec *)(const void *)&C.pos); pins(); LAP(P_PROP); nSay = 0;
           for (k = 0; k < props.nEvent && k < PROP_EVENTS; k++) dust |= props.event[k].kind == PROP_EV_BREAK && props.event[k].type == 16;
+          if (dust) for (k = 0; k < PROP_FRAGS && nBoard < 8; k++) { const Prop *q = &props.prop[PROP_SLOTS + k]; if (q->state >= 0 && q->type == 36 && props.fragAge[k] >= (uint32_t)seq) { memcpy(board[nBoard][0], &q->hit.pos, 12); memcpy(board[nBoard++][1], &q->hit.vel, 12); } }
           for (k = 0; k < props.nEvent && k < PROP_EVENTS; k++) if (props.event[k].kind == PROP_EV_HIT) say[nSay++] = props.event[k].sound;
           if (peds.sound) say[nSay++] = peds.sound;
       } if (!watch) { hitToCar(&o, &C); if (o.hit & 0xc0000000u) hits++; } else { C.hitMask = 0; nKnock = knockLoud = 0; } }

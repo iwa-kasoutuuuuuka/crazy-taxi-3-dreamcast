@@ -330,6 +330,15 @@ static void clocks(Game *g, GameOut *o) {
 
 /* ================= 客 5ab30, 59690 ================= */
 static const uint32_t COL[9] = {0xcfbf0000,0xcfb83808,0xcfbfbf00,0xcf68b808,0xd800b818, 0xcf1933ff,0xcf408cff,0xcf66e5ff,0xcf66e5ff};   /* 1cbaf0: 近い赤→遠い緑、団体2/3/4人 */
+void game_mark(GMark *m, int start) {                                                /* 97c0b, 97f1c */
+    if (start) { m->y = 35.f; m->v = .7f; m->turn = 0; return; }
+    { double y = (double)m->y + m->v; m->y = (float)y; if (y < 35.) m->y = 35.f, m->v = .7f; }      /* 比較は丸める前 */
+    m->v -= .025f; m->turn += 0x100;
+}
+uint32_t game_mark_rgb(int people, int mood) {                                       /* 1B5DD0: 1人、近い赤→遠い緑。1B5D94: 団体 */
+    static const uint32_t ONE[5] = {0xff0000, 0xff6600, 0xffff00, 0xb2ff1a, 0x00ff59}, G[3] = {0x1a33ff, 0x408cff, 0x66e6ff};
+    return people > 1 ? G[people > 4 ? 2 : people - 2] : ONE[mood < 0 ? 0 : mood > 4 ? 4 : mood];
+}
 static float ring_s(const GCust *c, int s) { float t = (c->D[s] - 2000.0f) * 5.88235307e-5f; return t < 0 ? 0 : t > 1 ? 1 : t; }
 /* 客4人の枠を一度に見る。0 = 4人とも空き */
 static uint32_t four(const Game *g, int i) { uint32_t w; __builtin_memcpy(&w, &g->slot[i], 4); return w & 0x07070707u; }
@@ -371,6 +380,7 @@ static void waiting(Game *g, const GameIn *in, GameOut *o, const GCust *C, int n
         }
         if (o->near_n < G_MAXNEAR) { GNear *q = &o->near_[o->near_n++];
             q->idx = i; q->type = c->type; q->state = g->slot[i] & 7; cp3(q->pos, c->pos); q->dist = d; q->radius = 80.0f - 48.0f * k;
+            q->people = c->nd[s]; q->mood = (int)(k * 4.0f);      /* 97c00: 1人なら近い0〜遠い4 */
             q->color = COL[c->nd[s] == 1 ? (int)(k * 4.0f) : c->nd[s] + 3]; q->ring = d < 450.0f && !g->boarding; }
     }
 }

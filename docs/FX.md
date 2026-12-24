@@ -1,6 +1,6 @@
 # 車のまわりの効果(影・煙・炎・跡・火花・水・輪・灯火)
 
-コード `src/dc/fx.c` `fx.h`、データ `tools/dc/convert_fx.py` → `build/data/fx.pak`(49,280B、VRAM 49,152B)、ジャンプの炎の板の表 `src/dc/fx_hop.h`(同じ道具の `--hop`)。
+コード `src/dc/fx.c` `fx.h`、データ `tools/dc/convert_fx.py` → `build/data/fx.pak`(49,280B、VRAM 49,152B)、ジャンプの炎の板の表 `src/dc/fx_hop.h`(同じ道具の `--hop`)、待つ客の上の輪と印の形 `src/dc/fx_coin.h`(`--coin`、71 点 59 三角形、GAME.md)。
 [確] 逆アセンブルで読んだ値。[推] 読んだが解釈を含む。[仮] 元の値が不明、または実機の負荷のために決めた値。コード内の印は `[P]`。
 単位: 10 = 約1m、1フレーム = 1/60秒、角度 0x10000 = 1周。
 
