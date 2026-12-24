@@ -468,7 +468,7 @@ PY=<Pythonの場所> bash tools/setup/build_cd.sh build/disc/ct3cd_new/ct3cd.cdi
 | 街の `.sky` `.prp` | `dc/convert_scenery.py`、`convert_props.py` → `small_vq.py` | |
 | `.zon` | `dc/convert_zones.py` | 街の `.pak` |
 | `lv.lit` | `look/mall_light.py`(モールの明かりの有る街と無い街の差) | `lv.pak` |
-| `ac.pvs` `lv.pvs` `sa.pvs` | `dc/convert_pvs.py ac` など(どこからも見えない部品の表。1つ15〜55分。moderngl と PC のグラフィックボードが要る。無ければ全部描く) | 街の `.pak` `.zon` `.col` |
+| `ac.pvs` `lv.pvs` `sa.pvs` | `dc/convert_pvs.py ac` など(どこからも見えない部品の表。1つ15〜55分。moderngl と PC のグラフィックボードが要る。無ければ全部描く)。`lv` は続けて `gpu/split_meshes.py` で `lv.pak` と `lv.lit` も分ける(GPU.md 12、`all_data.sh` の `hidden_lv`) | 街の `.pak` `.zon` `.col` |
 | `x??.cl2` `.wal` | `dc/convert_crazyx.py`(先の11面)、`dc/convert_cx2.py`(後の11面) | |
 | `x??.pak` `.sky` | `look/convert_fix.py`。`x1h` `x2b` `x2h` `x2i` は続けて `dc/thin_leaves.py` と `gpu/`([GPU.md](GPU.md) 6章) | 同じ面の `.col` |
 | `x??.prp` | `dc/convert_cxobj.py`。`x1h` は続けて `gpu/to_vq.py` | |

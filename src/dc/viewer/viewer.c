@@ -65,11 +65,15 @@ static void big_free(void *p);
 #include "props_ref.h"
 #include <malloc.h>
 
-#define VBUF_BYTES   (1077 * 1024)  /* most ever stored: 925 KB in 13 hours of play, docs/SOAK.md */
-#define CAP_OP       32000          /* TA vertices (32 B) allowed after each list */
-#define CAP_PT       34000
-#define CAP_TR       35000
-#define CAP_HARD     36000          /* VBUF_BYTES / 32 minus a margin */
+#define VBUF_BYTES   (1077 * 1024)  /* most ever stored: 943 KB of 1,077 in the regression runs */
+/* What is sent has 32 bytes for every vertex, what the chip stores of it is less: 24 for a vertex, 12 for up to 6 triangles, nothing for headers and what is beside the screen. At most
+ * 27.8 for each one sent in the 13,000 places that were measured (docs/GPU.md 12): 27.8 * (CAP_HARD + 600 for the effects + 600 for the display) < VBUF_BYTES */
+#define CAP_OP       36000          /* TA vertices allowed after each list */
+#define CAP_PT       37400
+#define CAP_TR       38000
+#define CAP_HARD     38400
+#define ROOM_LESS    36500          /* the far edge of a city comes nearer from here on, and goes back below the second one */
+#define ROOM_MORE    35000
 #define RAM_BUDGET   (4 * 1024 * 1024 + (cx_own() ? 0 : hd.reserved[1]))        /* + what the light data of a city takes (tools/look/city_light.py) */
 #define NEAR_W       4.0f
 #define MAX_VERTS    8192
@@ -3298,7 +3302,7 @@ load_failed:
                 float dx = eye[0] + 165.0f, dz = eye[2] + 3015.0f, d = fsqrt(dx * dx + dz * dz);
                 want = d < 5000.0f ? 4000.0f : d < 7000.0f ? d - 1000.0f : 6000.0f;
             }
-            if(sent > 29500) { room = (room < want ? room : want) - 150.0f; if(room < 3000.0f) room = 3000.0f; } else if(sent < 26500 && room < 6000.0f) room += 15.0f * pic_steps;
+            if(sent > ROOM_LESS) { room = (room < want ? room : want) - 150.0f; if(room < 3000.0f) room = 3000.0f; } else if(sent < ROOM_MORE && room < 6000.0f) room += 15.0f * pic_steps;
             far_dist = room < want ? room : want;
             if(far_dist > 3000.0f) far_dist -= (far_dist - 3000.0f) * (thin < 1.0f ? thin : 1.0f);
             if(thin > 1.0f && far_dist > 3000.0f - 400.0f * (thin - 1.0f)) far_dist = 3000.0f - 400.0f * (thin - 1.0f);
