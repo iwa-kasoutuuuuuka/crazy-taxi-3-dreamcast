@@ -1893,7 +1893,7 @@ static void start_game(int seg, float *cam) {
     start_car(seg, cam); if(have_game) drive_hold(2);   /* 0x23035: the first step of a round comes before the rules (0x24670), the car is held already */
     GameCfg cfg;
     int lv[4];
-    prog_game_cfg(&cfg, play.another, play.driver); cfg.work = play.minutes != 0; cfg.no_arrow = play.hard & 1; prog_traffic(1, lv); drive_traffic_level(lv);
+    prog_game_cfg(&cfg, play.another, play.driver); cfg.work = play.minutes != 0; cfg.no_arrow = play.hard & 1; prog_traffic(cx_now < 0 && !play.drivin, lv); drive_traffic_level(lv);
     if(cx_now < 0) drive_placed(play.city);      /* the cars that stand about: 0x87440 calls 0x86690 in every mode. In SMALL APPLE's thickest traffic up to 15.3 ms of processor time by the model with sound and interrupts, 15.1 to 15.8 without them (docs/TRAFFIC.md) */
     if((cx_now < 0 || cx_tour() || (cx_own() && cx_stage(cx_now)->ncust > 0)) && have_game && pass_open()) cfg.ext_anim = 1;
     memset(&cx, 0, sizeof(cx));
@@ -3338,7 +3338,7 @@ load_failed:
         if(showing && ((press & CONT_START) || (auto_menu && show.frame > 900))) end_show_step(&show, 1);
         if(showing && show.state != END_SHOW_ROLL) { ending_close(); goto new_round; }
         int had = paused && !mode && win_loaded(WIN_PAUSE);      /* the pause menu (0x738E0) was open before this picture */
-        if(press & CONT_START && !showing && !asking() && !clr_on && !had) { if(mode) { mode = colbuf ? 0 : 1; paused = 0; cull_mode = 3; far_dist = hd.draw_distance; }      /* Y and B of the view */ else { paused = !paused; pause_init(&pz, rp != NULL, menus && rec_ok && rp_number == -1, prog_opt()->vibration); if(paused) rumble_stop(); } }
+        if(press & CONT_START && !showing && !asking() && !clr_on && !had && (rp || cx_now < 0 || cx.state != CX_CLEAR)) { if(mode) { mode = colbuf ? 0 : 1; paused = 0; cull_mode = 3; far_dist = hd.draw_distance; }      /* Y and B of the view */ else { paused = !paused; pause_init(&pz, rp != NULL, menus && rec_ok && rp_number == -1, prog_opt()->vibration); if(paused) rumble_stop(); } }
         if(had) {
             uint32_t p = ui_buttons(press); int n = (int)(dt * 60.0f + 0.5f), fire = 0;
             for(int i = 0; i < n || !i; i++, p &= ~15u) fire |= (int)ui_repeat(p, 0) & 15;
@@ -3367,7 +3367,7 @@ load_failed:
         if(press & CONT_X && !hs.ndest && night && have_game && mode == 0 && !paused && !rp && !attract && !showing && !asking()) lamps_off ^= 1;
         if(press & (CONT_START | CONT_X) && !showing && !asking()) note_text(mode ? "" : paused && win_loaded(WIN_PAUSE) ? (rp ? "" : "X: VIEW CHECK") : paused && rp ? "PAUSE  START:RETURN B:MENU" : paused ? "PAUSE  START:RETURN B:TITLE X:VIEW" : "");
         if(want_pause) {
-            if(mode == 0 && !paused && !attract && !showing && !asking() && !clr_on) {      /* 0x69E41: no pause while CLEARED is shown, the notice after it would be lost */
+            if(mode == 0 && !paused && !attract && !showing && !asking() && !clr_on && (rp || cx_now < 0 || cx.state != CX_CLEAR)) {      /* 0x69E41: no pause while CLEARED is shown, the notice after it would be lost */
                 int w = win_loaded(WIN_PAUSE);
                 paused = 1; pause_init(&pz, rp != NULL, menus && rec_ok && rp_number == -1, prog_opt()->vibration); rumble_stop();
                 note_text(want_pause == 2 ? (w ? "" : "PAUSE  START:RETURN B:TITLE X:VIEW") : w ? "CONTROLLER REMOVED" : "CONTROLLER REMOVED  START:RETURN B:TITLE");
@@ -3645,7 +3645,7 @@ load_failed:
             int n = frame - f0;
             pvr_stats_t st;
             pvr_get_stats(&st);
-            sprintf(s, "%s %4.1ffps cpu%4.1f gpu%4.1f %5dtri %3dkm", city[ci], (double)(n * 1e6f / (float)(now - rep)), (double)(cpu * 0.001f / n), (double)(st.rnd_last_time * 1e-6f), tris, mode ? 0 : (int)drive_kmh());
+            sprintf(s, "%s %4.1ffps cpu%4.1f gpu%4.1f %5dtri %3dkm", place, (double)(n * 1e6f / (float)(now - rep)), (double)(cpu * 0.001f / n), (double)(st.rnd_last_time * 1e-6f), tris, mode ? 0 : (int)drive_kmh());
             if(mode) note_text(s);
             printf("CT3DC: %s verts %d worst %d dropped %d resident %lu pending %d seg %d fail %d eye %d %d %d resets %d offroute %d attr %d ground %d hits %d pvrerr %lu late %lu music %d held %d step %luus cars %ld parts %d things %d people %d\n", s, sent, worst, dropped,
                    (unsigned long)resident, pend, seg, failed_reads, (int)eye[0], (int)eye[1], (int)eye[2], resets, (int)fsqrt(far_from_route), drive_attr(), drive_grounded(), drive_hits(), (unsigned long)pvr_err, (unsigned long)pvr_late, sound_ms(), sound_holds(),

@@ -2,7 +2,7 @@
 #define M_VERSION "4"
 #define M_TESTED 3                               /* bits: legs with tries (diag.c, T_VAR) */
 #define M_TRIES 2
-#define M_ID    1509955                             /* of the places and predictions, in every code */
+#define M_ID    1304145                             /* of the places and predictions, in every code */
 #define M_LEGS  9
 #define M_SPOTS 30
 static const struct { char name[4]; int8_t city, stage; int16_t wait; uint8_t spots; } M_LEG[M_LEGS] = {
@@ -46,7 +46,7 @@ static const struct { float at[5]; uint16_t cpu, cpumax, gpu, gpumax; } M_SPOT[M
     { { 2261.38f, 16.258f, 1211.34f, 0.1262f, -0.992f }, 419, 434, 1889, 1889 },
     { { 70.949f, 2.26f, -104.212f, 0.756f, -0.6546f }, 619, 659, 953, 953 },
     { { 25.756f, 40.62f, 129.379f, 0.6031f, 0.7977f }, 643, 681, 1393, 1408 },
-    { { 234.807f, 3.973f, -2090.49f, -0.3226f, -0.9465f }, 1294, 1325, 1375, 1437 },
+    { { 234.807f, 3.973f, -2090.49f, -0.3226f, -0.9465f }, 1301, 1326, 1329, 1350 },
     { { 234.807f, 3.973f, -2090.49f, -0.3226f, -0.9465f }, 1294, 1325, 1375, 1437 },
 };
 /* the places where the car hangs still in a recorded picture: number of the place; then DIAG_H_ of diag.h */
