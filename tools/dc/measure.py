@@ -5,7 +5,7 @@ measure.py report PHOTO|TEXT.txt|-  the QR code of the result page (a photo of t
                                     --table FILE: the measure_data.h of that version, when the source has moved on"""
 import sys, os, re, zlib
 HERE = os.path.dirname(os.path.abspath(__file__)); DATA = os.path.join(HERE, "..", "..", "src", "dc", "measure_data.h")
-VERSION = "3"                               # 1: one digit for all PVR errors together; 2: four for each of the six kinds; 3: bits, errors of every place, the tries. All can be read
+VERSION = "4"                               # 1: one digit for all PVR errors together; 2: four for each of the six kinds; 3: bits, errors of every place, the tries; 4: the jump of the clock. All can be read
 TESTED = ("SA", "AC")                       # after the places of these cities: the one with the most PVR errors, drawn in eight ways (T_VAR of diag.c). 12 s each
 # name, city or -1, stage number or -1, steps until the car is free; then x y z, direction x z. The heaviest places of the sweeps of docs/SPEED.md (processor) and docs/GPU.md (the last one of every city; 1-A = the bottom of the valley)
 LEGS = [
@@ -14,8 +14,19 @@ LEGS = [
     ("LV", 1, -1, 330, [(1592.6, .5, -9532.4, .0434, .9991), (150, .5, 1167.2, .5477, .8367), (-180.8, 38.5, 5232.1, .6341, -.7733), (4181.1, 0, -12160.6, .8906, .4549), (-636.4, -7, -3184.7, .526, -.851)]),
     ("1-F", -1, 5, 200, [(-875.78, 1, -1067.32, .76, .65), (-276.99, 1, -5634.01, .2, -.98), (34.82, 1, -4889.05, .96, .28)]),
     ("1-A", -1, 0, 200, [(-2981.6, -11499, -10188.67, .84, -.54), (2960.27, -11499, -16697.54, -.96, -.28), (-3228.23, -11499, -24273.84, .6, .8)]),
-    ("2-I", -1, 20, 200, [(6501.07, -1999, -3172.28, -.82, .57), (-104.71, -1999, 7168.92, -.13, -.99), (-5602.41, -1999, -4011.93, .7, .72)]),
+    ("2-I", -1, 20, 200, [(6501.07, -1999, -3172.28, -.82, .57), (-104.71, -1999, 7168.92, -.13, -.99), (-5602.41, -1999, -4011.93, .7, .72), (2261.378, 16.258, 1211.341, 0.1262, -0.992)]),
+    ("1-C", -1, 2, 200, [(70.949, 2.26, -104.212, 0.756, -0.6546)]),
+    ("1-H", -1, 7, 200, [(25.756, 40.62, 129.379, 0.6031, 0.7977)]),
+    ("3-B", -1, 23, 200, [(234.807, 3.973, -2090.49, -0.3226, -0.9465), (234.807, 3.973, -2090.49, -0.3226, -0.9465)]),
 ]
+# places where the car does not drive but hangs in one picture of a recorded drive (tools/clear/runs, step of that drive), with the camera and the clock of the scenery of that picture:
+# (name, number of the place in LEGS) -> x y z, pitch yaw roll (65536 = a turn), four springs, on the ground, eye x y z, target x y z, roll of the camera, clock in 1/60 s
+HOLD = {
+    ("2-I", 3): (2261.378, 16.258, 1211.341, 4531, 31448, -1511, 4.6312, 4.1924, 3.5796, 3.8063, 0, 2272.436, 59.963, 1265.638, 2257.135, 13.339, 1194.195, 6.24992, 62554),  # x9, step 2561: over the edge of the course, leaves in the whole picture
+    ("1-C", 0): (70.949, 2.26, -104.212, -20, 23827, -152, 1.465, 1.6661, 1.4114, 1.6008, 1, 19.776, 27.299, -48.18, 77.108, 7.513, -110.719, 6.28242, 60834),       # xd, step 841: long thin triangles
+    ("1-H", 0): (25.756, 40.62, 129.379, -984, 6752, 483, 3.5097, 4.0809, 2.4684, 2.716, 0, -21.926, 52.907, 67.38, 36.412, 46.454, 143.174, .00278, 64786),          # xh, step 4793: the flames of the ring over most of the picture; the fire repeats after 60 and runs on from here
+    ("3-B", 0): (234.807, 3.973, -2090.49, -1124, 36194, -1687, 2.8629, 5.1145, 0, 0, 1, 256.654, 21.278, -2027.014, 229.199, 8.874, -2106.865, 6.25835, 60198),     # xn, step 205: the start in LV. The second place of 3-B is the same, but the car drives: with the physics
+}
 # Japanese, English
 TEXT = [
     ("RUN", "計測中です。お待ちください。  Bを長押し: 中止", "Measuring, please wait.  Hold B: stop"),
@@ -44,12 +55,15 @@ def places(pred):                           # C text of legs and places; pred: p
     o += ["};", "/* where, along which way; then the model, 1/100 ms: processor mean and longest, graphics chip mean and longest */", "static const struct { float at[5]; uint16_t cpu, cpumax, gpu, gpumax; } M_SPOT[M_SPOTS] = {"]
     f = lambda v: ("%.6g" % v if "." in "%.6g" % v else "%.6g.0" % v) + "f"
     for l in LEGS: o += ["    { { %s }, %d, %d, %d, %d }," % (", ".join(map(f, p)), *pred.get((l[0],) + tuple(float("%.6g" % v) for v in p), (0, 0, 0, 0))) for p in l[4]]
+    names = [(l[0], i) for l in LEGS for i in range(len(l[4]))]; assert set(HOLD) <= set(names), "HOLD names a place that is not there"
+    o += ["};", "/* the places where the car hangs still in a recorded picture: number of the place; then DIAG_H_ of diag.h */", "#define M_HOLDS %d" % len(HOLD), "static const struct { int spot; float v[DIAG_H_N]; } M_HOLD[M_HOLDS + 1] = {"]
+    o += ["    { %d, { %s } }," % (i, ", ".join(map(f, HOLD[n]))) for i, n in enumerate(names) if n in HOLD]
     o.append("};"); body = "\n".join(o)
     return "#define M_VERSION \"%s\"\n#define M_TESTED %d                               /* bits: legs with tries (diag.c, T_VAR) */\n#define M_TRIES %d\n#define M_ID    %d                             /* of the places and predictions, in every code */\n" % (VERSION, sum(1 << i for i, l in enumerate(LEGS) if l[0] in TESTED), len(TESTED), zlib.crc32(body.encode()) % 36 ** 4) + body + "\n"
 def old_pred():
     if not os.path.exists(DATA): return {}
     return {(l[0],) + p[:5]: tuple(round(x * 100) for x in p[5:]) for l in table()[2] for p in l[2]}
-def letters(L, S, T): return 8 + (319 + 31 * L + 41 * S + 193 * T + 30) // 31 * 6       # of the code: legs, places, legs with tries. 483 fit into version 13
+def letters(L, S, T): return 8 + (324 + 31 * L + 41 * S + 193 * T + 30) // 31 * 6       # of the code: legs, places, legs with tries. 483 fit into version 13
 def make():
     n = letters(len(LEGS), sum(len(l[4]) for l in LEGS), len(TESTED)); assert n <= 483, "%d letters: too many places for one QR code of version 13" % n; print(n, "letters in the QR code, 483 fit")
     from PIL import Image, ImageDraw, ImageFont
@@ -81,7 +95,7 @@ def decode(t, legs, tested):
     n = 0
     for c in t[:-3]: n = (n * 37 + ord(c)) % 46649
     if n != int(t[-3:], 36): raise ValueError("文字の写し間違いがあります(検査の数が合わない)")
-    if t[4] == "3": return decode3(t, legs, tested)
+    if t[4] in "34": return decode3(t, legs, tested)
     if t[4] not in "12": raise ValueError("コードの版が違います: %s" % t[4])
     at = 5
     def g(k):
@@ -103,7 +117,7 @@ def decode3(t, legs, tested):
         v = int(bits[at:at + k], 2); at += k; return v
     def fl(): v = g(10); return (v & 63) << (v >> 6)
     y, mo, da, s = g(5) + 2020, g(4), g(5), g(17); d = {"build": "%s %2d %d %02d:%02d:%02d" % ("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()[mo - 1], da, y, s // 3600, s // 60 % 60, s % 60)}
-    for k, w in (("id", 21), ("state", 2), ("cable", 2), ("region", 2), ("ja", 1), ("cards", 4), ("blocks", 8), ("packs", 3), ("secs", 9), ("boot", 10), ("seq", 13), ("seek", 12), ("seekmax", 14), ("kbs", 13), ("next", 10), ("jump", 12), ("ram", 14), ("vram", 13), ("burst0", 10), ("burst1", 10), ("sound", 10)): d[k] = g(w)
+    for k, w in (("id", 21), ("state", 2), ("cable", 2), ("region", 2), ("ja", 1), ("cards", 4), ("blocks", 8), ("packs", 3), ("secs", 9), ("boot", 10), ("seq", 13), ("seek", 12), ("seekmax", 14), ("kbs", 13), ("next", 10), ("jump", 12), ("ram", 14), ("vram", 13), ("burst0", 10), ("burst1", 10), ("sound", 10)) + ((("clock", 5),) if t[4] == "4" else ()): d[k] = g(w)
     d["pvr"] = [fl() for _ in range(6)]; d["err"] = [sum(d["pvr"])] + [g(5) for _ in range(7)]
     d["legs"] = [(g(12) * 10, g(11) * 16, g(8) * 10) for _ in legs]; d["spots"] = []; d["rate"] = []
     for l in legs:
@@ -171,6 +185,9 @@ def report(t, fn):
         late[l[0]] = max([round((m[4] - 1) / 34 * 100) for _, m, e in rows], default=0)
         a, b, g, h = ([m[0] for _, m, e in rows], [e[0] for _, m, e in rows], [m[2] for _, m, e in rows], [e[2] for _, m, e in rows]); S[l[0]] = (mean(a), mean(b), len(rows) == len(q)); allc += a; alld += b; allg += g; allh += h
     if allc and mean(alld) and mean(allh): p("\n全体: CPU は予測の %.2f 倍、GPU は %.2f 倍。" % (mean(allc) / mean(alld), mean(allg) / mean(allh)))
+    if "clock" not in d or d["clock"] > 15:             # up to version 3 it was always the one of KallistiOS
+        p("\n時計: KallistiOS の時計(1秒ごとに 2.5 ms 飛ぶ%s)。**CPU と GPU の「最大」は 2.5 ms まで長すぎることがあり、遅れたコマも多めに出る。** 平均は使える。" % ("。今回の飛び %.1f ms" % (d["clock"] / 10) if "clock" in d else ""))
+    else: p("\n時計: 飛ばない時計(1秒の変わり目の飛び %.1f ms)。最大も使える。前の版の最大とは比べない。" % (d["clock"] / 10))
     p("\n## 判定")
     a, b, full = S.get("SA", (0, 0, False))
     if not a or not b or d["id"] != ident: p("- SMALL APPLE の駐車中の車: 判定できない(数字か、合う予測が無い)")

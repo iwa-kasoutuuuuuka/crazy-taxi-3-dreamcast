@@ -531,8 +531,8 @@ static void crash_qr(void) {
  * that the console computes exactly what the model computed. Then one page: a verdict, the numbers beside those of the model, one QR code with everything (letters: tools/dc/measure.py) */
 #define M_STEPS  110                                    /* on every place */
 #define M_SETTLE 20                                     /* the first ones do not count: the streets are read, other cars appear */
-#define M_LAST   150                                    /* s; later than this no other city is loaded */
-#define M_END    170                                    /* s; later than this no other place */
+#define M_LAST   170                                    /* s; later than this no other city is loaded */
+#define M_END    190                                    /* s; later than this no other place */
 static struct { int n, late, cpumax, gpumax, err; uint32_t cpu, gpu; } m_got[M_SPOTS];
 /* After the places of some cities (M_TESTED): the one with the most PVR errors again and again, each time drawn in another way. measure.py knows the order */
 #define T_STEPS  90
@@ -561,7 +561,19 @@ static __attribute__((noinline)) int t_presort(int on) {
 static void t_end(void) { diag_var = 0; t_now = -1; if(!t_presort(0)) printf("MEAS tables of tiles not found again\n"); }
 /* Once, before the first city: processor cycles x 10 of one 32-byte burst to the graphics chip, [0] vertices beside the picture, [1] small strips in it, one in every tile; and a copy of 2 KB to the sound memory, 1/10 us.
  * The shortest of eight parts: an interrupt or another thread does not count */
-static int m_burst[2], m_sound;
+static int m_burst[2], m_sound, m_jump;
+/* The clock of KallistiOS runs 0.25 % slow and jumps 2.5 ms ahead once a second (docs/CONSOLE10.md): how far it jumps when a second begins, 1/10 ms, 31 = 3.1 or more.
+ * The shorter one of two, if the first was long: another thread may run in just that moment */
+static __attribute__((noinline)) void clock_test(void) {
+    m_jump = 31;
+    for(int i = 0; i < 2 && m_jump > 15; i++) {
+        uint64_t a = now_us(), b = a;
+        while(b / 1000000 == a / 1000000) { a = b; b = now_us(); }
+        int j = (int)(b - a + 50) / 100;
+        if(j < m_jump) m_jump = j;
+    }
+    printf("MEAS clock jumps %d x 0.1 ms\n", m_jump);
+}
 static __attribute__((noinline)) void bus_test(void) {
     enum { PARTS = 8, STRIPS = 128 };
     void *b = memalign(32, 2048); uint32_t ram = snd_mem_malloc(2048), best = ~0u;
@@ -609,10 +621,12 @@ int diag_note(const char *s, uint16_t *buf, int stride) {
     for(int i = 0; q[i]; i++) { const uint8_t *g = crash_glyph(q[i]); for(int r = 0; r < 24; r++) { int b = r / 2 * 3, w = r & 1 ? (g[b + 1] & 15) << 8 | g[b + 2] : g[b] << 4 | g[b + 1] >> 4; for(int c = 0; c < 12; c++) if(w >> (11 - c) & 1) buf[r * stride + x + 12 * i + c] = YELLOW; } }
     return 1;
 }
+const float *diag_hold;
+int diag_clock;
 int diag_test_step(const float **at) {
     int first = 0, n = m_step++ - M_LEG[m_now].wait;
     for(int i = 0; i < m_now; i++) first += M_LEG[i].spots;
-    m_spot = t_now = -1;
+    m_spot = t_now = -1; diag_hold = NULL;
     if(n < 0) return -1;
     int k = n / M_STEPS, late = now_us() - m_t0 > M_END * 1000000ull;
     if(k < M_LEG[m_now].spots) {
@@ -633,6 +647,7 @@ int diag_test_step(const float **at) {
         k = t_at[t_leg];
     }
     *at = M_SPOT[first + k].at;
+    for(int i = 0; i < M_HOLDS; i++) if(M_HOLD[i].spot == first + k) { diag_hold = M_HOLD[i].v; diag_clock = (int)diag_hold[DIAG_H_TIME] + n; }
     return n == 0 ? 1 : n == 1 ? 2 : 0;
 }
 void diag_test_frame(uint32_t us) {
@@ -688,7 +703,7 @@ static __attribute__((noinline)) void m_collect(void) {
     m_bits(atoi(build + 7) - 2020, 5); m_bits((int)(strstr(mon, m) - mon) / 3 + 1, 4); m_bits(atoi(build + 4), 5); m_bits(atoi(build + 12) * 3600 + atoi(build + 15) * 60 + atoi(build + 18), 17);
     m_bits(M_ID, 21); m_bits(m_state, 2); m_bits(vid_check_cable(), 2); m_bits(flashrom_get_region(), 2); m_bits(ja_on(), 1); m_bits(m_cards, 4); m_bits(m_blocks, 8); m_bits(m_packs, 3);
     m_bits(m_secs, 9); m_bits(boots / 100, 10); m_bits(seq_speed, 13); m_bits(seek_ms, 12); m_bits(seek_max, 14); m_bits(k, 13); m_bits(n, 10); m_bits(j, 12); m_bits(m_ram >> 10, 14); m_bits(m_vram >> 10, 13);
-    m_bits(m_burst[0], 10); m_bits(m_burst[1], 10); m_bits(m_sound, 10);
+    m_bits(m_burst[0], 10); m_bits(m_burst[1], 10); m_bits(m_sound, 10); m_bits(m_jump, 5);
     for(int i = 0; i < 6; i++) m_bits(m_float((int)pvr_kind[i]), 10);
     m_bits(cur.late, 5); m_bits(cur.dropped, 5); m_bits(disc_errors, 5); m_bits(cur.failed, 5); m_bits(cur.held, 5); m_bits(bad_files, 5); m_bits(no_mem, 5);
     for(int i = 0; i < M_LEGS; i++) { m_bits(m_leg[i].load / 10, 12); m_bits(m_leg[i].kb / 16, 11); m_bits(m_leg[i].longest / 10, 8); }
@@ -1010,7 +1025,7 @@ static int m_next(int *city, int *stage) {
             if(d->info.functions & MAPLE_FUNC_MEMCARD && !m_cards++) { crash_watchdog(20); m_blocks = vmufs_free_blocks(d); }
             if(d->info.functions & MAPLE_FUNC_PURUPURU && !m_packs++) { purupuru_rumble_raw(d, 0x11u | 7u << 12 | 40u << 16 | 1u << 24); thd_sleep(700); purupuru_rumble_raw(d, 0x10u); }
         }
-        crash_watchdog(60); disc_test(); crash_watchdog(60); bus_test();
+        crash_watchdog(60); disc_test(); crash_watchdog(60); bus_test(); clock_test();
     }
     t_end();                                            /* also after the B button */
     m_now++; m_step = 0; m_spot = -1; diag_test = 1;

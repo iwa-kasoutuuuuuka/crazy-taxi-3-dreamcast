@@ -3480,7 +3480,14 @@ load_failed:
                     if(stuck > 180) { stuck = 0; resets++; seg = seg + 3 < npath - 1 ? seg + 3 : 0; start_car(seg, cam); }
                 }
                 if(have_game && go.phase == GP_COUNTDOWN && go.countdown == 1) drive_hold(0);      /* 0x245F0: the rules come before the physics, the car is free in the step of GO */
-                int fell = drive_step(st, ac, br, pad.gear_d, pad.gear_r, pad.hop) || (put && cx_now < 0);
+                int fell = 0;
+                if(diag_test && diag_hold) {                /* a recorded picture stands still: the car is set as in a replay instead of driven */
+                    const float *h = diag_hold; RpyCar c;
+                    drive_replay_get(&c); memcpy(c.pos, h + DIAG_H_POS, 12); memcpy(c.sus, h + DIAG_H_SUS, 16); c.grounded = h[DIAG_H_GROUND] != 0;
+                    for(int i = 0; i < 3; i++) c.rot[i] = (int)h[DIAG_H_ROT + i];
+                    drive_replay_step(&c, 0);
+                }
+                else fell = drive_step(st, ac, br, pad.gear_d, pad.gear_r, pad.hop) || (put && cx_now < 0);
                 resets += fell; if(fell) fresh = FRESH;
                 step_world(fell);
                 if(cx_now >= 0) cxo_camera(&batcam, &cxobj);
@@ -3495,6 +3502,7 @@ load_failed:
             if(rp) memcpy(r[0], tgt, sizeof(tgt)); else drive_camera(eye, r[0], &roll);
             if(have_pass && pcam_on) { memcpy(eye, pcam.v.eye, sizeof(eye)); memcpy(r[0], pcam.v.target, sizeof(r[0])); roll = pcam.v.roll * (6.2831853f / 65536.0f); }
             if(cx_now >= 0 && batcam.on) { memcpy(eye, batcam.eye, sizeof(eye)); memcpy(r[0], batcam.at, sizeof(r[0])); fov = batcam.fov; roll = 0; }
+            if(diag_test && diag_hold) { memcpy(eye, diag_hold + DIAG_H_EYE, 12); memcpy(r[0], diag_hold + DIAG_H_AT, 12); roll = diag_hold[DIAG_H_ROLL]; }
             cd_view_angle(fov);
             for(int i = 0; i < 3; i++) fwd[i] = r[0][i] - eye[i];
             norm(fwd);
@@ -3571,10 +3579,11 @@ load_failed:
         if(mode == 0 && play.ride) pose_ride(); else if(mode == 0 && have_man) pose_man(steps - posed);
         if(mode == 0) pass_frame(steps - posed);
         posed = steps;
-        begin_scenery((uint32_t)(now * 3 / 50000));
-        if(mode == 0) { collect_cars((uint32_t)(now * 3 / 50000)); collect_people(); collect_rail((uint32_t)(now * 3 / 50000)); }
-        if(nrunlight) run_lights((uint32_t)(now * 3 / 50000));
-        if(mode == 0) { fx_begin(view_m, eye, rgt, upv); mark_fires(); mark_game((uint32_t)(now * 3 / 50000)); }
+        const uint32_t t60 = diag_test && diag_hold ? (uint32_t)diag_clock : (uint32_t)(now * 3 / 50000);
+        begin_scenery(t60);
+        if(mode == 0) { collect_cars(t60); collect_people(); collect_rail(t60); }
+        if(nrunlight) run_lights(t60);
+        if(mode == 0) { fx_begin(view_m, eye, rgt, upv); mark_fires(); mark_game(t60); }
         pvr_scene_begin();
         pvr_dr_init(&dr);
         begin_list(CTPK_LIST_OP, showing); if(!(diag_var & DIAG_NO_OP)) { sent += scenery_draw(CTPK_LIST_OP, &dr, CAP_OP - sent); if(mode == 0) { draw_car(CTPK_LIST_OP); draw_cars(CTPK_LIST_OP); draw_rail(CTPK_LIST_OP); draw_people(CTPK_LIST_OP); draw_pass(CTPK_LIST_OP); } cd_draw_city(CTPK_LIST_OP, CAP_OP); if(have_game && mode == 0) { ui_begin(&dr, UI_OP); hud_solid(); sent += ui_end() / 32; } diag_draw(&dr); } pvr_list_finish();

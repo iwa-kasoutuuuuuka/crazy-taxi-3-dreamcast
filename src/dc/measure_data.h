@@ -1,17 +1,20 @@
 /* measure_data.h - the places of the measuring run, what the model says about them, and its lines of text as pictures (the font of the console is not asked). Made by tools/dc/measure.py: do not edit */
-#define M_VERSION "3"
+#define M_VERSION "4"
 #define M_TESTED 3                               /* bits: legs with tries (diag.c, T_VAR) */
 #define M_TRIES 2
-#define M_ID    140375                             /* of the places and predictions, in every code */
-#define M_LEGS  6
-#define M_SPOTS 25
+#define M_ID    1259017                             /* of the places and predictions, in every code */
+#define M_LEGS  9
+#define M_SPOTS 30
 static const struct { char name[4]; int8_t city, stage; int16_t wait; uint8_t spots; } M_LEG[M_LEGS] = {
     { "SA", 2, -1, 330, 6 },
     { "AC", 0, -1, 330, 5 },
     { "LV", 1, -1, 330, 5 },
     { "1-F", -1, 5, 200, 3 },
     { "1-A", -1, 0, 200, 3 },
-    { "2-I", -1, 20, 200, 3 },
+    { "2-I", -1, 20, 200, 4 },
+    { "1-C", -1, 2, 200, 1 },
+    { "1-H", -1, 7, 200, 1 },
+    { "3-B", -1, 23, 200, 2 },
 };
 /* where, along which way; then the model, 1/100 ms: processor mean and longest, graphics chip mean and longest */
 static const struct { float at[5]; uint16_t cpu, cpumax, gpu, gpumax; } M_SPOT[M_SPOTS] = {
@@ -40,6 +43,19 @@ static const struct { float at[5]; uint16_t cpu, cpumax, gpu, gpumax; } M_SPOT[M
     { { 6501.07f, -1999.0f, -3172.28f, -0.82f, 0.57f }, 565, 586, 1425, 1501 },
     { { -104.71f, -1999.0f, 7168.92f, -0.13f, -0.99f }, 562, 582, 1439, 1512 },
     { { -5602.41f, -1999.0f, -4011.93f, 0.7f, 0.72f }, 552, 573, 1402, 1471 },
+    { { 2261.38f, 16.258f, 1211.34f, 0.1262f, -0.992f }, 0, 0, 0, 0 },
+    { { 70.949f, 2.26f, -104.212f, 0.756f, -0.6546f }, 0, 0, 0, 0 },
+    { { 25.756f, 40.62f, 129.379f, 0.6031f, 0.7977f }, 0, 0, 0, 0 },
+    { { 234.807f, 3.973f, -2090.49f, -0.3226f, -0.9465f }, 0, 0, 0, 0 },
+    { { 234.807f, 3.973f, -2090.49f, -0.3226f, -0.9465f }, 0, 0, 0, 0 },
+};
+/* the places where the car hangs still in a recorded picture: number of the place; then DIAG_H_ of diag.h */
+#define M_HOLDS 4
+static const struct { int spot; float v[DIAG_H_N]; } M_HOLD[M_HOLDS + 1] = {
+    { 25, { 2261.38f, 16.258f, 1211.34f, 4531.0f, 31448.0f, -1511.0f, 4.6312f, 4.1924f, 3.5796f, 3.8063f, 0.0f, 2272.44f, 59.963f, 1265.64f, 2257.14f, 13.339f, 1194.19f, 6.24992f, 62554.0f } },
+    { 26, { 70.949f, 2.26f, -104.212f, -20.0f, 23827.0f, -152.0f, 1.465f, 1.6661f, 1.4114f, 1.6008f, 1.0f, 19.776f, 27.299f, -48.18f, 77.108f, 7.513f, -110.719f, 6.28242f, 60834.0f } },
+    { 27, { 25.756f, 40.62f, 129.379f, -984.0f, 6752.0f, 483.0f, 3.5097f, 4.0809f, 2.4684f, 2.716f, 0.0f, -21.926f, 52.907f, 67.38f, 36.412f, 46.454f, 143.174f, 0.00278f, 64786.0f } },
+    { 28, { 234.807f, 3.973f, -2090.49f, -1124.0f, 36194.0f, -1687.0f, 2.8629f, 5.1145f, 0.0f, 0.0f, 1.0f, 256.654f, 21.278f, -2027.01f, 229.199f, 8.874f, -2106.86f, 6.25835f, 60198.0f } },
 };
 /* begin of the text */
 enum { M_P_RUN, M_P_PHOTO, M_P_FAST, M_P_ALMOST, M_P_SLOW, M_P_NONE, M_P_ERROR, M_P_BROKEN, M_P_CARD, M_P_BACK };              /* each in Japanese, then in English */

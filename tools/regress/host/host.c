@@ -29,7 +29,7 @@ int viewer_main(void); void drive_pose(float p[3], float r[3][3]); void prog_unl
 static uint8_t vram[8 << 20], ta[8 << 20]; static uint32_t pal[1024]; static int pt_ref = 128; static float bg[3];
 static double clk, clk_max = 4000; static int frame, bad_v, over, checks, nframes = 1 << 30, dump; static const char *data, *out, *start = "---";
 static FILE *trace, *f_step, *f_ev;
-static double fps_n, jitter, in_t, vb; static int in_v; static int gsteps, step_max, rnd_us, sshots[256], nsshots;      /* fps=: host_steps.h */
+static double t0; static double fps_n, jitter, in_t, vb; static int in_v; static int gsteps, step_max, rnd_us, sshots[256], nsshots;      /* fps=: host_steps.h */
 static void finish(int code);
 static void where(void) { void *p[14]; int n = backtrace(p, 14); fputs("  at", stdout); for(int i = 2; i < n - 3; i++) fprintf(stdout, " %lx", (long)p[i] - 1); fputc('\n', stdout); }
 #ifdef SOAK
@@ -258,7 +258,12 @@ void pvr_scene_finish(void) {
     if(fps_n > 0) { static int before; for(int i = 0; i < nsshots; i++) if(sshots[i] == gsteps && gsteps != before) snprintf(want, sizeof want, "s%05d", gsteps); before = gsteps; }
     if(*want) picture();
     /* how long loading takes must not change the sea and the lights: after the first picture that follows a load the clock jumps to a full 50 s */
-    if(fps_n > 0) { if(gsteps == 1 && in_v < 2) { clk = (floor(clk / 1000) + 1) * 1000; vb = clk + 1 / fps_n; in_t = clk - .1; } }      /* the same time of day at every rate */
+    if(fps_n > 0) { if(gsteps == 1 && in_v < 2) {        /* the same time of day at every rate */
+        double was = clk; clk = (floor(clk / 1000) + 1) * 1000; vb = clk + 1 / fps_n; in_t = clk - .1; (void)was;
+#ifdef SOAK
+        t0 += clk - was;                                /* the script has not waited all that time: its limit (timeout) ran out here */
+#endif
+    } }
 #ifndef SOAK
     else if(clk - last > .5) clk = (floor(clk / 50) + 1) * 50;
 #endif
