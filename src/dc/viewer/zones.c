@@ -4,7 +4,7 @@
 #include "zones.h"
 
 typedef struct { char magic[4]; uint32_t zones, objects, words; } head_t;
-const uint32_t *zone_bits;
+const uint32_t *zone_bits, *zone_own;
 uint32_t *zone_asked;
 float zone_y, zone_dy;
 static head_t *zf;
@@ -54,6 +54,6 @@ int zones_at(const float eye[3]) {                              /* 0x2E2E0, 0x2E
     else if(jump) return last = -1;                             /* between the zones the last one stays, as in the original; not after a jump, though */
     const uint32_t *b = bits + (size_t)last * zf->words;
     for(uint32_t w = 0; w < zf->words; w++) { now[w] = b[w] | (jump ? 0 : zone_asked[w]); zone_asked[w] = 0; }
-    zone_bits = now; zone_y = eye[1]; zone_dy = high[last];
+    zone_bits = now; zone_own = b; zone_y = eye[1]; zone_dy = high[last];
     return last;
 }
