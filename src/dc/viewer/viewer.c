@@ -289,13 +289,16 @@ static int load_textures(const ctpk_header_t *h, const ctpk_texture_t *tx, pvr_p
         uint32_t a = tx[i].offset, b = a + tx[i].size;
         if(tex_mask && !(tx[i].reserved1 >> 8 & tex_mask)) continue;
         if(a < w0 || b > w1) {
+            uint32_t had0 = w0, had1 = w1, have = 0;
             w0 = a & ~2047u;
             if(b - w0 > bufsz) w0 = a;
             w1 = w0 + bufsz;
             if((b + h->texture_data_offset) <= ((w1 + h->texture_data_offset) & ~(AHEAD_HEAD - 1u))) w1 = ((w1 + h->texture_data_offset) & ~(AHEAD_HEAD - 1u)) - h->texture_data_offset;      /* whole blocks of readahead.c */
             if(w1 > h->texture_data_size) w1 = h->texture_data_size;
             if(tex_file) coming(tex_file, h->texture_data_offset + w0, w1 - w0);
-            if(!read_at(h->texture_data_offset + w0, buf, w1 - w0)) { printf("CT3DC: texture read failed\n"); free(buf); return 0; }
+            /* a texture over the end of a window: what is there of it stays. Read again it was two jumps of the drive for some sectors, 25 times in a city */
+            if(w0 >= had0 && w0 < had1 && had1 < w1 && !((had1 - w0) & 31) && !((h->texture_data_offset + had1) & 2047)) memmove(buf, buf + (w0 - had0), have = had1 - w0);
+            if(!read_at(h->texture_data_offset + w0 + have, buf + have, w1 - w0 - have)) { printf("CT3DC: texture read failed\n"); free(buf); return 0; }
             load_tick();
         }
         if(!(ad[i] = pvr_mem_malloc((tx[i].size + 31) & ~31u))) { printf("CT3DC: VRAM full at texture %lu\n", (unsigned long)i); free(buf); return 0; }
@@ -3198,6 +3201,7 @@ bench:
         replay_close(); drop_city(); sound_quiet(); note_frame("BENCHMARK");
         if(!diag_bench_next(&c, &x)) { menus = menus0; goto bench; }
         if(menus) { menus0 = menus; by_menu = menus = 0; }
+        ahead_place = ahead_car = -1; ahead_step = 0;   /* the test of the disc has dropped what was there: ask again, or the car comes sector by sector */
         attract = 0; demo = 1; open_replays = 0; self_replay = -1;
         memset(&play, 0, sizeof(play)); play.city = ci = c; play.driver = 8; cx_now = x;
     }

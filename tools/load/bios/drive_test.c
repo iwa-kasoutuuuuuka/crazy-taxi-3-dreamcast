@@ -94,6 +94,7 @@ void syscall_gdrom_dma_callback(uintptr_t a, void *b) { (void)a; (void)b; }
 void syscall_gdrom_pio_callback(uintptr_t a, void *b) { (void)a; (void)b; }
 /* ---- the rest of the game */
 int ra_drive(void *buf, int sector, int n, int mode);
+void ra_slow(void); void ra_slow(void) { }
 void crash_watchdog(int s) { (void)s; }
 void crash_patience(int s) { (void)s; }
 void crash_stage(const char *s) { (void)s; }

@@ -47,8 +47,8 @@ def driver(n):
     o = []; eng = 'angel bixbite venus zax slash iceman cinnamon hotd axel bdjoe gena gus'.split()[n]
     for x in ('car%02d.pak' % n, 'd%02d.pak' % n, 'eng_%s.snd' % eng): want(o, x)
     want(o, 'drv_%s.vox' % eng, 0, 4096); return o
-print('%-22s %8s %6s %7s %7s   %8s %6s %7s %7s' % ('one sweep', 'KB', 'reads', 'GD s', 'GDEMU s', 'packed', 'reads', 'GD s', 'GDEMU s'))
-def line(t, o): print('%-22s' % t + '  '.join(' %8d %6d %7.1f %7.1f' % (sum(n for _, n in q) * 2, len(q), total(q, 'GD'), total(q, 'GDEMU')) for q in (o, packed(o))))
+print('%-22s %8s %6s %7s %7s %7s   %8s %6s %7s %7s %7s' % (('one sweep',) + ('KB', 'reads', 'GD s', 'GDEMU s', 'CARD s') * 2))
+def line(t, o): print('%-22s' % t + '  '.join(' %8d %6d %7.1f %7.1f %7.1f' % (sum(n for _, n in q) * 2, len(q), total(q, 'GD'), total(q, 'GDEMU'), total(q, 'CARD')) for q in (o, packed(o))))
 for c in ('ac', 'lv', 'sa'):
     for first in (1, 0): line(c + (' first round' if first else ' later'), city(c, first))
 line('driver 8', driver(8))

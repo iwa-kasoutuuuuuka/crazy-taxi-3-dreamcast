@@ -2,11 +2,13 @@
 
 GD     GD-ROM: 1.2 MB/s inside to 1.8 MB/s outside (CAV), 0.2 s + 0.2 s * sqrt(distance / full stroke) per jump, up to 128 sectors are read over
 GDEMU  1.5 MB/s, 10 ms for a command somewhere else, 1 ms for the next one in a row
-Both are ASSUMPTIONS, nothing was measured on hardware. The time of the CPU is what the emulator took between the commands. -f: list per file"""
+These two are ASSUMPTIONS; the second now stands for a slower card.
+CARD   3447 KB/s, 5.5 ms and 0.9 ms: measured on the console with a GDEMU, docs/CONSOLE10.md. The time of the CPU is what the emulator took between the commands. -f: list per file"""
 import sys, re, struct
 FIRST = 45150
 def rate(s): return 1.2e6 * max(1.0, 1 + 1.25 * (s - FIRST) / 504150.0) ** .5
 def cost(drive, head, s, n):
+    if drive == 'CARD': return (.0009 if head == s else .0055) + n * 2048 / (3447 * 1024.0)
     if drive == 'GDEMU': return (.001 if head == s else .010) + n * 2048 / 1.5e6
     r = rate(s)
     if head is None: t = .4
@@ -60,19 +62,19 @@ def table(serial, iso, per_file=False):
     fs = files(iso); lines = open(serial, encoding='latin1').read().replace('\r', '').split('\n')
     head = None; seen = set(); rows = []
     for title, cmds, a, b in phases(lines):
-        gd = em = 0.0; seeks = sect = again = 0; busy = 0; end = a; by = {}
+        gd = em = ca = 0.0; seeks = sect = again = 0; busy = 0; end = a; by = {}
         for t0, s, n, t1 in cmds:
-            gd += cost('GD', head, s, n); em += cost('GDEMU', head, s, n)
+            gd += cost('GD', head, s, n); em += cost('GDEMU', head, s, n); ca += cost('CARD', head, s, n)
             if head is None or not 0 <= s - head <= 128: seeks += 1
             head = s + n; sect += n
             for k in range(s, s + n): again += k in seen; seen.add(k)
             busy += max(0, t1 - max(t0, end)); end = max(end, t1)
             q = by.setdefault(name(fs, s), [0, 0]); q[0] += 1; q[1] += n
         cpu = max(0, b - a - busy)
-        rows.append((title, b - a, len(cmds), seeks, sect * 2048, again * 2048, cpu, gd, em, by))
-    print('%-46s %7s %5s %5s %7s %7s %6s | %6s %6s' % ('phase', 'emu s', 'reads', 'seeks', 'KB', 'again', 'CPU s', 'GD s', 'GDEMU'))
+        rows.append((title, b - a, len(cmds), seeks, sect * 2048, again * 2048, cpu, gd, em, by, ca))
+    print('%-46s %7s %5s %5s %7s %7s %6s | %6s %6s %6s' % ('phase', 'emu s', 'reads', 'seeks', 'KB', 'again', 'CPU s', 'GD s', 'GDEMU', 'CARD'))
     for r in rows:
-        print('%-46s %7.2f %5d %5d %7d %7d %6.2f | %6.2f %6.2f' % (r[0][:46], r[1], r[2], r[3], r[4] // 1024, r[5] // 1024, r[6], r[7] , r[8]))
+        print('%-46s %7.2f %5d %5d %7d %7d %6.2f | %6.2f %6.2f %6.2f' % (r[0][:46], r[1], r[2], r[3], r[4] // 1024, r[5] // 1024, r[6], r[7] , r[8], r[10]))
         if per_file:
             for k, v in r[9].items(): print('      %-20s %4d reads %6d KB' % (k, v[0], v[1] * 2))
     return rows

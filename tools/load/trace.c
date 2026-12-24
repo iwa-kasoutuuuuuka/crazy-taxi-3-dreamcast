@@ -1,9 +1,12 @@
 /* trace.c - measuring only, never in the game: build.sh puts trace_read and trace_open between gdrom.c and KallistiOS.
  * Prints every command that reaches the drive; tools/load/model.py turns the list into seconds.
  *   @R start_us sector count end_us thread    @S time_us stage    @O time_us file    @H time_us heap_used heap_top vram_free
- * DRIVE 1 = every command also takes as long as the assumed GD-ROM drive, 2 = GDEMU, 3 = GDEMU at half the speed; LAG=n: every n-th command 1.5 s longer: the emulator itself knows no seeks and has one fixed time per command.
- * The numbers are the same as in model.py. */
+ * DRIVE 1 = every command also takes as long as the assumed GD-ROM drive, 2 = GDEMU as it was assumed before it was measured (now the slow card), 3 = that at half the speed, 4 = GDEMU as measured on the
+ * console (docs/CONSOLE10.md); LAG=n: every n-th command 1.5 s longer: the emulator itself knows no seeks and has one fixed time per command.
+ * The numbers are the same as in model.py. Flycast itself needs 17 ms and more for every DMA command, 1.9 MB/s: with a DRIVE the data comes by PIO, which costs it nothing, and the time is made here.
+ * A command begins when the BIOS is asked for the second time, by the waiting thread or in the picture interrupt (cdrom.c): with the processor taken that is later than the drive is ready. The end of a command comes as an interrupt, as on the console: who gets the processor then is up to KallistiOS */
 #include <kos.h>
+#include <dc/vblank.h>
 #include <malloc.h>
 #include <unistd.h>
 #include <string.h>
@@ -15,7 +18,7 @@ static unsigned now(void) { return (unsigned)(timer_us_gettime64() - lost); }
 #define PRINT(...) do { uint64_t t_ = timer_us_gettime64(); printf(__VA_ARGS__); fflush(stdout); lost += timer_us_gettime64() - t_; } while(0)
 #if DRIVE
 static int head = -1;
-static uint64_t idle_at;                                /* the drive is free again */
+static unsigned ready;                                  /* us until the drive has found the place; the rest is the transfer */
 static unsigned cost(int s, int n) {
     float gap = (float)(s - head), t;
 #if DRIVE == 1
@@ -24,7 +27,9 @@ static unsigned cost(int s, int n) {
     else if(gap >= 0 && gap <= 128) t = 0.002f + gap * 2048.0f / rate;          /* read over the gap */
     else { float d = gap < 0 ? -gap : gap; t = 0.2f + 0.2f * __builtin_sqrtf(d / 504150.0f); }
 #else
-#if DRIVE == 3                                          /* half the speed */
+#if DRIVE == 4                                          /* measured: 3447 KB/s, +0.9 ms the next one, +5.5 ms somewhere else */
+    float rate = 3447.0f * 1024.0f; t = gap == 0 ? 0.0009f : 0.0055f;
+#elif DRIVE == 3                                          /* half the speed */
     float rate = 0.75e6f; t = gap == 0 ? 0.002f : 0.02f;
 #else
     float rate = 1.5e6f; t = gap == 0 ? 0.001f : 0.01f;
@@ -33,7 +38,29 @@ static unsigned cost(int s, int n) {
     static int k; if(++k % LAG == 0) { t += 1.5f; printf("LAG at %d\n", s); }
 #endif
 #endif
-    return (unsigned)((t + (float)n * 2048.0f / rate) * 1e6f);
+    ready = (unsigned)(t * 1e6f);
+    return (unsigned)((float)n * 2048.0f / rate * 1e6f);
+}
+#endif
+#if DRIVE
+/* until the clock says so: TMU1 (nobody else uses it) wakes the thread as the interrupt of the DMA does in cdrom.c. thd_sleep would only look every 10 ms */
+static semaphore_t due = SEM_INITIALIZER(0); static volatile uint64_t due_at;
+static void due_arm(void) { uint64_t t = timer_us_gettime64(); uint32_t us = due_at > t ? (uint32_t)(due_at - t) : 0; if(us > 500000) us = 500000; if(us < 20) us = 20; timer_prime(TMU1, 1000000 / us + 1, true); timer_start(TMU1); }
+static void due_irq(irq_t c, irq_context_t *x, void *d) {
+    (void)c; (void)x; (void)d; timer_stop(TMU1); timer_clear(TMU1);
+    if(timer_us_gettime64() + 20 < due_at) due_arm(); else { sem_signal(&due); thd_schedule(1, 0); }
+}
+static volatile uint64_t found_at, begun_at;
+static void due_vbl(uint32_t e, void *d) { uint64_t t = timer_us_gettime64(); (void)e; (void)d; if(!begun_at && t >= found_at) begun_at = t; }
+static void wait_found(uint64_t t) {
+    static int set; if(!set) { set = 1; irq_set_handler(EXC_TMU1_TUNI1, due_irq, NULL); vblank_handler_add(due_vbl, NULL); }
+    found_at = t; begun_at = 0;
+    void ra_slow(void) __attribute__((weak));
+    while(!begun_at) { if(ra_slow && timer_us_gettime64() + ready > t + 8000) ra_slow(); thd_pass(); int o = irq_disable(); uint64_t x = timer_us_gettime64(); if(!begun_at && x >= t) begun_at = x; irq_restore(o); }
+}
+static void wait_until(uint64_t t) {
+    if(t <= timer_us_gettime64() + 20) return;
+    due_at = t; due_arm(); sem_wait(&due);
 }
 #endif
 int __real_cdrom_read_sectors_ex(void *b, int s, int n, int mode); int trace_read(void *b, int s, int n, int mode);
@@ -63,11 +90,15 @@ int trace_read(void *b, int s, int n, int mode) {
 #if DRIVE
     static mutex_t one = MUTEX_INITIALIZER;
     mutex_lock(&one);
-    uint64_t a = timer_us_gettime64(), begin = a > idle_at + 5000 ? a : idle_at;        /* the rounding to 10 ms ticks is made up for by the next command */
+    uint64_t begin = timer_us_gettime64();
     unsigned c = cost(s, n);
+#ifdef CT3_FAULT                                        /* the failures are those of a DMA */
     int r = __real_cdrom_read_sectors_ex(b, s, n, mode);
-    for(uint64_t x; begin + c > (x = timer_us_gettime64()) + 5000; ) thd_sleep((int)(begin + c - x + 4999) / 1000);
-    idle_at = begin + c; head = s + n;
+#else
+    int r = __real_cdrom_read_sectors_ex(b, s, n, CDROM_READ_PIO);
+#endif
+    if(r == ERR_OK && mode == CDROM_READ_DMA) dcache_purge_range((uintptr_t)b, (size_t)n * 2048);
+    wait_found(begin + ready); wait_until(begun_at + c); head = s + n;
     mutex_unlock(&one);
 #else
     int r = __real_cdrom_read_sectors_ex(b, s, n, mode);

@@ -7,6 +7,7 @@
 enum { RA_KEEP = 1, RA_CITY = 2, RA_DRIVER = 4, RA_MENU = 8, RA_SCENE = 16, RA_OLD = 32, RA_COMMON = 64, RA_LATE = 128, RA_PACKED = 256 };      /* COMMON: as CITY, but the same for all cities. With one of them: LATE = behind everything that is not; PACKED = a SCENE that may come out of start.lz (it is unpacked when it is used, 5 ms for 128 KB) */
 #ifndef CT3_HOST
 int  ra_drive(void *buf, int sector, int n, int mode);        /* gdrom.c: one command, tried again after an error */
+void ra_slow(void);                                           /* gdrom.c: the drive has not begun yet. The thread no longer comes before the main thread */
 void ra_init(void);                                           /* once, first thing after the start: reads the directory */
 int  ra_want(const char *name, uint32_t off, uint32_t len, int tag);      /* "ac.wal"; len 0 = to the end. 0 = no such file. Calling it again costs nothing */
 int  ra_ready(const char *name, uint32_t off, uint32_t len);  /* 1 = all of it is in RAM */
