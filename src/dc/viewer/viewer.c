@@ -2031,7 +2031,7 @@ static void show_logo(void) {
 #ifdef CT3_HOST                                         /* nothing is read ahead there */
     (void)banks_thread; show_movie("/cd/logo.ctm", 0, 0);
 #else
-    kthread_t *th = thd_create(false, banks_thread, NULL);
+    kthread_t *th = boot_slowed() ? NULL : thd_create(false, banks_thread, NULL);
     show_movie("/cd/logo.ctm", 0, 0);
     banks_stop = 1; if(th) thd_join(th, NULL);
 #endif
@@ -2901,12 +2901,12 @@ int main(void) {
     choose_50hz();
 
     diag_start();
-    ra_hurry(1); ra_want("say.vox", 0, 8192, RA_COMMON);       /* its table. The drive works while the picture, the sound and the settings are set up */
-    { char c[2] = ""; if(small_file("/cd/start.txt", c, 1) != 1 || c[0] == '-' || c[0] == 'm' || c[0] == 'k') { ra_want("logo.ctm", 0, 162 * 1024, RA_COMMON); ra_want("logo.ctm", 0, 384 * 1024, RA_COMMON); } }      /* 162 KB is what movie.c wants before the first picture: not a sector more in front of it */
+    if(boot_fast()) { ra_hurry(1); ra_want("say.vox", 0, 8192, RA_COMMON); }       /* its table. The drive works while the picture, the sound and the settings are set up */
+    if(boot_fast()) { char c[2] = ""; if(small_file("/cd/start.txt", c, 1) != 1 || c[0] == '-' || c[0] == 'm' || c[0] == 'k') { ra_want("logo.ctm", 0, 162 * 1024, RA_COMMON); ra_want("logo.ctm", 0, 384 * 1024, RA_COMMON); } }      /* 162 KB is what movie.c wants before the first picture: not a sector more in front of it */
     diag_boot("GRAPHICS"); pvr_init(&pp);
     crash_init(); diag_boot("THREADS");
     watch_pvr();
-    ra_init();                                          /* only if the drive gave no answer yet in diag_start(), before the file system had started it */
+    ra_init();                                          /* the slow start: here, after the file system, as ever */
     ui_room = big; ui_room_free = big_free;
     pvr_set_zclip(1e-9f);                               /* the sea reaches past w = 10000 */
     note_tex = pvr_mem_malloc(512 * 32 * 2);
@@ -2942,7 +2942,7 @@ int main(void) {
     diag_boot("MEMORY CARD"); prog_start(); sound_volume(prog_volume(PROG_VOL_MUSIC), prog_volume(PROG_VOL_SE), prog_volume(PROG_VOL_VOICE));
     diag_boot("MOVIE"); diag_boot(NULL);
     { static const diag_calls_t c = { diag_tick, wait_pvr, diag_mute }; diag_ready(&c); }
-    ra_hurry(0);
+    ra_hurry(0); boot_end();
     int menus0 = 1;                                     /* before the benchmark */
     { char d[3] = ""; if(small_file("/cd/start.txt", d, 2) == 2 && d[0] == 'e' && d[1] >= '0' && d[1] < '3') { play.city = d[1] - '0'; ending_open(); }     /* e0..e2: the ending of that city, then the menu */
       if(d[0] == 'n' && d[1] == '0') { run_notices(0, 4); run_over(); open_main = 1; } }                                    /* n0: the four notices and GAME OVER */

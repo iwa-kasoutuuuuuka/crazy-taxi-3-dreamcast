@@ -13,7 +13,7 @@ near.o: $(NEAR)
 	echo 'SECTIONS { .text.hot.draw : { *(.text.hot.draw) } }' > near.ld
 	$(KOS_LD) -m shlelf -r -T near.ld -o $@ $(NEAR)
 $(TARGET): near.o $(filter-out $(NEAR),$(OBJS))
-	kos-cc $(DIAG_WRAP) -Wl,--wrap=cdrom_read_toc,--wrap=fs_open,--wrap=fs_read,--wrap=cdrom_read_sectors_ex,--wrap=maple_dev_status,--wrap=maple_dma_irq_hnd,--wrap=cdrom_get_status,--wrap=cdrom_reinit -o $@ $^ -lm
+	kos-cc $(DIAG_WRAP) -Wl,--wrap=cdrom_read_toc,--wrap=fs_open,--wrap=fs_read,--wrap=cdrom_read_sectors_ex,--wrap=maple_dev_status,--wrap=maple_dma_irq_hnd,--wrap=cdrom_get_status,--wrap=cdrom_reinit,--wrap=syscall_gdrom_send_command,--wrap=syscall_gdrom_check_command $(FAULT_WRAP) -o $@ $^ -lm
 # KallistiOS compiles with -fno-builtin: fabsf was a call, 3,000 times in a picture, and so was every memcpy of 12 bytes. Only what draws: the arithmetic of the car must not be regrouped (fastmath.c)
 viewer.o citydraw.o scenery.o light.o chars.o ride.o fx.o: KOS_CFLAGS += -Dfabsf=__builtin_fabsf -Dmemcpy=__builtin_memcpy
 viewer.o: zones.c zones.h pvs.c pvs.h

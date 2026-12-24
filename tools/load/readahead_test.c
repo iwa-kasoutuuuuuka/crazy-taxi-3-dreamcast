@@ -15,6 +15,7 @@ int cdrom_reinit(void) { return 0; } int cdrom_read_toc(CDROM_TOC *t, bool h) { 
 void thd_sleep(int ms) { struct timespec t = { 0, ms * 20000L }; nanosleep(&t, NULL); }
 void *thd_create(bool d, void *(*f)(void *), void *a) { static pthread_t t; (void)d; pthread_create(&t, NULL, f, a); return &t; }
 uint64_t timer_ms_gettime64(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 50000 + (uint64_t)t.tv_nsec / 20000; }
+void boot_begin(void) {} void boot_slow(const char *w) { (void)w; } int boot_fast(void) { return 0; } int boot_failed(void) { return 0; } void boot_ready(void) {}
 int ra_drive(void *b, int s, int n, int mode) {
     (void)mode; int r = 0;
     pthread_mutex_lock(&drv);

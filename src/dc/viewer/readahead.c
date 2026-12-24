@@ -166,11 +166,32 @@ int __wrap_cdrom_read_sectors_ex(void *buf, int sector, int count, int mode) {
     return r;
 }
 
+/* sums of what the fast start reads (pack.c), behind the table of start.lz */
+static struct { uint32_t sec, n, sum; } sums[12]; static int nsum;
+static uint32_t sum_of(uint32_t h, const uint8_t *m, uint32_t bytes) { const uint32_t *p = (const void *)m; for(uint32_t i = bytes / 4; i; i--) h = (h << 5 | h >> 27) + *p++; return h; }
+/* what has come with block b: 0 = wrong. A part of a file is looked at when all of it is there; with the lock */
+static int right(const block_t *b) {
+    for(int i = 0; i < nsum; i++) {
+        uint32_t s = sums[i].sec, e = s + sums[i].n, h = 0;
+        if(b->sec >= e || b->sec + b->n <= s) continue;
+        while(s < e) {
+            const block_t *q = at(s);
+            if(!q || q->state != READY || q->zip) break;
+            uint32_t n = q->sec + q->n - s; if(n > e - s) n = e - s;
+            h = sum_of(h, q->mem + (s - q->sec) * SEC, n * SEC); s += n;
+        }
+        if(s == e && h != sums[i].sum) return 0;
+    }
+    return 1;
+}
+static void drop(int tags) { for(int i = 0; i < BLOCKS; i++) if(B[i].state && B[i].tag & tags) { if(B[i].state == LOADING) B[i].tag = 0; else clear(&B[i]); } }
+
 static void *work(void *p) {
     (void)p;
     mutex_lock(&lock);
     for(;;) {
         block_t *b = NULL;
+        if(boot_failed()) { drop(RA_COMMON); cond_broadcast(&change); }        /* nothing beside the setting up any more: everybody reads for himself, in the old order */
         for(int i = 0; i < BLOCKS; i++) if(B[i].state == QUEUED && (!b || (B[i].tag == RA_DRIVER) > (b->tag == RA_DRIVER) || ((B[i].tag == RA_DRIVER) == (b->tag == RA_DRIVER) && B[i].seq < b->seq))) b = &B[i];
         if(!b || want) { cond_wait(&change, &lock); continue; }
         int wait = hold || (!hurry && b->tag != RA_SCENE && timer_ms_gettime64() - last_other < QUIET);
@@ -181,12 +202,14 @@ static void *work(void *p) {
             wait = 1;
         }
         if(wait) { mutex_unlock(&lock); thd_sleep(20); mutex_lock(&lock); continue; }
+        const int early = boot_fast();
         stuck = 0; b->state = LOADING; head = b->from + b->k;
         mutex_unlock(&lock);
         int r = ra_drive(b->mem, (int)b->from, b->k, CDROM_READ_DMA);
         mutex_lock(&lock);
         bad = r == ERR_OK ? 0 : bad + 1;
         if(r != ERR_OK || !b->tag) clear(b); else b->state = READY;     /* after an error whoever needs it tries for himself */
+        if(b->state == READY && early && !right(b)) { boot_slow("WRONG DATA"); clear(b); }      /* the logo may have begun: only this one again */
         if(bad > 1) lost = 1;
         if(bad > 1) for(int i = 0; i < BLOCKS; i++) if(B[i].state == QUEUED) clear(&B[i]);      /* the disc is gone: nobody shall wait for all of them, one after the other */
         cond_broadcast(&change);
@@ -212,16 +235,23 @@ static const block_t *boot_run(void) {
     B[1] = (block_t){ .sec = lo, .seq = seq++, .left = bits(0, hi - lo), .mem = m, .n = (uint8_t)(hi - lo), .k = (uint8_t)(hi - lo), .state = READY, .tag = RA_OLD, .ent = -1 };       /* given back when the menus are asked for */
     return &B[1];
 }
-static void open_lz(const block_t *run) {
+/* a wrong letter in the directory: "*" in the table is the sum over all files but those that every build changes */
+static uint32_t name_sum(const char *s, uint32_t size) {
+    uint32_t h = size;
+    if(!strcmp(s, "1st_read.bin") || !strcmp(s, "start.txt") || !strcmp(s, "start.lz")) return 0;
+    while(*s) h = (h << 5 | h >> 27) + (uint8_t)*s++ * 0x9E3779B1u;
+    return h;
+}
+static int open_lz(const block_t *run) {                 /* 0 = wrong data in run */
     uint32_t *h, nf, ne, k;
     int c = 0;
     while(c < ncat && strcmp(cat[c].name, "start.lz")) c++;
-    if(c == ncat || !(h = memalign(32, 16 * SEC))) return;
+    if(c == ncat || !(h = memalign(32, 16 * SEC))) return 1;
     /* the table is 9 sectors long */
     int ok = 1;
     if(run && cat[c].sec >= run->sec && cat[c].sec + 16 <= run->sec + run->n) memcpy(h, run->mem + (cat[c].sec - run->sec) * SEC, 16 * SEC);
     else ok = ra_drive(h, (int)cat[c].sec, 16, CDROM_READ_DMA) == ERR_OK;
-    if(!ok || h[0] != 0x315a5443 || (k = h[3]) > 16 || (nf = h[1]) > 1024 || (ne = h[2]) > 4096 || 16 + nf * 28 + ne * 8 > k * SEC || !(ents = malloc((ne + 1) * sizeof(*ents)))) { free(h); return; }
+    if(!ok || h[0] != 0x315a5443 || (k = h[3]) > 16 || (nf = h[1]) > 1024 || (ne = h[2]) > 4096 || 16 + nf * 28 + ne * 8 > k * SEC || !(ents = malloc((ne + 1) * sizeof(*ents)))) { free(h); return !run; }
     const uint8_t *f = (const uint8_t *)(h + 4), *e = f + nf * 28;
     for(uint32_t i = 0; i < ne; i++, e += 8) {
         ent_t *q = &ents[nent];
@@ -234,31 +264,63 @@ static void open_lz(const block_t *run) {
         if(j == ncat || !n || n > q->n || q->n > BLOCK || s < k || (s + n) * SEC > cat[c].size || (q->unit * BLOCK + q->n - 1u) * SEC >= cat[j].size) continue;
         q->file = (uint16_t)j; nent++;
     }
+    int good = 1;
+    const uint8_t *q = (const uint8_t *)(h + 4) + nf * 28 + ne * 8;
+    if(q + 8 <= (const uint8_t *)h + k * SEC && le32(q) == 0x314d5553 && le32(q + 4) <= 12 && q + 12 + le32(q + 4) * 32 <= (const uint8_t *)h + k * SEC) {       /* "SUM1": name[20], from, bytes in whole sectors, sum; at last that of all before */
+        uint32_t n = le32(q + 4), names = 0;
+        good = le32(q + 8 + n * 32) == sum_of(0, (const uint8_t *)h, (uint32_t)(q + 8 + n * 32 - (const uint8_t *)h));
+        q += 8;
+        for(nsum = 0; good && n; n--, q += 32) if(!strcmp((const char *)q, "*")) names = le32(q + 28); else for(int j = 0; j < ncat; j++) if(!strncmp(cat[j].name, (const char *)q, 20)) { sums[nsum].sec = cat[j].sec + le32(q + 20) / SEC; sums[nsum].n = le32(q + 24) / SEC; sums[nsum++].sum = le32(q + 28); break; }
+        for(int j = 0; j < ncat; j++) names -= name_sum(cat[j].name, cat[j].size);
+        if(good && run) good = !names && right(run);
+    }
     free(h);
+    if(!good) return !run;                              /* read by itself: as without start.lz */
     lz_sec = cat[c].sec;
     if(!(flat = memalign(32, BLOCK * SEC))) nent = 0;
     printf("CT3DC: read ahead: %d packed blocks\n", nent);
+    return 1;
 }
+/* the fast start failed before anything was used: as if it had never been; the second ra_init() begins from nothing */
+static void undo(const char *why) {
+    boot_slow(why);
+    for(int i = 0; i < 2; i++) if(B[i].state) clear(&B[i]);
+    free(cat); cat = NULL; ncat = 0; free(ents); ents = NULL; nent = nsum = 0; free(flat); flat = NULL; free(hall); hall = NULL; hall_size = 0;
+}
+static int same(const uint8_t *p) { return p[0] == p[7] && p[1] == p[6] && p[2] == p[5] && p[3] == p[4]; }       /* ISO 9660 has these numbers in both orders */
 void ra_init(void) {
     CDROM_TOC toc;
     uint32_t base;
+    static int again;
+    if(!again++) boot_begin(); else if(boot_fast()) return;
+    const int fast = boot_fast();
+    if(again == 1 && !fast) return;                     /* the slow one: main() comes back for it */
+    if(fast && cdrom_reinit() != ERR_OK) { boot_slow("THE RESET FAILED"); return; }         /* the order of the file system: reset, table of contents, one sector, more */
+    if(fast && (cdrom_read_toc(&toc, false) != ERR_OK || !cdrom_locate_data_track(&toc))) { boot_slow("NO TABLE OF CONTENTS"); return; }
     if(alive || ncat || (cdrom_read_toc(&toc, false) != ERR_OK && (cdrom_reinit() != ERR_OK || cdrom_read_toc(&toc, false) != ERR_OK)) || !(base = cdrom_locate_data_track(&toc))) return;
     uint8_t *h;
     uint32_t root, size, from, len = HEAD;
+    if(fast) {
+        if(!(h = memalign(32, SEC))) { boot_slow("NO MEMORY"); return; }
+        int ok = ra_drive(h, (int)(base + 16), 1, CDROM_READ_DMA) == ERR_OK && !memcmp(h, "\1CD001", 6) && same(h + 158) && same(h + 166);
+        free(h);
+        if(!ok || !boot_fast()) { boot_slow("WRONG DATA"); return; }
+    }
     for(;; len *= 2) {
-        if(!(h = memalign(32, len * SEC))) return;
-        if(ra_drive(h, (int)(base + 16), (int)len, CDROM_READ_DMA) != ERR_OK || memcmp(h, "\1CD001", 6)) { free(h); return; }
+        if(!(h = memalign(32, len * SEC))) { boot_slow("NO MEMORY"); return; }
+        if(ra_drive(h, (int)(base + 16), (int)len, CDROM_READ_DMA) != ERR_OK || memcmp(h, "\1CD001", 6)) { free(h); boot_slow("WRONG DATA"); return; }
         root = le32(h + 158); size = le32(h + 166); from = root + 150 - (base + 16);
         if(len > HEAD || (from < len && size <= (len - from) * SEC)) break;
         free(h);
     }
-    if(from >= len || size > (len - from) * SEC) { free(h); printf("CT3DC: read ahead: the directory is too long\n"); return; }      /* everything as without this file */
+    if(from >= len || size > (len - from) * SEC) { free(h); boot_slow("DIRECTORY"); printf("CT3DC: read ahead: the directory is too long\n"); return; }      /* everything as without this file */
     for(int pass = 0; pass < 2; pass++) {
         const uint8_t *d = h + from * SEC;
         int k = 0;
         for(uint32_t i = 0; i + 34 < size; ) {
             uint32_t n = d[i], l = d[i + 32];
             if(!n) { i = (i / SEC + 1) * SEC; continue; }
+            if(fast && (!same(d + i + 2) || !same(d + i + 10))) { free(h); undo("WRONG DATA"); return; }
             if(!(d[i + 25] & 2) && l > 1 && l < sizeof(cat->name) + 2) {
                 if(pass) {
                     entry_t *e = &cat[k];
@@ -271,7 +333,7 @@ void ra_init(void) {
             i += n;
         }
         ncat = k;
-        if(!pass && !(cat = malloc((size_t)(k + 1) * sizeof(*cat)))) { ncat = 0; free(h); return; }
+        if(!pass && !(cat = malloc((size_t)(k + 1) * sizeof(*cat)))) { ncat = 0; free(h); boot_slow("NO MEMORY"); return; }
     }
     B[0] = (block_t){ .sec = base + 16, .seq = seq++, .mem = h, .n = (uint8_t)len, .k = (uint8_t)len, .state = READY, .tag = RA_KEEP, .ent = -1 };       /* the file system mounts the disc out of this one, too */
     for(int i = 0; i < ncat; i++) if(cat[i].sec < base + 16 + B[0].n && cat[i].sec > base + 16) B[0].n = (uint8_t)(cat[i].sec - (base + 16));
@@ -283,7 +345,10 @@ void ra_init(void) {
         if(sum > hall_size) hall_size = sum;
     }
     if(!hall_size || !(hall = memalign(32, hall_size))) hall_size = 0;
-    open_lz(boot_run());                                /* behind the place for the large files: the piece of boot_run() is given back */
+    const block_t *run = fast ? boot_run() : NULL;
+    if(!open_lz(run) || (fast && !boot_fast())) { undo("WRONG DATA"); return; }
+    boot_ready();
+    /* open_lz: behind the place for the large files: the piece of boot_run() is given back.  boot_ready: only now, so that after a failure the file system begins with a reset of its own */
     alive = 1;
     if(!thd_create(true, work, NULL)) alive = 0;
     printf("CT3DC: read ahead: %d files\n", ncat);

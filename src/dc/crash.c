@@ -160,11 +160,12 @@ static void on_assert(const char *file, int ln, const char *expr, const char *ms
     show("ASSERT FAILED", d, irq_inside_int() ? irq_get_context() : NULL);
 }
 
+const char *crash_hint = "";
 static void on_vblank(uint32_t code, void *data) {
     (void)code; (void)data;
     if(!dog || --dog) return;
     if(main_thd && thd_get_current() != main_thd) show("NO PROGRESS (HANG)", "THE MAIN THREAD WAITS HERE:", &main_thd->context);      /* it sleeps, the interrupted thread is only the idle one */
-    show("NO PROGRESS (HANG)", "", irq_get_context());
+    show("NO PROGRESS (HANG)", crash_hint, irq_get_context());
 }
 
 void crash_init(void) {

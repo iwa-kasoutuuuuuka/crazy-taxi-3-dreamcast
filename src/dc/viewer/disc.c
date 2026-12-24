@@ -6,6 +6,7 @@
 #include <dc/cdrom.h>
 #include "crash.h"
 #include "disc.h"
+#include "readahead.h"
 
 int __real_cdrom_get_status(int *status, int *type);
 int __wrap_cdrom_get_status(int *status, int *type);
@@ -59,6 +60,7 @@ int __wrap_cdrom_get_status(int *status, int *type) {
 
 /* gdrom.c calls this between two tries of a failed read. The main thread waits here for the disc, others get the error and ask again later */
 int __wrap_cdrom_reinit(void) {
+    if(boot_fresh()) return ERR_OK;
     int r = __real_cdrom_reinit();
     if(!armed) return r;
     if(r == ERR_OK) { uint32_t v = fingerprint(1); if(!v || v == id) return r; }

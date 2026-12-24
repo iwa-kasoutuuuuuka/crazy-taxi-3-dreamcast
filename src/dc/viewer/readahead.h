@@ -6,6 +6,15 @@
 /* CITY and DRIVER are given back piece by piece as they are read; KEEP, MENU and SCENE stay until ra_drop. SCENE does not wait for a quiet drive */
 enum { RA_KEEP = 1, RA_CITY = 2, RA_DRIVER = 4, RA_MENU = 8, RA_SCENE = 16, RA_OLD = 32, RA_COMMON = 64 };      /* COMMON: as CITY, but the same for all cities */
 #ifndef CT3_HOST
+/* The fast start (gdrom.c): the drive works from diag_start() on, beside the video and the sound being set up. Whatever goes wrong there ends it, and the same start goes on in the old order */
+void boot_begin(void);                                        /* ra_init(), the first time. X held: not fast at all */
+void boot_slow(const char *why);                              /* from now on the old order */
+int  boot_fast(void);                                         /* 1 = begun, not over, nothing went wrong */
+int  boot_failed(void);                                       /* 1 = begun, not over, something went wrong */
+int  boot_slowed(void);                                       /* 1 = this start is a slow one, also afterwards */
+void boot_ready(void);                                        /* the drive has been initialised and the directory is there: the file system need not do it once more */
+int  boot_fresh(void);                                        /* 1 = for this one time cdrom_reinit() has nothing to do */
+void boot_end(void);                                          /* before the logo */
 int  ra_drive(void *buf, int sector, int n, int mode);        /* gdrom.c: one command, tried again after an error */
 void ra_init(void);                                           /* once, first thing after the start: reads the directory */
 int  ra_want(const char *name, uint32_t off, uint32_t len, int tag);      /* "ac.wal"; len 0 = to the end. 0 = no such file. Calling it again costs nothing */
@@ -25,6 +34,9 @@ void ra_print(const char *when);
 #else                                                           /* PC */
 #include <malloc.h>
 #define ra_init() ((void)0)
+#define boot_fast() 0
+#define boot_slowed() 0
+#define boot_end() ((void)0)
 #define ra_spare(n, left) memalign(32, n)
 #define ra_claim(n) ((void)(n), NULL)
 #define ra_lend(p) ((void)(p), 0)
