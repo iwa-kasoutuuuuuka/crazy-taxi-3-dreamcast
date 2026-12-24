@@ -895,6 +895,7 @@ void menu_draw(const menu_t *m) {
     switch(m->screen) {
         case MENU_TITLE:                        /* 0x11380: 消える間 (0x215591) は文が出ない */
             title(m->leaving); if(!m->leaving && cur_list == UI_TR && drp) { sent += press_draw(m->frame, drp); last[0] = last[1] = last[2] = 0; }
+            if(!m->leaving && !win_loaded(WIN_PAUSE) && m->frame % 60 < 30) text_i(F_15, 320, 372, UI_CENTER, 1.25f, 0, WHITE, WHITE, "PRESS START");      /* no pause.pak */
             break;
         case MENU_MODE: backdrop(S_H_MODE); rows(m, 8); help(HELP); break;
         case MENU_STAGES: if(map_on(m)) paper(); else if(m->kind) backdrop_tape(0); else backdrop(S_H_MODE);      /* 0x1CCCF0 の 3 番は空: 地図には見出しが無い */
