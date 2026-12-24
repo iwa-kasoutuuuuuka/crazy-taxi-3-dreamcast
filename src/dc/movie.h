@@ -18,13 +18,17 @@ typedef struct {
     void (*tick)(void);         /* called once per frame (watchdog), may be NULL */
     int frames;                 /* stop after this many pictures, 0 = play all (the demo cuts two of its movies: docs/MOVIE.md) */
     int cue; void (*on_cue)(void);      /* called once when that picture is reached, NULL = nothing */
+    void *(*take)(size_t n); void (*give)(void *p);     /* where the data that is read ahead goes, on 32 bytes: asked for less and less, down to 256 KB. NULL = memalign, all of it */
 } movie_opts;
 int movie_play(const char *path, const movie_opts *o);
+/* From tick: 1 = the picture and the sound of movie_play stand still, 0 = they go on from there (the lid was open: nothing of it is left out). After more than
+   12 s the rest is silent, the sound chip cannot begin in the middle (audio.c, pump) */
+void movie_pause(int on);
 
 /* ---- the parts, for a game loop of its own */
 movie_t *movie_open(const char *path, int vol);         /* reads the header and the sound; NULL = missing, damaged or no memory */
 movie_t *movie_open_mem(const void *data, uint32_t len);/* whole file in RAM (32-byte aligned, stays the caller's), no sound, repeats forever */
-int  movie_fill(movie_t *m);    /* one disc read of at most 32 KB. 1 = read, 0 = nothing to do, -1 = error. May run in another thread */
+int  movie_fill(movie_t *m);    /* one disc read of at most 32 KB. 1 = read, 0 = nothing to do, -1 = error, may be called again. May run in another thread */
 int  movie_room(const movie_t *m);                      /* 1 = movie_fill would read now */
 /* Once per screen frame after pvr_wait_ready() and before pvr_scene_begin(): decodes what is due and loads the texture.
    0 = running, 1 = over, -1 = error. */

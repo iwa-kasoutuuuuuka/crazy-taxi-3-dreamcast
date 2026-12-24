@@ -12,5 +12,5 @@ C="gcc -O2 -g -std=gnu11 -w -no-pie -fno-pie -DCT3_HOST -DCT3_COL2 $XD -Ih -Il -
   for m in l/fake*.c l/movie_stub.c; do echo "$C -c $m -o o/$(basename $m .c).o"; done; echo "$C -c h/host.c -o o/zz_host.o"; echo "$C -c f/nav.c -o o/zz_nav.o"; echo "gcc -O2 -std=gnu11 -ffp-contract=off -c h/soft.c -o o/zz_soft.o"; echo "$C -c l/host.c -o o/zz_live.o"; } > jobs
 xargs -P ${JOBS:-4} -I{} bash -c '{} || { echo "FAILED {}"; exit 1; }' < jobs || exit 1
 objcopy --weaken o/zz_live.o; objcopy --weaken o/fakeaud.o
-WR=; for w in malloc calloc memalign realloc free mallinfo time usleep sched_yield sem_init sem_wait sem_trywait sem_post pthread_mutex_lock pthread_mutex_unlock drive_step drive_replay_step hud_step menu_step drStep pause_init cx_step2 game_step; do WR="$WR,--wrap=$w"; done
+WR=; for w in malloc calloc memalign realloc free mallinfo time usleep sched_yield sem_init sem_wait sem_trywait sem_post pthread_mutex_lock pthread_mutex_unlock drive_step drive_replay_step hud_step menu_step drStep pause_init cx_step2 game_step drive_start; do WR="$WR,--wrap=$w"; done
 gcc -static -no-pie o/*.o -Wl$WR -o cs -lm -lpthread && echo built $W/cs

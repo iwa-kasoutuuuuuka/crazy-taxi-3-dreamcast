@@ -56,13 +56,15 @@ static int propGround(void *u, const PrpVec *p, float tol, float *y, PrpVec *n) 
     if (e->a != -1) { *y = e->y; n->x = e->n.x; n->y = e->n.y; n->z = e->n.z; }
     return e->a;
 }
+/* props ask only while they move, hardly ever twice for the same place */
+static int moveGround(void *u, const PrpVec *p, float tol, float *y, PrpVec *n) { askN++; return trafGround(u, (const TfVec *)p, tol, y, (TfVec *)n); }
 static void pedIn(void) {
     float x = cam.target.x - cam.eye.x, z = cam.target.z - cam.eye.z, k = 1.f / sqrtf(x * x + z * z + 1e-6f);
     memcpy(&pin.car, &C.pos, 12); pin.yaw = C.rot[1]; pin.heading = C.heading; pin.speed = C.speed; pin.rYaw = C.rYaw; pin.rRoll = C.rRoll; memcpy(&pin.cam, &cam.eye, 12); pin.camFwdX = x * k; pin.camFwdZ = z * k;
 }
 int drive_people(const void *table, size_t len, void *wal) {
     havePeople = 0; nSay = 0; memset(asked, 0, sizeof asked);
-    if (!table || !propsInit(&props, table, len, propGround, &W, wal ? propsWalls : NULL, wal) || !pedsInit(&peds, table, len, propGround, &W)) return 0;
+    if (!table || !propsInit(&props, table, len, moveGround, &W, wal ? propsWalls : NULL, wal) || !pedsInit(&peds, table, len, propGround, &W)) return 0;
     peds.full2 = 180.f * 180.f;                             /* original 300: whole figures are expensive here */
     return havePeople = 1;
 }
@@ -138,7 +140,7 @@ void drive_props_far(float make, float drop, float draw) { props.make2 = make * 
 int drive_pin(void) { return nPin > 0 ? pinNew[--nPin] : -1; }
 static void pins(void) {                                     /* 0x80D40, what props_ref.c does not do for type 17 */
     nPin = 0;
-    for (int i = 0; i < PROP_SLOTS; i++) {
+    for (int i = 0, n = propsSlots(&props); i < n; i++) {
         Prop *q = &props.prop[i]; PrpVec *v = &q->hit.vel, *o = &q->prev;
         if (q->state <= 0 || q->type != 17 || q->variant >= 70 || pinDown[q->variant]) continue;
         float x = v->x - o->x, y = v->y - o->y, z = v->z - o->z;
@@ -156,14 +158,16 @@ static void place(Vec3 p, int32_t yaw) {
 #endif
     int id = T.id; float y;
     carInit(&C, &T, id);
-    if (groundAt(&W, V(p.x, p.y + 20.f, p.z), 0, &y) != -1) p.y = y + 5.f;
+    /* the original puts the car at the height of its table (0x1FB00), from 2 below the road (1-D) to 3.5 above it, and the springs lift it; 5 above only for a point that is not a start */
+    if (groundAt(&W, V(p.x, p.y + 20.f, p.z), 0, &y) != -1 && !(p.y > y - 3.f && p.y < y + 5.f)) p.y = y + 5.f;
     C.pos = C.prevPos = C.colPos = p; C.rot[1] = C.prevRot[1] = C.heading = yaw & 0xffff; C.state = 1; safe = p; safeYaw = yaw;
 #ifdef CT3_HIT
     hitInit(id); hitStuck = 0; camHold = 0; camReset(&cam); camChase(&cam, &chase, &C, &T, &W, 1);
 #endif
 }
 static int actsOn;                                          /* the other cars of this replay come from the file */
-void drive_start(int car, const float p[3], const float a[3]) { actsOn = 0; T.id = car; memset(&old, 0, sizeof old); place(V(p[0], p[1], p[2]), atanAng(a[0], a[2])); }
+void drive_start(int car, const float p[3], const float a[3]) { actsOn = 0; T.id = car; memset(&old, 0, sizeof old); place(V(p[0], p[1], p[2]), (int)floorf(atan2f(a[0], a[2]) * (float)RAD2ANG + .5f)); }     /* the nearest angle: atanAng cuts 32768 to 32767 */
+void drive_tilt(int pitch, int roll) { C.rot[0] = C.prevRot[0] = pitch; C.rot[2] = C.prevRot[2] = roll; }
 #ifdef CT3_HIT
 /* the player's car against one car of the traffic, a tram or a wagon */
 static int busHit = -1;
@@ -251,12 +255,23 @@ void drive_ride(ride_in *in) {
     for (i = 0; i < 4; i++) { in->sus[i] = C.w[i].sus; in->steer[i] = C.w[i].steer; }
     in->radius = C.radius; in->rpm[0] = C.axleF; in->rpm[1] = C.axleR; in->speed = C.speed; in->gear = C.gear;
 }
-void drive_wheel(int i, float p[3], float r[3][3]) {
+static void wheelAt(int i, float p[3], float r[3][3]) {
     Mtx m = rotm(C.rot[0], C.rot[1], C.rot[2]); m.t = C.pos;
     Vec3 v = xform(&m, V(T.wheel[i].x, C.radius - .7f - C.w[i].sus, T.wheel[i].z)); p[0] = v.x; p[1] = v.y; p[2] = v.z;
     float s = sinf(spin[i >> 1]), c = cosf(spin[i >> 1]), a = i < 2 ? (float)C.steer * ANG : 0, sy = sinf(a), cy = cosf(a);
     Vec3 e[3] = { V(cy, 0, -sy), V(s * sy, c, s * cy), V(c * sy, -s, c * cy) };            /* spin about X, then steer about Y */
     for (int k = 0; k < 3; k++) { Vec3 q = rot(&m, e[k]); r[k][0] = q.x; r[k][1] = q.y; r[k][2] = q.z; }
+}
+/* asked for once per list of the picture, three times with the same answer */
+void drive_wheel(int i, float p[3], float r[3][3]) {
+    typedef int32_t __attribute__((may_alias)) Word; typedef struct { int32_t rot[3], steer; Vec3 pos, at; float sus, radius, spin; } Key;
+    static struct { Key k; float p[3], r[3][3]; } last[4];
+    Key k; for (int j = 0; j < 3; j++) k.rot[j] = C.rot[j];
+    k.steer = C.steer; k.pos = C.pos; k.at = T.wheel[i]; k.sus = C.w[i].sus; k.radius = C.radius; k.spin = spin[i >> 1];
+    const Word *a = (const Word *)&k, *b = (const Word *)&last[i].k; int same = 1;
+    for (unsigned j = 0; j < sizeof k / 4; j++) same &= a[j] == b[j];
+    if (!same) { last[i].k = k; wheelAt(i, last[i].p, last[i].r); }
+    memcpy(p, last[i].p, 12); memcpy(r, last[i].r, 36);
 }
 int drive_ground(float x, float y, float z, float *o) { return groundAt(&W, V(x, y, z), 5.f, o) != -1; }
 void drive_hold(int on) { if (on) C.state = on == 2 ? 3 : 0; else if (C.state == 0 || C.state == 3) C.state = 1; }

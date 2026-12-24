@@ -39,6 +39,7 @@ Git Bash でも WSL でもよい。順番は「取り込む → `run.sh` → 変
 - 変化が良いか悪いか。同じでないことだけが分かる。車の動きを変える修正では、その後の絵も数も変わる
 
 ## 直し方
+- 客を乗せる場面は、運転の偶然に頼らない: `bot=0`(`runs.txt` の指定か台本の `set`)で、待っている客の横へ車を置き、`botwait=` 秒走った後で行き先へ置く(`host/botgo.h`、耐久試験と共通)。`round` `result` `r9` が使う。台本は `log served 1` を待つので、乗車か支払いが無くなると止まって失敗になる
 - 走りを足す: `runs.txt` に1行。ボタン操作は `scripts/`(言葉は `host/script.h`、`shot 名前` で絵)。クレイジーXは `CX_STAGES` の数だけ自動で増える
 - 新しいKOSの命令で「PC compiler」が失敗: `src/host/kos.h` か `src/host/host.c` に足せばここでも使われる。`host/host.c` は動きを決めるために置き換えているものだけ
 - 新しいモジュール: `src/dc/viewer/Makefile` の `OBJS` から自動で入る。PCで作れないものは `build.sh` の除外に足す

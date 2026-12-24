@@ -306,3 +306,21 @@ for q, kind in enumerate(('city', 'x', 'rep', 'last')):
         s('set hear=1'); pz(s, 'UP', 'RIGHT'); s('shot vib_off'); s.p('LEFT', 'RIGHT', 'START', 'DOWN', 'A'); s('wait 1', 'set hear=0'); pz(s, 'DOWN', 'DOWN', 'A', 'B', 'A', 'DOWN'); s('shot leave')
     else: pz(s, 'UP', 'A'); s('shot leave'); s.p('DOWN')
     s.p('A'); s('log MENU screen 1' if q == 0 else 'log MENU screen 5', 'wait 1', 'shot back', 'title', 'wait 1'); s.save()
+# (9) a trouble in every part of the game, and the game goes on afterwards: the lid open (once also in the middle of loading), the controller pulled out for 3 s, the memory card pulled out and put back.
+# t(w): the trouble at place w; paused = 1: the drive has stopped with the pause menu, START goes on
+def trouble(kind):
+    s = S('p9_' + kind); boot(s); s('set demo=1')
+    on, off = {'lid': (('set lid=3',), ('log LID closed',)), 'pad': (('set pads=0',), ('wait 3', 'set pads=1')), 'card': (('set card0=pull', 'wait .1', 'set card0=unplug'), ('wait 3', 'set card0=plug'))}[kind]
+    def t(w, paused=0):
+        s(f'say {w}', *on, 'wait .3' if kind != 'lid' else 'wait 0', f'shot {w}', *off, 'wait .6')
+        if paused and kind != 'card': s(f'shot {w}_after'); s.p('START'); s('wait .5')
+    def loading(n):             # during the n-th read after the choice
+        if kind == 'lid': s(f'set lidread={n}:4')
+    t('title'); s('title', 'wait 1'); s.mode(); t('mode'); s.p('A'); s('log MENU screen 2'); t('rules'); s.p('A'); s('log MENU screen 3'); t('driver'); loading(6); s.p('A'); s('log MENU start', *(['log LID closed'] if kind == 'lid' else []), 'log GAME phase'); t('countdown', 1)
+    s('wait 12'); t('drive', 1); s('wait 3'); s.p('START'); s('wait .4'); t('pause'); s.p('START'); s('wait 2', 'set time=1', 'log RESULT', 'wait 2'); t('result'); s('log GAME OVER'); t('over'); s('log MENU screen 1', 'title', 'wait 1')
+    for n in (1, 30, 80, 86): s.mode(); s.p('DOWN', 'A'); s('log MENU screen 2'); s.p('A'); s('log MENU screen 3', 'wait 1'); loading(n); s.p('A'); s('log MENU start', *(['log LID closed'] if kind == 'lid' else []), 'log GAME phase', 'wait 4', 'title', 'wait 1')      # car, city, textures, people
+    s.stage(3, 0); s('log GAME phase', 'wait 2'); t('stage', 1); s('set poke=2', 'log STAGE ask', 'wait .5'); t('again'); s.p('A'); s('wait 3', 'set poke=1', 'log STAGE clear', 'wait .5'); t('cleared'); s('log MENU screen 5', 'wait 1'); t('map'); s('title', 'wait 1')
+    s.replay(1); s('log loaded', 'wait 3'); t('replay', 1); s('wait 2', 'title', 'wait 1'); opt(s); t('options'); s.p('B'); s('log OPTIONS left', 'title', 'wait 1'); cardscreen(s); t('card'); s('title', 'wait 1')
+    s('set earn=600000'); s.city(0, 0, 0); s('log GAME phase', 'log RESULT', 'wait 3'); s.p('A'); s('log ENDING city'); t('ending'); s('wait 2'); s.p('START'); s('log GAME OVER', 'log MENU screen 1', 'title', 'wait 1')
+    s('log REPLAY', 'log loaded', 'wait 3'); t('demo'); s('wait 1'); s.p('START'); s('log MENU screen 0', 'wait 1'); s.city(2, 0, 0); s('log GAME phase', 'wait 3', 'title', 'wait 1'); s.save()
+for kind in ('lid', 'pad', 'card'): trouble(kind)

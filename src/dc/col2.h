@@ -24,7 +24,7 @@ typedef struct {
     const float *bounce;
     const uint32_t *bits; const uint16_t *rank, *list; const uint8_t *data;
     const int32_t *base; const uint16_t *vert, *face; const uint32_t *plane;
-    COL2_FACE *cache; int32_t slots, last; uint32_t clock;
+    COL2_FACE *cache; int32_t slots; uint32_t clock;
     Col2Slot slot[COL2_MAX_SLOTS];
     uint8_t hint[256];                                          /* cell & 255 -> slot in which such a cell was last: spares the search */
     uint32_t hits, decodes, decodedFaces;                       /* statistics */

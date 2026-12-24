@@ -5,6 +5,7 @@ set -o pipefail; bad=0
 head -c 163840000 "$I" > i.iso
 for s in address,undefined thread; do gcc -O1 -g -std=gnu11 -Wall -Wextra -fsanitize=$s -I"$H/pc" -I"$D" "$H/readahead_test.c" "$D/readahead.c" -o t_$s -lpthread || exit 1; done
 DECODE=1 setarch -R ./t_address,undefined i.iso || bad=1
+for s in address,undefined thread; do CLAIM=1 setarch -R timeout 60 ./t_$s i.iso | tail -1; [ ${PIPESTATUS[0]} = 0 ] || bad=1; done
 # all twelve side by side, ${JOBS:-6} at a time: they mostly sleep
 export T; for s in address,undefined thread; do for k in 1 2 3; do for m in 6000 1000; do echo "$s $k $m"; done; done; done | xargs -P ${JOBS:-6} -L 1 bash -c 'o=r_$0_$1_$2.txt; timeout 300 setarch -R ./t_$0 i.iso $1 $2 > $o 2>&1; e=$?; (echo "== $0 seed $1 limit $2: exit $e"; tail -${T:-2} $o); [ $e = 0 ]' || bad=1
 echo "failed: $bad"; exit $bad

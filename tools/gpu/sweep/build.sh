@@ -9,5 +9,5 @@ D="-DCT3_HOST -DCT3_COL2 $X"; I="-Ih -Il -If"; C="gcc -O2 -g -std=gnu11 -w -no-p
   for m in l/fake*.c l/movie_stub.c; do echo "$C -c $m -o o/$(basename $m .c).o"; done; echo "$C -c h/host.c -o o/zz_host.o"; echo "gcc -O2 -std=gnu11 -ffp-contract=off -c h/soft.c -o o/zz_soft.o"; echo "gcc -O3 -march=native -w -include stdlib.h -Drealloc=__real_realloc -c h/pvrmodel.c -o o/zz_model.o"
   echo "gcc -O2 -g -std=gnu11 -w -no-pie $D -Il -If -c l/host.c -o o/zz_live.o"; } | xargs -P 5 -I{} bash -c '{} || echo "FAILED {}"' 2>&1 | grep -E "error|FAILED" 
 objcopy --weaken o/zz_live.o; objcopy --weaken o/fakeaud.o
-L=; for w in malloc calloc memalign realloc free mallinfo time usleep sched_yield sem_init sem_wait sem_trywait sem_post pthread_mutex_lock pthread_mutex_unlock drive_step drive_replay_step hud_step menu_step drStep pause_init cx_step2 game_step; do L="$L,--wrap=$w"; done
+L=; for w in malloc calloc memalign realloc free mallinfo time usleep sched_yield sem_init sem_wait sem_trywait sem_post pthread_mutex_lock pthread_mutex_unlock drive_step drive_replay_step hud_step menu_step drStep pause_init cx_step2 game_step drive_start; do L="$L,--wrap=$w"; done
 gcc -rdynamic -no-pie o/*.o -Wl$L -o vh -lm -lpthread && ls -la vh

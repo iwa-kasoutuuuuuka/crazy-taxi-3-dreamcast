@@ -1,5 +1,5 @@
 /* mapgo.h - "goto N" of the scripts, by the buttons a player would use: the map of the stages, the list of the replays. Shared by steps.h (PC) and tools/soak/dc/dcscript.h (Dreamcast).
- * The including file gives: menu_now, the menu of the game or NULL */
+ * The including file gives: menu_now, the menu of the game or NULL; window.h */
 static int map_from[MAP_PLACES]; static uint32_t map_by[MAP_PLACES];
 static uint32_t map_reach(int at, uint32_t open) {      /* every place the direction pad leads to from here */
     static const uint32_t way[8] = { UI_BTN_UP, UI_BTN_DOWN, UI_BTN_LEFT, UI_BTN_RIGHT, UI_BTN_UP | UI_BTN_LEFT, UI_BTN_UP | UI_BTN_RIGHT, UI_BTN_DOWN | UI_BTN_LEFT, UI_BTN_DOWN | UI_BTN_RIGHT };
@@ -15,6 +15,12 @@ static int map_go(int to, uint32_t *b) {
         if(row > last) return -1;
         if(menu_now->cursor == row) return 1;
         *b = menu_now->cursor < row ? CONT_DPAD_DOWN : CONT_DPAD_UP; return 0;
+    }
+    if(!win_loaded(WIN_MAP)) {                          /* no map.pak: the stages are a list, driver and cab are chosen afterwards */
+        if(to == 98 || to == 97) { printf("LIST instead of the map: nothing to choose at %d\n", to); return 1; }
+        if(to >= 90) to = menu_now->nstages;
+        if(menu_now->cursor == to) return 1;
+        *b = menu_now->cursor < to ? CONT_DPAD_DOWN : CONT_DPAD_UP; return 0;
     }
     if(to >= 90) to = to == 98 ? MAP_CABBIE : to == 97 ? MAP_CAB : MAP_EXIT;
     if(to >= MAP_PLACES) return -1;

@@ -1,5 +1,5 @@
 """double_fence.py IN.pak OUT.pak   version 2 packs: strips that lie twice in the same mesh, equal in every byte, are drawn once.
-Blended ones (San Francisco: the wire fence at the courts around (-7760, 1090, 2400); it filled the screen up to three times, docs/GPU.md 9) looked denser because of that, so the mesh gets its own
+Blended ones (WEST COAST: the wire fence at the courts around (-7760, 1090, 2400); it filled the screen up to three times, docs/GPU.md 9) looked denser because of that, so the mesh gets its own
 picture with the opacity of two layers, 1-(1-a)(1-a).  Cut-out (punch-through) ones look the same without the second.  Chunks, meshes and clusters keep their numbers, and the shape stays."""
 import copy, os, sys; HERE=os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0,HERE)
 from ctpk import *

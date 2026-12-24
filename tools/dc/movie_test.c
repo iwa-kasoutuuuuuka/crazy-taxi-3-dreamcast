@@ -15,20 +15,27 @@ void pvr_mem_free(pvr_ptr_t p) { for(int i = 0; i < 8; i++) if(T[i].p == p) { fr
 static size_t moved;
 void pvr_txr_load(const void *s, pvr_ptr_t d, uint32_t n) { if((n & 31) || ((uintptr_t)d & 31) || ((uintptr_t)s & 3)) bad++; memcpy(d, s, n); moved += n; }
 /* ---- disc */
-typedef struct { uint8_t *d; size_t n, at; } F; static F file; static size_t budget = ~(size_t)0; static int opens; static uint32_t maxread;
+typedef struct { uint8_t *d; size_t n, at; } F; static F file; static size_t budget = ~(size_t)0; static volatile int refuse; static int fail_at, opens; static uint32_t maxread;
 file_t fs_open(const char *p, int m) { (void)p; (void)m; if(!file.d) return -1; opens++; file.at = 0; return 3; }
 int fs_close(file_t f) { (void)f; opens--; return 0; }
 size_t fs_total(file_t f) { (void)f; return file.n; }
 off_t fs_seek(file_t f, off_t o, int w) { (void)f; (void)w; file.at = o; return o; }
-ssize_t fs_read(file_t f, void *b, size_t n) { (void)f; if((uintptr_t)b & 31) bad++; if(n > budget) return -1; budget -= n; if(n > maxread) maxread = n; if(file.at + n > file.n) n = file.n - file.at; memcpy(b, file.d + file.at, n); file.at += n; return n; }
+ssize_t fs_read(file_t f, void *b, size_t n) { (void)f; if((uintptr_t)b & 31) bad++; if(fail_at && file.at > file.n / 2) { refuse = fail_at; fail_at = 0; } if(refuse) { if(refuse > 0) refuse--; file.at += n / 2; return -1; } if(n > budget) return -1; budget -= n; if(n > maxread) maxread = n; if(file.at + n > file.n) n = file.n - file.at; memcpy(b, file.d + file.at, n); file.at += n; return n; }
 /* ---- sound: a clock that starts in aud_update */
 static aud_read_fn srd; static void *su; static double s0; static uint32_t soff, slen; static uint8_t sb[AUD_READ_MAX] __attribute__((aligned(32)));
 int aud_stream_open(int s, aud_read_fn r, void *u, int v) { (void)v; uint32_t h[16] __attribute__((aligned(32))); if(s != 1 || r(u, 0, h, 64)) return -1; if(memcmp(h, "CTBM", 4)) { return -1; } srd = r; su = u; soff = 2048; slen = 2048 + h[2] * h[3] * 2048; s0 = 0; return 0; }
 int aud_stream_fill(int s) { (void)s; if(!srd || soff >= slen) return 0; uint32_t n = slen - soff < AUD_READ_MAX ? slen - soff : AUD_READ_MAX; CK(!srd(su, soff, sb, n)); soff += n; return 1; }
 void aud_update(void) { if(srd && !s0) s0 = now_us; }
 void aud_stream_close(int s) { (void)s; srd = NULL; s0 = 0; }
+static int froze; void aud_stream_freeze(int s, int on) { CK(s == 1); froze += on ? 1 : -1; }
+/* ---- memory in pieces: no piece larger than most */
+static size_t most; static int took, gave;
+static void *take(size_t n) { void *p = n > most ? NULL : memalign(32, n); took += p != NULL; return p; }
+static void give(void *p) { gave++; free(p); }
 /* ---- movie_play: real threads, the clock advances one screen frame per pvr_wait_ready */
 cont_state_t pad; static int tick_n, press; static void tick(void) { tick_n++; pad.buttons = tick_n < 20 || tick_n == press ? 8 : 0; }
+/* the lid is open for `open` s from the 60th picture of the screen on: reads fail from a little earlier on, the tick comes back when it is closed */
+static double open_s; static void lid(void) { tick_n++; if(tick_n == 57) refuse = -1; if(tick_n == 60) { movie_pause(1); now_us += open_s * 1e6; refuse = 0; movie_pause(0); } }
 int pvr_wait_ready(void) { now_us += 16683; usleep(150); return 0; }
 int nprim; void pvr_prim(const void *p, size_t n) { (void)p; (void)n; nprim++; }
 static uint32_t ctab[256]; static uint32_t crc(uint32_t c, const uint8_t *p, size_t n) { while(n--) c = ctab[(c ^ *p++) & 255] ^ c >> 8; return c; }
@@ -69,6 +76,11 @@ int main(int c, char **v) {
       tick_n = 0; press = 60; pad.buttons = 8; CK(movie_play("x", &o) == MOVIE_SKIPPED && tick_n == 60);
       tick_n = 0; press = 0; CK(movie_play("x", &o) == MOVIE_END && movie_last.shown + movie_last.dropped == n); printf("movie_play: %u shown, %u dropped, %d screen frames\n", movie_last.shown, movie_last.dropped, tick_n);
       tick_n = 0; o.skip = 0; o.frames = 40; press = 30; CK(movie_play("x", &o) == MOVIE_END && movie_last.shown + movie_last.dropped <= 42);
+      for(int k = 0; k < 3; k++) { o.frames = 0; o.tick = lid; tick_n = 0; open_s = (double[]){ 0, 5, 300 }[k]; double a = now_us; CK(movie_play("x", &o) == MOVIE_END && movie_last.shown + movie_last.dropped == n && movie_last.dropped < 6 && !froze); printf("lid open %.0f s: %u shown, %u dropped, %.1f s in all\n", open_s, movie_last.shown, movie_last.dropped, (now_us - a) / 1e6); }
+      for(int k = 1; k < 8; k++) { refuse = 0; o.tick = NULL; fail_at = k; int r = movie_play("x", NULL); CK(r == (k <= 4 ? MOVIE_END : MOVIE_FAILED)); fail_at = 0; refuse = 0; }     /* a piece that is read at the 5th try, and one that never is */
+      o.frames = 0; o.take = take; o.give = give; press = 0;
+      static const uint32_t ring[4][2] = { { 2048, 1024 }, { 900, 768 }, { 330, 256 }, { 0, 256 } };      /* KB: largest piece, ring that is made then; the last one with memalign */
+      for(int i = 0; i < 4; i++) { most = ring[i][0] * 1024; took = gave = 0; tick_n = 0; CK(movie_play("x", &o) == MOVIE_END && movie_last.shown + movie_last.dropped == n && took == (i < 3) && gave == took && movie_last.ram >= ring[i][1] * 1024 && movie_last.ram < ring[i][1] * 1024 + 262144); printf("ring %u KB: %u shown, %u late\n", ring[i][1], movie_last.shown, movie_last.late); }
       budget = file.n / 2; CK(movie_play("x", NULL) == MOVIE_FAILED); budget = ~(size_t)0; CK(!opens && !vram && !srd); CK(movie_play("x", NULL) == MOVIE_END); }
     /* damaged input: nothing may crash, hang or leak; the result is an ordinary error or a wrong picture */
     printf("damaged files, base %s\n", small); slurp(small); F good = file; int refused = 0, stopped = 0, played = 0; uint32_t vo; memcpy(&vo, good.d + 36, 4); file.d = NULL;

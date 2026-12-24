@@ -1,5 +1,5 @@
 /* readahead.c on a PC: three readers against the read-ahead thread, everything compared with the image.  readahead_test IMAGE [SEED [LIMIT_KB]]; test.sh builds and runs it
- * If the image has start.lz, packed blocks are taken from it; in the second half of seed 3 now and then one of them is destroyed. DECODE=1: only unlz.h with damaged data
+ * If the image has start.lz, packed blocks are taken from it; in the second half of seed 3 now and then one of them is destroyed. DECODE=1: only unlz.h with damaged data. CLAIM=1: only ra_claim() without room
  */
 #include "kos.h"
 #include <stdlib.h>
@@ -8,9 +8,9 @@
 #include <malloc.h>
 #include "readahead.h"
 #include "unlz.h"
-static uint32_t lz0, lz1, packed; static atomic_int spoil, spoiled; static FILE *img; static uint8_t *all; static uint32_t nsec; static pthread_mutex_t drv = PTHREAD_MUTEX_INITIALIZER; static size_t limit; static atomic_int fails, errs, reads, quit;
+static uint32_t lz0, lz1, packed; static atomic_int spoil, spoiled; static FILE *img; static uint8_t *all; static uint32_t nsec; static pthread_mutex_t drv = PTHREAD_MUTEX_INITIALIZER; static size_t limit; static atomic_int full; static atomic_int fails, errs, reads, quit;
 int __wrap_cdrom_read_sectors_ex(void *b, int s, int n, int mode);
-size_t pc_room(void); size_t pc_room(void) { static atomic_uint k; return ++k / 8 % 4 == 3 ? 0 : limit; }       /* full now and then */
+size_t pc_room(void); size_t pc_room(void) { static atomic_uint k; if(full) return full > 1 ? 0 : limit; return ++k / 8 % 4 == 3 ? 0 : limit; }       /* full now and then */
 int cdrom_reinit(void) { return 0; } int cdrom_read_toc(CDROM_TOC *t, bool h) { (void)t; (void)h; return 0; } uint32 cdrom_locate_data_track(CDROM_TOC *t) { (void)t; return 45150; }
 void thd_sleep(int ms) { struct timespec t = { 0, ms * 20000L }; nanosleep(&t, NULL); }
 void *thd_create(bool d, void *(*f)(void *), void *a) { static pthread_t t; (void)d; pthread_create(&t, NULL, f, a); return &t; }
@@ -20,7 +20,7 @@ int ra_drive(void *b, int s, int n, int mode) {
     pthread_mutex_lock(&drv);
     if(s < 45150 || (uint32_t)(s - 45150 + n) > nsec) { printf("outside: %d %d\n", s, n); exit(1); }
     thd_sleep(1 + n / 16); reads++;
-    if(rand() % 200 == 0) { r = ERR_SYS; errs++; memset(b, 0xEE, 100); } else memcpy(b, all + (size_t)(s - 45150) * 2048, (size_t)n * 2048);
+    if(!full && rand() % 200 == 0) { r = ERR_SYS; errs++; memset(b, 0xEE, 100); } else memcpy(b, all + (size_t)(s - 45150) * 2048, (size_t)n * 2048);
     if((uint32_t)s >= lz0 + 16 && (uint32_t)s < lz1) { packed++; if(spoil && rand() % 20 == 0) { memset(b, 0xEE, (size_t)n * 2048); spoiled++; } }
     pthread_mutex_unlock(&drv);
     return r;
@@ -71,6 +71,21 @@ int main(int c, char **v) {
         for(uint32_t k = 0; k < size; ) { uint32_t n = d[k]; if(!n) { k = (k / 2048 + 1) * 2048; continue; } char nm[40] = ""; memcpy(nm, d + k + 33, d[k + 32]); if(!strncasecmp(nm, F[i], strlen(F[i]))) { S[i] = (d[k + 2] | d[k + 3] << 8 | d[k + 4] << 16) + 150; L[i] = ((d[k + 10] | d[k + 11] << 8 | d[k + 12] << 16) + 2047) / 2048; } k += n; }
         if(S[i] - 45150 + L[i] > nsec) { L[i] = S[i] - 45150 < nsec ? nsec - (S[i] - 45150) : 1; if(S[i] - 45150 >= nsec) { S[i] = 45150 + 100; } }
         printf("%s %u %u\n", F[i], S[i], L[i]);
+    }
+    if(getenv("CLAIM")) {                               /* the place for the large files is taken while there is no other room for what was read ahead into it: it must be read again by itself */
+        size_t n = 8 << 20; void *p;
+        full = 1; ra_hurry(1);
+        while(n && !(p = ra_claim(n))) n -= 32768;      /* all of it */
+        if(!n) { printf("no place\n"); return 1; }
+        ra_lend(p); ra_want("ac.wal", 0, 0, 2);
+        for(int i = 0; i < 3000 && !ra_ready("ac.wal", 0, 0); i++) thd_sleep(50);
+        int was = ra_ready("ac.wal", 0, 0);
+        full = 2; p = ra_claim(n); int gone = p && !ra_ready("ac.wal", 0, 0); ra_lend(p); full = 1;
+        for(int i = 0; i < 3000 && !ra_ready("ac.wal", 0, 0); i++) thd_sleep(50);
+        int again = ra_ready("ac.wal", 0, 0);
+        printf("claim of %lu KB: %s, %s, %s\n", (unsigned long)(n >> 10), was ? "ready" : "NOT READY", gone ? "thrown out" : "NOT THROWN OUT", again ? "read again" : "NOT READ AGAIN");
+        check(S[0], L[0]);
+        return fails || !was || !gone || !again;
     }
     pthread_t t[3]; for(int i = 0; i < 3; i++) pthread_create(&t[i], NULL, reader, (void *)(size_t)(sd * 10 + i));
     struct { uint8_t *p, v; size_t n; } C[8] = { 0 }; int claims = 0, lent = 0;      /* pieces of the room for large files: nobody may write to them between ra_claim and ra_lend */

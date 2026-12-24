@@ -56,6 +56,9 @@ int host_say(unsigned id); void host_long(unsigned id); void host_go(void); void
 #define sound_city(c, b) host_city(c, b)
 #define sound_volume(m, e, v) host_volume(m, e, v)
 #define sound_mute(n) host_mute(n)
+#undef pads_lost
+int host_pads_lost(void);
+#define pads_lost host_pads_lost
 #include "disc.h"                                       /* set lid=N: open for N seconds */
 void host_disc_init(void (*show)(const char *), void (*leave)(void)); int host_disc_lost(void); void host_disc_wait(void);
 #define disc_init host_disc_init

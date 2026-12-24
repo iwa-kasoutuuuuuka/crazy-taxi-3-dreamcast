@@ -24,6 +24,7 @@ static double soak_clk; static int want_all, soak_titles; static int script_over
 #define mark soak_mark
 #define finish soak_finish
 #define SOAK                                            /* waits while the rows of a menu slide, leaves a round by the pause menu */
+#define slow_max 0
 #define LOGN (32 * 1024)
 #define LINES 2500
 static void finish(int code) { if(!script_over) printf("SOAK end %d [%.1f]\n", code, clk); script_over = 1; }
@@ -42,6 +43,7 @@ static void shot_name(const char *s) { printf("SHOT [%.1f] %s\n", clk, s); }    
 static void say_state(const char *s) { printf("STATE %s: level %d day %d drivers %d dirty %d\n", s, prog_level(), prog_unlock_day(), prog_unlock_drivers(), prog_dirty()); }
 #include "script.h"
 #undef SOAK
+#undef slow_max
 #define pads_take(d, n) 0                               /* the states between two pictures come from the real pad: the script holds for the whole picture */
 static void soak_input(cont_state_t *in) {
     static int ready; static char text[20000];

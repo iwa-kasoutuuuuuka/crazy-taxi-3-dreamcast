@@ -68,33 +68,36 @@ void col2_face(const Col2 *c, uint32_t id, COL2_FACE *f) {
     f->n.x = nx * k; f->n.y = ny * k; f->n.z = nz * k; f->d = -(f->n.x * ax + f->n.y * ay + f->n.z * az);
 }
 
-const COL2_FACE *col2_cell(Col2 *c, int idx, int *nGround, int *nAll) {
-    Col2Slot *s = &c->slot[c->last]; COL2_FACE *out; const uint8_t *p; uint32_t w, below, id = 0; int i, n, g;
-    if (idx < 0 || idx >= c->count) return NULL;
-    if (s->cell != idx && (s = &c->slot[c->hint[idx & 255]])->cell == idx) c->last = (int32_t)(s - c->slot);
-    else if (s->cell != idx) {
-        Col2Slot *old = c->slot;
-        for (i = 0; i < c->slots; i++) {
-            s = &c->slot[i]; if (s->cell == idx) break;
-            if ((int32_t)(s->used - old->used) < 0) old = s;    /* least recently used; survives wrap-around of the clock */
-        }
-        if (i == c->slots) {
-            w = c->bits[idx >> 5]; if (!(w >> (idx & 31) & 1)) return NULL;
-            below = w & ((1u << (idx & 31)) - 1); below -= below >> 1 & 0x55555555u; below = (below & 0x33333333u) + (below >> 2 & 0x33333333u);
-            below = ((below + (below >> 4)) & 0x0f0f0f0fu) * 0x01010101u >> 24;
-            p = c->data + ((uint32_t)c->list[c->rank[idx >> 5] + below] << c->shift);
-            s = old; out = c->cache + (s - c->slot) * c->maxCell; g = p[0]; n = p[1]; p += 2;
-            for (i = 0; i < n; i++) {
-                if (i == 0 || i == g) { id = p[0] | (uint32_t)p[1] << 8; p += 2; }
-                else if (p[0] < 128) id += *p++;
-                else if (p[0] < 192) { id += (uint32_t)(p[0] & 63) << 8 | p[1]; p += 2; }
-                else { id += (uint32_t)p[1] << 8 | p[2]; p += 3; }
-                col2_face(c, id, out + i);
-            }
-            s->cell = idx; s->nGround = g; s->nAll = n; c->decodes++; c->decodedFaces += (uint32_t)n;
-        }
-        c->last = (int32_t)(s - c->slot); c->hint[idx & 255] = (uint8_t)c->last;
+/* a cell that is not where it was last; returns its slot, NULL = empty */
+static __attribute__((noinline)) Col2Slot *col2_find(Col2 *c, int idx) {
+    Col2Slot *s = c->slot, *old = s; COL2_FACE *out; const uint8_t *p; uint32_t w, below, id = 0; int i, n, g;
+    w = c->bits[idx >> 5]; if (!(w >> (idx & 31) & 1)) return NULL;
+    for (i = 0; i < c->slots; i++) {
+        s = &c->slot[i]; if (s->cell == idx) break;
+        if ((int32_t)(s->used - old->used) < 0) old = s;        /* least recently used; survives wrap-around of the clock */
     }
+    if (i == c->slots) {
+        below = w & ((1u << (idx & 31)) - 1); below -= below >> 1 & 0x55555555u; below = (below & 0x33333333u) + (below >> 2 & 0x33333333u);
+        below = ((below + (below >> 4)) & 0x0f0f0f0fu) * 0x01010101u >> 24;
+        p = c->data + ((uint32_t)c->list[c->rank[idx >> 5] + below] << c->shift);
+        s = old; out = c->cache + (s - c->slot) * c->maxCell; g = p[0]; n = p[1]; p += 2;
+        for (i = 0; i < n; i++) {
+            if (i == 0 || i == g) { id = p[0] | (uint32_t)p[1] << 8; p += 2; }
+            else if (p[0] < 128) id += *p++;
+            else if (p[0] < 192) { id += (uint32_t)(p[0] & 63) << 8 | p[1]; p += 2; }
+            else { id += (uint32_t)p[1] << 8 | p[2]; p += 3; }
+            col2_face(c, id, out + i);
+        }
+        s->cell = idx; s->nGround = g; s->nAll = n; c->decodes++; c->decodedFaces += (uint32_t)n;
+    }
+    c->hint[idx & 255] = (uint8_t)(s - c->slot); return s;
+}
+
+const COL2_FACE *col2_cell(Col2 *c, int idx, int *nGround, int *nAll) {
+    Col2Slot *s; int k;
+    if (idx < 0 || idx >= c->count) return NULL;
+    k = c->hint[idx & 255]; s = &c->slot[k];
+    if (s->cell != idx) { if (!(s = col2_find(c, idx))) return NULL; k = (int)(s - c->slot); }
     s->used = ++c->clock; c->hits++;
-    *nGround = s->nGround; *nAll = s->nAll; return c->cache + (s - c->slot) * c->maxCell;
+    *nGround = s->nGround; *nAll = s->nAll; return c->cache + k * c->maxCell;
 }

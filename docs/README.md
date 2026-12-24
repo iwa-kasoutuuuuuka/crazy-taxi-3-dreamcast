@@ -83,6 +83,7 @@ Xbox版『クレイジータクシー3 ハイローラー』のデータとプ�
 - **立体の文字**: HERE、WE、GO、READY
 - **街のきまり**: 客は、車から見える区画にいる時だけ現れる(壁の向こうの客は出ない)。信号、BRAKE の表示、2本目の矢印、逆走の表示を原作に合わせた
 - **街の乗り物**: 船、クルーズ船と汽笛、WEST COAST のコースターの客、SMALL APPLE のバスの客
+- **街の出発点**: 普通のルール、WORK、ANOTHER DAY が、原作と同じ場所と向きから始まる(前は自動運転の道の最初の点からだった)([MODES](MODES.md))
 - **駐車中の車**: WEST COAST と GLITTER OASIS に、停めてある車を原作と同じ場所に置いた。ぶつけると動く。SMALL APPLE の普通のルールでは、計算時間の余裕が少ないため出さない([TRAFFIC](TRAFFIC.md))
 - **SMALL APPLE の明るさ**: タクシーのいる場所の明かりで街を照らす、原作と同じ方法にした
 - **リプレイ**: ステージの動く物、ピン、客、火花、電車、飛行機、船を記録した場所に出す。30分走った後でも、始まるまでの計算の待ち(最大1.3秒)を約0.01秒にした
@@ -461,7 +462,7 @@ PY=<Pythonの場所> bash tools/setup/build_cd.sh build/disc/ct3cd_new/ct3cd.cdi
 
 | ディスクのファイル | スクリプト(`tools/`) | 先に要る物 |
 |---|---|---|
-| `ac.pak` `lv.pak` `sa.pak` | `look/convert_fix.py` → `look/pack_fix.sh`。AC は続けて `light2/halve_detail.py`、SA は続けて `look/city_light.py` | `.cam` |
+| `ac.pak` `lv.pak` `sa.pak` | `look/convert_fix.py` → `look/pack_fix.sh`。AC は続けて `light2/halve_detail.py` と `gpu/double_fence.py`、SA は続けて `look/city_light.py`。最後に3つとも `gpu/trim_clear.py` | `.cam` |
 | `.cam` `.wal` `.trf` `.gam` | `dc/make_path.py`、`convert_walls.py`、`convert_traffic.py trf`、`convert_game.py` | |
 | `.cl2` | `dc/convert_col.py` → `convert_col2.py` | |
 | 街の `.sky` `.prp` | `dc/convert_scenery.py`、`convert_props.py` → `small_vq.py` | |

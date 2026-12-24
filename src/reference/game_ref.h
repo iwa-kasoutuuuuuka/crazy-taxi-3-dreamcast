@@ -75,6 +75,7 @@ typedef struct {
     int nline, nidx; uint16_t arrow; float pulse; int wrong;
     int served, result; int last_rating;
     int (*seen)(int region); int16_t region[G_MAXCUST];                          /* game_regions。seen=NULL なら距離だけ。[2bf140]+4 */
+    float trip, trip_at[2], away[G_MAXCUST / 4];    /* 元コードに無い控え。車が動いた長さの合計と、客4人ごとに、合計がそこまで行かなければ誰も700以内に居ない値 */
 } Game;
 
 /* gam は4バイト境界に置く。cfg=NULL で標準 (難易度3、時間設定4=50秒)。戻り値0=成功 */

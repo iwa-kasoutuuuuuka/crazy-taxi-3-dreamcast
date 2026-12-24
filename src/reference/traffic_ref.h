@@ -7,6 +7,7 @@
 
 #define TF_MAX 100              /* 同時に存在できる台数(荷台を含む) */
 #define TF_MAX_LINES 330
+#define TF_MAX_SIG 512          /* 一度に赤になる点の数。表 tfCross の1都市分より多い */
 #define TF_MAX_OCC 1300         /* 占有表の語数。ac=全線の (点数+31)/32 の合計 */
 #define TF_TYPES 35             /* 0..24=車、25,26=トラック24の荷台、27..34=置いてあるだけの物(CRAZY X) */
 
@@ -61,6 +62,9 @@ typedef struct {
     int32_t sigLeft, sigTurn;           /* 信号: 次に変わるまでのステップと、変わった回数 */
     int32_t riding, under;              /* 呼ぶ側が入れる: 客を乗せている、地下(0x223590 == 2)に居る */
     int32_t rideStep, ridePeriod, rideAdd;      /* 客を乗せている間の、間隔の短縮 2D1E34 2D1E50 2D1E5C */
+    /* ここから下は元コードに無い控え。同じ計算をくり返さないためだけにあり、結果は変わらない */
+    TfVec trackAt; float trip, awake[TF_MAX_LINES];             /* spawnAll: center が動いた長さの合計。線は、合計が awake を超えるまで半径の外にある */
+    int32_t sigKey, nSig; uint16_t sig[TF_MAX_SIG];             /* signals: 今の赤の点(占有表のビットの番号)。sigKey は組の番号 + 2、全部赤は 1 */
 } Traffic;
 
 uint32_t tfHornSound(int type);          /* 警笛の番号 0x10200xx(表 0x1A3608)、0 = なし */

@@ -515,11 +515,13 @@ static const ui_dest_t *dest_info(int city, int d) {
     return &none;
 }
 static void dist_text(char *b, size_t n, float d) { if(!(d >= 0)) d = 0; if(d > 9.99e6f) d = 9.99e6f; if(d >= 10000) snprintf(b, n, "%.2fkm", (double)(d * 1e-4f)); else snprintf(b, n, "%dm", (int)(d * .1f)); }
+static int photo_op;                        /* 1 = このコマの写真は hud_solid() が不透明のリストで描いた */
 static void photo(int dest, float x, float y, float z, uint32_t frame) {      /* 縁の色は地区 (0x19c140) */
+    if(photo_op && cur_list != UI_OP) return;
     vt_t v[4] = { { x, y, 0, 0, frame }, { x + z, y, 0, 0, frame }, { x, y + z, 0, 0, frame }, { x + z, y + z, 0, 0, frame } }; float e = floorf(z * .03f + .5f); int slot = 0;
     while(slot < 4 && !(land[slot].mem && land[slot].dest == dest)) slot++;
     if(slot < 4) {
-        poly4(0, 0, 3, v);
+        poly4(0, 0, cur_list == UI_OP ? 4 : 3, v);
         for(int i = 0; i < 4; i++) { v[i].x = x + (i & 1 ? z - e : e); v[i].y = y + (i & 2 ? z - e : e); v[i].u = (float)(i & 1); v[i].v = (float)(i >> 1); v[i].c = WHITE; }
         poly4(1u << 30 | 1u << 27 | (((uint32_t)(uintptr_t)land[slot].mem & 0x7fffff) >> 3), size_bits(128, 128), 2, v);
     }
@@ -536,14 +538,21 @@ static void draw_dest(void) {                   /* 0x5b180 */
     if(H.pan >= 4) { if(x > -300) text_i(F_14, x, 380, UI_CENTER, 1, -3, 0xffffff40, 0xffbfbf00, dest_info(H.city, H.big)->name); return; }      /* 0x5B92D */
     if(H.pan < 1 || x <= -250) return;
     for(int i = 0; i < H.ndest; i++) {
-        const ui_dest_t *d = dest_info(H.city, H.dest[i]); dist_text(b, sizeof(b), H.dist[i]);
-        if(H.party < 2) { photo(H.dest[i], x, 139, 128, zone[d->zone % 5]); text_i(F_9, x, 268, UI_LEFT, 1, -1, 0xffffff00, 0xffa0a000, d->name); text_i(F_9, x + 66, 283, UI_RIGHT, 1, -1, 0xffffffff, 0xff808080, b); break; }
+        const ui_dest_t *d = dest_info(H.city, H.dest[i]); if(cur_list != UI_OP) dist_text(b, sizeof(b), H.dist[i]);
+        if(H.party < 2) { photo(H.dest[i], x, 139, 128, zone[d->zone % 5]); if(cur_list == UI_OP) break; text_i(F_9, x, 268, UI_LEFT, 1, -1, 0xffffff00, 0xffa0a000, d->name); text_i(F_9, x + 66, 283, UI_RIGHT, 1, -1, 0xffffffff, 0xff808080, b); break; }
         int to = 0, from = 0;
         while(to < 3 && H.ord[to] != H.dest[i]) to++;
         while(from < 3 && H.was[from] != H.dest[i]) from++;
         float y = floorf(78 * ((float)from + (float)(to - from) * H.swap));
-        photo(H.dest[i], x, 125 + y, 64, zone[d->zone % 5]); text_i(F_9, x, 183 + y, UI_LEFT, 1, -1, 0xffffff00, 0xffa0a000, d->name); text_i(F_9, x + 131, 168 + y, UI_RIGHT, 1, -1, 0xffffffff, 0xff808080, b);
+        photo(H.dest[i], x, 125 + y, 64, zone[d->zone % 5]); if(cur_list == UI_OP) continue; text_i(F_9, x, 183 + y, UI_LEFT, 1, -1, 0xffffff00, 0xffa0a000, d->name); text_i(F_9, x + 131, 168 + y, UI_RIGHT, 1, -1, 0xffffffff, 0xff808080, b);
     }
+}
+
+/* 写真は透けないので、不透明のリストへ: 後ろの街と水と煙が塗られずに済む。z はほかの HUD (1000 から) のすぐ後ろ。入れ替わりの間は文字と重なるので前のまま */
+void hud_solid(void) {
+    photo_op = 0;
+    if(H.pan < 1 || H.pan >= 4 || H.swap < 1) return;
+    zq = 990; draw_dest(); photo_op = 1;
 }
 
 /* 立体の銀の文字 (msg_data.h)。w: MSG_WORD の番号、z: 奥行き、dy: 1つおきに上と下へずらす量。裏向きの面は送らない */
@@ -603,7 +612,7 @@ void hud_draw(const hud_state_t *s) {
     if(s->speed >= 0) { char b[16]; snprintf(b, sizeof(b), "%dkm", clampi(s->speed, 0, 999)); text_i(F_9, 585, 440, UI_RIGHT, 1, -1, WHITE, 0xff808080, b); }
     draw_tip(); draw_msg();
     if(H.rate_t >= 0) draw_rating(s);
-    only_tr = 0;
+    only_tr = photo_op = 0;
 }
 
 /* ================= メニュー ================= */

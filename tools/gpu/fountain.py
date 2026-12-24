@@ -1,4 +1,4 @@
-"""fountain.py IN.sky OUT.sky : fountain A of WEST COAST (chunk with the walls of water 10 apart, docs/GPU.md, chapter 9)
+"""fountain.py IN.sky OUT.sky : fountain A of SMALL APPLE (chunk with the walls of water 10 apart, docs/GPU.md, chapter 9)
 Seen from outside, the light always passes both walls.  The second wall is put into the picture of the first: 1-(1-a)(1-b), which fits because both walls use the same picture, run in opposite directions along
 the length and are moved by the same (random) amount.  scenery.c draws the wall on the camera's side with that picture, or, from between the walls, both with the old one.  All water pictures become VQ."""
 import struct,sys,os; sys.path.insert(0,os.path.dirname(os.path.abspath(__file__))); from ctpk import *

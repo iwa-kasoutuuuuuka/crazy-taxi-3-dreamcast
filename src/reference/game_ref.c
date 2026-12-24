@@ -331,20 +331,34 @@ static void clocks(Game *g, GameOut *o) {
 /* ================= 客 5ab30, 59690 ================= */
 static const uint32_t COL[9] = {0xcfbf0000,0xcfb83808,0xcfbfbf00,0xcf68b808,0xd800b818, 0xcf1933ff,0xcf408cff,0xcf66e5ff,0xcf66e5ff};   /* 1cbaf0: 近い赤→遠い緑、団体2/3/4人 */
 static float ring_s(const GCust *c, int s) { float t = (c->D[s] - 2000.0f) * 5.88235307e-5f; return t < 0 ? 0 : t > 1 ? 1 : t; }
+/* 客4人の枠を一度に見る。0 = 4人とも空き */
+static uint32_t four(const Game *g, int i) { uint32_t w; __builtin_memcpy(&w, &g->slot[i], 4); return w & 0x07070707u; }
 static void slots(Game *g, const GameIn *in, GameOut *o, const GCust *C, int n) {
-    int i;
-    for (i = 0; i < n; i++) switch (g->slot[i] & 7) {
-    case 0: if ((i & 1) != (g->parity & 1) && hd2(C[i].pos, in->pos) < 490000.f && (!g->seen || g->region[i] < 0 || g->seen(g->region[i]))) {   /* 5ab8b: 地区の無い客は距離だけ */
+    int i, k, near = 1; float trip = g->trip + (fabsf(in->pos[0] - g->trip_at[0]) + fabsf(in->pos[2] - g->trip_at[1]))*1.01f + .01f;    /* 2つの差の和は、動いた長さより短くならない */
+    g->trip_at[0] = in->pos[0]; g->trip_at[1] = in->pos[2];
+    if (!(trip < 60000.f)) { trip = 0; for (i = 0; i < G_MAXCUST / 4; i++) g->away[i] = 0; }
+    g->trip = trip;
+    for (i = 0; i < n; i++) {
+    if (!(i & 3)) {                                  /* 遠い4人は、車が届くまで動いたかだけを見る */
+        near = !(trip < g->away[i >> 2]);
+        if (near) {
+            float best = 1e12f, d; for (k = i; k < i + 4 && k < n; k++) { d = hd2(C[k].pos, in->pos); if (d < best) best = d; }
+            if (best > 500000.f) { g->away[i >> 2] = trip + sqrtf(best) - 702.f; near = 0; }
+        }
+        if (!near && !four(g, i)) { i += 3; continue; }
+    }
+    switch (g->slot[i] & 7) {
+    case 0: if (near && (i & 1) != (g->parity & 1) && hd2(C[i].pos, in->pos) < 490000.f && (!g->seen || g->region[i] < 0 || g->seen(g->region[i]))) {   /* 5ab8b: 地区の無い客は距離だけ */
                 int s = g->slot_frame / 600 % 3; if (C[i].nd[s]) g->slot[i] = (uint8_t)(1 | s << 4); } break;
     case 3: if (!g->boarding && g->phase != 2) { g->slot[i] = (uint8_t)((g->slot[i] & 0x30) | 4); g->boarding = 1; SND(o, 6); } else g->slot[i] = (uint8_t)((g->slot[i] & 0x30) | 1); break;
     case 6: g->boarding = 0; g->slot[i] = 7; break;                                  /* 7=この試合では二度と出ない [確] */
-    }
+    } }
     g->slot_frame++; g->parity++;
 }
 static void waiting(Game *g, const GameIn *in, GameOut *o, const GCust *C, int n) {
     int i;
     for (i = 0; i < n; i++) {
-        int st = g->slot[i] & 7, s = g->slot[i] >> 4; float d, k; const GCust *c = C + i; if (st != 1 && st != 4) continue;
+        int st = g->slot[i] & 7, s = g->slot[i] >> 4; float d, k; const GCust *c = C + i; if (!(i & 3) && !four(g, i)) { i += 3; continue; } if (st != 1 && st != 4) continue;
         d = hd2(c->pos, in->pos); k = ring_s(c, s);
         if (st == 1) {
             if (d > 562500.f) { g->slot[i] = 0; continue; }                          /* 750 */
