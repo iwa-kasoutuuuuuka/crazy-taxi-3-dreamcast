@@ -31,7 +31,8 @@ static void take(file *f, const char *fn) {
     if(f->p) return;
     if((h = fs_open(fn, O_RDONLY)) != FILEHND_INVALID) {
         size_t n = fs_total(h);
-        if((f->p = memalign(32, n)) && fs_read(h, f->p, n) == (ssize_t)n) f->n = n; else drop(f);
+        uint8_t *p = memalign(32, n);
+        if(p && fs_read(h, p, n) == (ssize_t)n) { f->n = n; __asm__ volatile("" ::: "memory"); f->p = p; } else free(p);      /* the cheers come while the stage runs: not to be seen half read */
         fs_close(h);
     }
     if(!f->p) printf("CT3DC: no %s\n", fn);
@@ -41,11 +42,21 @@ void stage_sound_stop(void) {
     if(live) { aud_stream_close(LONG); aud_stream_close(CHEER); }
     live = nwant = crowd = count_was = 0; asked = -1;
 }
+static int had_crowd, small, more;
+#ifndef CT3_HOST
+int stage_sound_needs(int s) {
+    unsigned b = s >= 0 && s < 32 ? ST(s) : 0;
+    return (b & BANK_STAGES && (!bank || small != (s == STORM)) ? 1 : 0) | (b & CROWD_STAGES && !(had_crowd && lng.p) ? 2 : 0);
+}
+int stage_sound_more(int go) {
+    char fn[32];
+    if(go && more) { int i = CHEERS - more; snprintf(fn, sizeof(fn), "/cd/x0304000%d.str", i); take(&cheers[i], fn); more--; }
+    return more;
+}
+#endif
 void stage_sound_load(int s) {
-    static int had_crowd, small;
     unsigned b = s >= 0 && s < 32 ? ST(s) : 0;
     int c = (b & CROWD_STAGES) != 0;
-    char fn[32];
     stage_sound_stop();
     if((!(b & BANK_STAGES) || small != (s == STORM)) && bank) { aud_bank_free(bank); bank = NULL; }
     if(!c || !had_crowd) drop(&lng);
@@ -57,7 +68,7 @@ void stage_sound_load(int s) {
         if(f != FILEHND_INVALID) { bank = aud_bank_load(rd_disc, &f); fs_close(f); }
         printf("CT3DC: stage sounds %d\n", bank != NULL);
     }
-    if(c) for(int i = 0; i < CHEERS; i++) { snprintf(fn, sizeof(fn), "/cd/x0304000%d.str", i); take(&cheers[i], fn); }
+    more = c ? CHEERS : 0;
     if(c) take(&lng, "/cd/x03020000.str"); else if(s == 6) take(&lng, "/cd/x03010000.str");
 }
 

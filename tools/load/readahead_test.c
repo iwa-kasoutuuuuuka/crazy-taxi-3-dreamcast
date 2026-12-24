@@ -12,6 +12,7 @@ static uint32_t lz0, lz1, packed; static atomic_int spoil, spoiled; static FILE 
 int __wrap_cdrom_read_sectors_ex(void *b, int s, int n, int mode);
 size_t pc_room(void); size_t pc_room(void) { static atomic_uint k; if(full) return full > 1 ? 0 : limit; return ++k / 8 % 4 == 3 ? 0 : limit; }       /* full now and then */
 int cdrom_reinit(void) { return 0; } int cdrom_read_toc(CDROM_TOC *t, bool h) { (void)t; (void)h; return 0; } uint32 cdrom_locate_data_track(CDROM_TOC *t) { (void)t; return 45150; }
+uint64_t timer_us_gettime64(void) { return timer_ms_gettime64() * 1000; }
 void thd_sleep(int ms) { struct timespec t = { 0, ms * 20000L }; nanosleep(&t, NULL); }
 void *thd_create(bool d, void *(*f)(void *), void *a) { static pthread_t t; (void)d; pthread_create(&t, NULL, f, a); return &t; }
 uint64_t timer_ms_gettime64(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 50000 + (uint64_t)t.tv_nsec / 20000; }

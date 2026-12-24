@@ -29,8 +29,9 @@ static uint8_t *flat; static uint32_t flat_sec; static int flat_busy;      /* th
 
 static block_t B[BLOCKS];
 static entry_t *cat;
-static int ncat, hurry, hold, stuck, alive, bad, lost, want;       /* want: others at the drive now */
-static uint32_t seq, n_ram, n_drive;                    /* sectors given from RAM, read by others themselves */
+static int ncat, hurry, hold, eager, stuck, alive, bad, lost, want;       /* want: others at the drive now */
+#define LATE 0x40000000u                                /* in seq */
+static uint32_t seq, t_sec = 64, t_us = 100000, n_ram, n_drive;                    /* sectors and time of the last commands; sectors given from RAM, read by others themselves */
 static uint64_t last_other;
 static mutex_t lock = MUTEX_INITIALIZER;
 static condvar_t change = COND_INITIALIZER;
@@ -173,9 +174,9 @@ static void *work(void *p) {
         block_t *b = NULL;
         for(int i = 0; i < BLOCKS; i++) if(B[i].state == QUEUED && (!b || (B[i].tag == RA_DRIVER) > (b->tag == RA_DRIVER) || ((B[i].tag == RA_DRIVER) == (b->tag == RA_DRIVER) && B[i].seq < b->seq))) b = &B[i];
         if(!b || want) { cond_wait(&change, &lock); continue; }
-        int wait = hold || (!hurry && b->tag != RA_SCENE && timer_ms_gettime64() - last_other < QUIET);
+        int wait = hold || (!hurry && !eager && b->tag != RA_SCENE && timer_ms_gettime64() - last_other < QUIET);
         if(!wait) locate(b);
-        if(!wait && b->tag & (RA_CITY | RA_COMMON | RA_DRIVER)) b->mem = hall_find(b->k * SEC, 1);
+        if(!wait && b->tag & (RA_CITY | RA_COMMON | RA_DRIVER | RA_SCENE)) b->mem = hall_find(b->k * SEC, 1);
         if(!wait && !b->mem && (room() < (b->tag & (RA_DRIVER | RA_SCENE) ? ROOM * 2 / 3 : ROOM) + (size_t)b->k * SEC || !(b->mem = __real_memalign(32, b->k * SEC)))) {       /* go on when something has been given back */
             if(!stuck) { stuck = 1; cond_broadcast(&change); }
             wait = 1;
@@ -183,8 +184,11 @@ static void *work(void *p) {
         if(wait) { mutex_unlock(&lock); thd_sleep(20); mutex_lock(&lock); continue; }
         stuck = 0; b->state = LOADING; head = b->from + b->k;
         mutex_unlock(&lock);
+        uint64_t t = timer_us_gettime64();
         int r = ra_drive(b->mem, (int)b->from, b->k, CDROM_READ_DMA);
+        t = timer_us_gettime64() - t;
         mutex_lock(&lock);
+        t_sec += b->k; t_us += (uint32_t)t; if(t_sec > 1024) { t_sec /= 2; t_us /= 2; }
         bad = r == ERR_OK ? 0 : bad + 1;
         if(r != ERR_OK || !b->tag) clear(b); else b->state = READY;     /* after an error whoever needs it tries for himself */
         if(bad > 1) lost = 1;
@@ -276,22 +280,23 @@ static int span(const char *name, uint32_t off, uint32_t len, uint32_t *first, u
     return 0;
 }
 int ra_want(const char *name, uint32_t off, uint32_t len, int tag) {
-    uint32_t s, e, start;
-    int c, x;
+    uint32_t s, e, start, late = tag & RA_LATE ? LATE : 0;
+    int c, x, pack = tag & RA_PACKED || tag != RA_SCENE;
+    tag &= 127;
     if(!alive || !(c = span(name, off, len, &s, &e, &start))) return 0;
     mutex_lock(&lock);
     while(s < e) {
         block_t *b = at(s);
-        if(b) { if(b->tag != RA_KEEP) b->tag = (uint8_t)tag; s = b->sec + b->n; continue; }
+        if(b) { if(b->tag != RA_KEEP) b->tag = (uint8_t)tag; if(!late) b->seq &= ~LATE; s = b->sec + b->n; continue; }
         uint32_t n = BLOCK - (s - start) % BLOCK;
         if(n > e - s) n = e - s;
         n = gap(s, n); x = -1;
-        if(tag != RA_SCENE && !((s - start) % BLOCK) && (x = find_ent(c - 1, (s - start) / BLOCK)) >= 0) {      /* scenes: unpacking would cost time while driving */
+        if(pack && !((s - start) % BLOCK) && (x = find_ent(c - 1, (s - start) / BLOCK)) >= 0) {      /* scenes: unpacking would cost time while driving */
             if(ents[x].n < n || gap(s, ents[x].n) < ents[x].n) x = -1; else n = ents[x].n;
         }
         for(b = B; b < B + BLOCKS && b->state; b++) ;
         if(b == B + BLOCKS) break;                      /* too much: the rest is read the usual way */
-        *b = (block_t){ .sec = s, .seq = seq++, .left = bits(0, n), .n = (uint8_t)n, .k = (uint8_t)n, .state = QUEUED, .tag = (uint8_t)tag, .ent = (int16_t)x };
+        *b = (block_t){ .sec = s, .seq = seq++ | late, .left = bits(0, n), .n = (uint8_t)n, .k = (uint8_t)n, .state = QUEUED, .tag = (uint8_t)tag, .ent = (int16_t)x };
         s += n;
     }
     cond_broadcast(&change);
@@ -375,6 +380,16 @@ void ra_age(void) { mutex_lock(&lock); for(int i = 0; i < BLOCKS; i++) if(B[i].t
 static void set(int *flag, int on) { mutex_lock(&lock); *flag = on; cond_broadcast(&change); mutex_unlock(&lock); }
 void ra_hurry(int on) { set(&hurry, on); }
 void ra_hold(int on) { set(&hold, on); }
+void ra_eager(int on) { set(&eager, on); }
+uint32_t ra_mark(void) { return seq; }
+float ra_time(uint32_t mark) {
+    uint32_t n = 0;
+    mutex_lock(&lock);
+    if(!stuck) for(int i = 0; i < BLOCKS; i++) if((B[i].state == QUEUED || B[i].state == LOADING) && B[i].seq < mark) n += B[i].k;
+    float r = (float)n * (float)t_us * 1e-6f / (float)t_sec;
+    mutex_unlock(&lock);
+    return r;
+}
 void ra_print(const char *when) {
     int q = 0, r = 0;
     mutex_lock(&lock);
