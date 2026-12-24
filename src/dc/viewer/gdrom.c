@@ -22,7 +22,8 @@ int __wrap_cdrom_read_toc(CDROM_TOC *t, bool high) {
  * One command at a time: KallistiOS holds its lock from the sending to the end. No streams (CMD_*_STREAM) in this program: they would need another limit.
  * A BIOS call that does not come back cannot be ended from here */
 #define LIMIT      20000                                /* ms, and 4 for every sector: 0.5 MB/s */
-#define LIMIT_INIT 8000                                 /* and the second for the reset: KallistiOS gives up after 10 s, breaks off with its lock held, which takes the lock again, and hangs */
+#define LIMIT_INIT 8000                                 /* not the first, before main(): there KallistiOS has no limit. And the second for the reset: KallistiOS gives up after 10 s, breaks off with its lock held, which takes the lock again, and hangs */
+static volatile uint32_t dead;                          /* since when nothing has been answered in time, 0 = it answers */
 static volatile uint32_t cmd, since, limit, end_cmd, seen_ms, turns; static volatile int broken, was_reset, end_r; static int32_t end_st[4];
 uint32_t __real_syscall_gdrom_send_command(uint32_t c, void *p);
 uint32_t __wrap_syscall_gdrom_send_command(uint32_t c, void *p);
@@ -35,12 +36,14 @@ static uint32_t clock_ms(void) {
     seen_ms = t;
     return t + turns;
 }
+static int gone(void) { return dead && clock_ms() - dead > 60000; }      /* a dead drive: the crash screen may come, that says more than a picture which stands still */
 uint32_t __wrap_syscall_gdrom_send_command(uint32_t c, void *p) {
+    static int inits;
     cmd = end_cmd = 0;                                  /* the numbers begin again after a reset */
     uint32_t h = __real_syscall_gdrom_send_command(c, p);
     if((int)h > 0) {
         broken = 0; since = clock_ms();
-        limit = c == CMD_INIT ? LIMIT_INIT : LIMIT + (c == CMD_DMAREAD || c == CMD_PIOREAD ? 4 * ((const uint32_t *)p)[1] : 0);
+        limit = c == CMD_INIT && inits++ ? LIMIT_INIT : LIMIT + (c == CMD_DMAREAD || c == CMD_PIOREAD ? 4 * ((const uint32_t *)p)[1] : 0);
         cmd = h;
     }
     return h;
@@ -49,8 +52,8 @@ int __wrap_syscall_gdrom_check_command(uint32_t h, int32_t st[4]) {      /* also
     const int mine = h && h == cmd;
     if(mine) {
         uint32_t t = clock_ms() - since;
-        if(t > 3000) crash_patience(30);                /* this wait has its own end */
-        if(!broken && t > limit) { broken = 1; syscall_gdrom_abort_command(h); syscall_gdrom_exec_server(); }
+        if(t > 3000 && !gone()) crash_patience(30);                /* this wait has its own end */
+        if(!broken && t > limit) { broken = 1; if(!dead) dead = clock_ms() | 1; syscall_gdrom_abort_command(h); syscall_gdrom_exec_server(); }
         else if(broken == 1 && t > limit + 1000) { broken = 2; was_reset = 1; syscall_gdrom_reset(); syscall_gdrom_init(); }
     }
     int irq = irq_disable(), r;                         /* between the answer and its place here nobody else may ask */
@@ -59,6 +62,7 @@ int __wrap_syscall_gdrom_check_command(uint32_t h, int32_t st[4]) {      /* also
         r = __real_syscall_gdrom_check_command(h, st);
         if(mine && broken == 2) r = FAILED;             /* after the reset nobody knows it any more */
         if(mine && r != BUSY && r != PROCESSING && r != STREAMING) {
+            if(!broken) dead = 0;
             if(broken) { st[0] = 0; r = FAILED; }       /* broken off: not read, whatever the BIOS says */
             memcpy(end_st, st, sizeof(end_st)); end_r = r; end_cmd = h; cmd = 0;
         }
@@ -104,7 +108,7 @@ static int one_read(void *buf, int sector, int n, int mode) {      /* with its t
 int ra_drive(void *buf, int sector, int n, int mode) {
     int r = one_read(buf, sector, n, mode);
     for(int i = 0; r != ERR_OK && i < 6 && !irq_inside_int(); i++) {
-        crash_watchdog(60);                             /* the main thread may be waiting for this read: not a hang */
+        if(!gone()) crash_watchdog(60);                 /* the main thread may be waiting for this read: not a hang */
         thd_sleep(10 << i);
         if(i > 1 || r == ERR_DISC_CHG || was_reset) { was_reset = 0; cdrom_reinit(); }
         if(disc_give_up()) break;

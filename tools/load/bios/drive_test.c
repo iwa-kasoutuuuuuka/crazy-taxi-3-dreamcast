@@ -117,6 +117,7 @@ static result one_case(int f, int mode, int who, int a, int fast) {
     drive_test_hook(); cd_vb = vb; vb = both;
     disc_init(show, leave);
     if(fast) boot_begin();
+    if(f < EARLY) cdrom_exec_cmd_timed(CMD_INIT, NULL, 10000);      /* the good one before main() */
     fault = f; at_ms = a; ms += (uint64_t)a * 5; armed_ = 1; q.sent = 0; t0 = ms;
     if(!(j = setjmp(out))) {
         early = f >= EARLY;

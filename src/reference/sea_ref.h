@@ -90,7 +90,7 @@ static void nessCurve(const Ness *s, float t, float at[2], float *step) {       
     const float u = 1.0f - t, a = u * u * u * (1.0f / 6.0f), d = t * t * t * (1.0f / 6.0f), b = 2.0f / 3.0f + t * t * (0.5f * t - 1.0f), c = 1.0f - a - b - d;
     const float *p0 = s->p[s->seg & 15], *p1 = s->p[(s->seg + 1) & 15], *p2 = s->p[(s->seg + 2) & 15], *p3 = s->p[(s->seg + 3) & 15]; float q[2];
     for(int k = 0; k < 2; k++) { at[k] = a * p0[k] + b * p1[k] + c * p2[k] + d * p3[k]; q[k] = 0.5f * (u * u * (p1[k] - p0[k]) + t * t * (p3[k] - p2[k])) + (0.5f + t * u) * (p2[k] - p1[k]); }
-    if(step) *step = sqrtf(q[0] * q[0] + q[1] * q[1] + 1e-6f);
+    if(step) { *step = sqrtf(q[0] * q[0] + q[1] * q[1]); if(*step < 100.0f) *step = 100.0f; }      /* 折り返す所では 0 に近づき、t が飛ぶ */
 }
 static void nessNext(Ness *s, int state, float push, float lift, float want) { s->state = state; s->time = 0; s->push = push; s->lift = lift; s->want = want; }
 /* 1ステップ。1 = いる(root と time を描く) */
