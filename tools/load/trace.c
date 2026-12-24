@@ -52,6 +52,9 @@ int lid_reinit(void) { return lid() ? ERR_NO_DISC : __real_cdrom_reinit(); }
 int lid_read_sectors_ex(void *b, int s, int n, int mode);
 int lid_read_sectors_ex(void *b, int s, int n, int mode) { return lid() ? ERR_NO_DISC : __real_cdrom_read_sectors_ex(b, s, n, mode); }
 #endif
+#ifdef CT3_FAULT
+void fault_look(const void *buf, int sector, int r), fault_stage(const char *s);
+#endif
 int trace_read(void *b, int s, int n, int mode) {
     unsigned t = now();
 #ifdef LID
@@ -68,6 +71,9 @@ int trace_read(void *b, int s, int n, int mode) {
     mutex_unlock(&one);
 #else
     int r = __real_cdrom_read_sectors_ex(b, s, n, mode);
+#endif
+#ifdef CT3_FAULT
+    fault_look(b, s, r);
 #endif
     PRINT("@R %u %d %d %u %d\n", t, s, n, now(), (int)thd_get_id(thd_get_current()));
     return r;
@@ -97,6 +103,9 @@ void __wrap_crash_stage(const char *s) {
     static const char *last; static unsigned t0;
 #ifdef LID
     lid_plan(s);
+#endif
+#ifdef CT3_FAULT
+    fault_stage(s);
 #endif
     if(!strcmp(s, "stream")) {
         second();
