@@ -16,6 +16,7 @@ def run(src,dst):
         M,K,V,n=p.chunk(i); M,K,V=M.copy(),K.copy(),V.copy(); C.append((M,K,V,n)); solid={}
         cut=lambda m:(int(m["fv"]),int(m["fv"])+int(K["nv"][m["fc"]:m["fc"]+m["nc"]].sum()))
         for k,m in enumerate(M):
+            if m["r"]==0: continue              # baked already
             a,e=cut(m); v=V[a:e]; tsp=int(m["tsp"])
             if k<n[0]: solid.setdefault(v["p"].tobytes(),k)
             elif k>=n[0]+n[1] and m["fl"]&2 and tsp>>26==(1<<3|1) and v["p"].tobytes() in solid and (v["argb"]==0xffffffff).all():

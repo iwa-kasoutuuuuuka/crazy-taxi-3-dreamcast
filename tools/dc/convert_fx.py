@@ -2,7 +2,8 @@
 usage: convert_fx.py [--out build/data/fx.pak] [--png atlas.png] [--hop src/dc/fx_hop.h] [--coin src/dc/fx_coin.h]
 File: 32-byte head {"CTFX", version, texture count, file size, 0...}, count * 32-byte entries {tcw, width, height, offset, bytes, 0,0,0},
 texture data (twiddled 16 bit, 32-byte aligned).  Texture 0: 128x128 ARGB4444 atlas of 4x4 tiles, order = FX_T_* in src/dc/fx.c; 1: 64x64 RGB565 lamp pool;
-2: 64x64 ARGB4444, 2x2 tiles: green fire and flash of a jump, wake, bubble.
+2: 64x64 ARGB4444 VQ (tcw bit 30; bytes = 2048 + w * h / 4), 2x2 tiles: green fire and flash of a jump, wake, bubble.  VQ, because the rectangles of the green fire are drawn
+smaller than the picture and lie on each other: with 16 bits per texel the chip read it anew all the time (Crazy X 1-H, docs/GPU.md 15).
 --hop: the models of the green fire (44ad0: bank25 11A..126 all wheels, 127..12D rear wheels, 12E..134 flash) as a table: flat rectangles, cut to the part of the picture that is not empty.
 --coin: the signs in the ring over the waiting customers (97CA0: bank00 31 = $, 2E 2F 30 = groups of 2, 3, 4)."""
 import argparse, os, struct, sys
@@ -11,6 +12,7 @@ from PIL import Image
 H = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.normpath(os.path.join(H, "..", "..")); sys.path.insert(0, os.path.join(ROOT, "tools"))
 import gxtx
 from pvr import pvr_twiddle, pack
+sys.path.insert(0, os.path.join(ROOT, "tools", "gpu")); import ctpk
 # bank25.art texture per tile; None = generated ground shadow
 TILES = [47, 75, 76, 77, 34, 57, 60, 54, 32, 52, 71, 80, 73, 48, 50, None]
 EDGE = {14, 12}                                   # tiles that must reach their border (tyre mark, shock strip): no transparent rim
@@ -91,9 +93,9 @@ def main():
         if t == 68: src = np.asarray(Image.fromarray(src[FIRE[1]:FIRE[3], FIRE[0]:FIRE[2]]).convert("RGBa").resize((64, 64), Image.BILINEAR).convert("RGBA"))
         im = shrink(src, 32, 32); im[[0, -1], :, 3] = 0; im[:, [0, -1], 3] = 0
         y, x = k // 2 * 32, k % 2 * 32; two[y:y + 32, x:x + 32] = im
-    tex = [(2 << 27, atlas, 4444), (1 << 27, lamp, 565), (2 << 27, two, 4444)]; off = 32 + 32 * len(tex); ent = body = b""
+    tex = [(2 << 27, atlas, 4444), (1 << 27, lamp, 565), (1 << 30 | 2 << 27, two, 4444)]; off = 32 + 32 * len(tex); ent = body = b""
     for tcw, im, kind in tex:
-        b = twiddled(im, kind); ent += struct.pack("<8I", tcw, im.shape[1], im.shape[0], off, len(b), 0, 0, 0); body += b; off += len(b)
+        b = ctpk.vq([ctpk.unpack(pack(im, kind), 2)], 2)[0] if tcw >> 30 & 1 else twiddled(im, kind); ent += struct.pack("<8I", tcw, im.shape[1], im.shape[0], off, len(b), 0, 0, 0); body += b; off += len(b)
     os.makedirs(os.path.dirname(os.path.abspath(A.out)), exist_ok=True)
     open(A.out, "wb").write(struct.pack("<4s7I", b"CTFX", 1, len(tex), off, 0, 0, 0, 0) + ent + body); print(A.out, off, "bytes, VRAM", len(body))
     if A.png: Image.fromarray(np.concatenate([atlas, np.pad(two, ((0, 64), (0, 0), (0, 0)))], 1)).save(A.png)
