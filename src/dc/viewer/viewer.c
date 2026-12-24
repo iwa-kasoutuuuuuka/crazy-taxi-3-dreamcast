@@ -2470,6 +2470,7 @@ static void ahead_replay(int n) {
     }
     free(f); free(q);
 }
+static int rp_all;                                      /* the picture shows a replay of Crazy X, not from behind the car: nothing is left out */
 static int rp_number;                                   /* which one: 0..2 demonstrations, 3..5 endings, -1 the last drive */
 static int replay_open(int n) {                         /* number in REPLAY, -1 = the last drive, -2 = what the memory card screen has loaded. Sets city, stage and driver */
     char fn[32];
@@ -3401,6 +3402,7 @@ load_failed:
             }
             if(self_replay == 99 && !rp && steps >= (cx_now >= 0 ? 740 : 1200)) { record_stop(); replay_open(-1); have_replay_game = have_game && (cx_now < 0 || cx_fares()); have_game = 0; memset(&cx, 0, sizeof(cx)); rp_step0 = steps; }
             static float rfov = 60.0f, rtgt[3];
+            if(!rp) rp_all = 0;
             uint64_t s0 = timer_us_gettime64();
             for(int left = rp && !paused ? steps_now((int)(acc + dt * 60.0f), work_ms, step_ms) : 0; rp && left > 0; left--, acc -= 1.0f, picture_steps++) {
                 RpyCar c;
@@ -3415,7 +3417,7 @@ load_failed:
                 drive_replay_acts(ap, rp->tick); drive_replay_rail(rtp, rp->tick);
                 drive_replay_step(&c, (k & RPY_CUT) != 0); if(!(k & RPY_CUT)) drive_replay_knocks(rp, rp_was);
                 if(cx_rule(CXR_BAT)) bat_step(&c); else if(cx_own()) { drive_replay_pins(pin_play, rp->tick); things_step(&c); fires_step(); }
-                drive_replay_camera(&rcam, &c, rp, eye, rtgt, &roll, &rfov);
+                drive_replay_camera(&rcam, &c, rp, eye, rtgt, &roll, &rfov); rp_all = cx_own() && rcam.view != RPC_CHASE;
                 noise_off = rp_number >= 0; step_world((k & RPY_CUT) != 0); noise_off = 0;
                 pass_replay(&car_now, c.aux, k & RPY_CUT ? 1 : rp->tick < rp_was ? 2 : 0); rp_was = rp->tick;
                 world_sounds();
@@ -3574,7 +3576,7 @@ load_failed:
         uint64_t c0 = timer_us_gettime64();
         crash_stage("draw");
         zone_now = -1; if(mode) zone_bits = NULL; else zone_now = zones_at(eye);      /* the free camera sees everything */
-        pvs_at(mode ? NULL : eye);
+        pvs_at(mode || rp_all ? NULL : eye);            /* the table of 2-I was made for the camera of the drive */
         if(cxl_on && cx_now >= 0) cxl_frame(steps - posed);
         cd_guard = diag_var & DIAG_CLIP;
         cd_begin(eye, fwd, rgt, upv, diag_var & DIAG_NEAR ? 1500.0f : far_dist);
