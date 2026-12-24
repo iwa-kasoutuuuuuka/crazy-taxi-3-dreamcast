@@ -1,6 +1,7 @@
 /* KallistiOS mounts the low-density area of a GD-ROM (35 MB, 80 MB with 2048-byte tracks at most). Our images keep everything in
  * track 3 like the original discs: the linker sends the file system's cdrom_read_toc here (-Wl,--wrap=cdrom_read_toc). */
 #include <kos.h>
+#include <arch/cache.h>
 #include <dc/cdrom.h>
 #include <dc/syscalls.h>
 #include "crash.h"
@@ -102,6 +103,7 @@ static int one_read(void *buf, int sector, int n, int mode) {      /* with its t
     if(l) mutex_lock(&one);
     uint64_t t = timer_us_gettime64();
     int r = __real_cdrom_read_sectors_ex(buf, sector, n, mode);
+    if(mode == CDROM_READ_DMA && !((uintptr_t)buf & 31)) dcache_inval_range((uintptr_t)buf, (size_t)n * 2048);      /* KallistiOS does it only before: a prefetch of the drawing (citydraw.c: 64 bytes ahead, over the end of a block) may have fetched a line of the old contents meanwhile */
     if(broken) printf("CT3DC: the drive did not answer%s\n", broken > 1 ? ", reset" : "");
     diag_disc(sector, n, (uint32_t)(timer_us_gettime64() - t), r == ERR_OK ? 0 : r);
     if(l) mutex_unlock(&one);
