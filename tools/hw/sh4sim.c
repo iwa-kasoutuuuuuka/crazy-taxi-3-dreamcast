@@ -3,9 +3,9 @@
  * hardware or threads are replaced here ("hooks") and get an assumed cost. Description and sources: docs/HWMODEL.md.
  *
  * sh4sim ELF DATA_DIR OUT_PREFIX [frames=1200] [hz=60] [start=ac] [gpu=20] [dump=0] [case=mid|fast|slow|ideal] [seek=0.15] [rate=1e6] [from=0] [call=NAME ...]
- *   real=1 the clock runs as on a console that waits for the screen: a picture whose processor (with 1.5 ms for what is not modelled) or graphics time is over 16.67 ms takes two or more
- *          sixtieths (column us), and the game sees that.  Together with gpu=1
- *   hz     game clock: every frame lasts 1/hz s for the game, whatever it costs (hz=30: two physics steps per frame)
+ *   real=1 the clock runs as on a console that waits for the screen: a picture whose processor (with 1.5 ms for what is not modelled) or graphics time is over 1/hz takes two or more
+ *          turns of the screen (column us), and the game sees that.  Together with gpu=1
+ *   hz     pictures a second of the screen (50 = PAL; hz=30: two physics steps per frame). A picture lasts 1/hz s; one whose work or whose loading took longer lasts to the next full 1/hz
  *   gpu    every n-th frame goes through the PVR model;  dump: every n-th frame is written as .ta + .vram
  *   dumps  a list of frames to write (dumps=380,1237);  conf=1: PREFIX.conf.csv, lines that throw each other out of the operand cache
  *   writes PREFIX.frames.csv, .func.csv, .edge.csv (time by caller), .disc.csv, .log */
@@ -386,7 +386,7 @@ static void h_finish(void) {
     if(++frame_no >= nframes) finish("done");
     if(frame_no == from_frame + warm) { if(hp) memset(hp, 0, nsy * 8); memset(fx_ex, 0, nsy * 8); memset(fx_in, 0, nsy * 8); memset(fx_calls, 0, nsy * 8); memset(fx_i, 0, nsy * 8); memset(fx_d, 0, nsy * 8); memset(fx_n, 0, nsy * 8); memset(ED, 0, sizeof(ED)); }
     double per = 1e6 / hz;
-    if(real) { double w = total / 2e5 > gr.ms[1] ? total / 2e5 : gr.ms[1]; per = 1e6 / 60 * (w > 1e3 / 60 ? ceil(w * 0.06) : 1); }
+    if(real) { double w = total / 2e5 > gr.ms[1] ? total / 2e5 : gr.ms[1]; per = 1e6 / hz * (w > 1e3 / hz ? ceil(w * hz / 1000) : 1); }
     frame_t += per; if(now() > frame_t + 2.5e5 || now() < frame_t - 2.5e5) frame_t = now(); while(frame_t < now()) frame_t += 1e6 / hz; base_us += frame_t - now();      /* a late picture waits for the next one of the screen: the clock never goes back (it did after every loading, and the game then owed six steps) */
     f_cyc0 = cur; f_ins0 = n_ins; f_i0 = st_i; f_d0 = st_d; f_dw0 = st_dw; f_sq0 = st_sq; io_cyc = 0; f_im0 = n_im; f_dm0 = n_dm; nsteps = 0; step_cyc = 0;
     (void)game0;
