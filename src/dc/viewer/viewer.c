@@ -3427,7 +3427,7 @@ load_failed:
                 if(rp_first || (showing && !wait && show.frame == (int)rp->first)) { k |= RPY_CUT; film_n = film_now = 0; film_t = -1; }
                 if(attract) film_step(k & RPY_CUT);
                 rp_first = 0;
-                if(k & RPY_CUT) { cut = 1; if(rp_file && !rp_chosen && !wait) rpyCamScene(&rcam, rp); replay_car(c.car); }
+                if(k & RPY_CUT) { cut = 1; if(rp_file && !rp_chosen && !wait) rpyCamScene(&rcam, rp); if(!wait) replay_car(c.car); }
                 drive_replay_acts(ap, rp->tick); drive_replay_rail(rtp, rp->tick);
                 drive_replay_step(&c, (k & RPY_CUT) != 0); if(!(k & RPY_CUT)) drive_replay_knocks(rp, rp_was);
                 if(cx_rule(CXR_BAT)) bat_step(&c); else if(cx_own()) { drive_replay_pins(pin_play, rp->tick); things_step(&c); fires_step(); }
