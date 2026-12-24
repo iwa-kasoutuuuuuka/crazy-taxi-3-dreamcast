@@ -44,7 +44,9 @@ def lights(c):
             if vq: x = small_vq.shrink(np.frombuffer(d, "<u2", 1024).reshape(256, 4), np.frombuffer(d, np.uint8, offset=2048), C.FMT[kd], 128); d = x[0] + x[1]
             o.append(C.pad(d, 32))
         rec.append((t, W, H, C.FMT[kd] | vq << 8, n | SPEED.get((c, t), 16) << 16, len(o[0]), len(data))); data += b"".join(o)
-    print(f"{CITY[c]}: running lights {len(rec)}  {16 + 20*len(rec) + len(data)} bytes"); return struct.pack("<4s3i", b"CTRN", 16 + 20*len(rec) + len(data), len(rec), 0) + b"".join(struct.pack("<4H3I", *k) for k in rec) + data
+    return light_block(CITY[c], rec, data)
+def light_block(name, rec, data):
+    print(f"{name}: running lights {len(rec)}  {16 + 20*len(rec) + len(data)} bytes"); return struct.pack("<4s3i", b"CTRN", 16 + 20*len(rec) + len(data), len(rec), 0) + b"".join(struct.pack("<4H3I", *k) for k in rec) + data
 
 # モデル。番号は trafcar.pak と同じ: 上位8ビット = バンク、下位 = バンク内の番号
 HELI = [(7, 0x16), (7, 0x18), (7, 0x19)]        # 胴、回転翼、尾の翼 0x362B0
@@ -52,11 +54,30 @@ BOATS = tuple([(7, i) for i in b] for b in (range(0x184, 0x18D), range(0x184, 0x
 RAMP = [(7, 0x45), (7, 0x46), (7, 0x47)]        # 斜面になる運搬車、影、点滅する灯 0x32EE0
 TRAIN = [(70, 0x11), (70, 0x12), (70, 0x14)]    # 操車場の列車 0x38240(表 0x1C435C)
 BEAM = [(21, 0x1E), (21, 0x1F), (21, 0x20)]     # LV のミラーボールの光の筋 0x30550(表 0x189990)
-MODELS = ([(70, 0x15), (70, 0x16), (20, 0x22)] + BOATS[0] + HELI + RAMP + TRAIN, [(72, i) for i in (0x48, 0x44, 0x47, 0x49, 0x42, 0x43, 0x00, 0x01, 0x03, 0x3D, 0x3E, 0x3F)] + BOATS[1] + HELI + RAMP + BEAM, [(71, i) for i in (0x27, 0x2C, 0x25, 0x29, 0x2A, 0x2B, 0x2F, 0x30)] + BOATS[2] + HELI + RAMP)
-SCALE = {(20, 0x22): 5., **{k: 2. for k in TRAIN}}       # コースターの客。元は描く時に5倍(0x34CFE)。操車場の列車は2倍(0x385A3)
+FISH = [(7, i) for i in range(0x16) if i != 0x14]                # 水中の魚 0x361E0(表 0x189B80、0x189BC0)と SA の時計の針 0x30F80
+NESS = [(7, 0x1930 + b) for b in range(18)]     # LV の首長竜 0x37BB0: bank07 の 0x193 を骨ごとに分けた物。番号は自前
+ROCKS = [(25, i) for i in (0x2B, 0x2C, 0x2D)]    # コースターの火山の石 0x35060
+MODELS = ([(70, 0x15), (70, 0x16), (20, 0x22)] + BOATS[0] + HELI + RAMP + TRAIN + FISH + ROCKS, [(72, i) for i in (0x48, 0x44, 0x47, 0x49, 0x42, 0x43, 0x00, 0x01, 0x03, 0x3D, 0x3E, 0x3F)] + BOATS[1] + HELI + RAMP + BEAM + FISH + NESS, [(71, i) for i in (0x27, 0x2C, 0x25, 0x29, 0x2A, 0x2B, 0x2F, 0x30)] + BOATS[2] + HELI + RAMP + FISH)
+SCALE = {(20, 0x22): 5., **{k: 2. for k in TRAIN}, **{k: 30. for k in ROCKS}}       # コースターの客。元は描く時に5倍(0x34CFE)。操車場の列車は2倍(0x385A3)
 GLOW = {(7, 0x47)}                              # 光を受けず明るさ1で描く(0x33020)
 SHADOW = {(70, 0x16), (72, 0x49), (71, 0x29), (7, 0x46)}
 FAR = ({(70, 0x15), (20, 0x22), (7, 0x45)} | set(BOATS[0]) | set(TRAIN), {(72, 0x48), (72, 0x44), (72, 0x47), (72, 0x00), (72, 0x03), (72, 0x3D), (7, 0x45)} | set(BOATS[1]), {(71, 0x27), (71, 0x2C), (71, 0x25), (71, 0x2F), (7, 0x45)} | set(BOATS[2]))       # 粗い写しも作る(convert_parts2.py)
+def limb(C, b, tris):
+    """骨 b の部品: 頂点のどれかが主にその骨に付く三角形(境目の三角形は両方の部品に入れて、曲がった時の隙間を埋める)と、骨の座標への変換。元は頂点ごとに最大4本の骨を混ぜる"""
+    import numpy as np, gxmd
+    slot = {0x12: 0, 0: 0, 0x13: 0, 6: 1, 8: 2, 10: 3, 12: 4, 14: 5, 16: 6, 17: 7, 5: 8, 7: 9, 9: 10, 11: 11, 13: 12, 15: 13, 3: 14, 4: 15, 1: 16, 2: 17}       # 0x89DD0: 行列の枠 → 骨
+    inv = np.array(struct.unpack("<16f", bytes(X.d[X.off(0x1F72F0 + 64*b):X.off(0x1F72F0 + 64*b) + 64]))).reshape(4, 4)
+    def pick(m):
+        T = tris(m); use = [k for k in range(20) if m["bones"] >> k & 1]; w = field4(C.V[m["vb"]], len(use)); W = np.zeros((len(w), 18))
+        for k, s in enumerate(use): W[:, slot[s]] += w[:, k]
+        return T[(W.argmax(1)[T] == b).any(1)]
+    def field4(vb, n): w = np.zeros((vb["n"], max(n, 5))); w[:, :4] = gxmd.field(vb, "wgt")/255. if "wgt" in vb["off"] else 0; w[:, n - 1] = 1 - w[:, :n - 1].sum(1); return w[:, :n]       # 最後の重みは残り
+    return pick, inv
+def motions():
+    """首長竜のモーション4本(chars.h の .mot)"""
+    import tempfile, convert_chars as P
+    with tempfile.TemporaryDirectory() as tmp: q = os.path.join(tmp, "m"); P.write_motions(q, [(i, "com") for i in u32(0x1F78F0, 4)]); b = open(q, "rb").read()
+    b += b"\0"*(-len(b) % 4); print(f"sea serpent: motions {len(b)} bytes"); return struct.pack("<4s3i", b"CTNS", 16 + len(b), 4, 0) + b
 def pak(c, out, big=None):
     import argparse, tempfile, numpy as np, collections, convert_city as C, convert_parts2, gxtx, gxmd, convert_traffic as T, small_vq
     A = argparse.Namespace(sun=(0., 1., 0.), sun_scale=.45, ambient_scale=1.1, emissive_scale=1., lit_baked=0, split_normals=0, pos_scale="auto", merge_radius=600.)
@@ -65,8 +86,8 @@ def pak(c, out, big=None):
         k, n = shade(vb, m, A, st); op = C.material(m)[3]
         if op and op & 0xFFF == 3: k[:, :3] = (k[:, :3]*2).clip(0, 1)
         if glow[0]: k[:, :3] = 1.
-        return k, n
-    glow = [False]; field = gxmd.field; big1 = [1.]; gxmd.field = lambda vb, k: field(vb, k)*big1[0] if k == "pos" else field(vb, k)
+        return k, n if bone[0] is None else n @ bone[0][:3, :3]
+    glow = [False]; field = gxmd.field; big1 = [1.]; bone = [None]; gxmd.field = lambda vb, k: field(vb, k)*big1[0] if k == "pos" and bone[0] is None else field(vb, k) @ bone[0][:3, :3] + bone[0][3, :3] if k == "pos" else field(vb, k)
     C.shade = shade2; chunks = []; recs = []; index = {}; data = b""; where = []; small = set()      # small: 色の表を 64 / 128 個に縮める(small_vq.py と同じ、VRAM の節約)
     for bank in sorted({b for b, _ in MODELS[c]}):
         art = open(os.path.join(ROOT, "extracted", "Media", f"bank{bank:02d}.art"), "rb").read(); es = gxtx.offsets(art); dims = []
@@ -75,7 +96,9 @@ def pak(c, out, big=None):
         C.init(f"{bank:02d}", A, dims); kinds = {}; done = []
         for b, i in MODELS[c]:
             if b != bank: continue
-            big1[0] = SCALE.get((b, i), 1.); glow[0] = (b, i) in GLOW; _, ch, s, *_, tk = C.convert_object(i); big1[0] = 1.; glow[0] = False
+            big1[0] = SCALE.get((b, i), 1.); glow[0] = (b, i) in GLOW; tris = gxmd.tris
+            if (b, i) in NESS: gxmd.tris, bone[0] = limb(C, i - NESS[0][1], tris)
+            _, ch, s, *_, tk = C.convert_object(NESS[0][1] >> 4 if (b, i) in NESS else i); big1[0] = 1.; glow[0] = False; bone[0] = None; gxmd.tris = tris
             if ch is None or not ch["recs"]: print("empty", bank, hex(i)); continue
             if (b, i) in SHADOW: ch = T.flat_shadow(C, ch); tk = []
             for k in tk: kinds[k[0]] = max(kinds.get(k[0], ("", 0)), k[1:]); small |= {(bank, k[0])} if (b, i) in RAMP + TRAIN else set()
@@ -103,7 +126,7 @@ def pak(c, out, big=None):
     C.shade = shade; gxmd.field = field
     with tempfile.TemporaryDirectory() as tmp:
         v1 = os.path.join(tmp, "1.pak"); v2 = os.path.join(tmp, CITY[c] + ".ral"); open(v1, "wb").write(f); convert_parts2.convert(v1, v2, {b << 24 | i for b, i in FAR[c]}, set()); f = bytearray(open(v2, "rb").read())
-    f += b"\0"*(-len(f) % 32); struct.pack_into("<I", f, 120, len(f)); f += lines(c) + yard(c) + lights(c); struct.pack_into("<I", f, 12, len(f)); open(os.path.join(out, CITY[c] + ".ral"), "wb").write(f)
+    f += b"\0"*(-len(f) % 32); struct.pack_into("<I", f, 120, len(f)); f += lines(c) + yard(c) + lights(c) + (motions() if c == 1 else b""); struct.pack_into("<I", f, 12, len(f)); open(os.path.join(out, CITY[c] + ".ral"), "wb").write(f)
     print(f"{CITY[c]}.ral {len(f)} bytes: models {[(hex(id_), k['ntri']) for _, id_, _, k in chunks]}, textures {len(recs)} = {len(data)} bytes VRAM, RAM {len(f) - len(data)}"); [print("  ", *w) for w in where]
 # 音 0x4CEF0, 0x4B415, 0x4C9D2。鐘は元のまま、長い音は半分の速さ(11025 Hz)にして 64 KB に収める。ほかの走行音は drive.snd にある
 SOUNDS = ({0xA0025: 1, 0xA0026: 1, 0xA0027: 1}, {0xA0021: 2, 0xA0022: 2, 0xA0023: 2, 0xA0024: 2, 0xA001D: 3}, {0x90004: 2, 0xA0021: 2, 0xA0022: 2, 0xA0023: 2, 0xA0024: 2, 0xA001D: 3})       # 0xA001D: 周遊船の汽笛 0x39FC5
@@ -118,6 +141,16 @@ def sounds(out):
             if by > 1: x = A.resample(x, 0, by, len(x)//by); rate /= by; ls, ll = (ls//by, ll//by) if ls >= 0 else (ls, ll)
             R.append(A.fx((id_, x, rate, ls, ll, *rest)))
         p = os.path.join(out, f"rail{CITY[c]}.snd"); A.write_bank(p, b"CTSB", R); print(p, os.path.getsize(p), [(hex(q["id"]), len(b), round(q["rate"])) for b, q in R])
+STAGES = {"x1a": (17, 0x1A), "x1k": (17, 0x1A), "x1l": (19, 0x6A), "x2b": (19, 0x6A), "x2f": (17, 0x34)}        # クレイジーX(0x2D3B6)で画面に出る電飾: 64x8、表8つ、RGB565。速さは 16
+def stage_lights(out):
+    """街の CTRN と同じ中身の x??.run"""
+    import convert_city as C, gxtx
+    for name, (bank, t) in STAGES.items():
+        art = open(os.path.join(ROOT, "extracted", "Media", f"bank{bank}.art"), "rb").read(); e = gxtx.offsets(art)[t]; w, h, sz, _, ff = struct.unpack_from("<HHIHH", art, e + 4); n = ff >> 8; base = e + 16 + sz - 1024*n; o = []; assert (w, h, ff & 255, n) == (64, 8, 15, 8)
+        for q in range(n):
+            a = bytes(art[e:base]) + bytes(art[base + 1024*q:base + 1024*q + 1024]) + bytes(art[base + 1024:e + 16 + sz])
+            o.append(next(k[5] for k in C.encode((0, C.levels(a, 0), ("op", 0), 1024))[1] if k[:5] == (64, 8, 565, 0, 0)))
+        open(os.path.join(out, name + ".run"), "wb").write(light_block(name, [(t, w, h, C.FMT[565], n | 16 << 16, len(o[0]), 0)], b"".join(o)))
 if __name__ == "__main__":
     if sys.argv[1] == "sounds": sounds(sys.argv[2]); sys.exit()
     if sys.argv[1] == "lines":
@@ -125,3 +158,4 @@ if __name__ == "__main__":
         for c in range(3): open(os.path.join(out, CITY[c] + ".ral"), "wb").write(lines(c))
     else:
         for n in sys.argv[2:] or CITY: pak(CITY.index(n), sys.argv[1])
+        if len(sys.argv) < 3: stage_lights(sys.argv[1])

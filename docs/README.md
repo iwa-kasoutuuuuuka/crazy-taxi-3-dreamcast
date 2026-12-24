@@ -546,7 +546,7 @@ PY=<Pythonの場所> bash tools/setup/build_cd.sh build/disc/ct3cd_new/ct3cd.cdi
 | `cabbie.pak` | `dc/convert_cabbie.py`(`src/dc/cabbie_data.h` も作る。必ず一緒に使う) | |
 | (`src/dc/msg_data.h`) | `dc/convert_msg.py`(HERE、WE、GO、READY の立体の文字) | |
 | `tape.pak` | `dc/convert_tape.py`(`src/dc/tape_data.h` も作る。必ず一緒に使う) | |
-| `.ral` `rail??.snd` | `dc/convert_rail.py`(街の乗り物) | 音 |
+| `.ral` `x??.run` `rail??.snd` | `dc/convert_rail.py`(街の乗り物) | 音 |
 | 画面の素材 | `dc/convert_ui.py`、`convert_ui2.py`、`convert_dest.py`、`convert_ja.py` | |
 | `.ctm` | `dc/convert_movie.py all --rate 600` | |
 | `.rpy` | `dc/convert_replay.py trace` → `gcc` → `convert_replay.py pack` | |

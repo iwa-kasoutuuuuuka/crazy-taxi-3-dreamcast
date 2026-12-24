@@ -89,4 +89,6 @@ uint32_t tfOccupied(const Traffic *t, int line, int i, int count);
 typedef struct { uint32_t id; int32_t slot; float m[4][3]; } TfPart;
 int tfParts(const TfCar *c, int far, TfPart out[TF_PARTS]);     /* 部品数。far=1 は車輪込みの1モデル */
 int tfColorSlot(int type, int color);
+uint32_t tfLamp(const TfCar *c, uint32_t frame);        /* 灯のモデルの番号、0 = なし。車体と同じ行列で描く。frame = 1/60 秒の数 */
+float tfFlares(const TfCar *c, float f, const float cam[3], const float m[4][3], float out[2][3]);  /* 夜の遠い車の前の灯: 円2つの中心と大きさ(半径は 2 倍)、0 = なし */
 #endif

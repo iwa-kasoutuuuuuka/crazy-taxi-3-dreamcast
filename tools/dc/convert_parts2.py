@@ -46,7 +46,8 @@ def far_ids():
 def late_ids():
     """parts of the types 27-34 only (Crazy X 3-A and 3-B): they go to the end of the pack, the viewer does not load them elsewhere"""
     s = open(os.path.join(ROOT, "src/reference/traffic_ref.c"), encoding="utf-8").read(); s = s[s.index("tfMesh[TF_TYPES] = {"):]; s = s[:s.index("};")].split("\n")[1:]
-    ids = [{int(x, 16) for x in re.findall(r"0x[0-9A-Fa-f]{7,8}", l)} for l in s]; return set().union(*ids[27:]) - set().union(*ids[:27])
+    ids = [{int(x, 16) for x in re.findall(r"0x[0-9A-Fa-f]{7,8}", l)} for l in s]; s = open(os.path.join(ROOT, "src/reference/traffic_ref.c"), encoding="utf-8").read(); s = s[s.index("tfLamps[] = {"):]
+    return set().union(*ids[27:], {b << 24 | i for b, i in ((int(b, 16), int(i, 16)) for b, i in re.findall(r"\{0x([0-9A-F]+), \{0x([0-9A-F]+),", s[:s.index("};")]))}) - set().union(*ids[:27])      # lamps in every case = the lit windows of 27-31
 
 def convert(src, dst, far=None, late=None):
     b = open(src, "rb").read(); h = struct.unpack_from("<4s2H4s13I", b); assert h[0] == b"CTPK" and h[1] == 1, "not a version 1 pack"
