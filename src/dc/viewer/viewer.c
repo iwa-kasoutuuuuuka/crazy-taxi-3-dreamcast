@@ -1753,7 +1753,7 @@ static void start_game(int seg, float *cam) {
     GameCfg cfg;
     int lv[4];
     prog_game_cfg(&cfg, play.another, play.driver); cfg.work = play.minutes != 0; cfg.no_arrow = play.hard & 1; prog_traffic(1, lv); drive_traffic_level(lv);
-    if(cx_now < 0 && play.city < 2) drive_placed(play.city);      /* the cars that stand about: 0x87440 calls 0x86690 in every mode. Not in SMALL APPLE: up to 15.1 ms of processor time by the model, too near to 16.7 (docs/TRAFFIC.md) */
+    if(cx_now < 0) drive_placed(play.city);      /* the cars that stand about: 0x87440 calls 0x86690 in every mode. In SMALL APPLE's thickest traffic up to 15.3 ms of processor time by the model with sound and interrupts, 15.1 to 15.8 without them (docs/TRAFFIC.md) */
     if((cx_now < 0 || cx_tour() || (cx_own() && cx_stage(cx_now)->ncust > 0)) && have_game && pass_open()) cfg.ext_anim = 1;
     memset(&cx, 0, sizeof(cx));
     if(cx_now >= 0) {

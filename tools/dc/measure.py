@@ -105,7 +105,7 @@ def report(t, fn):
     p("\n## 判定")
     a, b, full = S.get("SA", (0, 0, False))
     if not a or not b or d["id"] != ident: p("- SMALL APPLE の駐車中の車: 判定できない(数字か、合う予測が無い)")
-    else: p("- SMALL APPLE の駐車中の車: CPU の平均が予測の **%.2f 倍**(目安は 1.10 倍以内)→ **%s**%s" % (a / b, "出せる" if a / b <= 1.1 else "まだ出さない", "" if full else "  ただし一部の場所だけの値"))
+    else: p("- SMALL APPLE の駐車中の車: CPU の平均が予測の **%.2f 倍**(目安は 1.10 倍以内)→ **%s**%s" % (a / b, "このまま出す" if a / b <= 1.1 else "出すのをやめる", "" if full else "  ただし一部の場所だけの値"))
     p("\n## ディスク(カード)\n- 続けて読む速さ %d KB/s、別の場所へ飛ぶ時間 平均 %.1f ms、最大 %.1f ms" % (d["seq"], d["seek"] / 10, d["seekmax"] / 10))
     p("- 全部の命令から: %d KB/s、続きの命令 +%.1f ms、飛ぶ命令 +%.1f ms(docs/LOAD.md の仮定は 1500 KB/s、1 ms、10 ms)" % (d["kbs"], d["next"] / 10, d["jump"] / 10))
     p("- 電源から題名の準備が終わるまで %.1f 秒" % (d["boot"] / 10)); p("\n| 読み込み | 秒 | 読んだ KB | 一番長い命令 ms |\n|---|---|---|---|")
