@@ -7,9 +7,9 @@
 #include <sys/wait.h>
 #include "disc.h"
 #define SECT 8
-enum { GOOD, MEDIUM, CHANGED, LID, NEVER, NEVER2, NO_IRQ, SLOW, INIT_NEVER, INIT_NEVER2, FAULTS };       /* 2: does not end when broken off, only after a reset */
-static const char *const name[FAULTS] = { "good", "read error", "disc changed", "lid open for 3 s", "no answer", "no answer, breaking off does not help", "end without its interrupt", "12 s for a good read", "INIT without end", "INIT without end, breaking off does not help" };
-static int fault, at_ms, armed_, inint, irq_off;
+enum { GOOD, MEDIUM, CHANGED, LID, NEVER, NEVER2, NO_IRQ, SLOW, INIT_NEVER, INIT_NEVER2, EARLY, EARLY2, FAULTS };       /* 2: does not end when broken off, only after a reset */
+static const char *const name[FAULTS] = { "good", "read error", "disc changed", "lid open for 3 s", "no answer", "no answer, breaking off does not help", "end without its interrupt", "12 s for a good read", "INIT without end", "INIT without end, breaking off does not help", "INIT without end before main()", "the same, breaking off does not help" };
+static int fault, at_ms, armed_, inint, irq_off, early;
 static uint64_t ms, lid_to;
 static jmp_buf out;
 static kthread_t th[2] = { { 1 }, { 2 } }; kthread_t *thd_current = &th[0];
@@ -32,7 +32,7 @@ static void run(void) {
         armed_ = 0;
         if(fault == MEDIUM || fault == CHANGED) { q.st = FAILED; q.err = fault == MEDIUM ? 3 : 6; }
         else if(fault == LID) { lid_to = ms + 3000; q.st = FAILED; q.err = 2; q.bad = 6; }
-        else { q.live = fault == NEVER || fault == INIT_NEVER ? 1 : 2; armed_ = 1; }
+        else { q.live = fault == NEVER || fault == INIT_NEVER || fault == EARLY ? 1 : 2; armed_ = 1; }
         return;
     }
     if(hit && fault == SLOW) n = 12000;
@@ -44,11 +44,11 @@ static void run(void) {
 /* ---- time and interrupts */
 static void tick(void) {
     ms++;
-    if(ms % 16 == 0 && vb && !inint) { inint = 1; vb(0, NULL); inint = 0; }
+    if(ms % 16 == 0 && vb && !inint && !early) { inint = 1; vb(0, NULL); inint = 0; }
     if(ms > 200000) longjmp(out, 1);
 }
 static void between(void) { if(!inint && !irq_off) tick(); }
-uint64_t timer_ms_gettime64(void) { return ms; }
+uint64_t timer_ms_gettime64(void) { return early && ms >= 1000 ? 1000 + ms % 1000 : ms; }       /* no interrupt: the second overflow is not counted any more */
 int irq_inside_int(void) { return inint; }
 int irq_disable(void) { int o = irq_off; irq_off = 1; return o; }
 void irq_restore(int o) { irq_off = o; }
@@ -119,7 +119,9 @@ static result one_case(int f, int mode, int who, int a, int fast) {
     if(fast) boot_begin();
     fault = f; at_ms = a; ms += (uint64_t)a * 5; armed_ = 1; q.sent = 0; t0 = ms;
     if(!(j = setjmp(out))) {
-        if(f >= INIT_NEVER) cdrom_reinit();
+        early = f >= EARLY;
+        if(early) cdrom_exec_cmd_timed(CMD_INIT, NULL, 10000); else if(f >= INIT_NEVER) cdrom_reinit();
+        early = 0;
         for(int twice = 0; twice < 2; twice++) {        /* the read after it has to be right, too */
             memset(buf, 0xee, sizeof(buf)); thd_current = &th[who]; r = -9;
             /* the others ask again; the main thread waits for the disc */
@@ -128,6 +130,7 @@ static result one_case(int f, int mode, int who, int a, int fast) {
             if(r != ERR_OK || wrong || (f == SLOW && q.sent != 1 + twice + fast)) good = 0;
         }
     } else good = 0;
+    early = 0;
     return (result){ good, (int)(ms - t0), q.sent, r, j, wrong };
 }
 int main(int argc, char **argv) {

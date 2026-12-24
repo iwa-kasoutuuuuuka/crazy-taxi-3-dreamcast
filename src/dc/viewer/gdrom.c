@@ -27,16 +27,23 @@ int __wrap_cdrom_read_toc(CDROM_TOC *t, bool high) {
 #define LIMIT      20000                                /* ms, and 4 for every sector: 0.5 MB/s */
 #define LIMIT_FAST 5000                                 /* while the fast start runs: the old order is quicker than waiting on */
 #define LIMIT_INIT 8000                                 /* and the second for the reset: KallistiOS gives up after 10 s, breaks off with its lock held, which takes the lock again, and hangs */
-static volatile uint32_t cmd, since, limit, end_cmd; static volatile int broken, was_reset, end_r; static int32_t end_st[4];
+static volatile uint32_t cmd, since, limit, end_cmd, seen_ms, turns; static volatile int broken, was_reset, end_r; static int32_t end_st[4];
 uint32_t __real_syscall_gdrom_send_command(uint32_t c, void *p);
 uint32_t __wrap_syscall_gdrom_send_command(uint32_t c, void *p);
 int __real_syscall_gdrom_check_command(uint32_t h, int32_t st[4]);
 int __wrap_syscall_gdrom_check_command(uint32_t h, int32_t st[4]);
+/* the first command comes before main() with interrupts off: the clock of KallistiOS then runs through the same second again and again */
+static uint32_t clock_ms(void) {
+    uint32_t t = (uint32_t)timer_ms_gettime64(), s = seen_ms;
+    if(t < s && s - t > 500) turns += 1000;             /* less: an interrupt has looked meanwhile */
+    seen_ms = t;
+    return t + turns;
+}
 uint32_t __wrap_syscall_gdrom_send_command(uint32_t c, void *p) {
     cmd = end_cmd = 0;                                  /* the numbers begin again after a reset */
     uint32_t h = __real_syscall_gdrom_send_command(c, p);
     if((int)h > 0) {
-        broken = 0; since = (uint32_t)timer_ms_gettime64();
+        broken = 0; since = clock_ms();
         limit = c == CMD_INIT ? LIMIT_INIT : (boot_fast() ? LIMIT_FAST : LIMIT) + (c == CMD_DMAREAD || c == CMD_PIOREAD ? 4 * ((const uint32_t *)p)[1] : 0);
         cmd = h;
     }
@@ -45,7 +52,7 @@ uint32_t __wrap_syscall_gdrom_send_command(uint32_t c, void *p) {
 int __wrap_syscall_gdrom_check_command(uint32_t h, int32_t st[4]) {      /* also in the interrupt */
     const int mine = h && h == cmd;
     if(mine) {
-        uint32_t t = (uint32_t)timer_ms_gettime64() - since;
+        uint32_t t = clock_ms() - since;
         if(t > 3000) crash_patience(30);                /* this wait has its own end */
         if(!broken && t > limit) { broken = 1; boot_slow("NO ANSWER FROM THE DRIVE"); syscall_gdrom_abort_command(h); syscall_gdrom_exec_server(); }
         else if(broken == 1 && t > limit + 1000) { broken = 2; was_reset = 1; syscall_gdrom_reset(); syscall_gdrom_init(); }
