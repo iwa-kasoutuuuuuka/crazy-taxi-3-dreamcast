@@ -16,4 +16,4 @@ typedef pthread_mutex_t mutex_t; typedef pthread_cond_t condvar_t; typedef uint3
 enum { ERR_OK = 0, ERR_SYS = 1, CDROM_READ_PIO = 0, CDROM_READ_DMA = 1 };
 typedef struct { int x; } CDROM_TOC;
 int cdrom_reinit(void); int cdrom_read_toc(CDROM_TOC *t, bool high); uint32 cdrom_locate_data_track(CDROM_TOC *t);
-void thd_sleep(int ms); void *thd_create(bool d, void *(*f)(void *), void *a); uint64_t timer_ms_gettime64(void);
+void thd_sleep(int ms); void *thd_create(bool d, void *(*f)(void *), void *a); uint64_t timer_ms_gettime64(void); uint64_t timer_us_gettime64(void);

@@ -131,6 +131,15 @@ def gains(z,pk,zo,c,F=415.692):
             w=D@f; o=(np.abs(D@r)*F<=w*320+r_*mx)&(np.abs(D@u)*F<=w*240+r_*my)&(r_*F>=.5*w)&(w+r_>=4)&(w-r_<=lim); a=mv[o].sum(); b=mv[o&v].sum()
             W[q]=np.maximum(W[q],(a,b))
     return W
+def fewer(w,n,v,most=254):
+    """w: patterns (flags of the meshes of a chunk), n: levels that use each, v: vertices of each mesh -> number of the new pattern of each, new patterns: at most so many, joined where that sends least more"""
+    to=np.arange(len(w)); w=w.copy(); n=n.astype(float); v=v.astype(float); c=w@v; live=np.ones(len(w),bool)
+    def row(a): r=((w|w[a])@v); r=(r-c)*n+(r-c[a])*n[a]; r[~live]=np.inf; r[a]=np.inf; return r
+    if len(w)>most:
+        R=np.array([row(a) for a in range(len(w))])
+        while live.sum()>most:
+            a,b=np.unravel_index(R.argmin(),R.shape); w[a]|=w[b]; n[a]+=n[b]; c[a]=w[a]@v; live[b]=False; to[to==b]=a; R[b]=np.inf; R[:,b]=np.inf; R[a]=row(a); R[:,a]=R[a]
+    k=np.cumsum(live)-1; return k[to],w[live]
 def encode(z,W,pk,zo,out,tol=1.1,plus=300,need=15000,save=1500,extra=200):
     C=z["cell"]; S=float(z["S"]); first=np.r_[0,np.nonzero(np.diff(pk.cm))[0]+1]
     keep=(W[:,0]>need)&(W[:,0]-W[:,1]>save); M=np.zeros((len(C),pk.nm),bool)
@@ -169,6 +178,12 @@ def encode(z,W,pk,zo,out,tol=1.1,plus=300,need=15000,save=1500,extra=200):
                 store[(2*size,)+g]=nxt[g]
         cur=nxt; size*=2
     ids=sorted(set(use.values())); print("cells kept",keep.sum(),"of",len(C),"squares",len(use),"after merging",len(ids),"mean meshes %.0f"%np.mean([l[2].sum() for i in ids for l in store[i]]))
+    for c in range(pk.n):                                       # a byte names the pattern: never more than 254 of them
+        a,b=pk.mfirst[c],pk.mfirst[c+1]; L=[l for i in ids for l in store[i]]
+        w,inv,n=np.unique(np.array([l[2][a:b] for l in L]),axis=0,return_inverse=True,return_counts=True)
+        if len(w)>254:
+            to,w=fewer(w,n,mv[a:b])
+            for l,j in zip(L,to[inv.ravel()]): l[2][a:b]=w[j]
     pat=[{} for _ in range(pk.n)]; pb=[bytearray() for _ in range(pk.n)]; lists=bytearray(); lev=[]; at={}
     for i in ids:
         at[i]=len(lev)+1

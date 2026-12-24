@@ -165,6 +165,33 @@ int pedsVisible(const Peds *p, const PedInput *in, PedDraw *out, int max) {
     }
     return n;
 }
+/* 0x1B4478: 2人の場所、0x1B4538: コートの中心(半径 150)、高さは全部 932 */
+static const int16_t pairAt[PAIRS][4] = {{-8602,1076,-8552,1299},{-8388,1135,-8427,1239},{-8262,1072,-8238,1295},{-8067,1092,-8101,1302},{-8596,1481,-8548,1638},{-8385,1455,-8439,1668},{-8270,1453,-8229,1640},{-8114,1477,-8054,1650}};
+static const int16_t pairMid[PAIRS][2] = {{-8570,1190},{-8410,1190},{-8250,1190},{-8090,1190},{-8570,1560},{-8410,1560},{-8250,1560},{-8090,1560}};
+static const uint32_t pairM[4][2] = {{0x20948,0x202A0},{0x2152C,0x202A0},{0x202A0,0x2152C},{0x202A0,0x20948}};     /* 0x1F8D34 */
+static void pairSet(PedPair *q, int i) { q->t = 30 * (i & 1); q->phase = i / 2 & 3; q->motion[0] = pairM[q->phase][0]; q->motion[1] = pairM[q->phase][1]; }     /* 0x8A530 */
+void pairsInit(PedPair p[PAIRS]) { int i; for (i = 0; i < PAIRS; i++) pairSet(&p[i], i); }
+void pairsStep(PedPair p[PAIRS], const PrpVec *c, const PrpVec *v, int (*seen)(const float *, float)) {      /* 0x8A640 */
+    int i;
+    for (i = 0; i < PAIRS; i++) {
+        PedPair *q = &p[i]; const int16_t *a = pairAt[i]; float x = (float)pairMid[i][0], z = (float)pairMid[i][1];
+        if (q->phase == -1) { if (++q->t > 60) q->phase = -2; continue; }
+        if (q->phase < 0) { float m[3] = {x, 932.f, z}; if (!seen(m, 1.f)) pairSet(q, i); continue; }
+        if (++q->t == 60) { q->t = 0; q->phase = (q->phase + 1) & 3; q->motion[0] = pairM[q->phase][0]; q->motion[1] = pairM[q->phase][1]; }
+        x = c->x + 30.f*v->x - x; z = c->z + 30.f*v->z - z; if (!(x*x + z*z < 22500.f)) continue;
+        q->motion[0] = c->x - (float)a[0] > 0 ? 0x254FC : 0x2429C; q->motion[1] = c->x - (float)a[2] < 0 ? 0x254FC : 0x2429C;     /* 0x1B45B8 */
+        q->t = 0; q->phase = -1;
+    }
+}
+int pairsVisible(const PedPair p[PAIRS], const PrpVec *cam, float far, PedDraw *o, int max) {
+    int i, k, n = 0;
+    for (i = 0; i < 2*PAIRS && n < max; i++) {
+        PrpVec t; float x, z; if (p[i/2].phase < -1) continue;
+        k = i & 1; t.x = (float)pairAt[i/2][2*k]; t.y = 932.f; t.z = (float)pairAt[i/2][2*k + 1]; x = t.x - cam->x; z = t.z - cam->z; if (x*x + z*z > far*far) continue;
+        memset(&o[n], 0, sizeof o[n]); turn(o[n].m, 0, k ? 1.f : -1.f, &t); o[n].type = 15 + (k ? 0 : i/2 & 1); o[n].motion = p[i/2].motion[k]; o[n].time = (float)p[i/2].t; o[n].chunk = PRP_NOCHUNK; o[n].flags = (uint8_t)(i << 2); n++;
+    }
+    return n;
+}
 void pedShadow(const PedDraw *d, float hx, float hz, float m[4][3]) {       /* 0x741DC..0x74262 */
     float k = 1.f / sqrtf(d->slope.x*d->slope.x + d->slope.z*d->slope.z); int i;
     m[0][0] = d->slope.x; m[0][1] = d->slope.y; m[0][2] = d->slope.z; m[1][0] = 0; m[1][1] = 1.f; m[1][2] = 0; m[2][0] = -k*d->slope.z; m[2][1] = 0; m[2][2] = k*d->slope.x;

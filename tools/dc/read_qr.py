@@ -1,6 +1,6 @@
 """Photos of the QR codes of diag.c (L+R+down, or the 4th picture of the red screen) -> tables. docs/DIAG.md
 usage: read_qr.py PHOTO_OR_FOLDER_OR_TEXT...  [--text]     jpg, png ..., or .txt with what a phone made of a code, several codes in one file are fine; - = text from the keyboard or a pipe
-needs opencv-python-headless or zxing-cpp (better: both), only for pictures.   --text = only what the codes say"""
+needs opencv-python-headless or zxing-cpp (better: both) or pymupdf with Pillow and numpy, only for pictures.   --text = only what the codes say"""
 import sys, os, re, glob
 def readers():
     r = []
@@ -15,6 +15,15 @@ def readers():
             return [x for x in t if x] if ok else []
         r.append(cv)
     except ImportError: pass
+    if not r:
+        try:                                # the same reader as zxing-cpp is inside MuPDF
+            import pymupdf, numpy as np; from pymupdf import mupdf as mu
+            def mp(im):
+                try: t = mu.fz_decode_barcode_from_pixmap2(pymupdf.Pixmap(pymupdf.csGRAY, im.shape[1], im.shape[0], np.ascontiguousarray(im).tobytes(), 0).this, 0)[0]
+                except Exception: return []
+                return [t] if t else []
+            r.append(mp)
+        except (ImportError, AttributeError): pass
     return r
 def tries(fn):                              # the picture as it is, then smaller, softer (lines of the TV, moire) and with more contrast
     import numpy as np
@@ -37,10 +46,10 @@ def tries(fn):                              # the picture as it is, then smaller
         for side in (2000, 1400, 1000, 700):
             s = im.copy(); s.thumbnail((side, side)); yield np.asarray(s)
             for b in (1, 2, 3): yield np.asarray(s.filter(ImageFilter.GaussianBlur(b)))
-def codes_of(fn, R):
+def codes_of(fn, R, first="CT3 "):
     for im in tries(fn):
         for r in R:
-            t = [x for x in r(im) if x.startswith("CT3 ")]
+            t = [x for x in r(im) if x.startswith(first)]
             if t: return t
     return []
 def split(text):                            # text with several codes in it

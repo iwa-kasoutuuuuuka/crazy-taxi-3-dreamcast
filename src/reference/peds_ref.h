@@ -49,6 +49,12 @@ int  pedsVisible(const Peds *p, const PedInput *in, PedDraw *out, int max);     
 void pedShadow(const PedDraw *d, float hipX, float hipZ, float m[4][3]);        /* 影の行列。hip = 動きの CH 0, 2 */
 int  pedsRegionAt(const Peds *p, const PrpVec *at);              /* 0x2E2E0: 場所の地区、-1 = 無し */
 int  pedsSeen(const Peds *p, int region);                       /* 1 = 車の居る地区か、そこから見える地区 */
+/* WEST COAST の丘のテニスコート 8 面で打ち合う 2 人組 (0x8A620 0x8A530 0x8A640)。上の表とは別で、いつも居る */
+enum { PAIRS = 8 };
+typedef struct { int32_t t, phase; uint32_t motion[2]; } PedPair;               /* +48 +4C +38。phase 0..3 = 打つ、-1 = よけている、-2 = 居ない */
+void pairsInit(PedPair p[PAIRS]);
+void pairsStep(PedPair p[PAIRS], const PrpVec *car, const PrpVec *vel, int (*seen)(const float c[3], float r));     /* seen: 1 = カメラに入っている */
+int  pairsVisible(const PedPair p[PAIRS], const PrpVec *cam, float far, PedDraw *out, int max);       /* far より近い人。元に距離の限りは無い */
 extern const uint32_t pedMotion[20];                            /* 0..15 待機(1A3C00)、16..19 よける(1A3C40) */
 /* 部品(検査用) */
 void pedsRegion(Peds *p, const PrpVec *car);

@@ -42,6 +42,9 @@ static int data_words(int v, int l) { return all_words(v) - CHECK[l][v - 1] * BL
 static int head_bits(int v) { return v < 10 ? 12 : 20; }        /* mode and length */
 static int room(int v, int l) { return data_words(v, l) - (head_bits(v) + 7) / 8; }
 int qr_room(int v) { return room(v, 0); }
+/* capital letters, digits and a few signs only (8.4.3): two of them in 11 bits instead of 16 */
+static int small(char c) { static const char set[] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:"; const char *p = c ? strchr(set, c) : 0; return p ? (int)(p - set) : -1; }
+static int fits(int v, int l, int len, int dense) { return dense ? 4 + (v < 10 ? 9 : 11) + len / 2 * 11 + (len & 1) * 6 <= data_words(v, l) * 8 : len <= room(v, l); }
 
 /* ---- check words (8.5): GF(256) with 0x11d */
 static uint8_t mul(uint8_t a, uint8_t b) { int r = 0; for(int i = 7; i >= 0; i--) { r = r << 1 ^ (r >> 7) * 0x11d; if(b >> i & 1) r ^= a; } return (uint8_t)r; }
@@ -126,22 +129,25 @@ static int penalty(void) {
 
 int qr_make(const char *text, int len, int max_ver) {
     static uint8_t data[BYTES], gen[30], chk[30];
-    int v = 1, l = 0, n = 0;
+    int v = 1, l = 0, n = 0, dense = len > 0;
     side = 0;
+    for(int i = 0; i < len && dense; i++) dense = small(text[i]) >= 0;
     if(max_ver > QR_MAX_VER) max_ver = QR_MAX_VER;
-    while(v <= max_ver && room(v, 0) < len) v++;
-    if(v > max_ver || len < 0) return 0;
-    while(l < 2 && room(v, l + 1) >= len) l++;                          /* what is left over makes it stronger */
+    if(len < 0) return 0;
+    while(v <= max_ver && !fits(v, 0, len, dense)) v++;
+    if(v > max_ver) return 0;
+    while(l < 2 && fits(v, l + 1, len, dense)) l++;                          /* what is left over makes it stronger */
     qr_level = l + 1; side = 17 + 4 * v;
-    /* mode 4, length, text, end, filling (8.4) */
+    /* mode 4 or 2, length, text, end, filling (8.4) */
     int total = data_words(v, l), k = CHECK[l][v - 1], blocks = BLOCKS[l][v - 1];
     memset(data, 0, sizeof(data));
 #define BIT(on) do { if(on) data[n >> 3] |= (uint8_t)(0x80 >> (n & 7)); n++; } while(0)
-    for(int i = 3; i >= 0; i--) BIT(4 >> i & 1);
-    for(int i = head_bits(v) - 5; i >= 0; i--) BIT(len >> i & 1);
-    for(int c = 0; c < len; c++) for(int i = 7; i >= 0; i--) BIT((uint8_t)text[c] >> i & 1);
+    for(int i = 3; i >= 0; i--) BIT((dense ? 2 : 4) >> i & 1);
+    for(int i = dense ? v < 10 ? 8 : 10 : head_bits(v) - 5; i >= 0; i--) BIT(len >> i & 1);
+    if(dense) for(int c = 0; c < len; c += 2) { int two = c + 1 < len, w = two ? small(text[c]) * 45 + small(text[c + 1]) : small(text[c]); for(int i = two ? 10 : 5; i >= 0; i--) BIT(w >> i & 1); }
+    else for(int c = 0; c < len; c++) for(int i = 7; i >= 0; i--) BIT((uint8_t)text[c] >> i & 1);
 #undef BIT
-    n = (n + 4 + 7) >> 3;
+    n = (n + 4 + 7) >> 3; if(n > total) n = total;
     for(int i = 0; n < total; i++) data[n++] = i & 1 ? 0x11 : 0xec;
     /* generator: (x - 1)(x - 2)(x - 4)... without its first 1 */
     memset(gen, 0, sizeof(gen)); gen[k - 1] = 1;

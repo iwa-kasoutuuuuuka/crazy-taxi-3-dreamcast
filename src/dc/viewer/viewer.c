@@ -65,11 +65,15 @@ static void big_free(void *p);
 #include "props_ref.h"
 #include <malloc.h>
 
-#define VBUF_BYTES   (1077 * 1024)  /* most ever stored: 925 KB in 13 hours of play, docs/SOAK.md */
-#define CAP_OP       32000          /* TA vertices (32 B) allowed after each list */
-#define CAP_PT       34000
-#define CAP_TR       35000
-#define CAP_HARD     36000          /* VBUF_BYTES / 32 minus a margin */
+#define VBUF_BYTES   (1077 * 1024)  /* most ever stored: 943 KB of 1,077 in the regression runs */
+/* What is sent has 32 bytes for every vertex, what the chip stores of it is less: 24 for a vertex, 12 for up to 6 triangles, nothing for headers and what is beside the screen. At most
+ * 27.8 for each one sent in the 13,000 places that were measured (docs/GPU.md 12): 27.8 * (CAP_HARD + 600 for the effects + 600 for the display) < VBUF_BYTES */
+#define CAP_OP       36000          /* TA vertices allowed after each list */
+#define CAP_PT       37400
+#define CAP_TR       38000
+#define CAP_HARD     38400
+#define ROOM_LESS    36500          /* the far edge of a city comes nearer from here on, and goes back below the second one */
+#define ROOM_MORE    35000
 #define RAM_BUDGET   (4 * 1024 * 1024 + (cx_own() ? 0 : hd.reserved[1]))        /* + what the light data of a city takes (tools/look/city_light.py) */
 #define NEAR_W       4.0f
 #define MAX_VERTS    8192
@@ -83,7 +87,6 @@ KOS_INIT_FLAGS(INIT_DEFAULT);
 #define dr      cd_dr
 #define cull_mode cd_cull
 
-typedef struct { float x, y, iz, w; } tv_t;             /* w <= NEAR_W: x,y are not divided */
 typedef struct { uint8_t *data; int state; } slot_t;    /* 0 empty, 1 loading, 2 ready, 3 failed */
 
 static ctpk_header_t hd;
@@ -105,7 +108,7 @@ static int cx_rule(int r) { return cx_now >= 0 && cx_stage(cx_now)->rule == r; }
 static int cx_falls(void) { return cx_now >= 0 && cx_stage(cx_now)->stage == 3; }      /* 1-D: cars fall from the sky */
 static float (*path)[3];
 static int npath; static float path_jump;                /* 1 / the longest way in x between a point of path[] and the fourth after it */
-static tv_t tv[MAX_VERTS] __attribute__((aligned(32)));
+static ctpk_vertex_t tinted[MAX_VERTS] __attribute__((aligned(32)));      /* the vertices of a mesh with the colours of this place, draw_mesh() */
 static size_t resident;
 static int failed_reads;
 static float eye[3], fwd[3], rgt[3], upv[3], far_dist;
@@ -158,7 +161,7 @@ static void read_pass(void);
 static void read_voice(void);
 static void *rp_file;                                   /* further down */
 static volatile int late_go;                            /* what the player does not miss in the first seconds of a drive is read during the countdown, a piece at a time */
-static int late_work(void) { return bigscreen_more(0) || (!rp_file && sound_voices_more(0)); }      /* the replays on the disc need their memory and the drive for the next scenes, and nobody speaks there */
+static int late_work(void) { return stage_sound_more(0) || bigscreen_more(0) || (!rp_file && sound_voices_more(0)); }      /* the replays on the disc need their memory and the drive for the next scenes, and nobody speaks there */
 static void *io_thread(void *p) {
     (void)p;
     for(;;) {
@@ -170,7 +173,7 @@ static void *io_thread(void *p) {
         read_land();
         sound_io(read_voice);
         int c = io_chunk;
-        if(late_go) { if(c < 0 && !bigscreen_more(1)) sound_voices_more(1); late_go = 0; }
+        if(late_go) { if(c < 0) { if(stage_sound_more(0)) stage_sound_more(1); else if(!bigscreen_more(1)) sound_voices_more(1); } late_go = 0; }
         if(c < 0) continue;
         int ok = read_at(join_from, join_buf, join_to - join_from);
         for(int k = 0; k < join_n; k++) {
@@ -651,6 +654,7 @@ static int cxl_on;                                      /* 1-H */
 
 #define WIDE (415.692f / cd_focal)                      /* 1 at the normal angle of view, less through a long lens */
 static float cur_scale;                                 /* chunk units -> world of the loaded matrix */
+static const ctpk_mesh_t *last_mesh;    /* the mesh of the last header */
 static uint32_t last_head[4];           /* same state again: no new header. Cleared by load_matrix(), so other drawing in between does no harm */
 /* world = v * scale * rot + pos (row vectors) */
 CD_NEAR static void load_matrix(const float rot[3][3], const float *pos, float s) {
@@ -726,6 +730,8 @@ static inline uint32_t log2of(uint32_t p) { union { float f; uint32_t u; } k = {
 CD_NEAR static void send_header(const ctpk_mesh_t *m) {
     static const uint32_t lists[3] = { 0, 4, 2 };       /* OP, PT, TR */
     uint32_t h1, h3 = 0, *h;
+    if(m == last_mesh && last_head[0] && !mul_on) return;
+    last_mesh = m;
     int t = m->texture != CTPK_NO_TEXTURE;
     uint32_t tsp = (uint32_t)m->src_blend << 29 | (uint32_t)m->dst_blend << 26 | 2u << 22 | (uint32_t)(m->uv_mode & 15) << 15 | (uint32_t)m->tex_env << 6;
     if(m->list != CTPK_LIST_OP) tsp |= 1u << 20;
@@ -759,44 +765,71 @@ static int draw_direct(const ctpk_chunk_t *c, const ctpk_mesh_t *m) {
     return 1;
 }
 
+static inline cv_t corner(const ctpk_vertex_t *p, float us, float vs) {
+    float x = p->x, y = p->y, z = p->z, w = 1.0f;
+    mat_trans_nodiv(x, y, z, w);
+    return (cv_t){ x, y, w, p->u * us, p->v * vs, argb(p) };
+}
+/* a strip that reaches behind the near plane: what lies in front stays a strip, only the triangles across the plane are cut.  A strip begins with an even triangle, for the winding */
+static __attribute__((noinline)) void cut_strip(const ctpk_vertex_t *vb, const uint16_t *ix, int n, float us, float vs, float zk) {
+    cv_t t[3];                                          /* the last three corners, i at t[i % 3] */
+    int open = 0;
+    for(int i = 0; i < n; i++) {
+        t[i % 3] = corner(&vb[ix[i] & CTPK_INDEX_MASK], us, vs);
+        if(i < 2) continue;
+        const cv_t *a = &t[(i - 2) % 3], *b = &t[(i - 1) % 3], *c = &t[i % 3];
+        if(a->w > NEAR_W && b->w > NEAR_W && c->w > NEAR_W && (open || !(i & 1))) {
+            if(!open) {
+                if(sent + n > CAP_HARD) return;
+                put(PVR_CMD_VERTEX, a->X / a->w, a->Y / a->w, zk / a->w, a->u, a->v, a->c); put(PVR_CMD_VERTEX, b->X / b->w, b->Y / b->w, zk / b->w, b->u, b->v, b->c);
+            }
+            open = i + 1 < n && corner(&vb[ix[i + 1] & CTPK_INDEX_MASK], us, vs).w > NEAR_W;
+            put(open ? PVR_CMD_VERTEX : PVR_CMD_VERTEX_EOL, c->X / c->w, c->Y / c->w, zk / c->w, c->u, c->v, c->c);
+            continue;
+        }
+        cv_t q[3] = { i & 1 ? *b : *a, i & 1 ? *a : *b, *c };
+        clip_tri(q, zk);
+    }
+}
 CD_NEAR static void draw_mesh(const ctpk_chunk_t *c, const ctpk_mesh_t *m) {
     if(c->magic != CTPK_READY_MAGIC) cd_ready_chunk((ctpk_chunk_t *)c);
     odd = li_on && (m->flags & CTPK_MESH_LIT) && !m->reserved;
     if((!mul_on || m->reserved) && !odd && draw_direct(c, m)) return;
     const ctpk_vertex_t *vb = (const ctpk_vertex_t *)((const uint8_t *)c + c->vertex_offset) + m->first_vertex;
     const uint16_t *ix = (const uint16_t *)((const uint8_t *)c + c->index_offset) + m->first_index, *end = ix + m->index_count;
-    int n = m->vertex_count, near = 0;
+    int n = m->vertex_count;
     float us = m->u_scale, vs = m->v_scale, zk = 1.0f + m->z_bias * 0.0004f;
     if(n > MAX_VERTS) { dropped++; return; }
-    for(int i = 0; i < n; i++) {
-        register float x __asm__("fr12") = vb[i].x, y __asm__("fr13") = vb[i].y, z __asm__("fr14") = vb[i].z, w __asm__("fr15") = 1.0f;
-        mat_trans_nodiv(x, y, z, w);
-        tv[i].w = w;
-        if(w > NEAR_W) { float q = 1.0f / w; tv[i].x = x * q; tv[i].y = y * q; tv[i].iz = q * zk; }
-        else { near++; tv[i].x = x; tv[i].y = y; }
-    }
-    if(near == n) return;
-    send_header(m);
-    tris += m->triangle_count;
-    if(!near) {
-        for(; ix < end; ix++) {
-            int k = *ix & CTPK_INDEX_MASK;
-            put((*ix & CTPK_STRIP_END) ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX, tv[k].x, tv[k].y, tv[k].iz, vb[k].u * us, vb[k].v * vs, argbx(&vb[k]));
+    if(!m->index_count) return;
+    if((mul_on && !m->reserved) || odd) {               /* first the colours, then like all the others */
+        uint32_t was = argb(vb), now;
+        lit = m->reserved != 0; now = argbx(vb);
+        for(int i = 0; i < n; i++) {
+            const ctpk_argb_t *q = (const ctpk_argb_t *)&vb[i]; ctpk_argb_t *o = (ctpk_argb_t *)&tinted[i];
+            if(argb(&vb[i]) != was) { was = argb(&vb[i]); now = argbx(&vb[i]); }
+            o[0] = q[0]; o[1] = q[1]; o[2] = q[2]; CTPK_ARGB(&tinted[i]) = now;
         }
-        return;
+        vb = tinted;
     }
-    for(int s = 0; ix < end; ix++) {
-        if(++s >= 3) {
-            cv_t t[3];
-            for(int j = 0; j < 3; j++) {
-                int k = ix[j - 2] & CTPK_INDEX_MASK, d = (s & 1) ? j : (j == 0 ? 1 : j == 1 ? 0 : 2);
-                float q = tv[k].w > NEAR_W ? tv[k].w : 1.0f;
-                t[d].X = tv[k].x * q; t[d].Y = tv[k].y * q; t[d].w = tv[k].w;
-                t[d].u = vb[k].u * us; t[d].v = vb[k].v * vs; t[d].c = argbx(&vb[k]);
-            }
-            clip_tri(t, zk);
-        }
-        if(*ix & CTPK_STRIP_END) s = 0;
+    float x = m->center[0], y = m->center[1], z = m->center[2], w = 1.0f;
+    mat_trans_nodiv(x, y, z, w);
+    if(w - m->radius * cur_scale > NEAR_W) { send_header(m); tris += m->triangle_count; cd_indexed(vb, ix, m->index_count, us, vs, zk, 0, 0); return; }
+    const uint16_t *from = ix;                          /* strips wholly in front, still to be sent */
+    int head = 0;
+    while(ix < end) {
+        const uint16_t *s = ix;
+        int front = 0, k;
+        do { const ctpk_vertex_t *p = &vb[*ix & CTPK_INDEX_MASK]; x = p->x; y = p->y; z = p->z; w = 1.0f; mat_trans_nodiv(x, y, z, w); front += w > NEAR_W; } while(!(*ix++ & CTPK_STRIP_END) && ix < end);
+        k = (int)(ix - s);
+        if(front == k) continue;
+        if((front || s > from) && !head) { head = 1; send_header(m); tris += m->triangle_count; }
+        if(s > from && sent + (s - from) <= CAP_HARD) cd_indexed(vb, from, (int)(s - from), us, vs, zk, 0, 0);
+        from = ix;
+        if(front) cut_strip(vb, s, k, us, vs, zk);
+    }
+    if(end > from) {
+        if(!head) { send_header(m); tris += m->triangle_count; }
+        if(sent + (end - from) <= CAP_HARD) cd_indexed(vb, from, (int)(end - from), us, vs, zk, 0, 0);
     }
 }
 
@@ -856,6 +889,10 @@ static ctpk_texture_t *ttex;
 static pvr_ptr_t *ttx;
 static uint32_t *ttcw;                  /* texture number -> TCW word */
 static uint32_t ttexn, tseed = 1;
+static uint32_t round_seed(void);
+#ifndef ROUND_SEED_CX
+#define ROUND_SEED_CX 2
+#endif
 static const ctpk_dir_t *tdir;
 static int ntcar;
 static struct { const ctpk_dir_t *d; int lists; TfPart p; float at[3]; } tpart[160];     /* lists: bit 0 opaque, 1 punch-through, 2 translucent: spares two of three looks at the chunk */
@@ -863,6 +900,8 @@ static uint8_t tfind[256];              /* model id -> 1 + place in tdir */
 #define TFIND(id) (((id) * 0x9E3779B1u) >> 24)
 static int ntpart;
 
+static uint32_t tcar_from; static int tcar_parts;       /* where the shapes begin in trafcar.pak, how many of them SMALL APPLE takes */
+static uint32_t traffic_needs(int city) { return tcar && ntcar && (city >= 0 && city < 2 ? ntcar > tcar_parts : ntcar == tcar_parts) ? tcar_from : 0; }       /* so much from the beginning: only the textures, if the shapes are still there. 0 = all of it */
 static void load_traffic(int city) {
     static const char *fn[3] = { "/cd/ac.trf", "/cd/lv.trf", "/cd/sa.trf" };
     ctpk_header_t h;
@@ -887,7 +926,7 @@ static void load_traffic(int city) {
                 if(ok && !tcar_mem) tcar_mem = memalign(32, full - h.chunk_data_offset);       /* for all of them, once: after SMALL APPLE there was no piece of 0.8 MB left, and no traffic */
                 ok = ok && (tcar = tcar_mem) && read_at(h.chunk_data_offset, tcar, end - h.chunk_data_offset);
                 for(uint32_t i = 0; ok && i < use; i++) d[i].offset -= h.chunk_data_offset;
-                tdir = d; ntcar = ok ? use : 0;
+                tdir = d; ntcar = ok ? use : 0; tcar_from = h.chunk_data_offset; tcar_parts = (int)h.reserved[0];
                 memset(tfind, 0, sizeof(tfind));
                 for(int i = 0; i < ntcar; i++) { uint32_t q = TFIND(d[i].id); while(tfind[q]) q = (q + 1) & 255; tfind[q] = i + 1; }
             }
@@ -1005,7 +1044,7 @@ static int load_pack(pack_t *p, const char *fn) {
 }
 
 /* ---- people and street furniture */
-#define PEOPLE 20
+#define PEOPLE 32
 static pack_t prp, pedpak;                              /* xx.prp: props and distant people; peds.pak: figures w25..w43 */
 static ct_motions pedmots;
 static ct_char figure[20];
@@ -1056,6 +1095,8 @@ static CxObjs cxobj;                                    /* the moving things of 
 static uint32_t cx_seed;                                /* theirs */
 static CxCam batcam;                                    /* 1-B: the ball is watched from beside the home base */
 static struct { float c[4]; int on; } thing_c[sizeof(thing) / sizeof(thing[0])];
+static PedPair tennis[PAIRS];                           /* 0x24698: the courts on the hill of WEST COAST, in every game there */
+static int tennis_on(void);
 static void add_thing(int chunk, float m[4][3]);
 static void collect_cx(void) {
     const float back[3] = { -fwd[0], -fwd[1], -fwd[2] };
@@ -1124,19 +1165,36 @@ static void collect_bus(ct_mtx node[][CT_NODES]) {
 /* what burns in this picture: size 4..6, 333a0 */
 static float bonfire[4][4];
 static int nbonfire;
+static uint8_t far_man[PEOPLE];                         /* too far for the strings of the racket, 4 pixels wide and translucent */
 static void collect_people(void) {
     static PedDraw pd[PED_MAX];
     static PropDraw qd[PROP_MAX];
     static ct_mtx node[PEOPLE][CT_NODES];               /* the parts point into it */
-    nthing = npeople = nbonfire = 0;
+    nthing = npeople = nbonfire = 0; memset(far_man, 0, sizeof(far_man));
     if(!prp.mem) return;
     collect_cx();
-    int n = drive_ped_view(pd, PED_MAX);
+    static ct_mtx tnode[2 * PAIRS][CT_NODES];           /* the tennis players: their last pose, see below */
+    static struct { float t; uint32_t mot; uint8_t sel[2]; } tpose[2 * PAIRS];
+    static unsigned tick;
+    int n = drive_ped_view(pd, PED_MAX), n0 = n;
+    tick++;
+    if(tennis_on()) { const PrpVec e = { eye[0], eye[1], eye[2] }; n += pairsVisible(tennis, &e, 1000.0f, pd + n, PED_MAX - n);
+        for(int i = n0, j = n0; i < n; i++) if(pd[i].type == 15) { const PedDraw t = pd[i]; pd[i] = pd[j]; pd[j++] = t; } }      /* one kind after the other, see draw_people */
     for(int i = 0; i < n; i++) {
         PedDraw *d = &pd[i];
         if(d->flags & PED_BILLBOARD) { if(d->chunk != PRP_NOCHUNK) add_thing(d->chunk, d->m); continue; }
         const ct_motion *m = ct_motion_find(&pedmots, d->motion);
         if(npeople >= PEOPLE || d->type < 0 || d->type >= 20 || !figure[d->type].f || !m || !in_view(d->m[3], 30.0f)) continue;
+        if(i >= n0) {
+            /* a player farther than 300 (where the original turns pedestrians into boards) moves in every second picture, half of them in each: 30 pixels high there */
+            const int q = d->flags >> 2; float ch[CT_MAX_CH], e[3] = { d->m[3][0] - eye[0], d->m[3][1] - eye[1], d->m[3][2] - eye[2] }; const float far2 = dot(e, e);
+            if(far2 < 300.0f * 300.0f || ((unsigned)q + tick) & 1 || tpose[q].mot != d->motion || fabsf(tpose[q].t - d->time) > 2.0f) {
+                const int k = ct_motion_eval(&pedmots, m, d->time, CT_MAX_CH, ch);
+                ct_pose(ch, k, CT_RIG_FK39, (const ct_mtx *)d->m, tnode[q]); ct_hands(ch, k, tpose[q].sel); tpose[q].mot = d->motion; tpose[q].t = d->time;
+            }
+            far_man[npeople] = far2 > 400.0f * 400.0f;
+            nppart[npeople] = ct_char_parts(&figure[d->type], (const ct_mtx *)tnode[q], tpose[q].sel, 0xffff, ppart[npeople]); npeople++; continue;
+        }
         float ch[CT_MAX_CH], sm[4][3];
         uint8_t sel[2];
         int k = ct_motion_eval(&pedmots, m, d->time, CT_MAX_CH, ch);
@@ -1174,13 +1232,17 @@ static void draw_people(int l) {
     mul_on = 0;
     if(!pedpak.mem) return;
     cur_tex = pedpak.tex; cur_tx = pedpak.addr;
-    for(int i = 0; i < npeople; i++) for(int j = 0; j < nppart[i]; j++) {
-        ct_mtx t;
-        const ctpk_chunk_t *c = ppart[i][j].chunk;
-        const ctpk_mesh_t *m = (const ctpk_mesh_t *)(c + 1);
-        if(!(l == CTPK_LIST_OP ? c->op_count : l == CTPK_LIST_PT ? c->pt_count : c->tr_count)) continue;
-        ct_part_matrix(&ppart[i][j], t); load_matrix((const float (*)[3])t, t[3], 1.0f);
-        for(int q = 0; q < c->mesh_count; q++) if(m[q].list == l) draw_mesh(c, &m[q]);
+    for(int i = 0, e; i < npeople; i = e) {             /* figures of one kind that follow each other (the tennis players): part by part, all with the same header and the vertices still in the cache */
+        for(e = i + 1; e < npeople && nppart[i] && nppart[e] == nppart[i] && ppart[e][0].chunk == ppart[i][0].chunk && ppart[e][nppart[i] - 1].chunk == ppart[i][nppart[i] - 1].chunk; e++) { }
+        for(int j = 0; j < nppart[i]; j++) for(int k = i; k < e; k++) {
+            ct_mtx t;
+            const ctpk_chunk_t *c = ppart[k][j].chunk;
+            const ctpk_mesh_t *m = (const ctpk_mesh_t *)(c + 1);
+            if(!(l == CTPK_LIST_OP ? c->op_count : l == CTPK_LIST_PT ? c->pt_count : c->tr_count) || (l == CTPK_LIST_TR && far_man[k])) continue;
+            const uint32_t head = k > i ? last_head[0] : 0;     /* nothing else was drawn since the figure before */
+            ct_part_matrix(&ppart[k][j], t); load_matrix((const float (*)[3])t, t[3], 1.0f); last_head[0] = head;
+            for(int q = 0; q < c->mesh_count; q++) if(m[q].list == l) draw_mesh(c, &m[q]);
+        }
     }
 }
 
@@ -1197,7 +1259,7 @@ static void load_game(int city) {
 static CxGame cxg;
 static CxOut cx;
 static GameData cxgd;                                   /* 3-A 3-B S-S: destinations of the city */
-static struct { int city, driver, minutes, quick, another, place, ride, drivin; } play;     /* drivin = CRAZY DRIVIN', starting point 1..5, 0 = another game; place = driver's place in the menu, another = ANOTHER DAY; driver = original number; minutes: 0 = normal rules, 3/5/10 = WORK; quick: short round for tests */
+static struct { int city, driver, minutes, quick, another, place, ride, drivin, hard; } play;     /* hard: 1 = no arrows, 2 = no destination mark, 3 = both, chosen with the driver; drivin = CRAZY DRIVIN', starting point 1..5, 0 = another game; place = driver's place in the menu, another = ANOTHER DAY; driver = original number; minutes: 0 = normal rules, 3/5/10 = WORK; quick: short round for tests */
 static hud_state_t hs;
 static int msg_left;
 static void hud_events(void);
@@ -1262,14 +1324,14 @@ static int pass_open(void) {                            /* a new round in a city
     static const PasIo io = { NULL, pas_load, pas_texture };
     static const void *map;
     static size_t nm;
-    static uint32_t seed = 77, nv;
+    static uint32_t nv;
     aud_bank *a, *b;
     pass_wait(); have_pass = 0;
     if(!map) { map = chars_map(); nm = chars_n; }
     if(!pas_ram) pas_ram = memalign(32, PAS_RAM);
     if(!pas_vram && cx_tour()) pas_vram = pvr_mem_malloc(nv = PAS_VRAM_TOUR(cx_stage(cx_now)->city));        /* S-S: over.pak (84 KB) must still fit */
     if(!pas_vram && (pvr_mem_available() < PAS_VRAM_USUAL + 112 * 1024 || !(pas_vram = pvr_mem_malloc(nv = PAS_VRAM_USUAL)))) pas_vram = pvr_mem_malloc(nv = PAS_VRAM_MIN);
-    int e = !map || !pas_ram || !pas_vram ? -1 : pasInit(&pas, &io, pas_ram, (uintptr_t)pas_vram, nv, map, nm, cx_own() ? 2 : cx_now >= 0 ? cx_stage(cx_now)->city : play.city, play.driver, seed++,        /* the customers of the stages are SMALL APPLE's */
+    int e = !map || !pas_ram || !pas_vram ? -1 : pasInit(&pas, &io, pas_ram, (uintptr_t)pas_vram, nv, map, nm, cx_own() ? 2 : cx_now >= 0 ? cx_stage(cx_now)->city : play.city, play.driver, cx_now < 0 ? 0xD431 : 77,        /* the customers of the stages are SMALL APPLE's */
                                                                     prpGroundCol2, drive_ray, drive_col2());
     if(e) { printf("CT3DC: no customers (%d)\n", e); return 0; }
     if(play.ride) for(int i = 0; i < 6; i++) { ct_mtx m; ct_passenger_seat(play.ride, i, m); memcpy(pas.w.seat[i], m[3], 12); }
@@ -1447,7 +1509,8 @@ static int roof_at(int city, const float p[3], int attr) {
 }
 #include "drivin.h"
 #include "tape_glue.h"
-static int noise_off;
+static int tennis_on(void) { return !cx_own() && (cx_now >= 0 ? cx_stage(cx_now)->city : play.city) == 0; }
+static int noise_off, arrow_key;                        /* arrow_key: the button of the arrow went down in this step */
 static void step_world(int placed) {
     drive_info_t d;
     fx_car_t f;
@@ -1475,6 +1538,7 @@ static void step_world(int placed) {
         ride_now.lamps = night ? !lamps_off : -1;
         ride_step(&ride, &ride_now);
     }
+    if(tennis_on()) pairsStep(tennis, (const PrpVec *)(const void *)d.pos, (const PrpVec *)(const void *)d.vel, in_view);
     if(placed && have_pass) pcam_off();
     if(placed) fx_reset();
     memset(&f, 0, sizeof(f)); f.car = vehicle();
@@ -1482,6 +1546,7 @@ static void step_world(int placed) {
     f.dash = d.dash; f.dash_left = d.dash_left; f.hop = d.hop; f.nhit = 0; for(int q; f.nhit < FX_HITS && (q = drive_knock(f.nhit, f.hit[f.nhit])) > 0; ) f.sparks[f.nhit++] = q; f.lamps = night && !lamps_off; f.has_ground = d.has_ground; f.ground_y = d.ground_y; f.water = water; f.water_y = water_y;
     for(int i = 0; i < 4; i++) { memcpy(f.w[i].pos, d.contact[i], sizeof(f.w[i].pos)); f.w[i].attr = d.attr[i]; f.w[i].slip = d.slip[i >> 1]; }
     fx_step(&f);
+    { const float (*b)[2][3]; for(int i = 0, n = drive_boards(&b); i < n; i++) fx_dust(b[i][0], b[i][1]); }
     if(!have_game) return;
     GameIn in;
     memset(&in, 0, sizeof(in));
@@ -1490,6 +1555,7 @@ static void step_world(int placed) {
     in.other_layer = car_layer != 0;                        /* 0x223590 */
     in.on_ground = d.grounded; in.air_contact = (d.hit & 0x80fffffe) != 0;
     { float v; int q = drive_passed(&v); in.crash = q < 0; in.near_miss = q > 0 ? v : 0; }
+    in.arrow_key = (uint8_t)arrow_key; arrow_key = 0;       /* 0x3D156 */
     static uint8_t done[2];
     int was = go.phase;
     if(have_pass) { in.board_done = done[0]; in.alight_done = done[1]; }
@@ -1547,7 +1613,7 @@ static void goal_draw(void) {
 /* events of one rules step for the screen */
 static void hud_events(void) {
     static int phase, dest, leave;
-    hs.time = go.time; hs.clock_mode = play.minutes != 0; hs.clock_run = (cx_now >= 0 ? cxg.clock_mode : game.clock_mode) == 1; hs.total = go.total; hs.fare = go.fare;
+    hs.hard = play.hard; hs.time = go.time; hs.clock_mode = play.minutes != 0; hs.clock_run = (cx_now >= 0 ? cxg.clock_mode : game.clock_mode) == 1; hs.total = go.total; hs.fare = go.fare;
     hs.money = go.money_state; hs.money_count = go.money_count; hs.money_t = go.money_timer; hs.fare_on = go.money_state == 2 || go.money_state == 3 || go.money_state >= 6;
     hs.tip = go.tip_now; hs.combo = go.tip_combo; hs.tip_kind = go.tip_now > 0 ? go.tip_kind : -1; hs.tip_level = go.tip_level; hs.tip_count = cx_now >= 0 ? 0 : go.aboard; hs.rating = (go.rating == HUD_RATE_BAD && go.time <= 0) || (cx_now < 0 && go.rating >= 0 && game.left > 0) ? HUD_RATE_NONE : go.rating;      /* 0x5A14D; of a group only the last one is rated on the screen (0x59FC7, 0x57B61) */
     if(play.drivin) { hs.total = -1; hs.fare_on = 0; }                  /* 0x1CB4C4: no boards with money while it is recorded */
@@ -1656,7 +1722,17 @@ static void mark_fires(void) {
 static void mark_game(uint32_t t60) {
     static float h[G_MAXNEAR][12];
     static int who[G_MAXNEAR];
+    static struct { int who; uint32_t last; GMark m; } coin[G_MAXNEAR];     /* 97ca0 */
     if(!have_game) return;
+    for(int i = 0; i < go.near_n; i++) {
+        const GNear *n = &go.near_[i];
+        const int s = n->idx % G_MAXNEAR; uint32_t step = t60 - coin[s].last;
+        if(coin[s].who != n->idx + 1 || step > 120) { coin[s].who = n->idx + 1; step = 0; game_mark(&coin[s].m, 1); }
+        coin[s].last = t60;
+        for(; step; step--) game_mark(&coin[s].m, 0);
+        const float at[3] = { n->pos[0], n->pos[1] + coin[s].m.y, n->pos[2] };
+        fx_coin(at, n->people, game_mark_rgb(n->people, n->mood), coin[s].m.turn, game.cust >= 0 ? .5f : 1.0f);
+    }
     for(int i = 0; i < go.near_n; i++) {
         const GNear *n = &go.near_[i];
         int s = n->idx % G_MAXNEAR;
@@ -1668,6 +1744,7 @@ static void mark_game(uint32_t t60) {
         fx_ring(n->pos, n->radius, n->color, h[s]);
     }
     goal_draw();
+    if(play.hard & 2) return;                               /* 0x58250 */
     if(cx_now < 0) {
         if(go.phase == GP_CARRY) for(int k = 0; k < game.party; k++) if(game.alive[k]) {       /* 59730..5988f: the outline of every place of the group nearer than 2000 */
             const GDest *t = game.d.dest + game.cdest[k];
@@ -1707,15 +1784,20 @@ static void start_car(int seg, float *cam) {
 static const CxWorld cx_world = { NULL, drive_ground_n, drive_sweep };
 
 /* car at a route point and a new round of the rules */
+/* 0x240F5, 0x24866: every round and every RETRY begins with the same random numbers (0x50110(0x3039), 0x71BF0(0x3039), customers 0x965C0(0xD431)), so the same cars at the start.
+ * Crazy X the same each time too, but with the numbers the recorded drives of tools/clear were made with */
+static uint32_t round_seed(void) { return cx_now < 0 ? 0x3039 : ROUND_SEED_CX; }
 static void start_game(int seg, float *cam) {
+    tseed = round_seed() - 1;
     lamps_off = 0;                                      /* 0x22FA0 */
-    if(trfbuf) drive_traffic(trfbuf, trflen, ++tseed);
+    pairsInit(tennis);                                  /* 0x24204, 0x248EA */
+    if(trfbuf && drive_traffic(trfbuf, trflen, ++tseed) && cx_now >= 0) drive_half();
     if(trfbuf) rail_start(cx_now < 0 ? play.city : cx_stage(cx_now)->city, tseed);
     start_car(seg, cam); if(have_game) drive_hold(2);   /* 0x23035: the first step of a round comes before the rules (0x24670), the car is held already */
     GameCfg cfg;
     int lv[4];
-    prog_game_cfg(&cfg, play.another, play.driver); cfg.work = play.minutes != 0; prog_traffic(1, lv); drive_traffic_level(lv);
-    if(cx_now < 0 && play.city < 2) drive_placed(play.city);      /* the cars that stand about: 0x87440 calls 0x86690 in every mode. Not in SMALL APPLE: up to 15.1 ms of processor time by the model, too near to 16.7 (docs/TRAFFIC.md) */
+    prog_game_cfg(&cfg, play.another, play.driver); cfg.work = play.minutes != 0; cfg.no_arrow = play.hard & 1; prog_traffic(1, lv); drive_traffic_level(lv);
+    if(cx_now < 0) drive_placed(play.city);      /* the cars that stand about: 0x87440 calls 0x86690 in every mode. In SMALL APPLE's thickest traffic up to 15.3 ms of processor time by the model with sound and interrupts, 15.1 to 15.8 without them (docs/TRAFFIC.md) */
     if((cx_now < 0 || cx_tour() || (cx_own() && cx_stage(cx_now)->ncust > 0)) && have_game && pass_open()) cfg.ext_anim = 1;
     memset(&cx, 0, sizeof(cx));
     if(cx_now >= 0) {
@@ -1748,7 +1830,7 @@ static uint16_t note_buf[512 * 32] __attribute__((aligned(32)));
 static void note_text(const char *s) {
     if(!note_tex) return;
     memset(note_buf, 0, sizeof(note_buf));
-    if(!ja_note(s, note_buf, 512)) bfont_draw_str_ex(note_buf, 512, 0xffff, 0x0000, 16, true, s);
+    if(!diag_note(s, note_buf, 512) && !ja_note(s, note_buf, 512)) bfont_draw_str_ex(note_buf, 512, 0xffff, 0x0000, 16, true, s);
     pvr_txr_load(note_buf, note_tex, sizeof(note_buf));
 }
 
@@ -1874,12 +1956,13 @@ static void ui_frame(const menu_t *m, const result_t *r) {
 
 /* ---------------------------------------------------------------- reading ahead (docs/LOAD.md): the files of the next round come while the menus are shown */
 static int ahead_place = -1, ahead_car = -1, ahead_start, ahead_step, ahead_left;      /* place 0..2 = city, 3.. = stage; step 1: textures and chunks of the pak still to be asked for */
+static int ahead_tape = -3, spot_ok; static float spot[3];      /* the replay the list points at (as replay_open), -3 = none; where it begins */
 static int ahead_from;                                  /* starting point, city_start() */
 static int ahead_song = -1, ahead_was;                  /* city whose song of the driver's choice is wanted; what the player pointed at */
 static void ahead_always(void) {                        /* 3.2 MB that stay in main RAM: menus and results never read the disc again */
     ra_drop(RA_SCENE | RA_OLD); ahead_song = -1; ahead_was = -2;             /* what the scenes of a replay left */
     static const char *const fn[] = { "title.pak", "menu.pak", "ja_menu.pak", "map.pak", "tape.pak", "load.ctm", "dest.pak", "bgm00.str", "select.pak", "hud.pak", "ja_hud.pak", "over.pak", "result.pak", "result.snd" };
-    for(unsigned i = 0; i < sizeof(fn) / sizeof(fn[0]); i++) ra_want(fn[i], 0, 0, i < 7 ? RA_KEEP : RA_MENU);
+    for(unsigned i = 0; i < sizeof(fn) / sizeof(fn[0]); i++) ra_want(fn[i], 0, 0, (i < 7 ? RA_KEEP : RA_MENU) | (0x3850u >> i & 1 ? RA_LATE : 0));      /* LATE: tape, dest, over, result: nobody sees them before the first round */
 }
 static const char *ahead_file(void) { static const char *const city[3] = { "ac", "lv", "sa" }; return ahead_place < 3 ? city[ahead_place] : cx_stage(ahead_place - 3)->file; }
 static void ahead_part(const char *f) { char fn[40]; snprintf(fn, sizeof(fn), f, ahead_file()); ra_want(fn, 0, 0, RA_CITY); }
@@ -1889,7 +1972,7 @@ static void ahead_rest(void) {                          /* what comes behind the
     char fn[40];
     snprintf(fn, sizeof(fn), "scr_%s.ctm", ahead_file()); if(town) ra_want(fn, 0, BIGSCREEN_FIRST, RA_CITY);
     ahead_part("%s.lit"); ahead_part("%s.gam");
-    if(town || s->stage == 3 || s->stage == 5) ra_want("trafcar.pak", 0, 0, RA_COMMON);
+    if(town || s->stage == 3 || s->stage == 5) ra_want("trafcar.pak", 0, traffic_needs(!s ? ahead_place : s->city), RA_COMMON);
     ahead_part("%s.trf"); ahead_part("%s.prp");
     if(town) { if(!pedmots.count) ra_want("ped.mot", 0, 0, RA_COMMON); ra_want("peds.pak", 0, 0, RA_COMMON); ra_want("pw.mot", 0, 0, RA_COMMON); }
     ahead_part("%s.ral");
@@ -1907,6 +1990,7 @@ static void ahead_poll(void) {                          /* once a frame: of the 
     if(!ra_ready(pak, 0, AHEAD_HEAD) || (route && !ra_ready(fn, 0, 12))) return;
     ahead_step = 0;
     if(rp) { RpyCar c; rpySeek(rp, rp->first, &c); memcpy(at, c.pos, sizeof(at)); }
+    else if(spot_ok > 0) memcpy(at, spot, sizeof(at));
     else if(!route) memcpy(at, cx_stage(ahead_place - 3)->start, sizeof(at));
     else if(ahead_from) memcpy(at, drivin_start(ahead_place, ahead_from)->at, sizeof(at));
     else { char f[48]; snprintf(f, sizeof(f), "/cd/%s", fn); if(small_file(f, at, 12) != 12) return; }
@@ -1922,7 +2006,7 @@ static void ahead_poll(void) {                          /* once a frame: of the 
             float dx = fabsf(at[0] - d[i].origin[0]) - d[i].half[0], dz = fabsf(at[2] - d[i].origin[2]) - d[i].half[2];
             if(dx < 0) dx = 0;
             if(dz < 0) dz = 0;
-            if(dx * dx + dz * dz < 2500.0f * 2500.0f) for(uint32_t p = d[i].offset / AHEAD_HEAD; p * AHEAD_HEAD < d[i].offset + d[i].size; p++) ra_want(pak, p * AHEAD_HEAD, AHEAD_HEAD, RA_CITY);
+            if(dx * dx + dz * dz < 2500.0f * 2500.0f) for(uint32_t p = d[i].offset / AHEAD_HEAD; p * AHEAD_HEAD < d[i].offset + d[i].size; p++) ra_want(pak, p * AHEAD_HEAD, AHEAD_HEAD, spot_ok > 0 ? RA_DRIVER : RA_CITY);      /* the streets of a replay go when another one is pointed at, the city stays */
         }
     }
     free(d); fs_close(f);
@@ -1939,8 +2023,9 @@ static void ahead_round(int place, int car, int start) {     /* car = vehicle * 
         if(!man_mot && !ra_want("man.mot", 0, 0, RA_COMMON)) ra_want("lite.mot", 0, 0, RA_COMMON);
         if(town) { if(!sound_traffic_there()) ra_want("traf.snd", 0, 0, RA_COMMON); snprintf(fn, sizeof(fn), "rail%s.snd", ahead_file()); ra_want(fn, 0, 0, RA_CITY); }
         else {                                          /* pictures and sounds of the stages, stage_sound_load */
-            if((1u << s->stage) & 0x204DE) ra_want(s->stage == 3 ? "crazy1d.snd" : "crazyx.snd", 0, 0, RA_CITY);     /* BANK_STAGES */
-            if(s->stage < 8 && 0xB6 >> s->stage & 1) { for(int i = 0; i < 5; i++) { snprintf(fn, sizeof(fn), "x0304000%d.str", i); ra_want(fn, 0, 0, RA_CITY); } ra_want("x03020000.str", 0, 0, RA_CITY); }
+            const int need = stage_sound_needs(s->stage);
+            if(need & 1) ra_want(s->stage == 3 ? "crazy1d.snd" : "crazyx.snd", 0, 0, RA_CITY);     /* BANK_STAGES */
+            if(need & 2) ra_want("x03020000.str", 0, 0, RA_CITY);
         }
         ahead_part("%s.sky"); ahead_part("%s.cam");
         snprintf(fn, sizeof(fn), "%s.pak", ahead_file()); ra_want(fn, 0, AHEAD_HEAD, RA_CITY);
@@ -1962,26 +2047,31 @@ static void ahead_at(int from) {                        /* another starting poin
 }
 static int ahead_this(void) { return cx_now >= 0 ? 3 + cx_now : play.city; }
 static int ahead_ride(void) { return vehicle() * 16 + play.driver; }
+static void ahead_replay(int n);
+static int replay_city(int n), replay_row(int row);
 static void ahead_menu(const menu_t *m, const uint8_t *number) {     /* what the player points at for a third of a second; the last place until there is a choice */
     static int still, again;
     if(!disc_lost() && ra_lost() && again++ < 5) { ahead_place = ahead_car = -1; ahead_step = 0; ahead_always(); }      /* the disc is back: ask for everything once more */
-    int place = play.city, car = ahead_ride();
+    int place = play.city, car = ahead_ride(), tape = -3;
     if(m->screen == MENU_MODE && m->cursor < 3) { place = m->cursor; car = -1; }
     else if(m->screen == MENU_RULES) { place = m->city; car = -1; }
     else if(m->screen == MENU_STAGES && !m->kind && m->cursor != MAP_EXIT) { place = 3 + cx_by_stage(m->cursor < MAP_EXIT ? m->cursor : 0); car = (m->ride ? 11 + m->ride : number[m->driver % 12]) * 16 + number[m->driver % 12]; }      /* CABBIE and CAB are on the map; from there one comes to 1-A */
     else if(m->screen == MENU_DRIVER || m->screen == MENU_DRIVIN) { place = m->stage >= 0 ? 3 + cx_by_stage(m->stage) : m->city; car = (m->ride ? 11 + m->ride : number[m->driver % 12]) * 16 + number[m->driver % 12]; }
-    int from = place > 2 ? ahead_from : m->screen == MENU_DRIVIN ? m->drivin : city_start(0, m->another_day && (m->screen == MENU_DRIVER || (m->screen == MENU_RULES && m->wait))), now = (place * 8 + from) * 1024 + car;
+    if(m->screen == MENU_STAGES && m->kind && (tape = replay_row(m->cursor)) > -3) { car = -1; place = replay_city(tape); }
+    int from = place > 2 || tape > -3 ? ahead_from : m->screen == MENU_DRIVIN ? m->drivin : city_start(0, m->another_day && (m->screen == MENU_DRIVER || (m->screen == MENU_RULES && m->wait))), now = ((tape + 3) * 256 + place * 8 + from) * 1024 + car;
     if(now != ahead_was) { ahead_was = now; still = 0; }
     if(m->screen == MENU_DRIVER && m->wait && still < 19) still = 19;       /* chosen: read it during the wait */
     if(++still == 20) {
-        if(place < 3 && place != ahead_song) {          /* it loops, and nothing but the music would interrupt the reading for the city: all of it in RAM, one at a time */
+        if(place < 3 && place != ahead_song && tape == -3) {          /* it loops, and nothing but the music would interrupt the reading for the city: all of it in RAM, one at a time */
             char fn[16];
             ra_drop(RA_SCENE | RA_OLD); ahead_song = place;
             snprintf(fn, sizeof(fn), "bgm%02d.str", 1 + 5 * place); ra_want(fn, 0, 0, RA_SCENE);
         }
         ahead_at(from);
-        ahead_round(place, car, 1);
-    } else ahead_poll();
+        if(tape != ahead_tape) { ahead_tape = tape; if(spot_ok > 0) { ra_drop(RA_DRIVER); ahead_car = -1; } spot_ok = 0; if(tape < -2) ahead_start = ahead_step = 1; }       /* the streets of a replay are not those of a round */
+        ahead_round(place, car, tape == -3);
+    } else if(tape > -3 && ahead_tape == tape && !spot_ok) ahead_replay(tape);
+    else ahead_poll();
 }
 /* main thread, music playing: a long read from the drive would keep aud_update waiting for more than 1.39 s and the song would begin again (audio.c, pump). First the file, with the music going on */
 static void ahead_wait(const char *fn) {
@@ -1990,9 +2080,10 @@ static void ahead_wait(const char *fn) {
 }
 static void ahead_load(int start) {                     /* the round begins: the rest of its files in one sweep over the disc */
     ra_drop(RA_SCENE | RA_OLD); ahead_song = -1;        /* the song of the menu */
+    if(!rp && ahead_tape > -3) { ahead_tape = -3; spot_ok = 0; ahead_start = ahead_step = 1; }      /* from the list of replays straight into a round */
     ra_print("before loading");
     ra_hurry(1);
-    if(cx_now < 0) ahead_at(start_no());
+    if(cx_now < 0 && !rp) ahead_at(start_no());
     for(;;) {
         ahead_round(ahead_this(), ahead_ride(), start);
         if(rp && !start) { start = 1; ahead_start = ahead_step = 1; ahead_poll(); }      /* the place is known now: ahead_poll */
@@ -2001,20 +2092,22 @@ static void ahead_load(int start) {                     /* the round begins: the
     }
     crash_watchdog(60);
 }
-static void ahead_end(void) { ra_hurry(0); ra_drop(RA_DRIVER); ahead_place = ahead_car = -1; ahead_step = 0; ahead_left = 1; crash_watchdog(60); ra_print("loaded"); }
+static void ahead_end(void) { ra_hurry(0); ra_drop(RA_DRIVER); ahead_place = ahead_car = -1; ahead_step = 0; ahead_tape = -3; spot_ok = 0; ahead_left = 1; crash_watchdog(60); ra_print("loaded"); }
 
 /* full-screen movie, nothing else may read the disc. 1 = stopped with a button. A disc without the file goes on at once */
 static void movie_tick(void) { crash_watchdog(10); if(disc_lost()) { movie_pause(1); disc_check(); movie_pause(0); } ahead_poll(); do_sound(NULL, 0, 0); }
 static void movie_song(void) { sound_go(); }
+static void film_share(int on) { ra_eager(on); ra_hold(!on); }       /* while a film has a second and more in its buffer, the drive reads for what comes after it */
 static void *hall_ring(size_t n) { return ra_claim(n); }
 static int show_movie(const char *fn, int frames, int song) {     /* song: the picture where the song of the demonstration begins, 0 = none */
-    movie_opts o = { CONT_START, 255, 0, 0, 0, 0, movie_tick, frames, song, song ? movie_song : NULL, song ? hall_ring : NULL, big_free };     /* between two cities the hall is free, the rest may be full of what was read ahead */
+    movie_opts o = { CONT_START, 255, 0, 0, 0, 0, movie_tick, frames, song, song ? movie_song : NULL, song ? hall_ring : NULL, big_free, film_share };     /* between two cities the hall is free, the rest may be full of what was read ahead */
     crash_stage("movie");
     sound_quiet();
     while(land_ask >= 0) thd_pass();
     if(song) sound_city(play.city, SOUND_DEMO);
     idle_pvr(); pvr_set_bg_color(0, 0, 0);
     int r = movie_play(fn, &o);
+    ra_eager(0); ra_hold(0);
     printf("MOVIE %s result %d shown %lu late %lu\n", fn, r, (unsigned long)movie_last.shown, (unsigned long)movie_last.late);
     crash_watchdog(60); pad_press(NULL);
     return r == MOVIE_SKIPPED;
@@ -2045,24 +2138,23 @@ static int film_room(int take) {
     for(int i = 0; take && i < 2; i++) film_mem[i] = pvr_mem_malloc(133120);
     return film_mem[0] && film_mem[1];
 }
+static const short film_at[3][3] = { { 190, 129, 160 }, { 356, 261, 285 }, { 181, 243, 132 } };
 static void film_step(int cut) {                        /* every step of a demonstration, after rpyAdvance */
-    static const short at[3][3] = { { 190, 129, 160 }, { 356, 261, 285 }, { 181, 243, 132 } };
     if(cut) { const RpyBlock *b = rpyScene(rp); film_t = b && b->cam == RPC_PATH && film_n < 3 ? 0 : -1; if(!film_t) film_n++; }
-    else if(film_t >= 0 && ++film_t == at[rp->city % 3][film_n - 1]) { film_now = film_n; film_t = -1; }
+    else if(film_t >= 0 && ++film_t == film_at[rp->city % 3][film_n - 1]) { film_now = film_n; film_t = -1; }
 }
-static void *film_ring(size_t n) { void *p = ra_claim(n); return p ? p : ra_spare(n, 0); }        /* 1.1 MB in one piece is seldom there in the middle of a drive, and malloc would first throw away all that was read ahead for the next scenes */
+static void *film_ring(size_t n) { void *p = ra_spare(n, 1024 * 1024); if(!p) p = ra_claim(n); return p ? p : ra_spare(n, 0); }        /* 1.1 MB in one piece is seldom there in the middle of a drive, and malloc would first throw away all that was read ahead for the next scenes */
 static int film_show(void) {
     static const char *const fn[3][3] = { { "ac1", "ac2", "ac3" }, { "lv1", "lv2", "lv3" }, { "sa3", "sa1", "sa2" } };
     static const uint8_t end[3][3] = { { 99, 95, 95 }, { 118, 110, 114 }, { 98, 100, 72 } };
-    movie_opts o = { CONT_START, prog_volume(PROG_VOL_SE), 0, 0, 0, 0, movie_tick, end[rp->city % 3][film_now - 1], 0, NULL, film_ring, big_free };
+    movie_opts o = { CONT_START, prog_volume(PROG_VOL_SE), 0, 0, 0, 0, movie_tick, end[rp->city % 3][film_now - 1], 0, NULL, film_ring, big_free, film_share };
     char f[16];
     snprintf(f, sizeof(f), "/cd/%s.ctm", fn[rp->city % 3][film_now - 1]); film_now = 0;
     sound_volume(prog_volume(PROG_VOL_MUSIC), 0, 0); do_sound(NULL, 0, 0);      /* only effects and voices are silent (0x82E80), the song goes on: movie_tick */
     while(io_chunk >= 0 || land_ask >= 0) thd_pass();
     idle_pvr(); film_room(0);
-    ra_hold(1);                                         /* its first 256 KB are there; the rest needs the drive for itself */
-    int r = movie_play(f, &o);
-    ra_hold(0); film_room(1);
+    int r = movie_play(f, &o);                          /* its first 256 KB are there */
+    ra_eager(0); ra_hold(0); film_room(1);
     printf("FILM %s result %d shown %lu late %lu, VRAM free %lu\n", f, r, (unsigned long)movie_last.shown, (unsigned long)movie_last.late, (unsigned long)pvr_mem_available());
     sound_volume(prog_volume(PROG_VOL_MUSIC), prog_volume(PROG_VOL_SE), prog_volume(PROG_VOL_VOICE));
     pad_press(NULL);                                    /* as show_movie: else the title takes the five buttons that ended the film for its own and leaves the program */
@@ -2260,10 +2352,34 @@ static const struct { const char *name, *file; int city; } REPLAY[15] = {
 
 static void replay_close(void) { tape_close(); things_drop(); free(bat.key); bat.key = NULL; bat.nkey = bat.launch = 0; sky_drop(); free(pin_play); pin_play = NULL; free(ap); ap = NULL; free(rtp); rtp = NULL; free(rp); free(rp_file); free(rp_card); rp = NULL; rp_file = rp_card = NULL; cd_view_angle(60.0f); }
 static int rec_driver, rp_rider, rp_stage, rp_night;    /* who rode vehicle 12..14 in the last drive; the same, stage and time of day of the replay that runs */
-static void replay_who(int car) {                       /* 0..11 = taxi and its driver, 12..14 = vehicle; its rider in the bundled replays: 0x1A2B84[city * 4 + (car & 3)] */
+static int tape_driver(int city, int car) {
     static const uint8_t rider[3][3] = { { 8, 9, 10 }, { 0, 1, 2 }, { 4, 5, 6 } };
+    return car >= 12 && car < 15 ? rider[city % 3][car - 12] : car;
+}
+static void replay_who(int car) {                       /* 0..11 = taxi and its driver, 12..14 = vehicle; its rider in the bundled replays: 0x1A2B84[city * 4 + (car & 3)] */
     play.ride = RIDE_IS(car) ? car : 0;
-    play.driver = car >= 0 && car < 12 ? car : !play.ride ? 8 : rp_file ? rider[play.city % 3][car - 12] : rp_rider;
+    play.driver = car >= 0 && car < 12 ? car : !play.ride ? 8 : rp_file ? tape_driver(play.city, car) : rp_rider;
+}
+static int replay_row(int row) { row -= rec_ok; return row < 0 ? -1 : row >= 1 && row <= 15 ? row - 1 : -3; }       /* of the list, run_menu(): number as below; -3 = the memory card, EXIT */
+static int replay_city(int n) { return n >= 0 ? REPLAY[n].city : cx_stage(rec_stage) ? 3 + rec_stage : rec.city >= 0 && rec.city < 3 ? rec.city : 0; }
+/* the list of replays, once the city is asked for: the file, and as soon as that is there the streets where it begins, the car and its driver */
+static void ahead_replay(int n) {
+    RpyPlay *q;
+    RpyCar c;
+    char fn[32];
+    size_t len = 0;
+    void *f = NULL;
+    if(n >= 0) {
+        snprintf(fn, sizeof(fn), "%s.rpy", REPLAY[n].file);
+        if(!ra_ready(fn, 0, 0)) { if(!ra_coming(fn, 0, 0) && !ra_want(fn, 0, 0, RA_DRIVER)) spot_ok = -1; ahead_poll(); return; }
+        snprintf(fn, sizeof(fn), "/cd/%s.rpy", REPLAY[n].file);
+    }
+    spot_ok = -1;                                       /* once */
+    if((q = calloc(1, sizeof(*q))) && (n < 0 ? rec_ok && rpyOpenRec(q, &rec) : (f = whole_file(fn, &len)) && rpyOpen(q, f, len))) {
+        rpySeek(q, q->first, &c); memcpy(spot, c.pos, sizeof(spot)); spot_ok = 1;
+        ahead_start = ahead_step = 1; ahead_round(ahead_place, (int)c.car * 16 + (n < 0 && c.car > 11 ? rec_driver : tape_driver(ahead_place, (int)c.car)), 1);
+    }
+    free(f); free(q);
 }
 static int rp_number;                                   /* which one: 0..2 demonstrations, 3..5 endings, -1 the last drive */
 static int replay_open(int n) {                         /* number in REPLAY, -1 = the last drive, -2 = what the memory card screen has loaded. Sets city, stage and driver */
@@ -2283,7 +2399,7 @@ static int replay_open(int n) {                         /* number in REPLAY, -1 
     rpySeek(rp, rp->first, &c);
     if(n == -2) { int car; uint32_t date; rcUnpack(rp->user, &car, &rp_rider, &rp_stage, &rp_night, &date); }
     else { rp_rider = rec_driver; rp_stage = rec_stage; rp_night = rec_night; }
-    play.city = rp->city >= 0 && rp->city < 3 ? rp->city : 0; replay_who(c.car); play.minutes = play.drivin = 0; play.another = n < 0 ? rp_night : 0;
+    play.city = rp->city >= 0 && rp->city < 3 ? rp->city : 0; replay_who(c.car); play.minutes = play.drivin = play.hard = 0; play.another = n < 0 ? rp_night : 0;
     cx_now = n < 0 && cx_stage(rp_stage) ? rp_stage : -1;
     rpyCamInit(&rcam, 1); rp_chosen = 0; rp_first = 1; bat.launch = 0; bat_off();
     printf("REPLAY %d city %d stage %d car %ld ticks %lu..%lu, %lu blocks\n", n, play.city, cx_now, (long)c.car, (unsigned long)rp->first, (unsigned long)rp->end, (unsigned long)rp->count);
@@ -2378,6 +2494,23 @@ static void replay_car(int n) {                         /* the demonstrations ch
     if(have_pass) for(int i = 0; i < 6; i++) { ct_mtx m; ct_passenger_seat(n, i, m); memcpy(pas.w.seat[i], m[3], 12); }
 }
 /* after a cut: the vehicles, drivers and road of the next scenes are read while this one is running. Their places are in the file */
+static struct { uint32_t mark; float at; } due[10];      /* what a scene of the next seconds needs is asked for before mark, and it begins in so many seconds */
+static int ndue, head_song = -1;
+#ifndef CT3_HOST
+static void due_add(float at) { if(ndue < 10) { due[ndue].mark = ra_mark(); due[ndue++].at = at; } }
+/* loading a replay: enough is there. The drive goes on reading while the first scene runs; twice the time, for it has the streets and the music to read as well. By what the last commands took, so a slow card waits longer */
+static int due_ok(void) { for(int i = 0; i < ndue; i++) { float t = ra_time(due[i].mark); if(t > 0 && t * 2.0f + 0.5f > due[i].at) return 0; } return 1; }
+static void ahead_customer(const RpyCar *c) {           /* as pass_replay */
+    char fn[16];
+    int type = (int)c->aux[0];
+    if(type < 45 || type > 106) return;
+    snprintf(fn, sizeof(fn), "c%02d.pak", type);
+    if(!ra_want(fn, 0, 0, RA_SCENE)) { snprintf(fn, sizeof(fn), "c%02da.pak", type); ra_want(fn, 0, 0, RA_SCENE); }
+    snprintf(fn, sizeof(fn), "o%02d.pak", type); ra_want(fn, 0, 0, RA_SCENE); ra_want("ps.mot", 0, 0, RA_SCENE);
+}
+#else
+static int due_ok(void) { return ndue == 0; }
+#endif
 static void ahead_scenes(void) {
 #ifndef CT3_HOST
     static RpyPlay q;
@@ -2386,9 +2519,12 @@ static void ahead_scenes(void) {
     int films = film_n;
     int ride = play.ride, driver = play.driver, scenes = 0, car = vehicle();
     if(!rp || !rp_file || rp->scene < 0) return;
-    q = *rp; ra_age();
-    if(film_t >= 0 && film_n > 0) ra_want(film[play.city % 3][film_n - 1], 0, 256 * 1024, RA_SCENE);
-    for(uint32_t i = (uint32_t)rp->scene + 1; i < rp->count && scenes < 6; i++) {
+    q = *rp; ra_age(); ndue = 0;
+    const int begins = rp->tick <= (float)rp->first;    /* the first scene is still to come, too */
+    if(begins) { RpyCar c; rpySeek(&q, rp->tick, &c); ahead_customer(&c); }
+    if(head_song >= 0) { char f[16]; snprintf(f, sizeof(f), "bgm%02d.str", head_song); ra_want(f, 0, 324 * 1024, RA_SCENE); due_add(0); }      /* otherwise its head stands in front of the first cut */
+    if(film_t >= 0 && film_n > 0) { ra_want(film[play.city % 3][film_n - 1], 0, 256 * 1024, RA_SCENE); due_add((float)(film_at[play.city % 3][film_n - 1] - film_t) / 60.0f); }
+    for(uint32_t i = (uint32_t)rp->scene + !begins; i < rp->count && scenes < 6; i++) {
         const RpyBlock *b = (const RpyBlock *)(const void *)(rp->mem + (size_t)i * RPY_BLOCK);
         char fn[16];
         RpyCar c;
@@ -2402,17 +2538,12 @@ static void ahead_scenes(void) {
         else if(b->track && b->track <= q.tracks) memcpy(at, q.trackPt + 6 * q.track[b->track - 1].first, sizeof(at));
         else r += 300.0f;                                                       /* the camera is somewhere around the car */
         if(b->car >= 0 && b->car < 15 && b->car != car) {                      /* as replay_car */
-            car = b->car; snprintf(fn, sizeof(fn), "car%02d.pak", b->car); ra_want(fn, 0, 0, RA_SCENE);
-            replay_who(b->car); snprintf(fn, sizeof(fn), "d%02d.pak", ct_person(play.driver & 15)); ra_want(fn, 0, 0, RA_SCENE);
-            if(carsound_bank(b->car)) ra_want(carsound_bank(b->car), 0, 0, RA_SCENE);
+            car = b->car; snprintf(fn, sizeof(fn), "car%02d.pak", b->car); ra_want(fn, 0, 0, RA_SCENE | RA_PACKED);
+            replay_who(b->car); snprintf(fn, sizeof(fn), "d%02d.pak", ct_person(play.driver & 15)); ra_want(fn, 0, 0, RA_SCENE | RA_PACKED);
+            if(carsound_bank(b->car)) ra_want(carsound_bank(b->car), 0, 0, RA_SCENE | RA_PACKED);
             play.ride = ride; play.driver = driver;
         }
-        if(c.aux[0] >= 45 && c.aux[0] <= 106) {                                 /* the customer, pass_replay */
-            int type = (int)c.aux[0];
-            snprintf(fn, sizeof(fn), "c%02d.pak", type);
-            if(!ra_want(fn, 0, 0, RA_SCENE)) { snprintf(fn, sizeof(fn), "c%02da.pak", type); ra_want(fn, 0, 0, RA_SCENE); }
-            snprintf(fn, sizeof(fn), "o%02d.pak", type); ra_want(fn, 0, 0, RA_SCENE); ra_want("ps.mot", 0, 0, RA_SCENE);
-        }
+        ahead_customer(&c);
         for(uint32_t k = 0; k <= hd.chunk_count; k++) {                         /* in file order, and what join_reads would read in one go as one piece */
             const ctpk_dir_t *d = k < hd.chunk_count ? &dir[by_pos[k]] : NULL;
             if(d) {
@@ -2426,6 +2557,7 @@ static void ahead_scenes(void) {
             if(!to) from = d->offset;
             to = d->offset + SECTORS(d->size);
         }
+        due_add((float)b->tick <= rp->tick ? 0 : ((float)b->tick - rp->tick) / 60.0f);
     }
     ra_drop(RA_OLD);
 #endif
@@ -2557,7 +2689,8 @@ static int run_menu(void) {
     uint64_t last = timer_us_gettime64();
     uint32_t p = 0;                                     /* kept until a step takes it: some pictures have none */
     for(;;) {
-        p |= ui_buttons(pad_press(NULL));
+        cont_state_t trig;
+        p |= ui_buttons(pad_press(&trig));
         if(quit_all) { if(m.screen == MENU_TITLE) leave_game(); idle_pvr(); return 1; }
         if(diag_jump) return 1;                         /* benchmark */
         if(m.screen == MENU_STAGES && !m.kind && (p & 15)) p |= ui_buttons(pad_old) & 15;      /* the map has diagonal ways too */
@@ -2571,7 +2704,7 @@ static int run_menu(void) {
                 if(m.frame == 200) p |= m.screen == MENU_TITLE ? UI_BTN_START : UI_BTN_A;
             }
             progress(1); m.unlock_day = prog_unlock_day(); m.all_drivers = prog_unlock_drivers(); m.pad_b = prog_opt()->pad_layout == 1;
-            m.open = prog_open_stages(); m.cleared = prog_cleared_stages(); m.rides = prog_free_rides(); m.dest = prog_dest_map() && dest_loaded(); m.held = ui_buttons(pad_old); m.talking = sound_talking();
+            m.open = prog_open_stages(); m.cleared = prog_cleared_stages(); m.rides = prog_free_rides(); m.dest = prog_dest_map() && dest_loaded(); m.held = ui_buttons(pad_old) | (trig.ltrig > 128 ? UI_BTN_L : 0) | (trig.rtrig > 128 ? UI_BTN_R : 0); m.talking = sound_talking();
             int ev = menu_step(&m, p);
             fig_step(&m, sound_turn());
             if(auto_menu && m.screen == MENU_MODE && m.frame == 60 && shown_options < 2) ev = shown_options++ ? MENU_EV_RECORDS : MENU_EV_OPTIONS;
@@ -2585,7 +2718,7 @@ static int run_menu(void) {
             if(ev == MENU_EV_START) {
                 cx_now = m.stage >= 0 ? cx_by_stage(m.stage) : -1;
                 play.another = m.another_day; play.place = m.driver % 12;
-                play.city = m.city; play.driver = number[m.driver % 12]; play.minutes = m.mode ? m.minutes : 0; play.ride = m.ride ? 11 + m.ride : 0; play.drivin = m.drivin > 0 ? m.drivin : 0;
+                play.city = m.city; play.driver = number[m.driver % 12]; play.minutes = m.mode ? m.minutes : 0; play.ride = m.ride ? 11 + m.ride : 0; play.drivin = m.drivin > 0 ? m.drivin : 0; play.hard = m.hard;
                 printf("MENU start city %d driver %d minutes %d\n", play.city, play.driver, play.minutes);
                 if(play.drivin) printf("DRIVIN start %d vehicle %d\n", play.drivin, play.ride);
                 if(m.stage >= 0 || play.drivin) { sound_fade(300); for(int i = 0; i < 20; i++) ui_frame(&m, NULL); }       /* 0x24421 */
@@ -2600,7 +2733,7 @@ static int run_menu(void) {
                 last = timer_us_gettime64(); idle = 0; p = 0; break;
             }
             if(ev == MENU_EV_OPTIONS || ev == MENU_EV_RECORDS) { run_options(ev == MENU_EV_OPTIONS ? OPT_OPTIONS : OPT_RECORDS); last = timer_us_gettime64(); idle = 0; p = 0; break; }
-            if(m.screen == MENU_TITLE && ++idle > 300) { static int c; play.another = 0; cx_now = -1; play.city = c; c = (c + 1) % 3; play.driver = number[play.city == 0 ? 0 : play.city == 1 ? 8 : 4]; play.ride = play.minutes = play.drivin = 0; return 0; }
+            if(m.screen == MENU_TITLE && ++idle > 300) { static int c; play.another = 0; cx_now = -1; play.city = c; c = (c + 1) % 3; play.driver = number[play.city == 0 ? 0 : play.city == 1 ? 8 : 4]; play.ride = play.minutes = play.drivin = play.hard = 0; return 0; }
         }
         if(m.screen == MENU_DEST) menu_land(&m);
         if(m.screen != seen) {                          /* 1.1 MB only the choice of the driver needs: not before the title */
@@ -2941,7 +3074,7 @@ int main(void) {
     int have_car;
     diag_boot("MEMORY CARD"); prog_start(); sound_volume(prog_volume(PROG_VOL_MUSIC), prog_volume(PROG_VOL_SE), prog_volume(PROG_VOL_VOICE));
     diag_boot("MOVIE"); diag_boot(NULL);
-    { static const diag_calls_t c = { diag_tick, wait_pvr, diag_mute }; diag_ready(&c); }
+    { static const diag_calls_t c = { diag_tick, wait_pvr, diag_mute, note_text }; diag_ready(&c); }
     int menus0 = 1;                                     /* before the benchmark */
     ra_hurry(0); boot_end();
     { char d[3] = ""; if(small_file("/cd/start.txt", d, 2) == 2 && d[0] == 'e' && d[1] >= '0' && d[1] < '3') { play.city = d[1] - '0'; ending_open(); }     /* e0..e2: the ending of that city, then the menu */
@@ -2973,17 +3106,17 @@ bench:
         replay_close(); drop_city(); sound_quiet(); note_frame("BENCHMARK");
         if(!diag_bench_next(&c, &x)) { menus = menus0; goto bench; }
         if(menus) { menus0 = menus; by_menu = menus = 0; }
-        attract = 0; demo = 1; tseed = 1; open_replays = 0; self_replay = -1;
+        attract = 0; demo = 1; open_replays = 0; self_replay = -1;
         memset(&play, 0, sizeof(play)); play.city = ci = c; play.driver = 8; cx_now = x;
     }
     if(quit_all) goto new_round;
     if(attract) {                                       /* the original cuts two of them short (docs/MOVIE.md) */
         static const char *fn[3] = { "/cd/ac.ctm", "/cd/lv.ctm", "/cd/sa.ctm" };
         static const int frames[3] = { 0, 516, 468 }, song[3] = { 255, 207, 215 };      /* 0x1BB7E0..: steps 510, 415, 430 */
-        ahead_round(ahead_this(), -1, 0);
+        const int own = replay_open(ci);                /* the original shows these; without the file our own driver takes over. Before the film: where it begins is read during it */
+        ahead_round(ahead_this(), own ? ahead_ride() : -1, own);
         if(show_movie(fn[ci], frames[ci], song[ci])) goto new_round;
         sound_freeze();
-        replay_open(ci);                                /* the original shows these; without the file our own driver takes over */
     }
     for(int i = 0; i < UI_SETS; i++) if(i != UI_SET_TITLE) ui_free(i);
     win_free(WIN_MAP); win_free(WIN_CABBIE); tape_heads(NULL); dest_free(); cheer_off(); fig_end(rp || attract ? -1 : ct_person(play.driver));
@@ -3030,8 +3163,11 @@ load_failed:
     load_game(ci); if(!have_game && !nscript) load_game(ci);
     if(menus && !have_game) goto load_failed;           /* without the rules the round would never end */
     load_tick(); load_traffic(ci); load_tick(); load_people(ci); load_rail(ci);
-    if(rp && rp_file) { film_n = 0; film_t = -1; ahead_scenes(); while(ra_busy()) { load_tick(); do_sound(NULL, 0, 0); thd_sleep(10); } }      /* the first cuts come within seconds */
-    sky_open(cx_now < 0 ? play.city : cx_stage(cx_now)->city, tseed + 1, load_tick);
+    if(rp && rp_file) {
+        film_n = 0; film_t = -1; head_song = attract || rp_number < 0 ? -1 : ci * 5 + (rp_number > 2 ? 5 : 2); ahead_scenes(); head_song = -1;     /* behind a film the song goes on */
+        while(ra_busy() && !due_ok()) { load_tick(); do_sound(NULL, 0, 0); thd_sleep(10); }      /* the first cuts come within seconds */
+    }
+    sky_open(cx_now < 0 ? play.city : cx_stage(cx_now)->city, round_seed(), load_tick);
     if(rp && !rp_file) tape_begin(rp_card ? rmNumber() : -1); else if(play.drivin && !rp) drivin_open();
     load_close();
     if(rp && rp_number > 2) sound_city(ci, SOUND_ENDING); else if(attract || (rp && rp_number >= 0)) sound_city(ci, SOUND_DEMO); else drive_song(ci);     /* after the last long read: the music needs aud_update */
@@ -3199,6 +3335,7 @@ load_failed:
             cont_state_t each[16];
             int nstep = !rp && !paused ? steps_now((int)acc, work_ms, step_ms) : 0, got = 0, istep = 0;
             if(nstep > 16) nstep = 16;
+            if(diag_test) { nstep = 1; acc = 1; }
             if(!rp) picture_steps = nstep;
             if(nstep) got = pads_take(each, nstep); else if(rp || paused) pads_drop();
             for(; !rp && istep < nstep; acc -= 1.0f, istep++) {
@@ -3207,8 +3344,19 @@ load_failed:
                 if(istep < got) { held &= b; b &= ~held; }
                 prog_pad(q0->rtrig, q0->ltrig, !!(b & CONT_A), !!(b & CONT_B), !!(b & CONT_Y), &pad);
                 st = wheel = pad_wheel(wheel, q0->joyx, !!(b & CONT_DPAD_LEFT), !!(b & CONT_DPAD_RIGHT)); ac = pad.accel; br = pad.brake; hs.dest_key = !!(b & CONT_X);
+                { static int down; const int y = (b & CONT_DPAD_UP) && !(q0->ltrig > 128 && q0->rtrig > 128); arrow_key = y && !down; down = y; }      /* the original's White, which is no button here; both triggers with it are diag.c's */
                 drive_pose(p, r);
-                if(nscript) {                               /* recorded input, for comparing machines */
+                int put = 0;
+                if(diag_test) {                             /* the measuring run (diag.c): always the same places and the same steps */
+                    const float *q = NULL;
+                    int k = diag_test_step(&q);
+                    if(k == 1) { drive_start(vehicle(), q, (float[3]){ q[3], 0, q[4] }); fx_reset(); put = 1; }
+                    if(k == 2) { fill(6000.0f, 200); last = timer_us_gettime64(); }
+                    if(k >= 0 && cx_now >= 0) { cxg.time = 3000; if(cxg.state != CX_RUN) { cxg.state = CX_RUN; cxg.frames = 0; cxg.falling = 0; } }      /* no end of the stage */
+                    if(k >= 0 && cx_now < 0) game.time = 3000;
+                    st = 128; ac = k < 0 ? 0 : 255; br = 0;
+                }
+                else if(nscript) {                          /* recorded input, for comparing machines */
                     const uint8_t *q = script + 4 * steps;
                     if(steps < nscript) { st = q[0]; ac = q[1]; br = q[2]; pad.gear_d = q[3] & 1; pad.gear_r = q[3] >> 1 & 1; pad.hop = q[3] >> 2 & 1; }
                     if(steps % 60 == 0 && steps <= nscript) printf("PHYS %d %d %d %d %d %d\n", steps, (int)(p[0] * 100.0f), (int)(p[1] * 100.0f), (int)(p[2] * 100.0f), (int)(drive_kmh() * 10.0f), drive_state());
@@ -3236,7 +3384,7 @@ load_failed:
                     if(stuck > 180) { stuck = 0; resets++; seg = seg + 3 < npath - 1 ? seg + 3 : 0; start_car(seg, cam); }
                 }
                 if(have_game && go.phase == GP_COUNTDOWN && go.countdown == 1) drive_hold(0);      /* 0x245F0: the rules come before the physics, the car is free in the step of GO */
-                int fell = drive_step(st, ac, br, pad.gear_d, pad.gear_r, pad.hop);
+                int fell = drive_step(st, ac, br, pad.gear_d, pad.gear_r, pad.hop) || (put && cx_now < 0);
                 resets += fell; step_world(fell);
                 if(cx_now >= 0) cxo_camera(&batcam, &cxobj);
                 if(rec_on) { RpyCar c; drive_replay_get(&c); c.aux[0] = go.total; c.aux[1] = go.time; pass_keep(c.aux); record_things(rec.tick); record_knocks(rec.tick); rpyRecTick(&rec, &c, fell || rec_on == 2); rec_on = 1; record_sky();
@@ -3290,7 +3438,7 @@ load_failed:
         }
         /* the processor.  A limit of 16.7 ms: from 15.2 on (smoothed, single slow pictures do not count) the far edge comes nearer, thin 0..1, to the 3000 that the vertex limit below
            allows itself as well.  Only if that is not enough, thin 1..2, on to 2600.  Under 14 ms it goes back, 4 s for each: far slower than it came, so that nothing flickers */
-        if(work_ms > 15.2f) { if(thin < 1.0f || work_ms > 15.4f) thin = thin < 1.95f ? thin + 0.05f : 2.0f; } else if(work_ms < 14.0f && thin > 0) { thin -= pic_steps * (1.0f / 240.0f); if(thin < 0) thin = 0; }
+        if(diag_test) { thin = 0; cd_detail_far = 900.0f; } else if(work_ms > 15.2f) { if(thin < 1.0f || work_ms > 15.4f) thin = thin < 1.95f ? thin + 0.05f : 2.0f; } else if(work_ms < 14.0f && thin > 0) { thin -= pic_steps * (1.0f / 240.0f); if(thin < 0) thin = 0; }
         if(mode == 0 && !cx_own()) {                    /* how far to look. In the outer part of LV the original sees further than in town (0x2C100, docs/LOOK.md) */
             static float room = 6000.0f;                /* gets smaller while the vertex buffer is nearly full, so that nothing is left out */
             float want = hd.draw_distance;
@@ -3298,7 +3446,7 @@ load_failed:
                 float dx = eye[0] + 165.0f, dz = eye[2] + 3015.0f, d = fsqrt(dx * dx + dz * dz);
                 want = d < 5000.0f ? 4000.0f : d < 7000.0f ? d - 1000.0f : 6000.0f;
             }
-            if(sent > 29500) { room = (room < want ? room : want) - 150.0f; if(room < 3000.0f) room = 3000.0f; } else if(sent < 26500 && room < 6000.0f) room += 15.0f * pic_steps;
+            if(sent > ROOM_LESS) { room = (room < want ? room : want) - 150.0f; if(room < 3000.0f) room = 3000.0f; } else if(sent < ROOM_MORE && room < 6000.0f) room += 15.0f * pic_steps;
             far_dist = room < want ? room : want;
             if(far_dist > 3000.0f) far_dist -= (far_dist - 3000.0f) * (thin < 1.0f ? thin : 1.0f);
             if(thin > 1.0f && far_dist > 3000.0f - 400.0f * (thin - 1.0f)) far_dist = 3000.0f - 400.0f * (thin - 1.0f);
@@ -3325,13 +3473,14 @@ load_failed:
         if(mode == 0) pass_frame(steps - posed);
         posed = steps;
         begin_scenery((uint32_t)(now * 3 / 50000));
-        if(mode == 0) { collect_cars(); collect_people(); collect_rail(); }
+        if(mode == 0) { collect_cars(); collect_people(); collect_rail((uint32_t)(now * 3 / 50000)); }
+        if(nrunlight) run_lights((uint32_t)(now * 3 / 50000));
         if(mode == 0) { fx_begin(view_m, eye, rgt, upv); mark_fires(); mark_game((uint32_t)(now * 3 / 50000)); }
         pvr_scene_begin();
         pvr_dr_init(&dr);
         pvr_list_begin(PVR_LIST_OP_POLY); sent += scenery_draw(CTPK_LIST_OP, &dr, CAP_OP - sent); if(mode == 0) { draw_car(CTPK_LIST_OP); draw_cars(CTPK_LIST_OP); draw_rail(CTPK_LIST_OP); draw_people(CTPK_LIST_OP); draw_pass(CTPK_LIST_OP); } cd_draw_city(CTPK_LIST_OP, CAP_OP); if(have_game && mode == 0) { ui_begin(&dr, UI_OP); hud_solid(); sent += ui_end() / 32; } diag_draw(&dr); pvr_list_finish();
         pvr_list_begin(PVR_LIST_PT_POLY); sent += scenery_draw(CTPK_LIST_PT, &dr, CAP_PT - sent); if(mode == 0) { draw_car(CTPK_LIST_PT); draw_cars(CTPK_LIST_PT); draw_rail(CTPK_LIST_PT); draw_people(CTPK_LIST_PT); draw_pass(CTPK_LIST_PT); } cd_draw_city(CTPK_LIST_PT, CAP_PT); pvr_list_finish();
-        pvr_list_begin(PVR_LIST_TR_POLY); sent += scenery_draw(CTPK_LIST_TR, &dr, CAP_TR - sent); if(mode == 0) { draw_car(CTPK_LIST_TR); draw_cars(CTPK_LIST_TR); draw_rail(CTPK_LIST_TR); draw_people(CTPK_LIST_TR); draw_pass(CTPK_LIST_TR); } cd_draw_city(CTPK_LIST_TR, CAP_TR); if(mode == 0) sent += fx_draw(&dr, CAP_TR + 600 - sent); sent += li_under_draw(&dr); if(showing) sent += end_show_draw(&show, &dr, UI_TR) / 32; if(cx_now >= 0 && have_game && mode == 0 && end_loaded(END_STAGE)) sent += stage_over_draw() / 32; if(rp && !showing && mode == 0) { ui_begin(&dr, UI_TR); replay_text(!attract && steps - rp_step0 < 600); ui_end(); if(tape_loaded()) sent += tape_show() / 32; } if(have_game && mode == 0) { ui_begin(&dr, UI_TR); hud_draw(&hs); if(cx_now >= 0) stage_text(); sent += ui_end() / 32; if(play.drivin) sent += tape_draw_rec(&tape, go.time, go.phase == GP_COUNTDOWN, &dr) / 32; } if(mode || (paused && !(rp && win_loaded(WIN_PAUSE))) || attract) note_draw(); if(paused && !mode) sent += pause_draw(&pz, &dr) / 32; pvr_list_finish();
+        pvr_list_begin(PVR_LIST_TR_POLY); sent += scenery_draw(CTPK_LIST_TR, &dr, CAP_TR - sent); if(mode == 0) { draw_car(CTPK_LIST_TR); draw_cars(CTPK_LIST_TR); draw_rail(CTPK_LIST_TR); draw_people(CTPK_LIST_TR); draw_pass(CTPK_LIST_TR); } cd_draw_city(CTPK_LIST_TR, CAP_TR); if(mode == 0) sent += fx_draw(&dr, CAP_TR + 600 - sent); sent += li_under_draw(&dr); if(showing) sent += end_show_draw(&show, &dr, UI_TR) / 32; if(cx_now >= 0 && have_game && mode == 0 && end_loaded(END_STAGE)) sent += stage_over_draw() / 32; if(rp && !showing && mode == 0) { ui_begin(&dr, UI_TR); replay_text(!attract && steps - rp_step0 < 600); ui_end(); if(tape_loaded()) sent += tape_show() / 32; } if(have_game && mode == 0) { ui_begin(&dr, UI_TR); hud_draw(&hs); if(cx_now >= 0) stage_text(); sent += ui_end() / 32; if(play.drivin) sent += tape_draw_rec(&tape, go.time, go.phase == GP_COUNTDOWN, &dr) / 32; } if(mode || (paused && !(rp && win_loaded(WIN_PAUSE))) || attract || diag_test) note_draw(); if(paused && !mode) sent += pause_draw(&pz, &dr) / 32; pvr_list_finish();
         pvr_dr_finish();
         bigscreen_upload();
         uint64_t e = timer_us_gettime64();
@@ -3339,6 +3488,7 @@ load_failed:
         cpu += timer_us_gettime64() - c0;
         {
           float b = (float)(uint32_t)(e - now - waited_us) * 0.001f;
+          if(diag_test) diag_test_frame((uint32_t)(e - now - waited_us));
           if(picture_steps) step_ms += ((float)picture_step_us * 0.001f / picture_steps - step_ms) * 0.2f;
           if(picture_steps > 1) b -= (float)picture_step_us * 0.001f * (picture_steps - 1) / picture_steps;     /* a picture that makes up for a late one says nothing about the place */
           { static float was; float c = b < was ? b : was; was = b; work_ms += (c - work_ms) * (c > work_ms ? 0.4f : 0.1f); }        /* loading at a cut is one slow picture */

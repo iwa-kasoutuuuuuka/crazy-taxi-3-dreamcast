@@ -1,4 +1,4 @@
-/* qr.h - text as a QR code (ISO/IEC 18004, byte mode), written from the standard. No allocation, no floating point, little stack: it also runs on the crash screen.
+/* qr.h - text as a QR code (ISO/IEC 18004, byte mode, or the denser one for capitals and digits), written from the standard. No allocation, no floating point, little stack: it also runs on the crash screen.
  * diag.c draws the squares, tools/dc/read_qr.py reads the photos. docs/DIAG.md */
 #ifndef QR_H
 #define QR_H

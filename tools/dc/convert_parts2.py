@@ -68,7 +68,7 @@ def convert(src, dst, far=None, late=None):
             o = 32 + 32 * m; t = struct.unpack_from("<I", c, o + 12)[0]; fl = c[o + 22]
             if fl & 2 and tex[t][-1] & 255:                             # textures t .. t + n are the same picture in other colours: same size, same mip setting
                 n = tex[t][-1] & 255; assert all(tex[t][4:6] == x[4:6] and tex[t][10] == x[10] for x in tex[t:t + n]), "variants differ"
-                c[o + 22] = fl | (4 if n == 4 else 8)              # 4 colours: the taxi's and three others; 2 or 3: no taxi among them
+                c[o + 22] = fl | (4 if n >= 4 else 8)              # 4 or more colours: from paint 0 (cars: the taxi's and three others; the ramp trucks have 5); 2 or 3: no taxi among them
         d[8], d[9], d[13], d[14] = off, len(c), fv, fc; DIR.pack_into(out, co + 64 * i, *d); out += c; off += len(c); big = max(big, len(c)); cl += fc; vt += fv
     struct.pack_into("<H", out, 4, 2); struct.pack_into("<I", out, 12, off); struct.pack_into("<I", out, 44, big); struct.pack_into("<I", out, 116, first)       # reserved[0]: parts that every place needs
     os.makedirs(os.path.dirname(os.path.abspath(dst)), exist_ok=True); open(dst + ".tmp", "wb").write(out); os.replace(dst + ".tmp", dst)

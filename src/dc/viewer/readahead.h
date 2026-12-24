@@ -4,7 +4,7 @@
 #define CT3_READAHEAD_H
 #include <stdint.h>
 /* CITY and DRIVER are given back piece by piece as they are read; KEEP, MENU and SCENE stay until ra_drop. SCENE does not wait for a quiet drive */
-enum { RA_KEEP = 1, RA_CITY = 2, RA_DRIVER = 4, RA_MENU = 8, RA_SCENE = 16, RA_OLD = 32, RA_COMMON = 64 };      /* COMMON: as CITY, but the same for all cities */
+enum { RA_KEEP = 1, RA_CITY = 2, RA_DRIVER = 4, RA_MENU = 8, RA_SCENE = 16, RA_OLD = 32, RA_COMMON = 64, RA_LATE = 128, RA_PACKED = 256 };      /* COMMON: as CITY, but the same for all cities. With one of them: LATE = behind everything that is not; PACKED = a SCENE that may come out of start.lz (it is unpacked when it is used, 5 ms for 128 KB) */
 #ifndef CT3_HOST
 /* The fast start (gdrom.c): the drive works from diag_start() on, beside the video and the sound being set up. Whatever goes wrong there ends it, and the same start goes on in the old order */
 void boot_begin(void);                                        /* ra_init(), the first time. X held: not fast at all */
@@ -30,6 +30,9 @@ void *ra_spare(size_t n, size_t left);                          /* memalign(32, 
 void ra_age(void);                                              /* SCENE becomes OLD: ra_want what is still needed, then ra_drop(RA_OLD) */
 void ra_hurry(int on);                                        /* 1 = somebody waits for the files: the readers wait for the thread, so the drive goes through the list in one sweep */
 void ra_hold(int on);                                         /* 1 = leave the drive alone (movies) */
+void ra_eager(int on);                                        /* 1 = do not wait for a quiet drive (the gaps that a film leaves) */
+uint32_t ra_mark(void);                                       /* everything asked for until now ... */
+float ra_time(uint32_t mark);                                 /* ... will be there in so many seconds, by what the last commands took */
 void ra_print(const char *when);
 #else                                                           /* PC */
 #include <malloc.h>
@@ -49,6 +52,7 @@ static inline int ra_want(const char *n, uint32_t o, uint32_t l, int t) { (void)
 #define ra_lost() 0
 #define ra_hurry(o) ((void)(o))
 #define ra_hold(o) ((void)(o))
+#define ra_eager(o) ((void)(o))
 #define ra_print(w) ((void)(w))
 #endif
 #endif

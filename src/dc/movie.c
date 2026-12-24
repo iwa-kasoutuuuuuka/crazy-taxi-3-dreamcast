@@ -306,13 +306,14 @@ static void *read_thread(void *a) {
 }
 
 int movie_play(const char *path, const movie_opts *o) {
-    static const movie_opts none = { 0, 255, 0, 0, 0, 0, NULL, 0, 0, NULL, NULL, NULL };
+    static const movie_opts none = { 0, 255, 0, 0, 0, 0, NULL, 0, 0, NULL, NULL, NULL, NULL };
     reader r;
     kthread_t *th;
     uint32_t old = ~0u, now;
-    int st = 0, res, stuck = 0, last = -1, cued = 0;
+    int st = 0, res, stuck = 0, last = -1, cued = 0, lent = 0;
     if(!o) o = &none;
     memset(&r, 0, sizeof(r)); memset(&movie_last, 0, sizeof(movie_last));
+    if(o->share) o->share(0);
     if(!(r.m = open_with(path, o->vol, o))) return MOVIE_FAILED;
     sem_init(&r.sem, 0); playing = r.m;
     if(!(th = thd_create(false, read_thread, &r))) { playing = NULL; sem_destroy(&r.sem); movie_close(r.m); return MOVIE_FAILED; }
@@ -322,7 +323,11 @@ int movie_play(const char *path, const movie_opts *o) {
         if((st = movie_frame(r.m))) { if(st < 0) res = MOVIE_FAILED; break; }
         if(o->on_cue && !cued && movie_shown(r.m) >= o->cue) { cued = 1; o->on_cue(); }
         if(o->frames > 0 && movie_shown(r.m) >= o->frames) break;
-        if(r.idle && movie_room(r.m)) { r.idle = 0; sem_signal(&r.sem); }
+        if(o->share) {          /* full: the drive belongs to the others until 0.3 MB are used up, half a second. What is left then is good for a second and more */
+            uint32_t left = r.m->wr - r.m->rd, all = r.m->wr >= r.m->total;
+            if(!lent && r.idle && (all || (!movie_room(r.m) && r.m->size > MOVIE_RING / 2))) o->share(lent = 1); else if(lent && !all && left < r.m->size - MOVIE_RING * 5 / 16) o->share(lent = 0);
+        }
+        if(r.idle && !lent && movie_room(r.m)) { r.idle = 0; sem_signal(&r.sem); }
         if(movie_shown(r.m) == last && ++stuck > 1200) { printf("CT3DC: movie: no data for 20 s\n"); res = MOVIE_FAILED; break; }
         if(movie_shown(r.m) != last) { last = movie_shown(r.m); stuck = 0; }
         pvr_scene_begin();

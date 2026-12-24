@@ -10,6 +10,9 @@
 #define GUARD    2000.0f            /* larger screen coordinates are clipped: keeps the PVR edge equations accurate */
 #define BACK_Z   (1.0f / 64.0f)     /* the dome's 1/w is scaled down as a whole: behind everything, perspective unchanged */
 #define SCN_VERTS 2048
+#define LAT_COLS 5                  /* lattice(): pictures side by side, vertices of the bars and of the rest of a wall */
+#define LAT_BARS 448
+#define LAT_REST 128
 #define TURN     9.58737992e-5f     /* 2 pi / 65536 */
 
 typedef struct { float x, y, w; int code; } tv_t;       /* before the division; code: which planes the vertex is outside of */
@@ -76,6 +79,8 @@ static int cloud_item = -1;
 static matrix_t view;
 static float eye[3], far_dist, plane[5][4];
 static uint32_t frame;
+typedef struct { ctpk_chunk_t c; ctpk_vertex_t v[LAT_BARS + LAT_REST]; uint16_t ix[LAT_BARS + LAT_REST]; float i0, i1, j0, j1; uint16_t cnt[2]; } lat_t;
+static lat_t *lat;                  /* walls of steel lattice: what is near the camera (pictures i0 to i1, j0 to j1) as polygons, and the rest; NULL = none in this place */
 static tv_t tv[SCN_VERTS] __attribute__((aligned(32)));
 static int sent, cap;
 static pvr_dr_state_t *drp;
@@ -94,7 +99,7 @@ void scenery_free(void) {
     if(chunk) for(int i = 0; i < nchunk; i++) free(chunk[i]);
     if(txaddr) for(int i = 0; i < ntex; i++) if(txaddr[i]) pvr_mem_free(txaddr[i]);
     free(chunk); free(txaddr); free(dir); free(tex); free(item);
-    free(cloud); cloud = NULL; cloud_item = -1;
+    free(cloud); cloud = NULL; cloud_item = -1; free(lat); lat = NULL;
     chunk = NULL; txaddr = NULL; dir = NULL; tex = NULL; item = NULL;
     nchunk = ntex = nitem = 0;
 }
@@ -130,6 +135,19 @@ static void cloud_find(void) {
     }
 }
 
+/* room for every strip of the walls; no memory: they stay pictures */
+static void lat_find(void) {
+    for(int go = 0, n = 0; go < 2; go++, n = 0) {
+        for(int i = 0; i < nchunk; i++) {
+            ctpk_mesh_t *m = (ctpk_mesh_t *)((ctpk_chunk_t *)chunk[i] + 1);
+            for(int j = 0; j < ((ctpk_chunk_t *)chunk[i])->mesh_count; j++) if(m[j].flags & CTPK_MESH_LATTICE) { if(go) m[j].flags = (m[j].flags & 0xffff) | (uint32_t)n << 16; n += m[j].strip_count; }
+        }
+        if(go || !n || !(lat = memalign(32, n * sizeof(*lat)))) return;
+        memset(lat, 0, n * sizeof(*lat));
+        for(int i = 0; i < n; i++) { lat[i].i0 = -1e9f; lat[i].c.vertex_offset = offsetof(lat_t, v); lat[i].c.index_offset = offsetof(lat_t, ix); }
+    }
+}
+
 static int load(const src_t *s) {
     ctpk_header_t h;
     uint8_t *buf = NULL;
@@ -156,6 +174,7 @@ static int load(const src_t *s) {
     for(int i = 0; i < nitem; i++) if(item[i].chunk >= (uint32_t)nchunk) goto end;
     ok = 1; cloud_find();
     for(int i = 0; i < nchunk; i++) ready((ctpk_chunk_t *)chunk[i]);
+    lat_find();
 end:
     free(buf);
     if(!ok) scenery_free();
@@ -290,7 +309,7 @@ static void clip_tri(const cv_t *tri, float zk) {
     }
 }
 
-enum { LEFT = 1, RIGHT = 2, ABOVE = 4, BELOW = 8, BEHIND = 16, CLIP = 32 };     /* CLIP: in front, but outside the guard band */
+enum { LEFT = 1, RIGHT = 2, ABOVE = 4, BELOW = 8, BEHIND = 16, CLIP = 32, ONE_SIDE = 31 };     /* CLIP: in front, but outside the guard band. That is no side: a large triangle can have all its corners there and cover the picture */
 /* n vertices -> tv[]; returns the codes all of them have | the codes any of them has << 8 */
 static __attribute__((noinline)) int transform(const ctpk_vertex_t *vb, int n) {
     int all = 63, any = 0;
@@ -384,7 +403,7 @@ static void mesh(const ctpk_chunk_t *c, const ctpk_mesh_t *m, int back, float u0
     int codes, one = !(m->flags & CTPK_MESH_TWO_SIDED);
     if(sent + m->index_count + 1 > cap) { scenery_dropped++; return; }
     codes = transform(vb, m->vertex_count);
-    if((codes & 63) || ix == end) return;
+    if((codes & ONE_SIDE) || ix == end) return;
     header(m, back);
     scenery_tris += m->triangle_count;
     #define SEND(to) if((to) > from) { sent += (to) - from; cd_indexed(vb, from, (to) - from, us, vs, zk, u0, v0); }
@@ -392,6 +411,7 @@ static void mesh(const ctpk_chunk_t *c, const ctpk_mesh_t *m, int back, float u0
     for(; ix < end; ix = e) {                           /* strip by strip: outside on one side - nothing; no clipping needed - as it is, with its neighbours; else triangle by triangle */
         int any = 0, k = 63;
         for(e = ix; ; ) { int i = *e++, q = tv[i & CTPK_INDEX_MASK].code; any |= q; k &= q; if(i & CTPK_STRIP_END) break; }
+        k &= ONE_SIDE;
         if(!k && !(any & (BEHIND | CLIP))) continue;
         SEND(ix);
         from = e;
@@ -401,7 +421,7 @@ static void mesh(const ctpk_chunk_t *c, const ctpk_mesh_t *m, int back, float u0
             int j0 = ix[s - 3] & CTPK_INDEX_MASK, j1 = ix[s - 2] & CTPK_INDEX_MASK, j[3];
             j[0] = (s & 1) ? j0 : j1; j[1] = (s & 1) ? j1 : j0; j[2] = ix[s - 1] & CTPK_INDEX_MASK;
             const tv_t *a = &tv[j[0]], *b = &tv[j[1]], *d = &tv[j[2]];
-            if(a->code & b->code & d->code) continue;
+            if(a->code & b->code & d->code & ONE_SIDE) continue;
             if(one) {                                   /* volume of the three rays: its sign tells front from back, also with corners behind the camera. Clearly back faces need no clipping */
                 float p1 = a->x * (b->y * d->w - b->w * d->y), p2 = a->y * (b->w * d->x - b->x * d->w), p3 = a->w * (b->x * d->y - b->y * d->x), sum = p1 + p2 + p3;
                 if(sum > (fabsf(p1) + fabsf(p2) + fabsf(p3)) * 1e-4f) continue;
@@ -418,6 +438,129 @@ static void mesh(const ctpk_chunk_t *c, const ctpk_mesh_t *m, int back, float u0
     }
     SEND(end);
     #undef SEND
+}
+
+/* ---------------------------------------------------------------- steel lattice of 1-A (docs/GPU.md, chapter 11)
+ * A wall is a picture of bars, repeated, and 70 % of it is clear: seen from the floor of the valley up to 10 such layers lie on one pixel.  Near the camera the bars are drawn as what they are, opaque
+ * polygons with the same picture on them in the same place: the clear part costs nothing, and what is behind a bar is not painted.  The rest of the wall stays a cut-out picture.
+ * Which part is near changes by whole pictures; the polygons are kept until it does. */
+#define LAT_NEAR 3000.0f            /* world units */
+#define LAT_UV 2048.0f
+static const float bar[2][7] = {    /* half a beam, half a post, half the post in the middle; the left diagonal at the end of a beam (left, right) and at the beginning of the next; the other one is its mirror image */
+    { 10 / 128.0f, 5 / 128.0f, 3 / 128.0f, 54.5f / 128.0f, 63.5f / 128.0f, 0.5f / 128.0f, 9.5f / 128.0f },
+    { 4 / 64.0f, 2 / 64.0f, 1 / 64.0f, 28.5f / 64.0f, 31.5f / 64.0f, 0.5f / 64.0f, 3.5f / 64.0f } };
+typedef struct { const ctpk_vertex_t *p; lat_t *to; int n, o, hi, at, cnt; float us, vs, s0, u0, ids, y0, v0, idv; } wall_t;     /* n pairs of vertices, one above the other; o: 0 = along x, 2 = along z; hi: the upper one of a pair comes second; at, cnt: where the next vertex goes */
+typedef struct { int s; float ya, yb, yd, ka, kb; uint32_t ca, cb, cd; } col_t;     /* the wall along a vertical line: first edge, second edge and the line between the two triangles, colours there */
+
+static uint32_t mix(uint32_t a, uint32_t b, float t) {
+    uint32_t k = t <= 0 ? 0 : t >= 1 ? 256 : (uint32_t)(int)(t * 256.0f), M = 0xff00ff;
+    return (((a & M) * (256 - k) + (b & M) * k) >> 8 & M) | (((a >> 8 & M) * (256 - k) + (b >> 8 & M) * k) & ~M);
+}
+static const ctpk_vertex_t *lat_at(const wall_t *w, float u, float *t) {
+    const ctpk_vertex_t *p = w->p;
+    int k = 0;
+    while(k < w->n - 2 && w->us * p[2].u < u) k++, p += 2;
+    *t = (u - w->us * p[0].u) / (w->us * (p[2].u - p[0].u));
+    return p;
+}
+static void lat_col(const wall_t *w, float u, col_t *c) {
+    float t;
+    const ctpk_vertex_t *p = lat_at(w, u, &t);
+    c->s = (int)floorf(w->s0 + (u - w->u0) * w->ids + 0.5f);
+    c->ya = p[0].y + (p[2].y - p[0].y) * t; c->yb = p[1].y + (p[3].y - p[1].y) * t; c->yd = p[1].y + (p[2].y - p[1].y) * t;
+    c->ka = c->ya != c->yd ? 1.0f / (c->ya - c->yd) : 0; c->kb = c->yb != c->yd ? 1.0f / (c->yb - c->yd) : 0;
+    c->ca = mix(argb(p), argb(p + 2), t); c->cb = mix(argb(p + 1), argb(p + 3), t); c->cd = mix(argb(p + 1), argb(p + 2), t);
+}
+/* the place (u, v) of a wall: position, and the colour that its two triangles have there */
+static void lat_put(wall_t *w, const col_t *c, float u, float v, int end) {
+    int i = w->at + w->cnt;
+    ctpk_vertex_t *q = &w->to->v[i];
+    float y = w->y0 + (v - w->v0) * w->idv, f = (y - c->yd) * c->ka;
+    CTPK_ARGB(q) = f > 0 ? mix(c->cd, c->ca, f) : mix(c->cd, c->cb, (y - c->yd) * c->kb);
+    q->x = w->o ? w->p->x : (int16_t)c->s; q->z = w->o ? (int16_t)c->s : w->p->z;
+    q->y = (int16_t)floorf(y + 0.5f); q->u = (int16_t)floorf(u * LAT_UV + 0.5f); q->v = (int16_t)floorf(v * LAT_UV + 0.5f);
+    w->to->ix[i] = (uint16_t)(w->cnt++ | (end ? CTPK_STRIP_END : 0));
+}
+static void lat_pair(wall_t *w, const col_t *c, float u, float lo, float hi, int end) { lat_put(w, c, u, w->hi ? lo : hi, 0); lat_put(w, c, u, w->hi ? hi : lo, end); }
+/* height (as v) of the lower or upper edge at u */
+static float lat_edge(const wall_t *w, float u, int up) {
+    float t;
+    const ctpk_vertex_t *p = lat_at(w, u, &t) + (up == w->hi);
+    return w->vs * (p[0].v + (p[2].v - p[0].v) * t);
+}
+/* the cut-out picture from u = a to b: all of it, or what is above (part 1) or below (-1) the line v = cut */
+static void lat_rest(wall_t *w, float a, float b, int part, float cut) {
+    if(b - a < 0.01f) return;
+    for(int k = 0; k < w->n; k++) {
+        float u = k ? w->us * w->p[2 * k].u : a;
+        col_t c;
+        if(k == w->n - 1) u = b; else if(k && (u < a + 0.01f || u > b - 0.01f)) continue;
+        lat_col(w, u, &c); lat_pair(w, &c, u, part > 0 ? cut : lat_edge(w, u, 0), part < 0 ? cut : lat_edge(w, u, 1), k == w->n - 1);
+    }
+}
+static void lat_bars(wall_t *w, const float *b, float i0, float j0, int ni, int nj) {
+    col_t c[LAT_COLS + 1];
+    for(int i = 0; i <= ni; i++) lat_col(w, i0 + i, &c[i]);
+    for(int j = 0; j <= nj; j++) for(int i = 0; i <= ni; i++) lat_pair(w, &c[i], i0 + i, j ? j0 + j - b[0] : j0, j < nj ? j0 + j + b[0] : j0 + j, i == ni);     /* beams */
+    for(int i = 0; i <= 2 * ni; i++) {                  /* posts */
+        float x = i0 + i * 0.5f, g = b[1 + (i & 1)], x0 = i ? x - g : x, x1 = i < 2 * ni ? x + g : x;
+        lat_col(w, x0, &c[0]); lat_col(w, x1, &c[1]); lat_pair(w, &c[0], x0, j0, j0 + nj, 0); lat_pair(w, &c[1], x1, j0, j0 + nj, 1);
+    }
+    for(int i = 0; i < ni; i++) for(int s = 0; s < 2; s++) {
+        float q[4];                                     /* a pair is now the two edges of a bar at the same height */
+        for(int k = 0; k < 4; k++) { q[k] = i0 + i + (s ? 1.0f - b[3 + (k ^ 1)] : b[3 + k]); lat_col(w, q[k], &c[k]); }
+        for(int j = 0; j < nj; j++) for(int k = 0; k < 4; k++) { int e = k ^ w->hi; lat_put(w, &c[e], q[e], k < 2 ? j0 + j + b[0] : j0 + j + 1 - b[0], k == 3); }
+    }
+}
+static void lattice(const ctpk_chunk_t *c, const ctpk_mesh_t *m, const ctpk_dir_t *d, int list) {
+    const ctpk_vertex_t *vb = (const ctpk_vertex_t *)((const uint8_t *)c + c->vertex_offset) + m->first_vertex;
+    const uint16_t *ix = (const uint16_t *)((const uint8_t *)c + c->index_offset) + m->first_index;
+    int n = m->vertex_count, k = 0, bars = list == CTPK_LIST_OP;    /* tools/gpu/lattice.py: every strip has its own vertices, in their order */
+    float e[3];
+    for(int i = 0; i < 3; i++) e[i] = (eye[i] - d->origin[i]) / d->scale;
+    for(lat_t *l = &lat[m->flags >> 16]; k < n; l++) {
+        wall_t w = { .p = vb + k, .to = l, .us = m->u_scale, .vs = m->v_scale };
+        while(k < n && !(ix[k] & CTPK_STRIP_END)) k++;
+        k++; w.n = (int)(vb + k - w.p) / 2;
+        const ctpk_vertex_t *p = w.p, *z = p + 2 * w.n - 2;
+        float end = w.us * z->u, s1;
+        w.o = p->x == z->x ? 2 : 0; w.hi = p[1].y > p[0].y;
+        w.s0 = w.o ? p->z : p->x; s1 = w.o ? z->z : z->x; w.u0 = w.us * p->u; w.ids = (s1 - w.s0) / (end - w.u0); w.y0 = p->y; w.v0 = w.vs * p->v; w.idv = (p[1].y - p->y) / (w.vs * (p[1].v - p->v));
+        float h = e[2 - w.o] - (w.o ? p->x : p->z), r = LAT_NEAR / d->scale, u = w.u0 + (e[w.o] - w.s0) / w.ids, v = w.v0 + (e[1] - w.y0) / w.idv, i0 = 0, i1 = 0, j0 = 0, j1 = 0, a, a1;
+        if(r * r > h * h && v < lat_edge(&w, u < w.u0 ? w.u0 : u > end ? end : u, 1)) {      /* not from the course above it */
+            r = fsqrt(r * r - h * h);
+            float ru = r / w.ids, rv = r / w.idv;
+            i0 = floorf(u - ru); i1 = ceilf(u + ru); j0 = floorf(v - rv); j1 = ceilf(v + rv);
+            if(i0 < w.u0) i0 = floorf(w.u0 + 0.5f);
+            if(i1 > end) i1 = floorf(end + 0.5f);
+            if(i0 < i1) {
+                a = lat_edge(&w, i0, 1); a1 = lat_edge(&w, i1, 1); a = floorf((a < a1 ? a : a1) + 0.01f); if(j1 > a) j1 = a;
+                a = lat_edge(&w, i0, 0); a1 = lat_edge(&w, i1, 0); a = a < a1 ? a : a1; if(j0 < a + 1.5f) j0 = floorf(a);     /* the lower end lies under the floor of the valley */
+            }
+        }
+        int ni = (int)(i1 - i0), nj = (int)(j1 - j0);
+        if(ni <= 0 || nj <= 0 || ni > LAT_COLS || (nj + 1) * 2 * (ni + 1) + 4 * (2 * ni + 1) + 8 * ni * nj > LAT_BARS || 8 * w.n + 8 > LAT_REST) i0 = i1 = j0 = j1 = ni = nj = 0;
+        if(l->i0 != i0 || l->i1 != i1 || l->j0 != j0 || l->j1 != j1) { l->i0 = i0; l->i1 = i1; l->j0 = j0; l->j1 = j1; l->cnt[0] = l->cnt[1] = 0; }
+        if(bars) {
+            if(!ni) continue;
+            float o[3], x = w.s0 + ((i0 + i1) * 0.5f - w.u0) * w.ids, y = w.y0 + ((j0 + j1) * 0.5f - w.v0) * w.idv, g = ni * w.ids, f = nj * w.idv;
+            o[0] = d->origin[0] + (w.o ? p->x : x) * d->scale; o[1] = d->origin[1] + y * d->scale; o[2] = d->origin[2] + (w.o ? x : p->z) * d->scale;
+            if(!visible(o, 0.5f * fsqrt(g * g + f * f) * d->scale + 4.0f, 0)) continue;
+        }
+        w.at = bars ? 0 : LAT_BARS;
+        if(!l->cnt[!bars]) {
+            if(bars) lat_bars(&w, bar[(m->flags & CTPK_MESH_LATTICE2) != 0], i0, j0, ni, nj);
+            else if(!ni) lat_rest(&w, w.u0, end, 0, 0);
+            else {
+                lat_rest(&w, w.u0, i0, 0, 0); lat_rest(&w, i0, i1, 1, j1); lat_rest(&w, i1, end, 0, 0);
+                if(j0 > lat_edge(&w, i0, 0)) lat_rest(&w, i0, i1, -1, j0);
+            }
+            l->cnt[!bars] = w.cnt;
+        }
+        ctpk_mesh_t g = *m;
+        g.first_vertex = g.first_index = (uint32_t)w.at; g.vertex_count = g.index_count = g.triangle_count = l->cnt[!bars]; g.u_scale = g.v_scale = 1.0f / LAT_UV; g.list = (uint8_t)list;
+        mesh(&l->c, &g, 0, 0, 0);
+    }
 }
 
 /* 0x31E70(10, 0.5, frame): 16 bones go up and down by 100 sin + 50 cos, 1/8 and 1/4 turn from one to the next */
@@ -466,7 +609,8 @@ int scenery_draw(int list, pvr_dr_state_t *dr, int max_verts) {
         }
         for(int j = 0; j < c->mesh_count; j++, m++) {
             float o[3], p[3];
-            if(m->list != list) continue;
+            int steel = m->list == CTPK_LIST_PT && list == CTPK_LIST_OP && m->flags & CTPK_MESH_LATTICE && lat;
+            if(m->list != list && !steel) continue;
             if(m->reserved) {                           /* drawn only for a camera in this range; its ends -32768 and 32767 mean: no end */
                 int q = m->flags & CTPK_MESH_RANGE_Z ? along : across, lo = (int16_t)m->reserved, hi = (int32_t)m->reserved >> 16;
                 if((q < lo && lo > -32768) || (q >= hi && hi < 32767)) continue;
@@ -485,7 +629,7 @@ int scenery_draw(int list, pvr_dr_state_t *dr, int max_verts) {
                 }
                 mat_load(&mv);
             }
-            mesh(c, m, back, u, v);
+            if(steel || (lat && m->flags & CTPK_MESH_LATTICE)) lattice(c, m, d, list); else mesh(c, m, back, u, v);
         }
     }
     cd_stat.sent = before;

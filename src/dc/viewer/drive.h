@@ -29,7 +29,9 @@ int  drive_ped_view(void *out, int max);                    /* PedDraw[] / PropD
 int  drive_prop_view(void *out, int max, const float eye[3]);
 int  drive_bus_hit(void);                                /* in the last step the taxi struck the double-decker with this TfCar.serial (0x771C9); -1 = none */
 const float *drive_sound_pos(void);                         /* of the last drive_sound() if that was a line of a pedestrian (0x01......) */
+void drive_half(void);                                     /* Traffic.half: right after drive_traffic() */
 int  drive_dust(void);                                      /* 1 = a prop of kind 16 fell to pieces in a cloud of dust since the last call (80A50) */
+int  drive_boards(const float (**at)[2][3]);             /* its boards, up to 8: place and speed of each; once */
 unsigned drive_sound(void);                                 /* next sound of a prop or a pedestrian since the last step, 0 = no more */
 /* Crazy X, second group (docs/CRAZYX2.md). In place of the traffic, like drive_rush: falling cars of 1-D; parked cars of 3-A, 3-B, S-S, after drive_traffic */
 int  drive_fall(uint32_t seed);

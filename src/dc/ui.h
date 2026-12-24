@@ -56,6 +56,7 @@ typedef struct {
     int   party, board;             /* 乗った時の人数 (2 以上は小さい写真の一覧)、1 = 乗車中 (写真を出したまま) */
     float dist[4];                  /* 目的地までの距離(ワールド単位、約10で1m) */
     int   chosen, reached;          /* 1 = reached に着いた: 写真が隠れてから大きな名前を出す (0x5B92D)。街では降り始めて60ステップ (0x5a298) */
+    int   hard;                     /* ビット 0 = no arrows、1 = no destination mark、両方 = EXPERT の字 (0x569c5) */
     int   dest_key;                 /* 目的地の写真をもう一度出すボタンを押している (0x5b180、元は X) */
     int   gear;                     /* 1 = D、0 = R、-1 = 出さない */
     int   speed;                    /* km/h。0以上で右下に数字を出す。元のアーケードHUDには無いので普段は -1 */
@@ -82,6 +83,8 @@ int  hud_landmark(int slot, int dest, const void *data);          /* 32バイト
 #define UI_BTN_START 64u
 #define UI_BTN_X     128u
 #define UI_BTN_Y     256u
+#define UI_BTN_L     1024u                                      /* 引き金。menu_t.held だけに入る (元の White と Black の代わり) */
+#define UI_BTN_R     2048u
 #define UI_BTN_AGAIN 512u                                       /* 押し続けた方向の 2 回目から。長い一覧は端で止まる */
 enum { MENU_TITLE, MENU_MODE, MENU_RULES, MENU_DRIVER, MENU_LOADING, MENU_STAGES, MENU_DEST, MENU_REPLAY, MENU_DRIVIN };      /* REPLAY = 0x6D2B0、DRIVIN = CRAZY DRIVIN' の設定 0x6F1E0 */
 enum { MENU_EV_NONE, MENU_EV_START, MENU_EV_CRAZYX, MENU_EV_REPLAY, MENU_EV_OPTIONS, MENU_EV_RECORDS };   /* START 以外は行き先が未実装。画面はそのまま */
@@ -98,6 +101,7 @@ typedef struct {
     const char *const *replays; int nreplays, kind;               /* リプレイの一覧。MENU_STAGES の画面を kind = 1 で使い、選ぶと stage = 番号で MENU_EV_REPLAY */
     int wait, waited;                                             /* 規則か運転手を決めた後、次へ進むまでのステップ数 (0 = 待っていない) と過ぎた数。その間ボタンは効かない */
     int talking, gesture;                                         /* talking = 案内の声が続いている (呼ぶ側が毎ステップ入れる)。gesture = 決めた運転手の身振りが始まってからのステップ数、0 = まだ */
+    int hard;                                                     /* 運転手の画面で L か R を押しながら A: 1 = 矢印なし [+0xA5]、2 = 目的地の印なし [+0xA6] */
     int drivin, card;                                             /* CRAZY DRIVIN' (MENU_EV_START の時): 0 = ほかの遊び、1..5 = 出発点。card = replays の中のメモリーカードの行 (呼ぶ側が入れる)。DELETE で始めた時は drivin = -1 */
 } menu_t;
 void menu_open_drivin(menu_t *m, int replay);                     /* CRAZY DRIVIN' の設定から始める。replay = 1: 一つ前の画面の DELETE の行から */

@@ -1,0 +1,62 @@
+# the hidden choices of the driver screen (docs/MODES.md): L held at A = no arrow, R = no mark at the destination, both = both; and the arrow button of the game (UP). The rider is fetched by host/botgo.h
+set bot=0
+set botwait=5
+set botmax=1
+log MENU screen 0
+wait 1
+press START
+log MENU screen 1
+wait 0.8
+press A
+log MENU screen 2
+wait 0.8
+press A
+log MENU screen 3
+wait 2
+trig 255 255
+wait 0.2
+press A
+wait 0.2
+trig 0 0
+log GAME phase 0 -> 1
+wait 1
+shot expert
+log -> 3
+wait 1.5
+shot expert_ride
+log -> 4
+wait 3
+shot expert_there
+press START
+wait 0.3
+press DOWN
+press DOWN
+press A
+press DOWN
+press A
+log MENU screen
+wait 0.5
+title
+wait 1
+press START
+log MENU screen 1
+wait 0.6
+press A
+log MENU screen 2
+wait 0.6
+press A
+log MENU screen 3
+wait 0.6
+press A
+log GAME phase 0 -> 1
+wait 1
+shot plain
+log -> 3
+wait 1.5
+shot ride_road
+press UP
+wait 1.5
+shot ride_straight
+press UP
+wait 1.5
+shot ride_road2

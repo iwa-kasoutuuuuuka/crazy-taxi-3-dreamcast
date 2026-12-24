@@ -142,7 +142,7 @@ def main():
     for r in range(4):                       # st nd rd th: 物体25
         o = [x for x in L if x["id"] == 25][0]; uvm = np.eye(4) if o["uv"] is None else o["uv"].copy(); uvm[2, 1] = 0 if r == 0 else -.25 * r; im = bake([dict(o, uv=uvm)], (25,)); items.append((f"R_{r}", [im[0]], "ord")); off[f"R_{r}"] = im[1:3]
         if A.png: Image.fromarray(im[0]).save(os.path.join(A.png, f"ord{r}.png"))
-    items += [fontblock(5, 256, chars("Crazy Through!Jump!Drift!Finish!COMBO0123456789$.,x+-:")), fontblock(9, 256, chars(allnames + "0123456789.km")), fontblock(14, 256, chars(allnames + "0123456789"))]
+    items += [fontblock(5, 256, chars("Crazy Through!Jump!Drift!Finish!COMBO0123456789$.,x+-:EXPERTno arrowsno destination mark")), fontblock(9, 256, chars(allnames + "0123456789.km")), fontblock(14, 256, chars(allnames + "0123456789"))]
     go = bake([dict(id=i, world=np.array([[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [x, 0, -8.0, 1.0]]), view=np.eye(4), proj=[60, 1.33, .1, 1e4], alpha=255, uv=None, mat=None) for i, x in ((3, -1.25), (8, 1.25))], (3, 8), scale=.68); items.append(("GO", [go[0]], "chrome"))
     # コイン: 元は色だけの3D(物体45/49)。正面の絵を描く
     coin = bake([dict(id=i, world=np.array([[.03, 0, 0, 0], [0, .03, 0, 0], [0, 0, .001, 0], [0, 0, z, 1.0]]), view=np.eye(4), proj=[60, 1.33, .1, 1e4], alpha=255, uv=None, mat=([*col, 1] + [0]*13, 0)) for i, z, col in ((45, 0, (1, .7, .3)), (49, .02, (.45, .25, .05)))], (45, 49), scale=1 / 17); items.append(("COIN", [coin[0]], "coin"))

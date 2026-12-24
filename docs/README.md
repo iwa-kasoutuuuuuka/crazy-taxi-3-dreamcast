@@ -84,7 +84,7 @@ Xbox版『クレイジータクシー3 ハイローラー』のデータとプ�
 - **街のきまり**: 客は、車から見える区画にいる時だけ現れる(壁の向こうの客は出ない)。信号、BRAKE の表示、2本目の矢印、逆走の表示を原作に合わせた
 - **街の乗り物**: 船、クルーズ船と汽笛、WEST COAST のコースターの客、SMALL APPLE のバスの客
 - **街の出発点**: 普通のルール、WORK、ANOTHER DAY が、原作と同じ場所と向きから始まる(前は自動運転の道の最初の点からだった)([MODES](MODES.md))
-- **駐車中の車**: WEST COAST と GLITTER OASIS に、停めてある車を原作と同じ場所に置いた。ぶつけると動く。SMALL APPLE の普通のルールでは、計算時間の余裕が少ないため出さない([TRAFFIC](TRAFFIC.md))
+- **駐車中の車**: 3つの街に、停めてある車を原作と同じ場所に置いた。ぶつけると動く。SMALL APPLE は、計算を軽くした10回目の版から([TRAFFIC](TRAFFIC.md))
 - **SMALL APPLE の明るさ**: タクシーのいる場所の明かりで街を照らす、原作と同じ方法にした
 - **リプレイ**: ステージの動く物、ピン、客、火花、電車、飛行機、船を記録した場所に出す。30分走った後でも、始まるまでの計算の待ち(最大1.3秒)を約0.01秒にした
 - **クレイジーX**: 2-A の床、2-C のベルト、2-F のレーン表示を原作に合わせた
@@ -468,7 +468,7 @@ PY=<Pythonの場所> bash tools/setup/build_cd.sh build/disc/ct3cd_new/ct3cd.cdi
 | 街の `.sky` `.prp` | `dc/convert_scenery.py`、`convert_props.py` → `small_vq.py` | |
 | `.zon` | `dc/convert_zones.py` | 街の `.pak` |
 | `lv.lit` | `look/mall_light.py`(モールの明かりの有る街と無い街の差) | `lv.pak` |
-| `ac.pvs` `lv.pvs` `sa.pvs` | `dc/convert_pvs.py ac` など(どこからも見えない部品の表。1つ15〜55分。moderngl と PC のグラフィックボードが要る。無ければ全部描く) | 街の `.pak` `.zon` `.col` |
+| `ac.pvs` `lv.pvs` `sa.pvs` | `dc/convert_pvs.py ac` など(どこからも見えない部品の表。1つ15〜55分。moderngl と PC のグラフィックボードが要る。無ければ全部描く)。`lv` は続けて `gpu/split_meshes.py` で `lv.pak` と `lv.lit` も分ける(GPU.md 12、`all_data.sh` の `hidden_lv`) | 街の `.pak` `.zon` `.col` |
 | `x??.cl2` `.wal` | `dc/convert_crazyx.py`(先の11面)、`dc/convert_cx2.py`(後の11面) | |
 | `x??.pak` `.sky` | `look/convert_fix.py`。`x1h` `x2b` `x2h` `x2i` は続けて `dc/thin_leaves.py` と `gpu/`([GPU.md](GPU.md) 6章) | 同じ面の `.col` |
 | `x??.prp` | `dc/convert_cxobj.py`。`x1h` は続けて `gpu/to_vq.py` | |

@@ -609,6 +609,7 @@ void hud_draw(const hud_state_t *s) {
         case HUD_WARN_BRAKE: spr(S_W_BRAKE, 252 + X_W_BRAKE, 90 + Y_W_BRAKE, WHITE); break;
         default: break;
     }
+    if(s->hard & 3) text_i(F_5, 320, 410, UI_CENTER, 1, 0, 0xfff0a040, 0xff805000, s->hard == 3 ? "EXPERT" : s->hard == 1 ? "no arrows" : "no destination mark");      /* 0x569c5、色 0x1cb7f0 */
     if(s->speed >= 0) { char b[16]; snprintf(b, sizeof(b), "%dkm", clampi(s->speed, 0, 999)); text_i(F_9, 585, 440, UI_RIGHT, 1, -1, WHITE, 0xff808080, b); }
     draw_tip(); draw_msg();
     if(H.rate_t >= 0) draw_rating(s);
@@ -623,7 +624,7 @@ static const uint8_t FIRST_DRIVER[3] = { 0, 8, 4 };                      /* 都�
 static const uint8_t ORDER12[12] = { 0, 1, 2, 3, 8, 9, 10, 11, 4, 5, 6, 7 };
 
 static struct { int cab, ride; } cx;                                    /* [+0x70]、[+0x6C]: クレイジーX の CABBIE と CAB。電源を切るまで残る。cab = ORDER12 の番号 */
-static void go_screen(menu_t *m, int s) { m->screen = s; m->gesture = 0; m->cursor = 0; m->frame = 0; m->car_x = 640; m->car_v = 0; m->name_x = s == MENU_STAGES ? 500 : -520; if(s == MENU_STAGES) { m->driver = ORDER12[cx.cab]; m->ride = cx.ride; } }
+static void go_screen(menu_t *m, int s) { m->screen = s; m->gesture = 0; m->cursor = 0; m->frame = 0; m->car_x = 640; m->car_v = 0; m->name_x = s == MENU_STAGES ? 500 : -520; if(s == MENU_STAGES) { m->driver = ORDER12[cx.cab]; m->ride = cx.ride; } if(s != MENU_LOADING) m->hard = 0; /* 0x6A028、0x6BCBB */ }
 void menu_init(menu_t *m, int unlock_day, int all) { memset(m, 0, sizeof(*m)); m->stage = -1; m->unlock_day = unlock_day; m->all_drivers = all; go_screen(m, MENU_TITLE); }
 int menu_sets(int s) { return 1 << UI_SET_MENU | (s == MENU_TITLE || s == MENU_LOADING ? 1 << UI_SET_TITLE : s == MENU_DRIVER ? 1 << UI_SET_SELECT : 0); }
 enum { ROW_DAY = 4, ROW_MAP, ROW_EXIT };                                /* [+0x2F4]: ANOTHER DAY と MAP は開いた時だけ */
@@ -770,6 +771,7 @@ int menu_step(menu_t *m, uint32_t p) {
             if(!m->rides) m->ride = 0;                                  /* [+0x355]: 開放段階 2 まではタクシーだけ */
             if((p & UI_BTN_X) && m->rides) { m->ride = (m->ride + 1) & 3; m->sound = MENU_SND_MOVE; m->car_x = 640; m->car_v = 0; m->frame = 0; break; }      /* the original's [+0x2C0]: 0 own taxi, 1..3 = vehicles 12..14 */
             if(p & UI_BTN_B) { m->sound = MENU_SND_CANCEL; if(m->stage >= 0) { c0 = m->stage; go_screen(m, MENU_STAGES); m->cursor = c0; } else go_screen(m, MENU_RULES); break; }
+            if((p & UI_BTN_A) && m->stage < 0) m->hard |= (m->held & UI_BTN_L ? 1 : 0) | (m->held & UI_BTN_R ? 2 : 0);       /* 0x6EDCE、0x6EDE7: White と Black */
             if(ok) { m->sound = MENU_SND_OK; if(m->stage < 0) hold_on(m, DRIVER_WAIT(m->driver % 12)); else { go_screen(m, MENU_LOADING); ev = MENU_EV_START; } }       /* クレイジーX は待たない (0x6C7D0) */
             break;
         default: break;

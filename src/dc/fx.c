@@ -59,7 +59,7 @@ static struct { float pos[3], vel[3], ax, az, size; int life; } air[MAX_AIR];   
 static struct { float pos[3], s, c, w, len; int life; } wake[MAX_WAKE];           /* 47070 */
 static int nair, air_t, air_gap, nwake, wake_t[3], hop_fire, out_t = 12, under_t; static float was_y, wake_up, air_top, gpu_ms = 10; static int hop_room, wake_room = 60000;
 static struct { const float (*tri)[4][3]; int n; float pos[3], m[3][3], scale, rgb[3]; } arrow;
-static int nfire, nring, ndest, nblob, npart, nspark, nskid, level = 1, started, clock60, dash_t, hop_t, puff_t[4], puff_n[4], puff_a[4], prev_dash, prev_hop, prev_dive;
+static int ncoin, nfire, nring, ndest, nblob, npart, nspark, nskid, level = 1, started, clock60, dash_t, hop_t, puff_t[4], puff_n[4], puff_a[4], prev_dash, prev_hop, prev_dive;
 static fx_car_t car;
 static float ground;
 static uint32_t seed = 1;
@@ -471,11 +471,18 @@ enum { H_ALPHA = 1, H_ADD, H_FLAT, H_FLATADD, H_FLATRING, H_FLATONE, H_LAMP, H_A
 
 void fx_begin(const matrix_t view, const float e[3], const float r[3], const float u[3]) {
     memcpy(vm, view, sizeof vm); memcpy(eye, e, 12); memcpy(rgt, r, 12); memcpy(upv, u, 12);
-    nfire = nring = ndest = nblob = nbub = arrow.n = 0;
+    ncoin = 0; nfire = nring = ndest = nblob = nbub = arrow.n = 0;
 }
 
 void fx_ring(const float p[3], float r, uint32_t c, const float *h) {
     if(nring < MAX_RING) { memcpy(ring[nring].pos, p, 12); ring[nring].r = r; ring[nring].h = h; ring[nring++].c = c; }
+}
+
+#include "fx_coin.h"
+#define MAX_COIN 12
+static struct { float pos[3], scale; uint32_t rgb, turn; int n; } coins[MAX_COIN];
+void fx_coin(const float p[3], int n, uint32_t rgb, uint32_t turn, float scale) {
+    if(ncoin < MAX_COIN && n > 0 && n < 5) { memcpy(coins[ncoin].pos, p, 12); coins[ncoin].n = n - 1; coins[ncoin].rgb = rgb; coins[ncoin].turn = turn; coins[ncoin++].scale = scale; }
 }
 
 void fx_dest(const float (*p)[3], int n, uint32_t frame) {
@@ -835,6 +842,48 @@ static void draw_arrow(void) {
     }
 }
 
+/* 97ca0: nearer than 450 the ring is solid, three rows of eight faces (bank00 2D), beyond it flat (32).  The light of 5c3e0 comes over the left shoulder of the camera: .8 + .9 * light */
+static void draw_coin(int i) {
+    static const float C8[9] = { 1, .70711f, 0, -.70711f, -1, -.70711f, 0, .70711f, 1 };
+    const float *o = coins[i].pos, z = coins[i].scale, d[3] = { eye[0] - o[0], eye[1] - o[1], eye[2] - o[2] }, l = sq(d);
+    const float a = (float)(coins[i].turn & 0xffff) * TURN, x[3] = { fcos(a), 0, -fsin(a) }, f[3] = { fsin(a), 0, fcos(a) };
+    const uint32_t rgb = coins[i].rgb & 0xffffff;
+    float bk[3] = { rgt[1] * upv[2] - rgt[2] * upv[1], rgt[2] * upv[0] - rgt[0] * upv[2], rgt[0] * upv[1] - rgt[1] * upv[0] }, li[3], p[3];
+    sv_t loop[3][9], q[4], c;
+    const int flat = l > 450.0f * 450.0f, s = d[0] * bk[0] + d[1] * bk[1] + d[2] * bk[2] < 0 ? -1 : 1;
+    for(int k = 0; k < 3; k++) { bk[k] *= (float)s; li[k] = .228f * rgt[k] + .609f * upv[k] + .761f * bk[k]; }
+    project(o, &c); if(c.w < 20.0f) return;                     /* in the camera or behind it */
+    c.w = 1.0f / c.w; if(c.X * c.w < -40 || c.X * c.w > 680 || c.Y * c.w < -40 || c.Y * c.w > 520) return;
+    for(int r = 0; r < (flat ? 2 : 3); r++) for(int k = 0; k < 8; k++) {      /* outer edge, inner edge in front, inner edge behind */
+        const float R = (r ? 11.51f : 16.0f) * z, t = flat || !r ? 0 : r == 1 ? 3.7f * z : -3.7f * z, u = C8[k] * R, v = C8[(k + 6) & 7] * R;
+        for(int j = 0; j < 3; j++) p[j] = o[j] + x[j] * u + f[j] * t + (j == 1 ? v : 0);
+        project(p, &loop[r][k]); if(loop[r][k].w < NEAR_W) return;
+        loop[r][k].w = 1.0f / loop[r][k].w; loop[r][k].X *= loop[r][k].w; loop[r][k].Y *= loop[r][k].w; loop[r][k].u = loop[r][k].v = 0;
+    }
+    for(int r = 0; r < (flat ? 2 : 3); r++) loop[r][8] = loop[r][0];
+    for(int m = 0; m < (flat ? 1 : 3); m++) for(int k = 0; k < 8; k++) {      /* front slope, back slope, inside */
+        const float cu = (C8[k] + C8[k + 1]) * .5412f, cv = (C8[(k + 6) & 7] + C8[(k + 7) & 7]) * .5412f;       /* middle of the face, length 1 */
+        const float nr = flat ? 0 : m == 2 ? -1.0f : .64f, nz = flat ? 1.0f : m == 2 ? 0 : m ? -.77f : .77f, mr = (m == 2 ? 10.6f : 12.7f) * z, mz = m == 2 ? 0 : m ? -1.85f * z : 1.85f * z;
+        float n[3], w = 0, b = 0;
+        for(int j = 0; j < 3; j++) { n[j] = nr * (x[j] * cu + (j == 1 ? cv : 0)) + nz * f[j]; w += (d[j] - x[j] * cu * mr - (j == 1 ? cv * mr : 0) - f[j] * mz) * n[j]; b += n[j] * li[j]; }
+        if(flat) b = fabsf(b); else if(w <= 0) continue;
+        b = b > 0 ? .8f + .9f * b : .8f; if(b > 1) b = 1;
+        const int g = (int)(b * 256.0f), A = m == 2 ? 1 : 0, B = m == 1 || m == 2 ? 2 : 1;
+        q[0] = loop[A][k]; q[1] = loop[A][k + 1]; q[2] = loop[B][k + 1]; q[3] = loop[B][k];
+        for(int j = 0; j < 4; j++) q[j].c = 0xff000000u | ((rgb & 0xff00ff) * (unsigned)g >> 8 & 0xff00ff) | ((rgb & 0xff00) * (unsigned)g >> 8 & 0xff00);
+        polygon(H_FLAT, q, 4, 1);
+    }
+    for(int t = SIGN_AT[coins[i].n]; t < SIGN_AT[coins[i].n + 1]; t++) {
+        for(int j = 0; j < 3; j++) {
+            const float u = (float)SIGN_P[SIGN_T[t][j]][0] * .125f * z, v = (float)SIGN_P[SIGN_T[t][j]][1] * .125f * z;
+            for(int k = 0; k < 3; k++) p[k] = o[k] + rgt[k] * u + upv[k] * v;
+            project(p, &q[j]); if(q[j].w < NEAR_W) return;
+            q[j].w = 1.0f / q[j].w; q[j].X *= q[j].w; q[j].Y *= q[j].w; q[j].u = q[j].v = 0; q[j].c = 0xff000000u | rgb;
+        }
+        polygon(H_FLAT, q, 3, 1);
+    }
+}
+
 void fx_fire(const float p[3], float size) {
     if(nfire < (int)(sizeof fire / sizeof fire[0])) { memcpy(fire[nfire].pos, p, 12); fire[nfire++].size = size; }
 }
@@ -867,6 +916,10 @@ static void draw_bubble(int i) {                                          /* tex
 }
 
 static struct { float at[3], a, w, h; int tile; } cloud[2];                 /* 99070, 98FB0, 98EC0 */
+void fx_dust(const float pos[3], const float vel[3]) {
+    float p[3] = { pos[0], pos[1] - 2.0f, pos[2] };
+    if(rnd() < .75f) emit(K_SMOKE, smoke_tile(), p, vel, (rnd() + 1.0f) * 1.35f, 30, 0xcc994c)->wheel = 1;
+}
 void fx_cloud(const float at[3]) {
     int i = cloud[0].a > 0;
     memcpy(cloud[i].at, at, 12); cloud[i].at[1] += 5.0f; cloud[i].a = .99f; cloud[i].w = 1; cloud[i].h = 2; cloud[i].tile = smoke_tile();
@@ -903,6 +956,7 @@ int fx_draw(pvr_dr_state_t *d, int max_verts) {
     for(int i = 0; i < nring; i++) draw_ring(i);
     for(int i = 0; i < ndest; i++) draw_dest(i);
     draw_arrow();
+    for(int i = 0; i < ncoin; i++) draw_coin(i);
     if(vram[0]) for(int i = 0; i < 2; i++) if(cloud[i].a > 0) draw_cloud(i);
     for(int i = 0; i < nspark; i++) {                                     /* 84760: 2.8 pixels, ends drawn 30 % longer, no blending */
         const spark_t *s = &spark[i];

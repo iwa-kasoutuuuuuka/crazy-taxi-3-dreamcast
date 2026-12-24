@@ -69,10 +69,10 @@ def save_order(p,dst,chunks,add=()):
         for t in add: out+=bytes(-(len(out)-p.tx)%32); out[at:at+32]=t.rec(len(out)-p.tx); at+=32; out+=t.data
         h[7]+=len(add); h[10]=len(out)-p.tx; out+=bytes(-len(out)%2048); h[11]=len(out)
     for i in sorted(range(p.nc),key=lambda i:p.dir[i][8]):
-        d=dirs[i]; raw=p.b[d[8]:d[8]+d[9]]; M,K,V,c=p.chunk(i); m,k,x,_=chunks[i]; L=p.light(i); v=np.zeros(len(x),VTX)
+        d=dirs[i]; raw=p.b[d[8]:d[8]+d[9]]; M,K,V,_=p.chunk(i); m,k,x,c=chunks[i]; L=p.light(i); v=np.zeros(len(x),VTX)
         for f in VTX.names: v[f]=x[f]
         if m.tobytes()!=M.tobytes() or k.tobytes()!=K.tobytes() or v.tobytes()!=V.tobytes():
-            co=32+32*len(m); vo=co+16*len(k)+31&~31; sz=vo+16*len(v)+31&~31; raw=bytearray(sz); struct.pack_into("<4s4H5I",raw,0,b"CHN2",len(m),*c,co,vo,len(k),len(v),sz); raw[32:co]=m.tobytes(); raw[co:co+16*len(k)]=k.tobytes(); raw[vo:vo+16*len(v)]=v.tobytes(); d[13],d[14]=len(v),len(k); n+=1
+            co=32+32*len(m); vo=co+16*len(k)+31&~31; sz=vo+16*len(v)+31&~31; raw=bytearray(sz); struct.pack_into("<4s4H5I",raw,0,b"CHN2",len(m),*c,co,vo,len(k),len(v),sz); raw[32:co]=m.tobytes(); raw[co:co+16*len(k)]=k.tobytes(); raw[vo:vo+16*len(v)]=v.tobytes(); d[11],d[13],d[14]=len(m),len(v),len(k); n+=1
             if L:
                 assert x.dtype==LV,"chunk %d has light data"%i; E,j=entries(L[1],x["l"]); raw+=L[0][:4]+struct.pack("<H",len(E))+L[0][6:]+E.tobytes()+j.tobytes(); raw+=bytes(-len(raw)%32); struct.pack_into("<I",raw,28,len(raw))
                 e=np.abs(E[j]-x["l"]).max(1); print("chunk %d: light entries %d -> %d for %d vertices, off by at most %.1f of 255, mean %.2f, over 2: %d"%(i,len(L[1]),len(E),len(e),e.max(),e.mean(),(e>2).sum()))

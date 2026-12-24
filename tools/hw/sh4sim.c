@@ -35,7 +35,7 @@ static int perfect;             /* 1 = no cache misses */
 static u8 *ram; static u8 vram[8 << 20]; static u32 mmr[1 << 14];
 static u32 sq[16];
 static u32 text0, text1;
-static FILE *lg; static const char *prefix, *data; static char start_txt[8] = "ac";
+static FILE *lg; static const char *prefix, *data; static char start_txt[17] = "ac";
 
 typedef struct { u32 r[16], pr, macl, mach, gbr, vbr, fpul, sr, fpscr, pc, ssr, spc; union { float fr[32]; u32 fi[32]; }; int bank; /* fr = 0..15, xf = 16..31 */
     int state; double wake; u32 wait; int id; u32 stklo, stkhi, minsp;
@@ -365,7 +365,7 @@ static void h_list(void) { cost(300); RET(0); }
 static void h_listend(void) { cost(400); RET(0); }
 static void h_drinit(void) { H32(A0) = 0; cost(60); }
 static pm_result gr;
-static void h_stats(void) { memset(H(A0), 0, 64); u64 t = (u64)(gr.ms[1] * 1e6); memcpy(H(A0 + 16), &t, 8); RET(0); cost(200); }   /* the time of the last picture that was calculated (gpu=N) */
+static void h_stats(void) { memset(H(A0), 0, 56); u64 t = (u64)(gr.ms[1] * 1e6); memcpy(H(A0 + 16), &t, 8); RET(0); cost(200); }   /* the time of the last picture that was calculated (gpu=N) */
 /* (see above) hot=MS: functions and instructions of the frames longer than that -> .hot.csv, .pc.csv */
 static void h_finish(void) {
     in_scene = 0; cost(1200); RET(0);
@@ -616,7 +616,7 @@ int main(int c, char **v) {
     if(c < 4) { printf("usage: see the top of sh4sim.c\n"); return 2; }
     elf_name = v[1]; data = v[2]; prefix = v[3]; const char *cs = "mid"; int test = 0;
     for(int i = 4; i < c; i++) { char *q = strchr(v[i], '='); if(!q) continue; *q++ = 0;
-        if(!strcmp(v[i], "real")) real = atoi(q); else if(!strcmp(v[i], "frames")) nframes = atoi(q); else if(!strcmp(v[i], "hz")) hz = atoi(q); else if(!strcmp(v[i], "start")) snprintf(start_txt, 8, "%s", q); else if(!strcmp(v[i], "gpu")) gpu_every = atoi(q); else if(!strcmp(v[i], "dump")) dump_every = atoi(q);
+        if(!strcmp(v[i], "real")) real = atoi(q); else if(!strcmp(v[i], "frames")) nframes = atoi(q); else if(!strcmp(v[i], "hz")) hz = atoi(q); else if(!strcmp(v[i], "start")) snprintf(start_txt, 17, "%s", q); else if(!strcmp(v[i], "gpu")) gpu_every = atoi(q); else if(!strcmp(v[i], "dump")) dump_every = atoi(q);
         else if(!strcmp(v[i], "dumps")) { for(char *z = strtok(q, ","); z && ndumps < 64; z = strtok(NULL, ",")) dumps[ndumps++] = atoi(z); } else if(!strcmp(v[i], "case")) cs = q; else if(!strcmp(v[i], "seek")) seek_s = atof(q); else if(!strcmp(v[i], "rate")) rate_bs = atof(q); else if(!strcmp(v[i], "from")) from_frame = atoi(q); else if(!strcmp(v[i], "test")) test = 1; else if(!strcmp(v[i], "hot")) hotms = atof(q); else if(!strcmp(v[i], "conf")) conf = calloc((1 << 20) + 1, sizeof(*conf)); }
     if(!strcmp(cs, "fast")) { LAT = 14; OCC = 16; WB = 10; SQB = 8; UNC = 16; HK = 0.5; } if(!strcmp(cs, "slow")) { LAT = 30; OCC = 28; WB = 24; SQB = 13; UNC = 40; HK = 2; } if(!strcmp(cs, "ideal")) perfect = 1;
     if(getenv("B")) { pm_bypass = 1; pm_c.miss[1] = 31; }       /* second reading of the model: docs/GPU.md */

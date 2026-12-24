@@ -43,7 +43,7 @@
 | ストリームの輪 `wr`,`in` / `rdp` | 開いた側 1 つ → main | 書く側が 1 つだけなら安全。`__sync_synchronize` の後に `in` を書く |
 | ストリーム 0 と 3 (曲) | disc (開くのは main のことも) | `sound.c lock` |
 | ストリーム 1 | せりふ = disc、動画と観客 = main | **開いた側だけが足す**。`speech_low()` は `speech` が開いている時だけ真 |
-| ストリーム 2 (歓声) | main だけ | — |
+| ストリーム 2 (歓声) | main だけ。データは disc がカウントダウンの間に読む (`stage_sound_more`) | 大きさ、壁、ポインターの順に書く。次の読み込みの前に `late_go` が 0 になるのを待つ |
 | `io_chunk`、`land_ask` | main が頼み、disc が -1 に戻す | -1 以外の間、main は触らない |
 | `say_want`、`long_want` | main → disc | volatile。頼みが重なると古い方が消えることがある |
 | `vo.job` | main ↔ disc | volatile。切り替えの前に `pass_wait` |
