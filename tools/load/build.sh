@@ -24,7 +24,7 @@ make 2>&1 | grep -v '^kos-cc' ; [ -f viewer.elf ] || exit 1
 H=~/dc/host; export LD_LIBRARY_PATH="$(dirname "$(find $H -name 'libisofs.so*' | head -1)")"; G=$(find $H -name genisoimage -type f -perm -u+x | head -1)
 R=$W/root; if [ ! -d $R ]; then mkdir -p $R.x; eval "$(grep '^rm -f root' "$P/tools/setup/build_disc.sh" | sed 's/^rm -f [^;]*; //; s# root/ || exit 1# '$R.x/' || exit 1#')"; mv $R.x/dash.bin $R.x/pad.bin; mv $R.x $R; fi
 rm -rf $V/gd; mkdir $V/gd; ln $R/* $V/gd/; M=--START-MARK----; printf -- '%s' "$L${M:${#L}}" > $V/gd/start.txt; sh-elf-objcopy -O binary viewer.elf $V/gd/1ST_READ.BIN
-if [ -z "$NOLZ" ]; then gcc -O2 -o $W/pack "$H0/pack.c" -lpthread || exit 1; [ $W/start.lz -nt $W/pack.c ] && cmp -s "$H0/pack.c" $W/pack.c || { cp "$H0/pack.c" $W/; $W/pack $R $W/start.lz ${JOBS:-4} || exit 1; }; ln $W/start.lz $V/gd/start.lz; fi
+if [ -z "$NOLZ" ]; then gcc -O2 -o $W/pack "$H0/pack.c" -lpthread || exit 1; [ $W/start.lz -nt $W/pack.c ] && [ -z "$(find $R -newer $W/start.lz -type f | head -1)" ] && cmp -s "$H0/pack.c" $W/pack.c || { cp "$H0/pack.c" $W/; $W/pack $R $W/start.lz ${JOBS:-4} || exit 1; }; ln $W/start.lz $V/gd/start.lz; fi
 bash "$H0/order.sh" gd > order.txt
 "$G" -quiet -V CT3DC -C 0,45000 -G "$P/build/disc/IP.BIN" ${SORT:+-sort order.txt} -joliet -rock -l -o gd.iso gd || exit 1
 O="${OUT:-$P/build/disc}/load_$N"; mkdir -p "$O"; cp gd.iso "$O/track03.iso"; echo x > low.txt; head -c 614400 /dev/zero > "$O/track01.iso"; head -c 705600 /dev/zero > "$O/track02.raw"
