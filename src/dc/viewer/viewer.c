@@ -1801,7 +1801,7 @@ static void read_land(void) {                           /* disc thread */
 /* waiting customers, destination; heights of a ring are looked up once per customer */
 static void mark_fires(void) {
     rail_fires();
-    for(int i = 0; i < spray.n; i++) fx_bubble(spray.b[i].p, sprayAlpha(&spray, i));       /* the screws of the ship, seen from under water */
+    for(int i = 0; i < spray.n; i++) fx_bubble(spray.b[i].p, 1.0f, sprayAlpha(&spray, i));       /* the screws of the ship, seen from under water */
     static const float at[8][3] = { { 25, 105, -1925 }, { -1600, 105, -2825 }, { -500, 105, -4575 }, { -2250, 105, -5500 }, { -500, 105, -6425 }, { -500, 355, -9200 }, { 1100, 355, -6650 }, { -650, 355, -5675 } };
     for(int i = 0; i < nbonfire; i++) fx_fire(bonfire[i], bonfire[i][3]);
     if(cx_now >= 0 && !strcmp(cx_stage(cx_now)->file, "x1i")) for(int i = 0; i < 8; i++) if(cxg.slot[i] < 6) {       /* 1-I, 0x1cc608, 62820: over the destination of customer i until he is there */

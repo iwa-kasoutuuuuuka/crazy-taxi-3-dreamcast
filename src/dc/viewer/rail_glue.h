@@ -25,10 +25,11 @@ static void sky_open(int city, uint32_t seed, void (*idle)(void)) {
     else { sky_drop(); sky_ok = -1; }
 }
 static BoatSpray spray;
-static struct { const ctpk_dir_t *d; float m[4][3]; int paint; } railpart[RAIL_LIVE * RAIL_CARS * 3 + FLY_PARTS + BOAT_PARTS + 3 * 4 + YARD_TRAINS * YARD_CARS + YARD_BEAMS + SEA_FISH + 2 + NESS_BONES + VOLC_ROCKS];
+static struct { const ctpk_dir_t *d; float m[4][3]; int paint; } railpart[RAIL_LIVE * RAIL_CARS * 3 + FLY_PARTS + BOAT_PARTS + 3 * 4 + YARD_TRAINS * YARD_CARS + YARD_BEAMS + SEA_FISH + 2 + NESS_BONES + VOLC_ROCKS + TURTLES * 3 + 6];
 static int nrailpart, rail_paint;                       /* colour table of the next part: 0x44C of the renderer */
 static Yard yard;
 static Ness ness; static ct_motions nessmot; static int ness_here;      /* the sea serpent in the lake of GLITTER OASIS */
+static Orca orca; static Turtles turtles; static Whale whale; static WhaleFoam foam; static Coel coel; static int beasts;       /* killer whale (WEST COAST), 6 turtles and the whale (SMALL APPLE), coelacanth (the lake). beasts: bit n = turtle n is there, 6 the only other one of the city */
 static uint32_t volc_t;
 static Volcano volc;                                    /* WEST COAST */
 static Sea sea; static int sea_on;                      /* the fish; 1: the taxi was in the water in the step before (0x22358C) */
@@ -73,7 +74,7 @@ static struct { uint32_t sound; float at[3]; } railsay[4];
 static int nrailsay;
 static int zone_now;                                    /* part of the city the camera is in, -1 = none: 0x223570 */
 
-static void rail_drop(void) { run_close(); drive_rail(NULL, 0); drop_pack(&railpak); free(railtcw); railtcw = NULL; fly_on = nrailpart = nrailsay = ness_here = nessmot.count = 0; yard.h = NULL; free(runmem); runmem = NULL; }
+static void rail_drop(void) { run_close(); drive_rail(NULL, 0); drop_pack(&railpak); free(railtcw); railtcw = NULL; fly_on = nrailpart = nrailsay = ness_here = beasts = foam.n = nessmot.count = 0; yard.h = NULL; free(runmem); runmem = NULL; }
 static void load_rail(int city) {                       /* after load_traffic: the lines need the table of the traffic */
     static const char *fn[3] = { "/cd/ac.ral", "/cd/lv.ral", "/cd/sa.ral" };
     rail_drop();
@@ -97,13 +98,15 @@ static void load_rail(int city) {                       /* after load_traffic: t
     printf("CT3DC: rails %lu bytes, VRAM free %lu\n", (unsigned long)railpak.size, (unsigned long)pvr_mem_available());
 }
 static void rail_start(int city, uint32_t seed) {       /* after every drive_traffic */
-    fly_on = nrailsay = 0; spray.n = 0; ness.on = ness_here = 0; ness.seed = seed; volcReset(&volc, seed); volc_t = 0; sea.seed = seed; sea_on = 0;
+    fly_on = nrailsay = 0; spray.n = 0; ness.on = ness_here = 0; ness.seed = seed; volcReset(&volc, seed); volc_t = 0; sea.seed = seed; sea_on = 0; orca.on = coel.on = beasts = foam.n = 0; turtles.seed = coel.seed = foam.seed = seed; turtleReset(&turtles); whale.state = 0;
     /* the trains go back whenever the camera is far away (0x382B8), as it is at every start; here also their waiting times begin the same each round, so a replay from the start shows what was driven */
     if(yard.h) yardInit(&yard, yard.h, (uint32_t)yard.h->size, 1);
     if(!railpak.mem) return;
     const RailHead *h = (const RailHead *)(railpak.mem + railpak.h->reserved[1] - railpak.moved);
     drive_rail(h, h->size); flyInit(&fly, city, fly_seed = seed); fly_on = 1;
 }
+static uint32_t foam_t; static int foam_due;
+static void sea_walls(void *w, float at[3], float r) { PrpVec v; memcpy(&v, at, 12); propsWalls(w, &v, r); memcpy(at, &v, 12); }
 static void rail_step(void) {                           /* 1/60 s, after drive_step */
     float p[3], a[3];
     const Rail *r = drive_rails();
@@ -115,8 +118,20 @@ static void rail_step(void) {                           /* 1/60 s, after drive_s
         if(!sea_on) seaReset(&sea);
         if(kind && eye[1] < wet_y) seaStep(&sea, eye, fwd, rgt, 60.0f, wet_y, kind, drive_ground_kind, NULL);
     }
+    if(nessmot.count && fly_on) {                    /* 0x3A0F0, 0x341D0, 0x36D80, 0x37450. First the clocks of what was drawn */
+        const int deep = taxi_wet && eye[1] < wet_y;
+        if(fly.city == 0) { if(beasts) beastClock(&orca.b, BEAST_ORCA); beasts = orcaStep(&orca, p, a, eye, taxi_wet, wet_y, wallbuf ? sea_walls : NULL, wallbuf) << 6; }
+        else if(fly.city == 1) { if(beasts) beastClock(&coel.b, BEAST_COEL); beasts = coelStep(&coel, eye, drive_ground_kind, NULL) << 6; }
+        else {
+            turtleClock(&turtles, beasts); if(beasts >> 6) beastClock(&whale.b, BEAST_WHALE);
+            if(taxi_wet && !sea_on) { turtleReset(&turtles); whale.state = 0; foam.n = 0; }
+            beasts = deep && wet_y < -10.0f ? turtleStep(&turtles, p, eye, fwd, rgt, 60.0f, wet_y, drive_ground_kind, NULL) : 0;
+            if(deep) beasts |= whaleStep(&whale, p) << 6;
+            foamStep(&foam, wet_y); if(beasts >> 6 && whale.spray && !(++foam_t & 3)) foam_due = 1;
+        }
+    }
     sea_on = taxi_wet;
-    if(nessmot.count && fly_on) { if(ness_here) nessClock(&ness); ness_here = nessStep(&ness, eye, drive_ground_kind, NULL); }
+    if(nessmot.count && fly_on && fly.city == 1) { if(ness_here) nessClock(&ness); ness_here = nessStep(&ness, eye, drive_ground_kind, NULL); }
     if(fly_on && fly.city == 0) volcStep(&volc, eye, p[1], volc_t++);
     if(fly_on) sky_open(fly.city, fly_seed, NULL);
     if(fly_on && rp && sky_ok > 0) { Boats *b = (Boats *)drive_boats(); skyGo(sky, (uint32_t)(rp->tick + 0.5f), p, a, car_layer, eye, &fly, b); if(b) b->horn = sky->horn; }
@@ -144,6 +159,15 @@ static void rail_mat(float m[4][3], const TfVec *f, const TfVec *u, float x, flo
     memcpy(m[1], u, 12); memcpy(m[2], f, 12); m[3][0] = x; m[3][1] = y; m[3][2] = z;
 }
 static const float *rail_at(const TfVec *v) { static float p[3]; p[0] = v->x; p[1] = v->y; p[2] = v->z; return p; }
+/* the parts of an animal with bones: first = number of its first part. Not when it is smaller than a point: 1 = it was near enough */
+static int beast_draw(const Beast *b, int kind, uint32_t first, float r) {
+    float ch[27], m[6][4][3], v[3] = { b->m[3][0] - eye[0], b->m[3][1] - eye[1], b->m[3][2] - eye[2] }; const ct_motion *q;
+    if(dot(v, v) > r * r * FOCAL * FOCAL || !in_view(b->m[3], r) || !(q = ct_motion_find(&nessmot, beastMotion[kind])) || ct_motion_eval(&nessmot, q, b->time, 27, ch) != q->channels) return 0;
+    int n = beastBones(b, kind, ch, m);
+    for(int i = 0; i < n; i++) rail_part(first + (kind == BEAST_TURTLE ? i == 0 ? 0 : 3 - i : i), (const float (*)[3])m[i], far_dist);
+    if(kind == BEAST_WHALE && foam_due) { foamMake(&foam, (const float (*)[4][3])m); foam_due = 0; }
+    return 1;
+}
 /* once a frame */
 static void collect_rail(uint32_t run_frame) {           /* run_frame: 1/60 s, 0x2BB2FC */
     static const uint32_t MODEL[7][3] = {               /* 0x12BA98 + 0x94 * type: body, shadow, lamps */
@@ -184,6 +208,11 @@ static void collect_rail(uint32_t run_frame) {           /* run_frame: 1/60 s, 0
         }
         if(sea_on && fly_on && eye[1] < wet_y) for(int i = 0; i < SEA_FISH; i++) if(sea.f[i].state == 2) rail_part(0x07000000 + sea.f[i].model, (const float (*)[3])sea.f[i].m, far_dist);
         if(fly_on && fly.city == 2 && fabsf(eye[0] + 1381) < 2000 && fabsf(eye[2] - 29) < 2000) for(int i = 0; i < 2; i++) { seaHand(i, run_frame, m); rail_part(i ? 0x07000005 : 0x07000009, m, far_dist); }
+        if(beasts) {
+            if(fly.city == 0) beast_draw(&orca.b, BEAST_ORCA, 0x07001920, 32.0f);
+            else if(fly.city == 1) beast_draw(&coel.b, BEAST_COEL, 0x070018D0, 12.0f);
+            else { for(int i = 0; i < TURTLES; i++) if(beasts >> i & 1) beast_draw(&turtles.t[i].b, BEAST_TURTLE, 0x0700018E, 20.0f); if(beasts >> 6) beast_draw(&whale.b, BEAST_WHALE, 0x07001910, 260.0f); }
+        }
         if(ness_here && nessmot.count && in_view(ness.at, 300.0f)) {
             float ch[NESS_CH], b[NESS_BONES][4][3]; const ct_motion *q = ct_motion_find(&nessmot, nessMotion[ness.state]);
             if(q && ct_motion_eval(&nessmot, q, ness.time, NESS_CH, ch) == NESS_CH) { nessBones((const float (*)[3])ness.root, ch, b); for(int i = 0; i < NESS_BONES; i++) rail_part(0x07001930 + i, (const float (*)[3])b[i], far_dist); }
@@ -201,7 +230,11 @@ static void collect_rail(uint32_t run_frame) {           /* run_frame: 1/60 s, 0
         if(fly_on && fly.city == 1) for(int i = 0; i < YARD_BEAMS; i++) if(yardBeam(&yard, i, run_frame, m)) rail_part(0x1500001E + yard.colour[i], m, far_dist);        /* beams of the mirror ball */
     }
 }
-static void rail_fires(void) {                          /* after fx_begin: fire and smoke of the volcano */
+static void rail_fires(void) {                          /* after fx_begin: fire and smoke of the volcano, bubbles of the whale */
+    if(beasts >> 6 && fly.city == 2) for(int i = 0; i < foam.n; i++) {
+        float a, w = foamLook(&foam, i, &a);
+        if(foam.f[i].kind < 0) fx_bubble(foam.f[i].p, w, a); else fx_plume(foam.f[i].p, 5.0f * w, 5.0f * w, foam.f[i].kind & 3, (uint32_t)(a * 255.0f) << 24 | 0xffffff);
+    }
     if(!fly_on || fly.city || !railpak.mem) return;
     if(volc.flame >= 0) { float f[3] = { volcAt[0], volcAt[1] - 100.0f, volcAt[2] }; fx_plume(f, 3.6f * 30.0f, 720.0f, -1 - volc.flame, 0xffffffff); }
     for(int old = 0; old <= 600; old += 30) for(int i = 0; i < VOLC_SMOKE; i++) if(volc.smoke[i].age >= old && volc.smoke[i].age < old + 30) {      /* the youngest first: they are at the fire */

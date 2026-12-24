@@ -49,7 +49,7 @@ void fx_dest(const float (*poly)[3], int n, uint32_t frame);                    
 void fx_arrow(const float (*tri)[4][3], int n, const float pos[3], const float dir[3], float roll, float scale, const float rgb[3]);
 void fx_plume(const float at[3], float w, float h, int tile, uint32_t argb);     /* volcano: tile 0..3 smoke, w and h half its size; -1 - n: picture n of the flame, w half its width, h its height */
 void fx_fire(const float pos[3], float size);                                   /* 333a0: a burning fire, foot at pos, 5 * size wide, 7.2 * size high */
-void fx_bubble(const float pos[3], float alpha);                                 /* 35f40: a bubble behind a screw of the cruising ship, 1 across */
+void fx_bubble(const float pos[3], float size, float alpha);                     /* 35f40: a bubble behind a screw of the cruising ship, 1 across; 33850: of the whale, 2 to 4 */
 void fx_shadow(const float pos[3], float fx, float fz, float half_w, float half_l);  /* flat shadow, (fx, fz) = unit forward direction */
 /* Inside the open TRANSLUCENT list.  Sends at most max_verts entries of 32 bytes, returns the number sent.  XMTRX is overwritten. */
 int  fx_draw(pvr_dr_state_t *dr, int max_verts);
