@@ -45,7 +45,7 @@ Xbox版『クレイジータクシー3 ハイローラー』のデータとプ�
 - **SMALL APPLE の駐車中の車**: 計算を軽くしたので、出せるようになった([SPEED](SPEED.md))
 - **水と火の効果**: ホップの緑の火、水の上の航跡、泡、水から出る時のしぶき
 - **夜の車のライト**: 一般車の前後の灯り、ウインカー、窓の明かり。リプレイでも、新しく保存した分は正しく点く([TRAFFIC](TRAFFIC.md))
-- **火山、首長竜、魚、時計の針**: WEST COAST のコースターの火山、GLITTER OASIS の湖の首長竜、水中の魚、SMALL APPLE の時計
+- **火山、首長竜、魚、時計の針**: WEST COAST のコースターの火山、GLITTER OASIS の湖の首長竜、水中の魚、シャチ、海亀、クジラ、シーラカンス、SMALL APPLE の時計
 - **クレイジーXの電飾**: 流れる電飾を5ステージに追加
 
 原作に合わせて直した物:
@@ -585,7 +585,7 @@ PY=<Pythonの場所> bash tools/setup/build_cd.sh build/disc/ct3cd_new/ct3cd.cdi
 | 変更の前後を79場面で比べる(約40秒) | `bash tools/regress/run.sh` | Git Bash か WSL |
 | 空のカードから全部を開くまでを通す(約30秒) | `bash tools/regress/unlock.sh` | 同上 |
 | クレイジーX 25ステージの記録した走りが、今も全部成功するか | `bash tools/clear/replay.sh プログラム データ 出力先` | WSL |
-| 保存中にカードを抜く、替える、壊す(約15秒) | `bash tools/regress/save_test.sh` | 同上 |
+| 保存中にカードを抜く、替える、壊す(約1分) | `bash tools/regress/save_test.sh` | 同上 |
 | 自動操作の通し試験、約13時間分(実時間で約6分) | 先に `python tools/soak/scen.py build/work_soak/s` で台本を作る。`bash tools/soak/build_host.sh`、続けて `bash tools/soak/run.sh live all`。データは上の `tools/regress/run.sh` が用意する([SOAK.md](SOAK.md)) | WSL |
 | 読み取りやメモリーの失敗を282通り起こす | `bash tools/soak/fault.sh live 40` | WSL |
 | 手書きのSH-4命令を実行してC版と比べる(約1分) | `bash tools/hw/asm_test/run.sh` | WSL |

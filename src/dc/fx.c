@@ -55,7 +55,7 @@ static struct { const float (*p)[3]; int n; uint32_t frame; } dest[MAX_DEST];
 static struct { float pos[3], fx, fz, w, l; } blob[MAX_BLOB];
 static struct { float pos[3], size; } fire[12];
 static struct { float at[3], w, h; uint32_t c; int tile; } plume[24]; static int nplume;
-static struct { float pos[3], a; } bub[96]; static int nbub;
+static struct { float pos[3], size, a; } bub[96]; static int nbub;
 static struct { float pos[3], vel[3], ax, az, size; int life; } air[MAX_AIR];     /* 471e0: bubbles under water */
 static struct { float pos[3], s, c, w, len; int life; } wake[MAX_WAKE];           /* 47070 */
 static int nair, air_t, air_gap, nwake, wake_t[3], hop_fire, out_t = 12, under_t; static float was_y, wake_up, air_top, gpu_ms = 10; static int hop_room, wake_room = 60000;
@@ -902,13 +902,13 @@ static void draw_fire(int i) {                                            /* 333
     quad(H_ADD, p, FX_T_FLAME + t % 3, c, c, 1.0f);
 }
 
-void fx_bubble(const float p[3], float a) { if(nbub < (int)(sizeof bub / sizeof bub[0])) { memcpy(bub[nbub].pos, p, 12); bub[nbub++].a = a; } }
+void fx_bubble(const float p[3], float size, float a) { if(nbub < (int)(sizeof bub / sizeof bub[0])) { memcpy(bub[nbub].pos, p, 12); bub[nbub].size = size; bub[nbub++].a = a; } }
 static void draw_bubble(int i) {                                          /* texture 82 is a pale disc of even strength, some pixels wide here: six corners in its mean colour instead of the picture [P] */
     static const float C6[6][2] = { { .47f, 0 }, { .235f, .407f }, { -.235f, .407f }, { -.47f, 0 }, { -.235f, -.407f }, { .235f, -.407f } };
     sv_t s[6];
     for(int k = 0; k < 6; k++) {
         float p[3], q;
-        for(int j = 0; j < 3; j++) p[j] = bub[i].pos[j] + rgt[j] * C6[k][0] + upv[j] * C6[k][1];
+        for(int j = 0; j < 3; j++) p[j] = bub[i].pos[j] + (rgt[j] * C6[k][0] + upv[j] * C6[k][1]) * bub[i].size;
         project(p, &s[k]);
         if(s[k].w <= NEAR_W) return;
         q = 1.0f / s[k].w; s[k].X *= q; s[k].Y *= q; s[k].w = q; s[k].u = s[k].v = 0; s[k].c = (uint32_t)(bub[i].a * 100.0f) << 24 | 0xdff5ff;

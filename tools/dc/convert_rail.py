@@ -55,29 +55,37 @@ RAMP = [(7, 0x45), (7, 0x46), (7, 0x47)]        # 斜面になる運搬車、影
 TRAIN = [(70, 0x11), (70, 0x12), (70, 0x14)]    # 操車場の列車 0x38240(表 0x1C435C)
 BEAM = [(21, 0x1E), (21, 0x1F), (21, 0x20)]     # LV のミラーボールの光の筋 0x30550(表 0x189990)
 FISH = [(7, i) for i in range(0x16) if i != 0x14]                # 水中の魚 0x361E0(表 0x189B80、0x189BC0)と SA の時計の針 0x30F80
-NESS = [(7, 0x1930 + b) for b in range(18)]     # LV の首長竜 0x37BB0: bank07 の 0x193 を骨ごとに分けた物。番号は自前
+# 骨で動く水の生き物: bank07 の番号 → (骨 0 の「置いた時の逆行列」の表、{行列の枠: 骨}、モーション)。骨ごとに分けた物の番号は 0x07000000 + 番号*16 + 骨(自前)
+SKIN = {0x193: (0x1F72F0, {0x12: 0, 0: 0, 0x13: 0, 6: 1, 8: 2, 10: 3, 12: 4, 14: 5, 16: 6, 17: 7, 5: 8, 7: 9, 9: 10, 11: 11, 13: 12, 15: 13, 3: 14, 4: 15, 1: 16, 2: 17}, u32(0x1F78F0, 4)),      # LV の首長竜 0x37BB0 0x89DD0
+        0x192: (0x1F7030, {5: 0, 0: 1, 2: 2, 1: 3, 3: 4, 4: 5}, (0x24250C,)),          # AC のシャチ 0x3A0F0 0x89A50
+        0x191: (0x1F71B0, {4: 0, 0: 1, 1: 2, 2: 3, 3: 4}, (0x242134,)),                # SA のクジラ 0x37450 0x89C20
+        0x18D: (0x1F7770, {5: 0, 0: 1, 2: 2, 1: 3, 3: 4, 4: 5}, (0x2428F4,))}          # LV のシーラカンス 0x341D0 0x8A2A0
+def limbs(i): return [(7, i << 4 | b) if i != 0x193 else (7, 0x1930 + b) for b in range(len(set(SKIN[i][1].values())))]
+LIMB = {k: (i, b) for i in SKIN for b, k in enumerate(limbs(i))}      # 部品 → 元の番号、骨
+TURTLE = [(7, 0x18E), (7, 0x18F), (7, 0x190)]    # SA の海亀 0x36D80 0x89890: 胴とひれ2枚。骨は無い
+BEAST = (limbs(0x192), limbs(0x193) + limbs(0x18D), TURTLE + limbs(0x191)); MOVES = (SKIN[0x192][2], SKIN[0x193][2] + SKIN[0x18D][2], (0x241F2C,) + SKIN[0x191][2])
 ROCKS = [(25, i) for i in (0x2B, 0x2C, 0x2D)]    # コースターの火山の石 0x35060
-MODELS = ([(70, 0x15), (70, 0x16), (20, 0x22)] + BOATS[0] + HELI + RAMP + TRAIN + FISH + ROCKS, [(72, i) for i in (0x48, 0x44, 0x47, 0x49, 0x42, 0x43, 0x00, 0x01, 0x03, 0x3D, 0x3E, 0x3F)] + BOATS[1] + HELI + RAMP + BEAM + FISH + NESS, [(71, i) for i in (0x27, 0x2C, 0x25, 0x29, 0x2A, 0x2B, 0x2F, 0x30)] + BOATS[2] + HELI + RAMP + FISH)
+MODELS = ([(70, 0x15), (70, 0x16), (20, 0x22)] + BOATS[0] + HELI + RAMP + TRAIN + FISH + ROCKS + BEAST[0], [(72, i) for i in (0x48, 0x44, 0x47, 0x49, 0x42, 0x43, 0x00, 0x01, 0x03, 0x3D, 0x3E, 0x3F)] + BOATS[1] + HELI + RAMP + BEAM + FISH + BEAST[1], [(71, i) for i in (0x27, 0x2C, 0x25, 0x29, 0x2A, 0x2B, 0x2F, 0x30)] + BOATS[2] + HELI + RAMP + FISH + BEAST[2])
 SCALE = {(20, 0x22): 5., **{k: 2. for k in TRAIN}, **{k: 30. for k in ROCKS}}       # コースターの客。元は描く時に5倍(0x34CFE)。操車場の列車は2倍(0x385A3)
 GLOW = {(7, 0x47)}                              # 光を受けず明るさ1で描く(0x33020)
 SHADOW = {(70, 0x16), (72, 0x49), (71, 0x29), (7, 0x46)}
-FAR = ({(70, 0x15), (20, 0x22), (7, 0x45)} | set(BOATS[0]) | set(TRAIN), {(72, 0x48), (72, 0x44), (72, 0x47), (72, 0x00), (72, 0x03), (72, 0x3D), (7, 0x45)} | set(BOATS[1]), {(71, 0x27), (71, 0x2C), (71, 0x25), (71, 0x2F), (7, 0x45)} | set(BOATS[2]))       # 粗い写しも作る(convert_parts2.py)
-def limb(C, b, tris):
-    """骨 b の部品: 頂点のどれかが主にその骨に付く三角形(境目の三角形は両方の部品に入れて、曲がった時の隙間を埋める)と、骨の座標への変換。元は頂点ごとに最大4本の骨を混ぜる"""
+FAR = ({(70, 0x15), (20, 0x22), (7, 0x45)} | set(BOATS[0]) | set(TRAIN), {(72, 0x48), (72, 0x44), (72, 0x47), (72, 0x00), (72, 0x03), (72, 0x3D), (7, 0x45)} | set(BOATS[1]), {(71, 0x27), (71, 0x2C), (71, 0x25), (71, 0x2F), (7, 0x45)} | set(BOATS[2]) | set(limbs(0x191)))       # 粗い写しも作る(convert_parts2.py)
+def limb(C, i, b, tris):
+    """生き物 i の骨 b の部品: 頂点のどれかが主にその骨に付く三角形(境目の三角形は両方の部品に入れて、曲がった時の隙間を埋める)と、骨の座標への変換。元は頂点ごとに最大4本の骨を混ぜる"""
     import numpy as np, gxmd
-    slot = {0x12: 0, 0: 0, 0x13: 0, 6: 1, 8: 2, 10: 3, 12: 4, 14: 5, 16: 6, 17: 7, 5: 8, 7: 9, 9: 10, 11: 11, 13: 12, 15: 13, 3: 14, 4: 15, 1: 16, 2: 17}       # 0x89DD0: 行列の枠 → 骨
-    inv = np.array(struct.unpack("<16f", bytes(X.d[X.off(0x1F72F0 + 64*b):X.off(0x1F72F0 + 64*b) + 64]))).reshape(4, 4)
+    at, slot, _ = SKIN[i]
+    inv = np.array(struct.unpack("<16f", bytes(X.d[X.off(at + 64*b):X.off(at + 64*b) + 64]))).reshape(4, 4)
     def pick(m):
         T = tris(m); use = [k for k in range(20) if m["bones"] >> k & 1]; w = field4(C.V[m["vb"]], len(use)); W = np.zeros((len(w), 18))
         for k, s in enumerate(use): W[:, slot[s]] += w[:, k]
         return T[(W.argmax(1)[T] == b).any(1)]
     def field4(vb, n): w = np.zeros((vb["n"], max(n, 5))); w[:, :4] = gxmd.field(vb, "wgt")/255. if "wgt" in vb["off"] else 0; w[:, n - 1] = 1 - w[:, :n - 1].sum(1); return w[:, :n]       # 最後の重みは残り
     return pick, inv
-def motions():
-    """首長竜のモーション4本(chars.h の .mot)"""
+def motions(c):
+    """水の生き物のモーション(chars.h の .mot)"""
     import tempfile, convert_chars as P
-    with tempfile.TemporaryDirectory() as tmp: q = os.path.join(tmp, "m"); P.write_motions(q, [(i, "com") for i in u32(0x1F78F0, 4)]); b = open(q, "rb").read()
-    b += b"\0"*(-len(b) % 4); print(f"sea serpent: motions {len(b)} bytes"); return struct.pack("<4s3i", b"CTNS", 16 + len(b), 4, 0) + b
+    with tempfile.TemporaryDirectory() as tmp: q = os.path.join(tmp, "m"); P.write_motions(q, [(i, "com") for i in MOVES[c]]); b = open(q, "rb").read()
+    b += b"\0"*(-len(b) % 4); print(f"{CITY[c]}: animals, motions {len(b)} bytes"); return struct.pack("<4s3i", b"CTNS", 16 + len(b), len(MOVES[c]), 0) + b
 def pak(c, out, big=None):
     import argparse, tempfile, numpy as np, collections, convert_city as C, convert_parts2, gxtx, gxmd, convert_traffic as T, small_vq
     A = argparse.Namespace(sun=(0., 1., 0.), sun_scale=.45, ambient_scale=1.1, emissive_scale=1., lit_baked=0, split_normals=0, pos_scale="auto", merge_radius=600.)
@@ -97,8 +105,8 @@ def pak(c, out, big=None):
         for b, i in MODELS[c]:
             if b != bank: continue
             big1[0] = SCALE.get((b, i), 1.); glow[0] = (b, i) in GLOW; tris = gxmd.tris
-            if (b, i) in NESS: gxmd.tris, bone[0] = limb(C, i - NESS[0][1], tris)
-            _, ch, s, *_, tk = C.convert_object(NESS[0][1] >> 4 if (b, i) in NESS else i); big1[0] = 1.; glow[0] = False; bone[0] = None; gxmd.tris = tris
+            if (b, i) in LIMB: gxmd.tris, bone[0] = limb(C, *LIMB[b, i], tris)
+            _, ch, s, *_, tk = C.convert_object(LIMB[b, i][0] if (b, i) in LIMB else i); big1[0] = 1.; glow[0] = False; bone[0] = None; gxmd.tris = tris
             if ch is None or not ch["recs"]: print("empty", bank, hex(i)); continue
             if (b, i) in SHADOW: ch = T.flat_shadow(C, ch); tk = []
             for k in tk: kinds[k[0]] = max(kinds.get(k[0], ("", 0)), k[1:]); small |= {(bank, k[0])} if (b, i) in RAMP + TRAIN else set()
@@ -126,7 +134,7 @@ def pak(c, out, big=None):
     C.shade = shade; gxmd.field = field
     with tempfile.TemporaryDirectory() as tmp:
         v1 = os.path.join(tmp, "1.pak"); v2 = os.path.join(tmp, CITY[c] + ".ral"); open(v1, "wb").write(f); convert_parts2.convert(v1, v2, {b << 24 | i for b, i in FAR[c]}, set()); f = bytearray(open(v2, "rb").read())
-    f += b"\0"*(-len(f) % 32); struct.pack_into("<I", f, 120, len(f)); f += lines(c) + yard(c) + lights(c) + (motions() if c == 1 else b""); struct.pack_into("<I", f, 12, len(f)); open(os.path.join(out, CITY[c] + ".ral"), "wb").write(f)
+    f += b"\0"*(-len(f) % 32); struct.pack_into("<I", f, 120, len(f)); f += lines(c) + yard(c) + lights(c) + motions(c); struct.pack_into("<I", f, 12, len(f)); open(os.path.join(out, CITY[c] + ".ral"), "wb").write(f)
     print(f"{CITY[c]}.ral {len(f)} bytes: models {[(hex(id_), k['ntri']) for _, id_, _, k in chunks]}, textures {len(recs)} = {len(data)} bytes VRAM, RAM {len(f) - len(data)}"); [print("  ", *w) for w in where]
 # 音 0x4CEF0, 0x4B415, 0x4C9D2。鐘は元のまま、長い音は半分の速さ(11025 Hz)にして 64 KB に収める。ほかの走行音は drive.snd にある
 SOUNDS = ({0xA0025: 1, 0xA0026: 1, 0xA0027: 1}, {0xA0021: 2, 0xA0022: 2, 0xA0023: 2, 0xA0024: 2, 0xA001D: 3}, {0x90004: 2, 0xA0021: 2, 0xA0022: 2, 0xA0023: 2, 0xA0024: 2, 0xA001D: 3})       # 0xA001D: 周遊船の汽笛 0x39FC5

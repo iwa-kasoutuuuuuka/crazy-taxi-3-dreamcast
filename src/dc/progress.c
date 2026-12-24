@@ -11,7 +11,7 @@
 /* ================= VMU の仕事をするスレッド =================
  * メインが J を埋めて jst = 1 にし、合図を送る。スレッドは終わると jst = 2 にする。jst が 1 の間 J に触るのはスレッドだけ。 */
 enum { J_BOOT, J_SCAN, J_LOAD, J_STORE, J_QUIT, J_CALL };
-static struct { int op, slot, overwrite; uint32_t expect, tried; SaveData d; SaveVmu st; int free_blocks, other; uint32_t sum; void (*fn)(void *); void *arg; } J;
+static struct { int op, slot, overwrite; uint32_t expect, tried; SaveData d; SaveVmu st; int free_blocks, other, need; uint32_t sum; void (*fn)(void *); void *arg; } J;
 static int gone;                                                  /* 書く仕事の間にカードが無かった事がある。メインが立て、スレッドが書く直前に見る */
 static int jst;                                                   /* 0 空き 1 仕事中 2 済み */
 static semaphore_t go, quit_done;
@@ -23,9 +23,10 @@ static maple_device_t *dev(int slot) {
 }
 /* 中身の指紋: 書式の CRC (通し番号も入る)。0 は「セーブなし」 */
 static uint32_t sum_of(const SaveData *d) {
-    static uint8_t b[SAVE_SIZE];                                  /* スレッドだけが使う */
-    uint32_t v = 0;
-    if(!save_encode(d, b, sizeof b)) return 0;
+    static uint8_t b[SAVE_MAX];                                   /* スレッドだけが使う */
+    uint32_t v = 0; size_t n = save_encode(d, b, sizeof b);
+    if(!n) return 0;
+    J.need = 2 * SAVE_BLOCKS((int)n);                             /* 満杯の知らせに出す数。書く仕事では、最後に書く中身の分が残る */
     for(int i = 0; i < 4; i++) v |= (uint32_t)b[12 + i] << 8 * i;
     return v ? v : 1;
 }
@@ -43,7 +44,7 @@ static int still(SaveVmu st, const SaveData *old) {               /* 調べて�
 static void job(void) {
     static SaveData t;
     if(J.op == J_CALL) { J.fn(J.arg); return; }
-    J.free_blocks = 0; J.other = 0; J.sum = 0;
+    J.free_blocks = 0; J.other = 0; J.sum = 0; J.need = 8;
     if(J.op == J_BOOT) {                                          /* 読めるセーブ > 壊れた物 > 新しい版 > 空きのあるカード > 満杯 > 故障 */
         static const uint8_t score[8] = { [SV_OK] = 9, [SV_BROKEN] = 8, [SV_NEWER] = 7, [SV_NONE] = 6, [SV_FULL] = 5, [SV_IO] = 4, [SV_NOCARD] = 0 };
         J.st = SV_NOCARD; J.slot = -1;
@@ -167,8 +168,8 @@ void prog_stop(void) {
 static int32_t key(int stage, int32_t v) { return save_lower_better(stage) ? prog_pack_time(v) : v; }
 /* 読込を待つ間に出た記録を、読んだデータへ足す */
 static void merge(SaveData *to, const SaveData *from) {
-    for(int c = 0; c < SAVE_CITIES; c++) for(int m = 0; m < SAVE_RULES; m++) for(int r = 0; r < SAVE_RANKS; r++) if(from->arcade[c][m][r].cabbie != SAVE_EMPTY) save_insert(to->arcade[c][m], &from->arcade[c][m][r], 0);
-    for(int s = 0; s < SAVE_STAGES; s++) for(int r = 0; r < SAVE_RANKS; r++) if(from->crazy[s][r].cabbie != SAVE_EMPTY) save_insert(to->crazy[s], &from->crazy[s][r], save_lower_better(s));
+    for(int c = 0; c < SAVE_CITIES; c++) for(int m = 0; m < SAVE_RULES; m++) for(int r = 0; r < SAVE_PLACES; r++) if(from->arcade[c][m][r].cabbie != SAVE_EMPTY) save_insert(to->arcade[c][m], SAVE_PLACES, &from->arcade[c][m][r], 0);
+    for(int s = 0; s < SAVE_STAGES; s++) for(int r = 0; r < SAVE_RANKS; r++) if(from->crazy[s][r].cabbie != SAVE_EMPTY) save_insert(to->crazy[s], SAVE_RANKS, &from->crazy[s][r], save_lower_better(s));
 }
 static ProgState from_vmu(SaveVmu s) {
     switch(s) { case SV_OK: case SV_NONE: return PROG_OK; case SV_NOCARD: return PROG_NOCARD; case SV_BROKEN: return PROG_BROKEN; case SV_NEWER: return PROG_NEWER; case SV_FULL: return PROG_FULL; default: return PROG_IO; }
@@ -178,7 +179,7 @@ static void complain(ProgState s, int sl) {
     switch(s) {
         case PROG_NOCARD: snprintf(b, sizeof b, "No memory card. Play will continue without saving."); break;
         case PROG_REMOVED: snprintf(b, sizeof b, "The memory card %s was removed.", n); break;
-        case PROG_FULL: snprintf(b, sizeof b, "Not enough free blocks on %s. %d blocks are needed.", n, 8); break;
+        case PROG_FULL: snprintf(b, sizeof b, "Not enough free blocks on %s. %d blocks are needed.", n, J.need); break;
         case PROG_BROKEN: snprintf(b, sizeof b, "The saved game on %s is damaged.", n); break;
         case PROG_NEWER: snprintf(b, sizeof b, "The saved game on %s was made by a newer version.", n); break;
         case PROG_OTHER: snprintf(b, sizeof b, "The memory card %s was changed. Autosave is off.", n); break;
@@ -200,7 +201,7 @@ static int finish(void) {
             slot = J.st == SV_NOCARD ? -1 : s; state = r; autosave = r == PROG_OK;
             if(J.st == SV_OK) {
                 expect = J.sum; ev = PROG_EV_LOADED;
-                if(gen != saved_gen) { SaveOpt o = D.opt; merge(&J.d, &D); J.d.opt = o; } else saved_gen = gen;
+                if(gen != saved_gen) { SaveOpt o = D.opt; merge(&J.d, &D); memcpy(o.spare, J.d.opt.spare, sizeof o.spare); J.d.opt = o; } else saved_gen = gen;
                 D = J.d; info[s].same = 1;
             } else { expect = 0; if(J.st != SV_NONE) complain(r, s); }
             break;
@@ -258,18 +259,18 @@ int32_t prog_date(void) {
 }
 static int bad_who(int driver, int vehicle) { return driver < 0 || driver > 11 || vehicle < 0 || vehicle > 3; }
 
-int prog_top100(int city, int day, int cents) {                   /* 0x7CAE0。6 位以下の自分の記録は保存していないので数えない */
+int prog_top100(int city, int day, int cents) {                   /* 0x7CAE0。10 位から押し出された自分の記録は保存していないので数えない */
     int n = 1;
     if(city < 0 || city >= SAVE_CITIES) return 99;
     for(int i = 0; i < 100; i++) n += PROG_TOP100[i] > cents;
-    for(int i = 0; i < SAVE_RANKS; i++) { const SaveRec *r = &D.arcade[city][day ? SAVE_ANOTHER : SAVE_NORMAL][i]; n += r->cabbie != SAVE_EMPTY && r->value > cents; }
+    for(int i = 0; i < SAVE_PLACES; i++) { const SaveRec *r = &D.arcade[city][day ? SAVE_ANOTHER : SAVE_NORMAL][i]; n += r->cabbie != SAVE_EMPTY && r->value > cents; }
     return n > 99 ? 99 : n;
 }
 void prog_arcade(int city, int rule, int cents, int driver, int vehicle, ProgResult *r) {
     SaveRec q = { cents < 0 ? 0 : cents > 99999999 ? 99999999 : cents, prog_date(), (uint8_t)driver, (uint8_t)vehicle };
     memset(r, 0, sizeof *r); r->pos = -1; r->cls = game_rank(q.value); r->level_old = r->level_new = prog_level();
     if(city < 0 || city >= SAVE_CITIES || rule < 0 || rule >= SAVE_RULES) return;
-    if(q.value > 0 && !bad_who(driver, vehicle)) r->pos = save_insert(D.arcade[city][rule], &q, 0);
+    if(q.value > 0 && !bad_who(driver, vehicle)) r->pos = save_insert(D.arcade[city][rule], SAVE_PLACES, &q, 0);
     r->rank = r->pos + 1;
     if(rule == SAVE_NORMAL || rule == SAVE_ANOTHER) r->top100 = prog_top100(city, rule == SAVE_ANOTHER, q.value);
     if(r->pos >= 0) prog_touch();
@@ -292,7 +293,7 @@ void prog_crazy(int stage, int value, int driver, int vehicle, ProgResult *r) {
     i += ahead(stage, q.value) + 1;
     if(i > 5) return;                                             /* 元は目標値も含めて 5 位まで */
     r->first_clear = !save_cleared(&D, stage);
-    r->pos = save_insert(D.crazy[stage], &q, lo); r->rank = i; r->level_new = prog_level();
+    r->pos = save_insert(D.crazy[stage], SAVE_RANKS, &q, lo); r->rank = i; r->level_new = prog_level();
     if(r->pos >= 0) prog_touch();
 }
 

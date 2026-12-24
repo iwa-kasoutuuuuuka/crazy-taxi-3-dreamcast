@@ -149,6 +149,7 @@ int pause_draw(const pause_t *p, pvr_dr_state_t *dr) {
 
 int loading_draw(pvr_dr_state_t *dr) { if(!ready[WIN_PAUSE]) return 0; begin(dr, 2200); spr(W_LOADING, LOAD_X, LOAD_Y); return sent; }
 
+int press_steps;
 int press_draw(int step, pvr_dr_state_t *dr) {                    /* 0x11380: 題名とデモ。半秒ごと */
     if(!ready[WIN_PAUSE] || step % 60 >= 30) return 0;
     begin(dr, 2200); spr(W_PRESS, 260, 381); spr(W_START, 315, 381);

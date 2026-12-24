@@ -226,7 +226,7 @@ def select_motions():
 def do_motions():
     T = situations(); rows = []; w = lambda n, L, src: rows.append((n, len(set(L)), sum(rec(s)[i].end - rec(s)[i].off for i, s in set(L)), write_motions(os.path.join(OUT, n + ".mot"), L)))
     for s, f in SETS: w("all_" + s, [(i, s) for i in rec(s)], f)
-    w("menu", [(i, "sel") for i in select_motions()], 0)
+    w("menu", [(0, "com")] + [(i, "sel") for i in select_motions()], 0)         # motion 0: a new figure begins with it (0x7EAC0)
     w("lite", [(i, "com") for i in lite(T)], 0); w("solo", gather(SOLO + ["ped"]), 0); w("drive", gather(SOLO + GROUP + ["ped"]), 0)
     have = {i for i, _ in gather(SOLO + GROUP + ["ped"])}; CT = city_types(); tz = []
     for c in CT:                                                         # tNN.mot: what passenger type NN needs on top of drive.mot
