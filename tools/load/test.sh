@@ -9,4 +9,6 @@ for s in address,undefined thread; do CLAIM=1 setarch -R timeout 60 ./t_$s i.iso
 for s in address,undefined thread; do FAST=1 setarch -R timeout 200 ./t_$s i.iso 1 6000 | tail -2; [ ${PIPESTATUS[0]} = 0 ] || bad=1; done
 # all twelve side by side, ${JOBS:-6} at a time: they mostly sleep
 export T; for s in address,undefined thread; do for k in 1 2 3; do for m in 6000 1000; do echo "$s $k $m"; done; done; done | xargs -P ${JOBS:-6} -L 1 bash -c 'o=r_$0_$1_$2.txt; timeout 300 setarch -R ./t_$0 i.iso $1 $2 > $o 2>&1; e=$?; (echo "== $0 seed $1 limit $2: exit $e"; tail -${T:-2} $o); [ $e = 0 ]' || bad=1
+# below cdrom_*: KallistiOS's cdrom.c with gdrom.c and disc.c, the drive fails in the middle of a command
+WORK=$W bash "$H/bios/build.sh" "$D" || bad=1
 echo "failed: $bad"; exit $bad

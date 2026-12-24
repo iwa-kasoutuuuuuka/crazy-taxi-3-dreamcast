@@ -3,7 +3,7 @@
 # QUICK=1: the self-running menu (letters mq, mx) presses its button after 0.35 s instead of 3.3 s.  WORK=dir OUT=dir: other places than the two below
 # LAG=n: every n-th command of the drive 1.5 s longer
 # NOLZ=1: a disc without start.lz
-# FAULT=n or n:k: something goes wrong in the fast start (gdrom.c, k = at the k-th read); 8: no room for the large files; 9: X held
+# FAULT=n:k[:place,place...]: the drive fails (fault.c); 8: no room for the large files; 9: X held (both only on the branch boot-fast)
 # SPEED=n: flies along the route with n units (0.1 m) a second and somebody talks all the time
 # compiles in ~/dc/load/NAME, writes build/disc/load_NAME/ct3dc.gdi. The first call collects the files of the disc in ~/dc/load/root. SORT=1: files in the order of order.sh
 P="/mnt/g/Crazy Taxi 3"; T=$1; N=$2; D=$3; L=$4; . ~/dc/kos/environ.sh; W=${WORK:-~/dc/load}; H0="$(cd "$(dirname "$0")" && pwd)"; mkdir -p $W; V=$W/$N; rm -rf $V; mkdir -p $V
@@ -15,8 +15,11 @@ if [ "$D" != off ]; then cp "$H0/trace.c" .; sed -i 's/^OBJS = /OBJS = trace.o /
   if [ -n "$QUICK" ]; then sed -i "s/if(m.frame == 200) p |=/if(m.frame == 20) p |=/; s/if(m.frame % 40 == 39) p |=/if(m.frame % 4 == 3 \&\& m.frame < 18) p |=/" viewer.c; grep -c "m.frame == 20)" viewer.c; fi
   if [ -n "$LID" ]; then sed -i 's/-DDRIVE=/-DLID=1 &/' Makefile; sed -i '/^int __real/!s/__real_cdrom_/lid_/g; s/^int __real_cdrom_reinit(void);/&\nint lid_get_status(int *s, int *t), lid_reinit(void), lid_read_sectors_ex(void *b, int s, int n, int mode);/' disc.c; fi
   if [ -n "$SPEED" ]; then sed -i "s/mode = have_car \&\& have_col ? 0 : 1;/mode = 1;/; s/t += 300.0f \* dt/t += $SPEED.0f * dt/" viewer.c; sed -i 's/-DDRIVE=/-DVOICE=1 &/' Makefile; fi; fi
-if [ -n "$FAULT" ]; then k=${FAULT#*:}; f=${FAULT%%:*}; sed -i "s/^KOS_CFLAGS += /KOS_CFLAGS += -DCT3_FAULT=$f -DCT3_FAULT_AT=$k /; s/^TARGET = /FAULT_WRAP = -Wl,--wrap=syscall_gdrom_abort_command,--wrap=syscall_gdrom_reset\n&/" Makefile
-  [ $f != 8 ] || sed -i 's/!(hall = memalign(32, hall_size))/1/' readahead.c; [ $f != 9 ] || sed -i 's/^    if(x_held()) {/    if(1 || x_held()) {/' gdrom.c; fi
+case $FAULT in 8) sed -i 's/!(hall = memalign(32, hall_size))/1/' readahead.c; FAULT=;; 9) sed -i 's/^    if(x_held()) {/    if(1 || x_held()) {/' gdrom.c; FAULT=;; esac
+if [ -n "$FAULT" ]; then IFS=: read f k at <<< "$FAULT"; [ "$D" != off ] || { echo "build.sh: FAULT needs trace.c"; exit 1; }
+  { echo "#define CT3_FAULT_PLACE \"$at\""; cat "$H0/fault.c"; } > fault.c; W2=,--wrap=syscall_gdrom_abort_command,--wrap=syscall_gdrom_reset
+  if grep -q '__real_syscall_gdrom_check' gdrom.c; then sed -i 's/__real_syscall_gdrom_send_command/fault_send/g; s/__real_syscall_gdrom_check_command/fault_check/g' gdrom.c; A=; else A=-DALONE; W2=$W2,--wrap=syscall_gdrom_send_command,--wrap=syscall_gdrom_check_command; fi
+  sed -i "s/^OBJS = /OBJS = fault.o /; s/^KOS_CFLAGS += /KOS_CFLAGS += $A -DCT3_FAULT=$f -DCT3_FAULT_AT=${k:-1} /; s/-Wl,--wrap=cdrom_read_toc/&$W2/" Makefile; fi
 make 2>&1 | grep -v '^kos-cc' ; [ -f viewer.elf ] || exit 1
 H=~/dc/host; export LD_LIBRARY_PATH="$(dirname "$(find $H -name 'libisofs.so*' | head -1)")"; G=$(find $H -name genisoimage -type f -perm -u+x | head -1)
 R=$W/root; if [ ! -d $R ]; then mkdir -p $R.x; eval "$(grep '^rm -f root' "$P/tools/setup/build_disc.sh" | sed 's/^rm -f [^;]*; //; s# root/ || exit 1# '$R.x/' || exit 1#')"; mv $R.x/dash.bin $R.x/pad.bin; mv $R.x $R; fi

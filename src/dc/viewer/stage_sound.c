@@ -42,7 +42,7 @@ void stage_sound_stop(void) {
     if(live) { aud_stream_close(LONG); aud_stream_close(CHEER); }
     live = nwant = crowd = count_was = 0; asked = -1;
 }
-static int had_crowd, small, more;
+static int had_crowd, small, more, tries;
 #ifndef CT3_HOST
 int stage_sound_needs(int s) {
     unsigned b = s >= 0 && s < 32 ? ST(s) : 0;
@@ -50,7 +50,7 @@ int stage_sound_needs(int s) {
 }
 int stage_sound_more(int go) {
     char fn[32];
-    if(go && more) { int i = CHEERS - more; snprintf(fn, sizeof(fn), "/cd/x0304000%d.str", i); take(&cheers[i], fn); more--; }
+    if(go && more) { int i = CHEERS - more; snprintf(fn, sizeof(fn), "/cd/x0304000%d.str", i); take(&cheers[i], fn); if(cheers[i].p || ++tries > 4) { more--; tries = 0; } }      /* the disc or the memory: once more with the next call */
     return more;
 }
 #endif
@@ -68,7 +68,7 @@ void stage_sound_load(int s) {
         if(f != FILEHND_INVALID) { bank = aud_bank_load(rd_disc, &f); fs_close(f); }
         printf("CT3DC: stage sounds %d\n", bank != NULL);
     }
-    more = c ? CHEERS : 0;
+    more = c ? CHEERS : 0; tries = 0;
     if(c) take(&lng, "/cd/x03020000.str"); else if(s == 6) take(&lng, "/cd/x03010000.str");
 }
 
