@@ -95,7 +95,7 @@ def build(p,leaf,tri,road,C,mid,cells,draw,dst,table,dll=None,al=None,jobs=5):
     for z in range(nzz):
         for x in range(nx):
             c=((x+x0+.5)*GRID,(z+z0+.5)*GRID); L=[(-2100,-1000,cells[(1,int(c[0]//FLOOR_CELL),int(c[1]//FLOOR_CELL))])]; r=cells.get((0,int(c[0]//ROAD_CELL),int(c[1]//ROAD_CELL)))
-            if r is not None: L.append((-999,900,r))
+            if r is not None: L.append((-60,900,r))             # not lower: a car that falls off looks down through the leaves there (y -60 to -1000), which no sample covers
             grid[z,x]=nl+1
             for q,(lo,hi,k) in enumerate(L): lev+=struct.pack("<2hI",lo,hi,lst(k)|(q==len(L)-1)<<31); nl+=1
     g=grid.tobytes(); g+=bytes(-len(g)%4); size=44+len(g)+len(lev)+4*len(first)+len(bits)+len(lists)
