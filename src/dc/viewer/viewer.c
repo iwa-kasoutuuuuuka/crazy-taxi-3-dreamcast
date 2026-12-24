@@ -67,7 +67,7 @@ static void big_free(void *p);
 
 #define VBUF_BYTES   (1077 * 1024)  /* most ever stored: 943 KB of 1,077 in the regression runs */
 /* What is sent has 32 bytes for every vertex, what the chip stores of it is less: 24 for a vertex, 12 for up to 6 triangles, nothing for headers and what is beside the screen: at most
- * 27.8 for each one sent in the 13,000 places that were measured (docs/GPU.md 12), 34 at worst.  CAP_SURE of them fit in any case; how many more, more_room() asks the chip */
+ * 27.8 for each one sent in the 13,000 places that were measured (docs/GPU.md 12), 34 at worst (39 for the few with an offset colour).  CAP_SURE of them fit in any case; how many more, more_room() asks the chip */
 #define CAP_SURE     (32400 - cap_tail)     /* 34 * 32400 < VBUF_BYTES */
 #define TAIL         2000           /* what comes after the city whatever the limits say: 400 of a mesh begun, effects 630, display 690 at most in the regression runs */
 #define TAIL_SHOW    4200           /* the show at the end of a game: 2813 instead of 690 */
@@ -727,7 +727,7 @@ static int list_now;
 static int more_room(int cap) {
     static const int later[3] = { 2000 * 28, 600 * 28, 0 }, usual[3] = { 36000, 37400, 38000 };
     const uint32_t used = vbuf_used() + 1024;                                /* what is still on its way */
-    const int n = used > VBUF_BYTES || (int)used < sent * 12 ? usual[list_now] : sent + (VBUF_BYTES - (int)used - later[list_now]) / 34 - cap_tail;     /* no sensible answer (an emulator): 27.8 bytes */
+    const int n = used > VBUF_BYTES + 65536 || (int)used < sent * 12 ? usual[list_now] : sent + (VBUF_BYTES - (int)used - later[list_now]) / 34 - cap_tail;     /* no sensible answer (an emulator): 27.8 bytes. A little over the end is full, not senseless */
     if(n > cap_l[list_now]) { cap_l[list_now] = n; cap_l[3] = n + 400; }
     return cap_l[list_now] > cap ? cap_l[list_now] : cap;
 }
