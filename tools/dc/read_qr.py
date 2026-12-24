@@ -49,7 +49,8 @@ def tries(fn):                              # the picture as it is, then smaller
 def codes_of(fn, R, first="CT3 "):
     for im in tries(fn):
         for r in R:
-            t = [x for x in r(im) if x.startswith(first)]
+            try: t = [x for x in r(im) if x.startswith(first)]
+            except Exception: continue      # zxing-cpp raises ValueError at the text of a code it read only in part: the next picture may do
             if t: return t
     return []
 def split(text):                            # text with several codes in it

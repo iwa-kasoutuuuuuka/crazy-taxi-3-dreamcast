@@ -3624,7 +3624,7 @@ load_failed:
             int n = frame - f0;
             pvr_stats_t st;
             pvr_get_stats(&st);
-            sprintf(s, "%s %4.1ffps cpu%4.1f gpu%4.1f %5dtri %3dkm", city[ci], (double)(n * 1e6f / (float)(now - rep)), (double)(cpu * 0.001f / n), (double)(st.rnd_last_time * 1e-6f), tris, mode ? 0 : (int)drive_kmh());
+            sprintf(s, "%s %4.1ffps cpu%4.1f gpu%4.1f %5dtri %3dkm", place, (double)(n * 1e6f / (float)(now - rep)), (double)(cpu * 0.001f / n), (double)(st.rnd_last_time * 1e-6f), tris, mode ? 0 : (int)drive_kmh());
             if(mode) note_text(s);
             printf("CT3DC: %s verts %d worst %d dropped %d resident %lu pending %d seg %d fail %d eye %d %d %d resets %d offroute %d attr %d ground %d hits %d pvrerr %lu late %lu music %d held %d step %luus cars %ld parts %d things %d people %d\n", s, sent, worst, dropped,
                    (unsigned long)resident, pend, seg, failed_reads, (int)eye[0], (int)eye[1], (int)eye[2], resets, (int)fsqrt(far_from_route), drive_attr(), drive_grounded(), drive_hits(), (unsigned long)pvr_err, (unsigned long)pvr_late, sound_ms(), sound_holds(),

@@ -96,7 +96,8 @@ static void *worker(void *arg) {
 }
 static int post(int op, int slot) {
     if(!have_thread || __atomic_load_n(&jst, __ATOMIC_ACQUIRE)) return 0;
-    if(J.slot != slot) J.tried = 0;
+    static int tried_at = -1;                                     /* the slot J.tried belongs to: looking at another one does not forget it */
+    if(op == J_STORE && tried_at != slot) { J.tried = 0; tried_at = slot; }
     J.op = op; J.slot = slot; __atomic_store_n(&gone, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&jst, 1, __ATOMIC_RELEASE);
     sem_signal(&go);

@@ -54,15 +54,17 @@ def places(pred):                           # C text of legs and places; pred: p
     o += ['    { "%s", %d, %d, %d, %d },' % (l[0], l[1], l[2], l[3], len(l[4])) for l in LEGS]
     o += ["};", "/* where, along which way; then the model, 1/100 ms: processor mean and longest, graphics chip mean and longest */", "static const struct { float at[5]; uint16_t cpu, cpumax, gpu, gpumax; } M_SPOT[M_SPOTS] = {"]
     f = lambda v: ("%.6g" % v if "." in "%.6g" % v else "%.6g.0" % v) + "f"
-    for l in LEGS: o += ["    { { %s }, %d, %d, %d, %d }," % (", ".join(map(f, p)), *pred.get((l[0],) + tuple(float("%.6g" % v) for v in p), (0, 0, 0, 0))) for p in l[4]]
+    for l in LEGS: o += ["    { { %s }, %d, %d, %d, %d }," % (", ".join(map(f, p)), *pred.get(k, (0, 0, 0, 0))) for p, k in zip(l[4], keys(l[0], l[4]))]
     names = [(l[0], i) for l in LEGS for i in range(len(l[4]))]; assert set(HOLD) <= set(names), "HOLD names a place that is not there"
     o += ["};", "/* the places where the car hangs still in a recorded picture: number of the place; then DIAG_H_ of diag.h */", "#define M_HOLDS %d" % len(HOLD), "static const struct { int spot; float v[DIAG_H_N]; } M_HOLD[M_HOLDS + 1] = {"]
     o += ["    { %d, { %s } }," % (i, ", ".join(map(f, HOLD[n]))) for i, n in enumerate(names) if n in HOLD]
     o.append("};"); body = "\n".join(o)
     return "#define M_VERSION \"%s\"\n#define M_TESTED %d                               /* bits: legs with tries (diag.c, T_VAR) */\n#define M_TRIES %d\n#define M_ID    %d                             /* of the places and predictions, in every code */\n" % (VERSION, sum(1 << i for i, l in enumerate(LEGS) if l[0] in TESTED), len(TESTED), zlib.crc32(body.encode()) % 36 ** 4) + body + "\n"
+def keys(leg, P):                            # of every place: leg, x y z and direction, and how many places before it are the same (3-B: held, then driven)
+    K = [(leg,) + tuple(float("%.6g" % v) for v in p[:5]) for p in P]; return [k + (K[:i].count(k),) for i, k in enumerate(K)]
 def old_pred():
     if not os.path.exists(DATA): return {}
-    return {(l[0],) + p[:5]: tuple(round(x * 100) for x in p[5:]) for l in table()[2] for p in l[2]}
+    return {k: tuple(round(x * 100) for x in p[5:]) for l in table()[2] for p, k in zip(l[2], keys(l[0], l[2]))}
 def letters(L, S, T): return 8 + (324 + 31 * L + 41 * S + 193 * T + 30) // 31 * 6       # of the code: legs, places, legs with tries. 483 fit into version 13
 def make():
     n = letters(len(LEGS), sum(len(l[4]) for l in LEGS), len(TESTED)); assert n <= 483, "%d letters: too many places for one QR code of version 13" % n; print(n, "letters in the QR code, 483 fit")
@@ -79,7 +81,7 @@ def make():
     o += "static const uint8_t M_BITS[%d] = {\n" % len(bits) + "\n".join("    " + ",".join(map(str, bits[i:i + 48])) + "," for i in range(0, len(bits), 48)) + "\n};\n"
     open(DATA, "w", encoding="utf-8", newline="\n").write(o); print(len(bits), "bytes of text,", sum(len(l[4]) for l in LEGS), "places")
 def predict(fns):
-    P = {}; names = [(l[0],) + tuple(float("%.6g" % v) for v in p) for l in LEGS for p in l[4]]
+    P = {}; names = [k for l in LEGS for k in keys(l[0], l[4])]
     for fn in fns:
         for m in re.finditer(r"MEAS spot (\d+) cpu (\d+) max (\d+) gpu (\d+) max (\d+)", open(fn, errors="replace").read()): P[names[int(m[1])]] = tuple(round(int(x) / 10) for x in m.groups()[1:])
     miss = [n for n in names if n not in P]
@@ -109,6 +111,8 @@ def decode(t, legs, tested):
     d["legs"] = [(g(3) * 10, g(2) * 16, g(2) * 10) for _ in legs]
     d["spots"] = [[(g(2) * .02, g(2) * .05, g(2) * .02, g(2) * .05, g(1)) for _ in l[2]] for l in legs]
     assert at == len(t) - 3, "長さが合わない"; return d
+def late(m, d):                             # the code rounds down to 1/14 (up to version 2: 1/34): the share of late pictures, % from, to
+    k = 14 if "tries" in d else 34; c = round((m[4] - 1) * k / 34); return (100 * c // k, -(-100 * (c + 1) // k)) if c < k else (100, 100)
 RATE = lambda c: 2 ** ((c - 1) / 3) / 90 if c else 0        # m_rate() of diag.c: errors per picture
 def decode3(t, legs, tested):
     body = t[5:-3]; bits = "".join("{:031b}".format(int(body[i:i + 6], 36)) for i in range(0, len(body), 6)); at = 0
@@ -146,22 +150,24 @@ def errors(d, legs):                        # version 3: which places, which way
         p("- 場所ごと: " + "、".join("%s %.2f" % (n, q) for q, _, n in V))
         x, y = [v[1] for v in V], [v[0] for v in V]; mx, my = sum(x) / len(x), sum(y) / len(y); sx, sy = sum((a - mx) ** 2 for a in x), sum((a - my) ** 2 for a in y)
         if sx and sy: c = sum((a - mx) * (b - my) for a, b in zip(x, y)) / (sx * sy) ** .5; p("- GPU の時間との相関 %.2f(1 = 重い場所ほど多い、0 = 関係ない)%s" % (c, "" if len(V) > 9 else "。場所が少なく、参考だけ"))
-    say = {}
+    say = {}; full = []
     for leg, k, a, b, W in d["tries"]:
         l = legs[leg]
         if W[0][0] < 0: p("\n### %s: 試していない" % l[0]); continue
         base = sum(W[0][1:]); p("\n### %s %d(その町で一番多かった場所)\n\n| 描き方 | %s | %s | ほかの4種 | 合計 | ふつうとの比 | GPU ms |\n|---|---|---|---|---|---|---|" % (l[0], k + 1, PVR[a], PVR[b]))
         for w, r in zip(WAYS, W):
             if r[0] < 0: p("| %s | 試していない |||||" % w[0]); continue
+            if max(r[1:]) >= RATE(31): full.append(w[0])
             q = sum(r[1:]); p("| %s | %.2f | %.2f | %.2f | %.2f | %s | %.1f |" % (w[0], *r[1:], q, "%.2f" % (q / base) if base else "-", r[0] / 10))
             if w[1]:
                 for n, z, v in zip((PVR[a], PVR[b], "ほかの4種"), W[0][1:], r[1:]):         # every kind for itself: two causes may be at work
-                    if z or v: say.setdefault(n, {}).setdefault(w, []).append((v / z if z else None, l[0], z))
+                    if (z or v) and min(z, v) < RATE(31): say.setdefault(n, {}).setdefault(w, []).append((v / z if z else None, l[0], z))
+    if full: p("\n**注意: %s で、1コマ 11 回の上限に達した。本当の数はもっと多いことがある。**" % "、".join(dict.fromkeys(full)))
     p("\n### 結論")
     if not d["tries"] or all(t[4][0][0] < 0 for t in d["tries"]): p("- 描き方を変える試験まで進んでいない。判定できない。"); return
     if not any(d["pvr"]): p("- 描画のエラーは、電源を入れてから1回も出ていない。"); return
     big = max(range(6), key=lambda i: d["pvr"][i]); p("- 一番多い種類: %s(全体の %.0f%%)。%s" % (PVR[big], 100 * d["pvr"][big] / sum(d["pvr"]), MEAN[big]))
-    if not say: p("- 試した場所では出なかった。原因は判定できない。"); return
+    if not say: p("- 多すぎて数の上限に達し、比べられない。" if full else "- 試した場所では出なかった。原因は判定できない。"); return
     f = lambda w, q: w[2] if q < .25 else w[3] if .7 < q < 1.4 else "減るが、残る。一部だけ関係する" if q < 1 else "かえって増える"
     for n in sorted(say, key=lambda n: -max(v[2] for L in say[n].values() for v in L)):
         p("\n**%s**%s\n" % (n, "(ふつうの描き方では 0.1 回未満。弱い証拠)" if max(v[2] for L in say[n].values() for v in L) < .1 else ""))
@@ -177,12 +183,13 @@ def report(t, fn):
     if d["id"] != ident: p("**注意: 予測の表が、このプログラムの物と違います。** その版の src/dc/measure_data.h を --table で渡してください。下の比較は使えません。")
     p("\n## 速さ(ミリ秒。1コマは 16.67 まで)\n一番重い場所だけを選んで測った値。「予測」は PC の模型(tools/hw)。\n")
     p("| 場所 | CPU 平均 | 予測 | 比 | CPU 最大 | 予測 | GPU 平均 | 予測 | 比 | GPU 最大 | 予測 | 遅れたコマ |\n|---|---|---|---|---|---|---|---|---|---|---|---|")
-    S, late = {}, {}; allc, alld, allg, allh = [], [], [], []
+    S, worst = {}, {}; over = lambda m, i: " 以上" if "tries" in d and m[i] - m[i - 1] > 9.44 else ""         # the largest that the code holds
+    allc, alld, allg, allh = [], [], [], []
     for l, q in zip(legs, d["spots"]):
         rows = [(i, m, s[5:]) for i, (m, s) in enumerate(zip(q, l[2])) if m[4]]
-        for i, m, e in rows: p("| %s %d | %.2f | %.2f | %.2f | %.1f | %.1f | %.2f | %.2f | %.2f | %.1f | %.1f | %d%% |" % (l[0], i + 1, m[0], e[0], m[0] / max(e[0], .01), m[1], e[1], m[2], e[2], m[2] / max(e[2], .01), m[3], e[3], round((m[4] - 1) / 34 * 100)))
+        for i, m, e in rows: p("| %s %d | %.2f | %.2f | %.2f | %.1f%s | %.1f | %.2f | %.2f | %.2f | %.1f%s | %.1f | %s |" % (l[0], i + 1, m[0], e[0], m[0] / max(e[0], .01), m[1], over(m, 1), e[1], m[2], e[2], m[2] / max(e[2], .01), m[3], over(m, 3), e[3], "100%" if late(m, d)[0] == 100 else "%d〜%d%%" % late(m, d)))
         if len(rows) < len(q): p("| %s | %d か所は測っていない |||||||||||" % (l[0], len(q) - len(rows)))
-        late[l[0]] = max([round((m[4] - 1) / 34 * 100) for _, m, e in rows], default=0)
+        worst[l[0]] = max([late(m, d) for _, m, e in rows], default=(0, 0))
         a, b, g, h = ([m[0] for _, m, e in rows], [e[0] for _, m, e in rows], [m[2] for _, m, e in rows], [e[2] for _, m, e in rows]); S[l[0]] = (mean(a), mean(b), len(rows) == len(q)); allc += a; alld += b; allg += g; allh += h
     if allc and mean(alld) and mean(allh): p("\n全体: CPU は予測の %.2f 倍、GPU は %.2f 倍。" % (mean(allc) / mean(alld), mean(allg) / mean(allh)))
     if "clock" not in d or d["clock"] > 15:             # up to version 3 it was always the one of KallistiOS
@@ -191,7 +198,7 @@ def report(t, fn):
     p("\n## 判定")
     a, b, full = S.get("SA", (0, 0, False))
     if not a or not b or d["id"] != ident: p("- SMALL APPLE の駐車中の車: 判定できない(数字か、合う予測が無い)")
-    else: p("- SMALL APPLE の駐車中の車: CPU の平均は予測の %.2f 倍、遅れたコマは一番多い所で **%d%%**(目安は 5%% 以内)→ **%s**%s" % (a / b, late["SA"], "このまま出す" if late["SA"] <= 5 else "減らすことを考える", "" if full else "  ただし一部の場所だけの値"))
+    else: p("- SMALL APPLE の駐車中の車: CPU の平均は予測の %.2f 倍、遅れたコマは一番多い所で **%d〜%d%%**(目安は 5%% 以内)→ **%s**%s" % (a / b, *worst["SA"], "このまま出す" if worst["SA"][1] <= 5 else "減らすことを考える" if worst["SA"][0] >= 5 else "ほぼこのまま出せる(0 か 7% 近くかは、このコードからは分からない)", "" if full else "  ただし一部の場所だけの値"))
     p("\n## ディスク(カード)\n- 続けて読む速さ %d KB/s、別の場所へ飛ぶ時間 平均 %.1f ms、最大 %.1f ms" % (d["seq"], d["seek"] / 10, d["seekmax"] / 10))
     p("- 全部の命令から: %d KB/s、続きの命令 +%.1f ms、飛ぶ命令 +%.1f ms(docs/LOAD.md の仮定は 1500 KB/s、1 ms、10 ms)" % (d["kbs"], d["next"] / 10, d["jump"] / 10))
     p("- 電源から題名の準備が終わるまで %.1f 秒" % (d["boot"] / 10)); p("\n| 読み込み | 秒 | 読んだ KB | 一番長い命令 ms |\n|---|---|---|---|")
@@ -223,6 +230,6 @@ def main():
     bad = not seen
     for t in seen:
         try: report(t, fn); print()
-        except (ValueError, AssertionError) as e: print("読めません: %s" % e, file=sys.stderr); bad = 1
+        except (ValueError, AssertionError) as e: print("読めません: %s%s" % (e, "(--table の版が違うかもしれない)" if "literal" in str(e) else ""), file=sys.stderr); bad = 1
     return int(bad)
 if __name__ == "__main__": sys.exit(main())
