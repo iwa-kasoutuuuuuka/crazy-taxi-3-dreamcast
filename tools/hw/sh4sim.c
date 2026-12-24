@@ -387,15 +387,13 @@ static void h_finish(void) {
     if(frame_no == from_frame + warm) { if(hp) memset(hp, 0, nsy * 8); memset(fx_ex, 0, nsy * 8); memset(fx_in, 0, nsy * 8); memset(fx_calls, 0, nsy * 8); memset(fx_i, 0, nsy * 8); memset(fx_d, 0, nsy * 8); memset(fx_n, 0, nsy * 8); memset(ED, 0, sizeof(ED)); }
     double per = 1e6 / hz;
     if(real) { double w = total / 2e5 > gr.ms[1] ? total / 2e5 : gr.ms[1]; per = 1e6 / 60 * (w > 1e3 / 60 ? ceil(w * 0.06) : 1); }
-    frame_t += per; if(now() > frame_t + 2.5e5 || now() < frame_t - 2.5e5) frame_t = now(); else base_us += frame_t - now();
+    frame_t += per; if(now() > frame_t + 2.5e5 || now() < frame_t - 2.5e5) frame_t = now(); while(frame_t < now()) frame_t += 1e6 / hz; base_us += frame_t - now();      /* a late picture waits for the next one of the screen: the clock never goes back (it did after every loading, and the game then owed six steps) */
     f_cyc0 = cur; f_ins0 = n_ins; f_i0 = st_i; f_d0 = st_d; f_dw0 = st_dw; f_sq0 = st_sq; io_cyc = 0; f_im0 = n_im; f_dm0 = n_dm; nsteps = 0; step_cyc = 0;
     (void)game0;
 }
 static void h_waitready(void) {                             /* the disc thread works while the game waits for the PVR */
     RET(0); cost(200);
-    double t = now(), upto = frame_t + 1e6 / hz;
-    for(int i = 1; i < nth; i++) if(can_run(&TH[i], upto)) { C->state = SLEEP; C->wake = 0; sw(&TH[i]); return; }
-    (void)t;
+    for(int i = 1; i < nth; i++) if(can_run(&TH[i], now())) { C->state = SLEEP; C->wake = 0; sw(&TH[i]); return; }       /* only what is ready: the drive works beside the game, its time is not the time of the picture */
 }
 static void h_sget(void) { u32 n = (A0 + 31) & ~31u, a = hget(&SH, n); cost(500); if(a == ~0u) { fprintf(lg, "SOUND RAM FULL %u\n", n); RET(0); return; } stop_ += n; if(stop_ > stop_max) stop_max = stop_; RET(0x31000 + a); }
 static void h_sput(void) { stop_ -= hput(&SH, A0 - 0x31000); cost(500); }

@@ -170,6 +170,34 @@ static uint32_t occupied(const Traffic *t, int line, int i, int alt, int count) 
     }
     return r;
 }
+/* occupied() != 0 だけを答える。車を置く時に1ステップで数千回呼ばれる(街へ入った最初のステップで 3 ms)。語ごとに見て、最初の1で終わる */
+static int busy(const Traffic *t, int line, int i, int count) {
+    int left = (count < 0 ? -count : count) + 1, alt = 0, a = 0, l2, m, b; const TfLine *l = &t->line[line]; const uint32_t *o = t->occ + l->occ;
+    if (count >= 0 && i < 0) return occupied(t, line, i, 0, count) != 0;
+    if (count >= 0) for (;;) {
+        for (m = l->n - i < left ? l->n - i : left, left -= m; m > 0; ) {
+            uint32_t w = o[i >> 5] >> (b = i & 31); b = 32 - b;
+            if (b > m) w <<= 32 - m;                /* 範囲より上のビットを落とす(m は 1..31) */
+            if (w) return 1;
+            m -= b; i += b;
+        }
+        if (left <= 0) return 0;
+        l2 = l->link[a & 3]; if (!l2) { alt++; a++; l2 = l->link[alt & 1]; }
+        if (!l2) return 0;
+        i = 0; l = &t->line[l2]; o = t->occ + l->occ;
+    }
+    for (;;) {
+        for (m = i + 1 < left ? i + 1 : left, left -= m; m > 0; ) {
+            uint32_t w = o[i >> 5] << (31 - (b = i & 31)); b++;
+            if (b > m) w >>= 32 - m;
+            if (w) return 1;
+            m -= b; i -= b;
+        }
+        if (left <= 0) return 0;
+        l2 = l->link[2]; if (!l2) return 0;
+        l = &t->line[l2]; i = l->n - 1; o = t->occ + l->occ;
+    }
+}
 void tfMark(Traffic *t, int line, int i) { if (line < t->lines) mark(t, line, i < 0 ? t->line[line].n + i : i); }
 uint32_t tfOccupied(const Traffic *t, int line, int i, int count) { return line < t->lines ? occupied(t, line, i, 0, count) : 0; }
 
@@ -207,7 +235,7 @@ static void align(TfCar *c) {       /* 0x17F20: 上を地面の法線に合わ�
 }
 
 /* ---- 出現 */
-static TfCar *carNew(Traffic *t, int type, int line, TfVec pos) {      /* 0x76090 */
+static TfCar *carNewAt(Traffic *t, int type, int line, TfVec pos, int at) {      /* 0x76090 */
     TfCar *c; int id, r, k; const char *p;
     if (t->count >= t->maxCars || !t->nFree) return 0;
     id = t->freeList[--t->nFree]; t->order[t->count++] = (uint8_t)id; c = &t->car[id]; memset(c, 0, sizeof *c);
@@ -223,9 +251,11 @@ static TfCar *carNew(Traffic *t, int type, int line, TfVec pos) {      /* 0x7609
     c->laneTimer = rnd(t) & 0x7ff; c->maxAccel = 0; c->horn = 120;
     if (type <= 5 && (!(rnd(t) & 15) || !type)) c->flags |= TF_FAST;
     c->hit.type = tfType[type].hull; c->hit.o = &c->o; c->hit.pos = c->pos;
-    if (line) nearest(t, 0, line, &c->idx, c->pos);
+    if (line) { if (at >= 0) c->idx = at; else nearest(t, 0, line, &c->idx, c->pos); }
+    /* at: pos がその点の時。-1 = 分からない。3都市の全 68745 点で、線を全部調べる元の答えはその点自身(点の間隔は 8 以上、高さの差は 1) */
     return c;
 }
+static TfCar *carNew(Traffic *t, int type, int line, TfVec pos) { return carNewAt(t, type, line, pos, -1); }
 static void carFree(Traffic *t, int k) {    /* k = order の位置 */
     t->freeList[t->nFree++] = t->order[k]; memmove(t->order + k, t->order + k + 1, (size_t)(t->count - k - 1)); t->count--;
 }
@@ -247,8 +277,8 @@ static void trailer(Traffic *t, TfCar *c) {     /* 0x4CA40 */
     a->hit.pos = a->pos; a->hit.disp = a->vel;
     if (a->line) { int l = a->line, i = a->idx + 1; mark(t, l, a->idx); if (i < t->line[l].n) mark(t, l, i); }
 }
-static void spawn(Traffic *t, int type, int line, TfVec pos) {     /* 0x77BF0 */
-    TfCar *c = carNew(t, type, line, pos); int l = line, i; float s;
+static void spawn(Traffic *t, int type, int line, TfVec pos, int at) {     /* 0x77BF0 */
+    TfCar *c = carNewAt(t, type, line, pos, at); int l = line, i; float s;
     if (!c) return;
     carReady(t, c); i = c->idx + 3; norm(t, &l, &i, 0); c->target = pt(t, l, i);
     c->o.fwd = vnorm(vsub(c->target, c->pos));
@@ -261,11 +291,11 @@ static void spawn(Traffic *t, int type, int line, TfVec pos) {     /* 0x77BF0 */
     if (type == 24) trailer(t, c);
 #endif
 }
-static void park(Traffic *t, int line, TfVec pos) {        /* 0x85E70, 0x78470: 道端に止まっている車 */
+static void park(Traffic *t, int line, TfVec pos, int at) {        /* 0x85E70, 0x78470: 道端に止まっている車 */
     TfCar *c; TfVec d; int l, i, yaw;
     if (!(t->line[line].flags & 0x2000) || !(t->serial & 0x18)) return;
     d = vsub(pos, tfNoPark[t->city]); if (vdot(d, d) < 100.f) return;
-    c = carNew(t, 9 + rnd(t) % 10, line, pos); if (!c) return;
+    c = carNewAt(t, 9 + rnd(t) % 10, line, pos, at); if (!c) return;
     c->flags |= TF_PARKED; c->brake = .01f;
     l = line; i = c->idx + 3; norm(t, &l, &i, 0); c->target = pt(t, l, i);
     yaw = (int)(atan2f(c->target.x - c->pos.x, c->target.z - c->pos.z) * R2A);
@@ -285,12 +315,12 @@ static int trySpawn(Traffic *t, int mode, int line, int i, int gap, int *step, i
         cnt = *step + 10; from = i > 10 ? i - 10 : 0;
         if (mode == 2) { int c = 0, k; o = occupied(t, line, n - 20 < 0 ? 0 : n - 20, 0, 20); for (k = 0; k < 20; k++) c += o >> k & 1; if (c >= 5) return 0; }
     } else { from = i + 10 <= n - 1 ? i + 10 : n - 1; cnt = -10 - *step; }
-    if (occupied(t, line, from, 0, cnt)) return 0;
+    if (busy(t, line, from, cnt)) return 0;
     p = pt(t, line, i);
     if (mode == 2) { d = vsub(t->player, p); if (t->radius*t->radius*.25f > vdot(d, d)) return 0; }
     if (!*left) *step = gap; else --*left;
-    if ((!*left || !side) && i < n - 2) spawn(t, type, line, p);
-    if (mode != 2 && (!*left || side == 1) && i > 4) park(t, line, p);
+    if ((!*left || !side) && i < n - 2) spawn(t, type, line, p, i);
+    if (mode != 2 && (!*left || side == 1) && i > 4) park(t, line, p, i);
     return 1;
 }
 static void spawnAll(Traffic *t) {     /* 0x86DE0: 点15個ごとの区間が半径に入った所へ車を置く */
@@ -349,11 +379,11 @@ static void spawnAll(Traffic *t) {     /* 0x86DE0: 点15個ごとの区間が半
                     if (q < n - step) {
                         if (t->count >= t->maxCars) continue;
                         type = pickType(t, line); if (type >= 19) step += 6;
-                        if (occupied(t, line, q > 10 ? q - 10 : 0, 0, step + 10)) continue;
+                        if (busy(t, line, q > 10 ? q - 10 : 0, step + 10)) continue;
                         p = pt(t, line, q);
                         if (!left) step = gap; else left--;
-                        if ((!left || !side) && q < n - 2) spawn(t, type, line, p);
-                        if ((!left || side == 1) && q > 4) park(t, line, p);
+                        if ((!left || !side) && q < n - 2) spawn(t, type, line, p, q);
+                        if ((!left || side == 1) && q > 4) park(t, line, p, q);
                     }
                     i -= step;
                 }
@@ -374,7 +404,7 @@ static void chooseWay(Traffic *t, TfCar *c) {      /* 0x75460 */
 }
 static int sideFree(Traffic *t, const TfCar *c, int side, int *out) {
     int32_t i = c->idx; if (i >= t->line[side].n) i = t->line[side].n - 1;   /* 元コードは範囲を調べない */
-    nearest(t, 2, side, &i, c->pos); *out = i; return !occupied(t, side, i > 2 ? i - 2 : 0, 0, 8);
+    nearest(t, 2, side, &i, c->pos); *out = i; return !busy(t, side, i > 2 ? i - 2 : 0, 8);
 }
 static void changeLane(Traffic *t, TfCar *c) {     /* 0x75520 */
     const TfLine *l = &t->line[c->line]; int side = l->link[3], i, inside = c->idx > 23 && c->idx < l->n - 23;
