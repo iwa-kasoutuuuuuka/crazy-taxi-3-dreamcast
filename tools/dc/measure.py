@@ -127,7 +127,7 @@ def main():
         if x == "-" or x.lower().endswith(".txt"): got = re.findall(r"CT3M[0-9A-Z]+", re.sub(r"[ \t]", "", sys.stdin.read() if x == "-" else open(x, encoding="utf-8", errors="replace").read()))
         else:
             R = read_qr.readers()
-            if not R: sys.exit("pip install opencv-python-headless zxing-cpp   (または、スマートフォンで読んだ文字を .txt で渡す)")
+            if not R: sys.exit("pip install opencv-python-headless zxing-cpp   (または、tools/dc/qr_plain.py か、スマートフォンで読んだ文字を .txt で渡す)")
             got = read_qr.codes_of(x, R, "CT3M")
         if not got: print("%s: 計測のコードが見つかりません" % x, file=sys.stderr)
         for t in got: seen[t] = 1
