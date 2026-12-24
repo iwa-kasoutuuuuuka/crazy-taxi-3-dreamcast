@@ -266,9 +266,10 @@ static void ov_numbers(const rec_t *r) {
     const diag_sec_t *s = &r->s;
     ov_line(0, 1, "%-4s%4.1fFPS MAX%4dMS GPU%5.1f (MAX%5.1f)", r->s.place >= 0 ? place_name[r->s.place] : s->name, (double)r->fps, r->maxframe / 1000, (double)r->gpu, (double)r->gpumax);
     ov_line(1, 0, "CPU%4.1f WAIT%4.1f ST%4.1f VTX%5d VB%4dK", (double)r->cpu, (double)r->wait, s->step_us * 0.001, s->verts, f.vbuf >> 10);
-    ov_line(2, 0, "RAM%5dK VRAM%5dK SOUND%5luK DROP%d", free_ram() >> 10, (int)(pvr_mem_available() >> 10), (unsigned long)snd_mem_available() >> 10, s->dropped);
+    if(s->pvrerr && (r->t & 1)) ov_line(2, 1, "PVR %d %d %d %d %d %d", s->pvr[0], s->pvr[1], s->pvr[2], s->pvr[3], s->pvr[4], s->pvr[5]);     /* every other second, as there are only five lines */
+    else ov_line(2, 0, "RAM%5dK VRAM%5dK SOUND%5luK DROP%d", free_ram() >> 10, (int)(pvr_mem_available() >> 10), (unsigned long)snd_mem_available() >> 10, s->dropped);
     ov_line(3, 0, "DISC%5dKB/S MAX%4dMS WANT%3d MUSIC%5d", disc_speed(&disc_sec), r->disc_ms, s->pending, s->music_ms);
-    ov_line(4, 0, "POS%7d%6d%7d %3dKM BAD%d,%d,%d", s->pos[0], s->pos[1], s->pos[2], s->kmh, bad_files, no_mem, disc_errors + s->failed + s->pvrerr);
+    ov_line(4, 0, "POS%7d%6d%7d %3dKM BAD%d,%d,%d", s->pos[0], s->pos[1], s->pos[2], s->kmh, bad_files, no_mem, disc_errors + s->failed);
 }
 static void ov_upload(void) { if(ov_dirty && ov_tex) { pvr_txr_load(ov_buf, ov_tex, OV_SIZE); ov_dirty = 0; } }
 
@@ -384,7 +385,8 @@ static void page_result(void) {
     put(13, WHITE, "LOAD KB/MAX MS %s %s %s %s", s[0], s[1], s[2], s[3]);
     disc_fit(&k, &n, &j);
     put(16, YELLOW, "DRIVE %dKB/S NEXT %d.%dMS JUMP %d.%dMS N%d", k, n / 10, abs(n % 10), j / 10, abs(j % 10), fit[0].n + fit[1].n);
-    put(14, bad_files ? RED : WHITE, "MISSING FILES %d %s", bad_files, bad_file);
+    if(cur.pvrerr && !bad_files) put(14, RED, "PVR %d %d %d %d %d %d", cur.pvr[0], cur.pvr[1], cur.pvr[2], cur.pvr[3], cur.pvr[4], cur.pvr[5]);
+    else put(14, bad_files ? RED : WHITE, "MISSING FILES %d %s", bad_files, bad_file);
     put(15, no_mem ? RED : WHITE, "OUT OF MEMORY %d (%lu FOR %08lx)", no_mem, (unsigned long)mem_size, (unsigned long)mem_from);
 }
 static void page_worst(int from) {
@@ -495,6 +497,7 @@ static void qr_collect(void) {
     if(seq_speed) qr_say("DISCTEST KBS %d SEEK %.1f MAX %.1f", seq_speed, seek_ms * 0.1, seek_max * 0.1);
     qr_say("LOWEST RAM %d VRAM %d SOUND %lu", ram >> 10, vram >> 10, (unsigned long)snd_mem_available() >> 10);
     qr_say("ERRORS PVR %d LATE %d DROP %d DISC %d BAD %d GAPS %d", cur.pvrerr, cur.late, cur.dropped, disc_errors, cur.failed, cur.held);
+    if(cur.pvrerr) qr_say("PVR %d %d %d %d %d %d", cur.pvr[0], cur.pvr[1], cur.pvr[2], cur.pvr[3], cur.pvr[4], cur.pvr[5]);
     qr_say("MISSING %d %s", bad_files, bad_file);
     qr_say("NOMEM %d SIZE %lu FOR %08lx", no_mem, (unsigned long)mem_size, (unsigned long)mem_from);
     qr_say("SLOWEST PLACE FPS MAX CPU WAIT GPU X Y Z VTX CARS OBJ WANT DISC SEC");
@@ -517,6 +520,7 @@ static void crash_qr(void) {
     qr_say("NOMEM %d SIZE %lu FOR %08lx", no_mem, (unsigned long)mem_size, (unsigned long)mem_from);
     qr_say("AT %.12s X %d Y %d Z %d SEG %d KMH %d", cur.name ? cur.name : "NOWHERE", cur.pos[0], cur.pos[1], cur.pos[2], cur.seg, cur.kmh);
     qr_say("ERRORS PVR %d LATE %d DISC %d BAD %d", cur.pvrerr, cur.late, disc_errors, cur.failed);
+    if(cur.pvrerr) qr_say("PVR %d %d %d %d %d %d", cur.pvr[0], cur.pvr[1], cur.pvr[2], cur.pvr[3], cur.pvr[4], cur.pvr[5]);
     if(bad_files) qr_say("MISSING %d %s", bad_files, bad_file);
     qr_say("FILE %s", last_file);
     if(nlines) qr_say("LOG %d %.60s", line_sec[(nlines - 1) % LINES], line_text[(nlines - 1) % LINES]);
@@ -572,7 +576,7 @@ static int m_mean(int from, int n, int what) {          /* over places that have
     for(int i = from; i < from + n; i++) if(m_got[i].n) { k++; s += what == 0 ? m_got[i].cpu / m_got[i].n / 10 : what == 1 ? M_SPOT[i].cpu : what == 2 ? m_got[i].gpu / m_got[i].n / 10 : M_SPOT[i].gpu; }
     return k ? (int)(s / k) : 0;
 }
-static char m_code[M_SPOTS * 9 + 128];                  /* numbers to the base 36, always the same count of digits: measure.py knows the order */
+static char m_code[M_SPOTS * 9 + 160];                  /* numbers to the base 36, always the same count of digits: measure.py knows the order */
 static int m_len;
 static void m_put(int v, int digits) {
     int top = 1;
@@ -594,7 +598,8 @@ static void m_collect(void) {
     m_put(m_secs, 2); m_put(boots / 100, 2);
     m_put(seq_speed, 3); m_put(seek_ms, 3); m_put(seek_max, 3); m_put(k, 3); m_put(n, 2); m_put(j, 3);
     m_put(m_ram >> 10, 3); m_put(m_vram >> 10, 3);
-    m_put(cur.pvrerr, 1); m_put(cur.late, 1); m_put(cur.dropped, 1); m_put(disc_errors, 1); m_put(cur.failed, 1); m_put(cur.held, 1); m_put(bad_files, 1); m_put(no_mem, 1);
+    for(int i = 0; i < 6; i++) m_put(cur.pvr[i], 4);
+    m_put(cur.late, 1); m_put(cur.dropped, 1); m_put(disc_errors, 1); m_put(cur.failed, 1); m_put(cur.held, 1); m_put(bad_files, 1); m_put(no_mem, 1);
     for(int i = 0; i < M_LEGS; i++) { m_put(m_leg[i].load / 10, 3); m_put(m_leg[i].kb / 16, 2); m_put(m_leg[i].longest / 10, 2); }
     for(int i = 0; i < M_SPOTS; i++) { int c = m_got[i].n ? m_got[i].n : 1; m_put((int)(m_got[i].cpu / c + 10) / 20, 2); m_put((m_got[i].cpumax + 25) / 50, 2); m_put((int)(m_got[i].gpu / c + 10) / 20, 2); m_put((m_got[i].gpumax + 25) / 50, 2); m_put(m_got[i].n ? 1 + m_got[i].late * 34 / c : 0, 1); }
     for(int i = 0; i < m_len; i++) sum = (sum * 37 + m_code[i]) % 46649;
@@ -970,6 +975,7 @@ void diag_pad(cont_state_t *in) {
     ov_upload();
     if(ov_on && t - t_sec > 1500000) {                  /* menus */
         diag_sec_t s = { .place = -1, .name = "MENU", .pvrerr = cur.pvrerr, .late = cur.late, .failed = cur.failed, .held = cur.held };
+        memcpy(s.pvr, cur.pvr, sizeof(s.pvr));
         diag_second(&s);
     }
     /* driving: the cross steers, also with both pedals down. Only up and down belong to this file then */

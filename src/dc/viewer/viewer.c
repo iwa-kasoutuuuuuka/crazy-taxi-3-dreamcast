@@ -1944,10 +1944,10 @@ static void note_draw(void) {
 }
 
 /* PVR trouble: error interrupts (ISP memory, strip halt, vertex buffer full, OPB full, input error, input overflow) and render timeouts */
-static volatile uint32_t pvr_err;
+static volatile uint32_t pvr_err, pvr_kind[6];          /* all, and each kind */
 static uint32_t pvr_late;
 #ifndef CT3_HOST
-static void pvr_err_count(uint32_t code, void *data) { (void)code; (void)data; pvr_err++; }
+static void pvr_err_count(uint32_t code, void *data) { (void)data; pvr_err++; code -= ASIC_EVT_PVR_ISP_OUTOFMEM; if(code < 6) pvr_kind[code]++; }
 static void watch_pvr(void) { for(int c = ASIC_EVT_PVR_ISP_OUTOFMEM; c <= ASIC_EVT_PVR_TA_INPUT_OVERFLOW; c++) { asic_evt_set_handler(c, pvr_err_count, NULL); asic_evt_enable(c, ASIC_IRQ_DEFAULT); } }
 #else
 static void watch_pvr(void) { }
@@ -3615,7 +3615,8 @@ load_failed:
             more_lines = n;
             { const Traffic *tr = drive_cars();
               diag_sec_t q = { here, here == DIAG_STAGE ? place : city[ci], { (int)eye[0], (int)eye[1], (int)eye[2] }, worst, tris, dropped, pend, failed_reads, seg, mode ? 0 : (int)drive_kmh(), tr ? tr->count : 0, nthing, npeople,
-                               (int)(steps > step0 ? step_us / (steps - step0) : 0), sound_ms(), sound_holds(), (int)pvr_err, (int)pvr_late };
+                               (int)(steps > step0 ? step_us / (steps - step0) : 0), sound_ms(), sound_holds(), (int)pvr_err, (int)pvr_late,
+                               { (int)pvr_kind[0], (int)pvr_kind[1], (int)pvr_kind[2], (int)pvr_kind[3], (int)pvr_kind[4], (int)pvr_kind[5] } };
               diag_second(&q); }
             step_us = 0; step0 = steps;
             far_from_route = 0;

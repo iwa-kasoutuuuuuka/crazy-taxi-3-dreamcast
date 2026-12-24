@@ -5,7 +5,7 @@ measure.py report PHOTO|TEXT.txt|-  the QR code of the result page (a photo of t
                                     --table FILE: the measure_data.h of that version, when the source has moved on"""
 import sys, os, re, zlib
 HERE = os.path.dirname(os.path.abspath(__file__)); DATA = os.path.join(HERE, "..", "..", "src", "dc", "measure_data.h")
-VERSION = "1"
+VERSION = "2"                               # 1: one digit for all PVR errors together; 2: four for each of the six kinds. Both can be read
 # name, city or -1, stage number or -1, steps until the car is free; then x y z, direction x z. The heaviest places of the sweeps of docs/SPEED.md (processor) and docs/GPU.md (the last one of every city; 1-A = the bottom of the valley)
 LEGS = [
     ("SA", 2, -1, 330, [(-3201.3, 6.9, -4906.2, -.5, .866), (-2678.4, .5, -5334.9, 0, 1), (-6650, -208, -2624, 1, 0), (-2510.8, .5, 6655.3, 1, 0), (-5341.1, -200.6, 3411.8, .7071, .7071), (-2987.58, -199, 6693.45, .992, .126)]),
@@ -71,12 +71,13 @@ def predict(fns):
     open(DATA, "w", encoding="utf-8", newline="\n").write(s[:a] + places(P) + s[b:]); print(len(P), "places predicted")
 
 # ---------------------------------------------------------------- report
-def decode(t, legs, version):
+PVR = ("0200 ISP のメモリー不足", "0201 帯の処理の停止", "0202 頂点バッファが一杯", "0203 タイルの表が一杯", "0204 不正なデータ", "0205 入力のあふれ")
+def decode(t, legs):
     t = re.sub(r"\s", "", t); assert t.startswith("CT3M"), "これは計測のコードではありません"
     n = 0
     for c in t[:-3]: n = (n * 37 + ord(c)) % 46649
     if n != int(t[-3:], 36): raise ValueError("文字の写し間違いがあります(検査の数が合わない)")
-    if t[4] != version: raise ValueError("コードの版が違います: %s" % t[4])
+    if t[4] not in "12": raise ValueError("コードの版が違います: %s" % t[4])
     at = 5
     def g(k):
         nonlocal at
@@ -84,12 +85,13 @@ def decode(t, legs, version):
     d = {}
     y = g(1); y = [v for v in range(2020, 2056) if v % 36 == y][0]; mo, da, s = g(1), g(1), g(4); d["build"] = "%s %2d %d %02d:%02d:%02d" % ("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()[mo - 1], da, y, s // 3600, s // 60 % 60, s % 60)
     for k, w in (("id", 4), ("state", 1), ("cable", 1), ("region", 1), ("ja", 1), ("cards", 1), ("blocks", 2), ("packs", 1), ("secs", 2), ("boot", 2), ("seq", 3), ("seek", 3), ("seekmax", 3), ("kbs", 3), ("next", 2), ("jump", 3), ("ram", 3), ("vram", 3)): d[k] = g(w)
-    d["err"] = [g(1) for _ in range(8)]
+    d["pvr"] = [g(4) for _ in range(6)] if t[4] == "2" else None
+    d["err"] = ([sum(d["pvr"])] if d["pvr"] else [g(1)]) + [g(1) for _ in range(7)]
     d["legs"] = [(g(3) * 10, g(2) * 16, g(2) * 10) for _ in legs]
     d["spots"] = [[(g(2) * .02, g(2) * .05, g(2) * .02, g(2) * .05, g(1)) for _ in l[2]] for l in legs]
     assert at == len(t) - 3, "長さが合わない"; return d
 def report(t, fn):
-    version, ident, legs, _ = table(fn); d = decode(t, legs, version); p = print
+    _, ident, legs, _ = table(fn); d = decode(t, legs); p = print
     mean = lambda L: sum(L) / len(L) if L else 0
     p("# 実機の計測結果\n"); p("プログラム: %s  計測: %s、%d 秒" % (d["build"], {2: "途中で中止", 3: "最後まで"}.get(d["state"], "?"), d["secs"]))
     if d["id"] != ident: p("**注意: 予測の表が、このプログラムの物と違います。** その版の src/dc/measure_data.h を --table で渡してください。下の比較は使えません。")
@@ -113,7 +115,8 @@ def report(t, fn):
     p("\n## 本体と付けた物"); p("- ケーブル %s、地域 %s、言語 %s" % ({0: "VGA", 2: "RGB", 3: "コンポジット"}.get(d["cable"], "不明"), {1: "日本", 2: "北米", 3: "欧州"}.get(d["region"], "不明"), "日本語" if d["ja"] else "日本語以外"))
     p("- メモリーカード %s、振動パック %s" % ("%d 枚(1枚目の空き %d ブロック)" % (d["cards"], d["blocks"]) if d["cards"] else "なし", "%d 個" % d["packs"] if d["packs"] else "なし")); p("- 空きの最小: 主メモリー %d KB、映像メモリー %d KB" % (d["ram"], d["vram"]))
     e = [(n, v) for n, v in zip(("描画", "描画の時間切れ", "描かなかった物", "ディスク", "読み直し", "曲の途切れ", "無いファイル", "メモリー不足"), d["err"]) if v]
-    p("- エラー: " + ("、".join("%s %d%s" % (n, v, " 以上" if v == 35 else "") for n, v in e) if e else "なし"))
+    p("- エラー: " + ("、".join("%s %d%s" % (n, v, " 以上" if v == 35 and not (d["pvr"] and n == "描画") else "") for n, v in e) if e else "なし"))
+    if d["pvr"] and any(d["pvr"]): p("- 描画のエラーの種類(電源を入れてからの割り込みの回数): " + "、".join("%s %d%s" % (n, v, " 以上" if v == 36 ** 4 - 1 else "") for n, v in zip(PVR, d["pvr"]) if v))
 def main():
     a = sys.argv[1:]; fn = DATA
     if "--table" in a: i = a.index("--table"); fn = a[i + 1]; del a[i:i + 2]

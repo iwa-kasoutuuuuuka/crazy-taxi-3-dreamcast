@@ -8,6 +8,7 @@
 enum { DIAG_STAGE = 3, DIAG_PLACES };           /* places: 0 ac, 1 lv, 2 sa, 3 = a Crazy X stage */
 typedef struct {                                /* counters of the game, once a second */
     int place; const char *name; int pos[3], verts, tris, dropped, pending, failed, seg, kmh, cars, things, people, step_us, music_ms, held, pvrerr, late;
+    int pvr[6];                                 /* pvrerr by kind, ASIC events 0x0200 to 0x0205: ISP memory, strip halt, vertex buffer full, tile lists full, illegal data, input overflow */
 } diag_sec_t;
 typedef struct {
     void (*tick)(void);                         /* called every 1/60 s while a page is open: keeps music and disc thread going */
