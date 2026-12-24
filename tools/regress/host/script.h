@@ -38,9 +38,7 @@ static uint32_t btn(const char *s) {
 static void set(const char *s) {
     if(!strncmp(s, "seed=", 5)) { rs = (uint32_t)kv(s) * 2654435761u | 1; set_machine(s); } else if(!strncmp(s, "timeout=", 8)) tmo = kv(s);
     else if(!strncmp(s, "demo=", 5)) host_demo = (int)kv(s); else if(!strncmp(s, "poke=", 5)) host_poke = (int)kv(s); else if(!strncmp(s, "time=", 5)) host_time = (int)kv(s); else if(!strncmp(s, "unlock=", 7)) host_unlock = 1; else if(!strncmp(s, "clear=", 6)) host_clear = (int)kv(s); else if(!strncmp(s, "earn=", 5)) host_earn = (int)kv(s); else if(!strncmp(s, "see=", 4)) host_see = (int)kv(s); else if(!strncmp(s, "left=", 5)) host_left = (int)kv(s);
-#ifdef SOAK
     else if(bot_set(s)) ;
-#endif
     else if(!set_machine(s)) { printf("SCRIPT line %d: %s?\n", pc + 1, s); finish(5); }
 }
 static struct { uint32_t b; int st; int x, y, l, r; } mk; static int mk_n; static char mk_kind[16];

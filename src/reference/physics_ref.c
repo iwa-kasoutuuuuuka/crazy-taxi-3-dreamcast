@@ -127,7 +127,7 @@ typedef struct { int32_t nGround, nAll; const int32_t *face; } Cell; /* 元の +
 typedef struct { int32_t x0, z0, nx, count; float size; const Cell *cell; const Face *face; const float *bounce; } World;
 
 #define ANG 9.58738e-05f            /* 0x12A718 */
-#define RAD2ANG 10430.38f
+#define RAD2ANG 10430.37806021874  /* 0x12D580、倍精度。ANG との積がちょうど1なので、atanAng と dp の切り捨てが1単位変わる。floatでは合わない */
 #define BAD(a) ((a) == 2 || (a) == 4 || (a) == 6)   /* 壁・障害物・進入不可 */
 #define BADMASK 0x54u
 
@@ -169,7 +169,7 @@ static Vec3 unrot(const Mtx *m, Vec3 v) {   /* 逆回転 */
     return V(v.x*m->m[0][0] + v.y*m->m[0][1] + v.z*m->m[0][2], v.x*m->m[1][0] + v.y*m->m[1][1] + v.z*m->m[1][2], v.x*m->m[2][0] + v.y*m->m[2][1] + v.z*m->m[2][2]);
 }
 static Vec3 xform(const Mtx *m, Vec3 v) { return add(rot(m, v), m->t); }
-static int atanAng(float x, float z) { return (int)(atan2f(x, z) * RAD2ANG); }  /* 0x71FB0(-x,z) */
+static int atanAng(float x, float z) { return (int)((double)atan2f(x, z) * RAD2ANG); }  /* 0x71FB0(-x,z) */
 static int angDiffScaled(float k, int a, int b) {   /* 0x720C0: 近い側の (a-b)*k */
     int d = s16(a - b); if (d == -0x8000) d = 0x8000;
     return s16((int)((float)d * k));
@@ -499,7 +499,7 @@ API void orientation(Car *c) {
     moment = (w[1].fBody.x + w[0].fBody.x)*(c->cgFront + c->cgShift) - (w[3].fBody.x + w[2].fBody.x)*(c->cgRear - c->cgShift);
     d = (int)(moment * c->invYaw * 10430.23f);
     a = rotm(0, d, 0); b = rotm(c->rot[0], c->rot[1], c->rot[2]); f = rot(&b, rot(&a, V(0, 0, 1)));     /* 車体軸まわりに回した前方 */
-    dp = (int)(atan2f(f.y, sqrtf(f.x*f.x + f.z*f.z)) * RAD2ANG) + (c->rot[0] & 0xffff);
+    dp = (int)((double)atan2f(f.y, sqrtf(f.x*f.x + f.z*f.z)) * RAD2ANG) + (c->rot[0] & 0xffff);
     dy = atanAng(f.x, f.z) - (c->rot[1] & 0xffff);
     if (dy > 1 || dy < -1) c->rYaw = (int16_t)(c->rYaw + (dy & ~1));
     c->rPitch = (int16_t)(c->rPitch - dp);

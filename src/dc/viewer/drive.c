@@ -158,14 +158,16 @@ static void place(Vec3 p, int32_t yaw) {
 #endif
     int id = T.id; float y;
     carInit(&C, &T, id);
-    if (groundAt(&W, V(p.x, p.y + 20.f, p.z), 0, &y) != -1) p.y = y + 5.f;
+    /* the original puts the car at the height of its table (0x1FB00), from 2 below the road (1-D) to 3.5 above it, and the springs lift it; 5 above only for a point that is not a start */
+    if (groundAt(&W, V(p.x, p.y + 20.f, p.z), 0, &y) != -1 && !(p.y > y - 3.f && p.y < y + 5.f)) p.y = y + 5.f;
     C.pos = C.prevPos = C.colPos = p; C.rot[1] = C.prevRot[1] = C.heading = yaw & 0xffff; C.state = 1; safe = p; safeYaw = yaw;
 #ifdef CT3_HIT
     hitInit(id); hitStuck = 0; camHold = 0; camReset(&cam); camChase(&cam, &chase, &C, &T, &W, 1);
 #endif
 }
 static int actsOn;                                          /* the other cars of this replay come from the file */
-void drive_start(int car, const float p[3], const float a[3]) { actsOn = 0; T.id = car; memset(&old, 0, sizeof old); place(V(p[0], p[1], p[2]), atanAng(a[0], a[2])); }
+void drive_start(int car, const float p[3], const float a[3]) { actsOn = 0; T.id = car; memset(&old, 0, sizeof old); place(V(p[0], p[1], p[2]), (int)floorf(atan2f(a[0], a[2]) * (float)RAD2ANG + .5f)); }     /* the nearest angle: atanAng cuts 32768 to 32767 */
+void drive_tilt(int pitch, int roll) { C.rot[0] = C.prevRot[0] = pitch; C.rot[2] = C.prevRot[2] = roll; }
 #ifdef CT3_HIT
 /* the player's car against one car of the traffic, a tram or a wagon */
 static int busHit = -1;

@@ -56,6 +56,7 @@ int  drive_passed(float *closing);                          /* since the last ca
 unsigned drive_noise(const float **pos);                     /* 0x10200xx: a car going by close, or a horn; the place moves with the car. 0 = none */
 unsigned drive_clash(float pos[3]);                         /* number and place of the sound of this step's hit against another car, 0 = none */
 void drive_start(int car, const float pos[3], const float ahead[3]);
+void drive_tilt(int pitch, int roll);                       /* right after drive_start: the car stands on a slope (table of 0x1FB00) */
 int  drive_step(int steer, int accel, int brake, int d, int r, int hop);  /* 0..255, held buttons; 1 = fell out, was put back */
 void drive_pose(float pos[3], float rot[3][3]);             /* v_world = v * rot + pos */
 void drive_ride(ride_in *in);                                /* vehicles 12..14: everything but customer, boarding, lamps */

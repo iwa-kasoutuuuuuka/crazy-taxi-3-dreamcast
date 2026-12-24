@@ -1,5 +1,11 @@
 # the menus press their own buttons (start.txt mq): a round of 12 seconds, TIME UP, class, result, menu, and the same again in the next city
-log GAME phase
+# the car is put next to a customer and then to where he wants to go (host/botgo.h): the fare must not hang on the course of a drive without driver
+set bot=0
+set botwait=5
+set botmax=1
+log -> 2
+log -> 3
+log served 1
 log -> 6
 wait 0.5
 shot over
@@ -13,6 +19,7 @@ shot result2
 log MENU screen
 wait 0.5
 shot after
+log served 1
 log RESULT total
 log MENU screen
 wait 1

@@ -53,14 +53,8 @@ static void one(void) {
     drive_pose(p, r); (void)t0;
     fprintf(f_step, "%d %.4f %.4f %.4f %.3f %d %d %08x", gsteps, p[0], p[1], p[2], drive_kmh(), drive_state(), drive_gear(), traffic_sum());
 }
-#ifdef SOAK
 static int bot_jump(void), bot_set(const char *);
 static void bot_city(Game *, const GameIn *, const GameOut *), bot_stage(CxGame *, const GameIn *, const GameOut *, const CxOut *);
-#else
-#define bot_jump() 0
-#define bot_city(g, i, o) ((void)0)
-#define bot_stage(g, i, o, x) ((void)0)
-#endif
 int __wrap_drive_step(int s, int a, int b, int d, int r, int h) { int j = bot_jump(), e = j | __real_drive_step(s, a, b, d, r, h); if(fps_n > 0) { one(); fprintf(f_step, " %d %d %d %d%d%d\n", s, a, b, !!d, !!r, !!h); } return e; }
 void __wrap_drive_replay_step(const RpyCar *q, int cut) { __real_drive_replay_step(q, cut); if(fps_n > 0) { one(); fprintf(f_step, " %d\n", cut); } }
 void __wrap_hud_step(const hud_state_t *s) {
@@ -102,6 +96,4 @@ static void say_state(const char *s) {
         menu_now && menu_now->screen == MENU_STAGES ? map_reach(menu_now->cursor, menu_now->open) & 0x1ffffff : 0, prog_unlock_day(), prog_unlock_drivers(), prog_free_rides(), prog_dest_map(), prog_state(), prog_dirty());
 }
 
-#ifdef SOAK
-#include "bot.h"
-#endif
+#include "botgo.h"

@@ -1,4 +1,9 @@
 # A shortens the result screen: first press ends the counting, second one shows everything and leaves 210 steps later
+# the car is put next to a customer and then to where he wants to go (host/botgo.h)
+set bot=0
+set botwait=5
+set botmax=1
+log served 1
 log RESULT total
 wait 0.3
 shot count

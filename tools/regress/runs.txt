@@ -20,7 +20,7 @@ r2 | - | start=r2 frames=500 shots=100,300,500
 ra | - | start=ra frames=400 shots=100,400
 re | - | start=re frames=400 shots=100,400
 ri | - | start=ri frames=400 shots=100,400
-r9 | - | start=r9 frames=900 shots=650,900
+r9 | - | start=r9 frames=900 shots=650,900 bot=0 botwait=30
 car12 | - | start=acm frames=240 shots=100,240
 car13 | - | start=lvn frames=240 shots=100,240
 car14 | - | start=sao frames=240 shots=100,240

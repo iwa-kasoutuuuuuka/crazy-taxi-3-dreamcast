@@ -54,7 +54,7 @@
 | `p8_*` | ステージの残り数と区間のアナウンス |
 | `p9_*` | どの場面でも3秒ずつ、ふたを開ける(`lid`。街の読み込みの途中でも)、コントローラーを抜く(`pad`)、メモリーカードを抜く(`card`)。その後の街まで続ける |
 
-PC だけの設定(`tools/regress/host/bot.h`): `hear=1` 声、曲、音量、振動、営業の条件を記録に出す。`bot=` 客と行き先の所へ車を置く。`turn=1` 逆走させる。`lid=秒` ふたを開ける。`lidread=N:秒` N 回目の読み取りの途中でふたを開ける。`pads=0` / `pads=1` コントローラーを抜く / 差す。車を置き直すので、`bot=` の走りは人の運転ではない。
+PC だけの設定(`tools/regress/host/bot.h` と `botgo.h`): `hear=1` 声、曲、音量、振動、営業の条件を記録に出す。`bot=` 客と行き先の所へ車を置く。`turn=1` 逆走させる。`lid=秒` ふたを開ける。`lidread=N:秒` N 回目の読み取りの途中でふたを開ける。`pads=0` / `pads=1` コントローラーを抜く / 差す。車を置き直すので、`bot=` の走りは人の運転ではない。
 
 ### 故障の注入の見分け方(2026-12-24)
 
@@ -177,7 +177,7 @@ python tools/soak/ground.py DATA 街 X Z        その場所にあるはずの�
 - Flycast は Windows 側で `SHOTS=枚数 bash emulator/check.sh 秒数 TAG`。
 - データは `~/dc/soak/data` に写しがある。`~/dc/disc/root` が変わったら写し直す。`build_dc.sh` は `~/dc/soak/dc/root` があると使い回すので、データが変わったら消す。
 - 終了コード: 0 完了、1 ASan / UBSan、3 検査の指摘、4 `main` が終了、5 台本の時間切れ、6 停止、7 最後まで進んだが、ゲームが断って題名へ戻った区間を省いた。5 は台本側の誤りのことも多い。
-- 台本の言葉と設定の一覧は `tools/regress/host/script.h` と `bot.h`。`hook.py` は `viewer.c` の写しだけを書き換える。元の行が変わると、行を示して止まる。
+- 台本の言葉と設定の一覧は `tools/regress/host/script.h`、`bot.h`、`botgo.h`。`hook.py` は `viewer.c` の写しだけを書き換える。元の行が変わると、行を示して止まる。
 
 ## 手で書いた台本
 

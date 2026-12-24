@@ -1697,6 +1697,8 @@ static void start_car(int seg, float *cam) {
     float a[3] = { path[seg + 1][0] - path[seg][0], 0, path[seg + 1][2] - path[seg][2] };
     norm(a);
     drive_start(vehicle(), path[seg], a);
+    if(seg == 0 && cx_now >= 0) { int k = cx_stage(cx_now)->stage; if(k == 24) drive_tilt(0, -1536); else if(k == 23) drive_tilt(9, 25); }      /* the other stages begin level */
+    else if(seg == 0 && play.drivin) { const drivin_t *s = drivin_start(play.city, play.drivin); drive_tilt(s->tilt[0], s->tilt[1]); }
     fx_reset();
     cam[0] = a[0]; cam[1] = a[2];
 }
@@ -1708,7 +1710,7 @@ static void start_game(int seg, float *cam) {
     lamps_off = 0;                                      /* 0x22FA0 */
     if(trfbuf) drive_traffic(trfbuf, trflen, ++tseed);
     if(trfbuf) rail_start(cx_now < 0 ? play.city : cx_stage(cx_now)->city, tseed);
-    start_car(seg, cam);
+    start_car(seg, cam); if(have_game) drive_hold(2);   /* 0x23035: the first step of a round comes before the rules (0x24670), the car is held already */
     GameCfg cfg;
     int lv[4];
     prog_game_cfg(&cfg, play.another, play.driver); cfg.work = play.minutes != 0; prog_traffic(1, lv); drive_traffic_level(lv);

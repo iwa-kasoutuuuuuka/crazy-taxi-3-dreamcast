@@ -294,7 +294,7 @@ static void finish(int code) {
 #endif
     fclose(f); memory_file(); fclose(trace); if(f_step) { fclose(f_step); fclose(f_ev); } fflush(stdout); _exit(code);
 }
-static double kv(const char *s); static void in_read(const char *fn); static int in_steps;
+static double kv(const char *s); static void in_read(const char *fn); static int in_steps, bot_set(const char *);
 static int set_machine(const char *s) {
     if(!strncmp(s, "seek=", 5)) seek_s = kv(s); else if(!strncmp(s, "rate=", 5)) rate = kv(s); else if(!strncmp(s, "ram=", 4)) ram_limit = (size_t)kv(s);
     else if(!strncmp(s, "log=", 4)) ; else if(!strncmp(s, "seed=", 5)) seed(kv(s)); else if(!strncmp(s, "dump=", 5)) dump = (int)kv(s); else if(!strncmp(s, "frames=", 7)) nframes = (int)kv(s);
@@ -316,7 +316,7 @@ static int set_machine(const char *s) {
         else if(!strncmp(v, "ver", 3)) { for(int i = 0; i < 2; i++) if(c->on[i]) c->d[i][640 + 4] = (uint8_t)atoi(v + 3); }     /* number of the format */
         else return 0; }
     else if(!strncmp(s, "cardfile=", 9)) { snprintf(card_file, sizeof card_file, "%s", s + 9); FILE *f = fopen(card_file, "rb"); if(f) { if(fread(&C[0], sizeof C[0], 1, f) != 1) C[0] = (card_t){ .plug = 1, .freeb = 200 }; else if(fread(card_mem[0], sizeof card_mem[0], 1, f) != 1) memset(card_mem[0], 0, sizeof card_mem[0]); fclose(f); } }
-    else return 0;
+    else return bot_set(s);
     return 1;
 }
 static const int want_all = 1;
