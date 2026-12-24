@@ -5,7 +5,8 @@ measure.py report PHOTO|TEXT.txt|-  the QR code of the result page (a photo of t
                                     --table FILE: the measure_data.h of that version, when the source has moved on"""
 import sys, os, re, zlib
 HERE = os.path.dirname(os.path.abspath(__file__)); DATA = os.path.join(HERE, "..", "..", "src", "dc", "measure_data.h")
-VERSION = "1"
+VERSION = "4"                               # 1: one digit for all PVR errors together; 2: four for each of the six kinds; 3: bits, errors of every place, the tries; 4: the jump of the clock. All can be read
+TESTED = ("SA", "AC")                       # after the places of these cities: the one with the most PVR errors, drawn in eight ways (T_VAR of diag.c). 12 s each
 # name, city or -1, stage number or -1, steps until the car is free; then x y z, direction x z. The heaviest places of the sweeps of docs/SPEED.md (processor) and docs/GPU.md (the last one of every city; 1-A = the bottom of the valley)
 LEGS = [
     ("SA", 2, -1, 330, [(-3201.3, 6.9, -4906.2, -.5, .866), (-2678.4, .5, -5334.9, 0, 1), (-6650, -208, -2624, 1, 0), (-2510.8, .5, 6655.3, 1, 0), (-5341.1, -200.6, 3411.8, .7071, .7071), (-2987.58, -199, 6693.45, .992, .126)]),
@@ -13,8 +14,19 @@ LEGS = [
     ("LV", 1, -1, 330, [(1592.6, .5, -9532.4, .0434, .9991), (150, .5, 1167.2, .5477, .8367), (-180.8, 38.5, 5232.1, .6341, -.7733), (4181.1, 0, -12160.6, .8906, .4549), (-636.4, -7, -3184.7, .526, -.851)]),
     ("1-F", -1, 5, 200, [(-875.78, 1, -1067.32, .76, .65), (-276.99, 1, -5634.01, .2, -.98), (34.82, 1, -4889.05, .96, .28)]),
     ("1-A", -1, 0, 200, [(-2981.6, -11499, -10188.67, .84, -.54), (2960.27, -11499, -16697.54, -.96, -.28), (-3228.23, -11499, -24273.84, .6, .8)]),
-    ("2-I", -1, 20, 200, [(6501.07, -1999, -3172.28, -.82, .57), (-104.71, -1999, 7168.92, -.13, -.99), (-5602.41, -1999, -4011.93, .7, .72)]),
+    ("2-I", -1, 20, 200, [(6501.07, -1999, -3172.28, -.82, .57), (-104.71, -1999, 7168.92, -.13, -.99), (-5602.41, -1999, -4011.93, .7, .72), (2261.378, 16.258, 1211.341, 0.1262, -0.992)]),
+    ("1-C", -1, 2, 200, [(70.949, 2.26, -104.212, 0.756, -0.6546)]),
+    ("1-H", -1, 7, 200, [(25.756, 40.62, 129.379, 0.6031, 0.7977)]),
+    ("3-B", -1, 23, 200, [(234.807, 3.973, -2090.49, -0.3226, -0.9465), (234.807, 3.973, -2090.49, -0.3226, -0.9465)]),
 ]
+# places where the car does not drive but hangs in one picture of a recorded drive (tools/clear/runs, step of that drive), with the camera and the clock of the scenery of that picture:
+# (name, number of the place in LEGS) -> x y z, pitch yaw roll (65536 = a turn), four springs, on the ground, eye x y z, target x y z, roll of the camera, clock in 1/60 s
+HOLD = {
+    ("2-I", 3): (2261.378, 16.258, 1211.341, 4531, 31448, -1511, 4.6312, 4.1924, 3.5796, 3.8063, 0, 2272.436, 59.963, 1265.638, 2257.135, 13.339, 1194.195, 6.24992, 62554),  # x9, step 2561: over the edge of the course, leaves in the whole picture
+    ("1-C", 0): (70.949, 2.26, -104.212, -20, 23827, -152, 1.465, 1.6661, 1.4114, 1.6008, 1, 19.776, 27.299, -48.18, 77.108, 7.513, -110.719, 6.28242, 60834),       # xd, step 841: long thin triangles
+    ("1-H", 0): (25.756, 40.62, 129.379, -984, 6752, 483, 3.5097, 4.0809, 2.4684, 2.716, 0, -21.926, 52.907, 67.38, 36.412, 46.454, 143.174, .00278, 64786),          # xh, step 4793: the flames of the ring over most of the picture; the fire repeats after 60 and runs on from here
+    ("3-B", 0): (234.807, 3.973, -2090.49, -1124, 36194, -1687, 2.8629, 5.1145, 0, 0, 1, 256.654, 21.278, -2027.014, 229.199, 8.874, -2106.865, 6.25835, 60198),     # xn, step 205: the start in LV. The second place of 3-B is the same, but the car drives: with the physics
+}
 # Japanese, English
 TEXT = [
     ("RUN", "計測中です。お待ちください。  Bを長押し: 中止", "Measuring, please wait.  Hold B: stop"),
@@ -30,25 +42,30 @@ TEXT = [
 ]
 FONT = "C:/Windows/Fonts/BIZ-UDGothicB.ttc"; ROW = 21
 
-def table(fn=DATA):                         # the header -> version, id, legs with their places
+def table(fn=DATA):                         # the header -> legs with tries, id, legs with their places
     s = open(fn, encoding="utf-8").read(); q = lambda n: re.search(r"#define %s\s+\"?(\w+)" % n, s)[1]
     legs = [[m[1], int(m[2])] for m in re.finditer(r'\{ "([\w-]+)", -?\d+, -?\d+, \d+, (\d+) \}', s)]
     spots = [tuple(map(float, m[1].replace("f", "").split(","))) + tuple(int(x) / 100 for x in m[2].split(",")) for m in re.finditer(r"\{ \{ ([-\d.f, ]+) \}, (\d+, \d+, \d+, \d+) \}", s)]
     n = 0
     for l in legs: l.append(spots[n:n + l[1]]); n += l[1]
-    assert n == len(spots); return q("M_VERSION"), int(q("M_ID")), legs, s
+    assert n == len(spots); return [i for i in range(len(legs)) if "M_TESTED" in s and int(q("M_TESTED")) >> i & 1], int(q("M_ID")), legs, s
 def places(pred):                           # C text of legs and places; pred: place -> 4 numbers, 1/100 ms
     o = ["#define M_LEGS  %d" % len(LEGS), "#define M_SPOTS %d" % sum(len(l[4]) for l in LEGS), "static const struct { char name[4]; int8_t city, stage; int16_t wait; uint8_t spots; } M_LEG[M_LEGS] = {"]
     o += ['    { "%s", %d, %d, %d, %d },' % (l[0], l[1], l[2], l[3], len(l[4])) for l in LEGS]
     o += ["};", "/* where, along which way; then the model, 1/100 ms: processor mean and longest, graphics chip mean and longest */", "static const struct { float at[5]; uint16_t cpu, cpumax, gpu, gpumax; } M_SPOT[M_SPOTS] = {"]
     f = lambda v: ("%.6g" % v if "." in "%.6g" % v else "%.6g.0" % v) + "f"
     for l in LEGS: o += ["    { { %s }, %d, %d, %d, %d }," % (", ".join(map(f, p)), *pred.get((l[0],) + tuple(float("%.6g" % v) for v in p), (0, 0, 0, 0))) for p in l[4]]
+    names = [(l[0], i) for l in LEGS for i in range(len(l[4]))]; assert set(HOLD) <= set(names), "HOLD names a place that is not there"
+    o += ["};", "/* the places where the car hangs still in a recorded picture: number of the place; then DIAG_H_ of diag.h */", "#define M_HOLDS %d" % len(HOLD), "static const struct { int spot; float v[DIAG_H_N]; } M_HOLD[M_HOLDS + 1] = {"]
+    o += ["    { %d, { %s } }," % (i, ", ".join(map(f, HOLD[n]))) for i, n in enumerate(names) if n in HOLD]
     o.append("};"); body = "\n".join(o)
-    return "#define M_VERSION \"%s\"\n#define M_ID    %d                             /* of the places and predictions, in every code */\n" % (VERSION, zlib.crc32(body.encode()) % 36 ** 4) + body + "\n"
+    return "#define M_VERSION \"%s\"\n#define M_TESTED %d                               /* bits: legs with tries (diag.c, T_VAR) */\n#define M_TRIES %d\n#define M_ID    %d                             /* of the places and predictions, in every code */\n" % (VERSION, sum(1 << i for i, l in enumerate(LEGS) if l[0] in TESTED), len(TESTED), zlib.crc32(body.encode()) % 36 ** 4) + body + "\n"
 def old_pred():
     if not os.path.exists(DATA): return {}
     return {(l[0],) + p[:5]: tuple(round(x * 100) for x in p[5:]) for l in table()[2] for p in l[2]}
+def letters(L, S, T): return 8 + (324 + 31 * L + 41 * S + 193 * T + 30) // 31 * 6       # of the code: legs, places, legs with tries. 483 fit into version 13
 def make():
+    n = letters(len(LEGS), sum(len(l[4]) for l in LEGS), len(TESTED)); assert n <= 483, "%d letters: too many places for one QR code of version 13" % n; print(n, "letters in the QR code, 483 fit")
     from PIL import Image, ImageDraw, ImageFont
     bits, pics = bytearray(), []
     for name, *two in TEXT:
@@ -71,12 +88,15 @@ def predict(fns):
     open(DATA, "w", encoding="utf-8", newline="\n").write(s[:a] + places(P) + s[b:]); print(len(P), "places predicted")
 
 # ---------------------------------------------------------------- report
-def decode(t, legs, version):
+PVR = ("0200 ISP のメモリー不足", "0201 帯の処理の停止", "0202 頂点バッファが一杯", "0203 タイルの表が一杯", "0204 不正なデータ", "0205 入力のあふれ")
+MEAN = ("絵は正しいことが多いと考えられる(推定)", "帯の一時停止。全画面の描き方では意味がないはず(推定)", "形が欠ける。頂点バッファを広げるか、量を減らす", "形が欠ける。タイルの表の予備を広げる", "送ったデータに、チップが受け付けない物がある", "送るのが速すぎて、データが欠けた可能性がある")
+def decode(t, legs, tested):
     t = re.sub(r"\s", "", t); assert t.startswith("CT3M"), "これは計測のコードではありません"
     n = 0
     for c in t[:-3]: n = (n * 37 + ord(c)) % 46649
     if n != int(t[-3:], 36): raise ValueError("文字の写し間違いがあります(検査の数が合わない)")
-    if t[4] != version: raise ValueError("コードの版が違います: %s" % t[4])
+    if t[4] in "34": return decode3(t, legs, tested)
+    if t[4] not in "12": raise ValueError("コードの版が違います: %s" % t[4])
     at = 5
     def g(k):
         nonlocal at
@@ -84,36 +104,105 @@ def decode(t, legs, version):
     d = {}
     y = g(1); y = [v for v in range(2020, 2056) if v % 36 == y][0]; mo, da, s = g(1), g(1), g(4); d["build"] = "%s %2d %d %02d:%02d:%02d" % ("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()[mo - 1], da, y, s // 3600, s // 60 % 60, s % 60)
     for k, w in (("id", 4), ("state", 1), ("cable", 1), ("region", 1), ("ja", 1), ("cards", 1), ("blocks", 2), ("packs", 1), ("secs", 2), ("boot", 2), ("seq", 3), ("seek", 3), ("seekmax", 3), ("kbs", 3), ("next", 2), ("jump", 3), ("ram", 3), ("vram", 3)): d[k] = g(w)
-    d["err"] = [g(1) for _ in range(8)]
+    d["pvr"] = [g(4) for _ in range(6)] if t[4] == "2" else None
+    d["err"] = ([sum(d["pvr"])] if d["pvr"] else [g(1)]) + [g(1) for _ in range(7)]
     d["legs"] = [(g(3) * 10, g(2) * 16, g(2) * 10) for _ in legs]
     d["spots"] = [[(g(2) * .02, g(2) * .05, g(2) * .02, g(2) * .05, g(1)) for _ in l[2]] for l in legs]
     assert at == len(t) - 3, "長さが合わない"; return d
+RATE = lambda c: 2 ** ((c - 1) / 3) / 90 if c else 0        # m_rate() of diag.c: errors per picture
+def decode3(t, legs, tested):
+    body = t[5:-3]; bits = "".join("{:031b}".format(int(body[i:i + 6], 36)) for i in range(0, len(body), 6)); at = 0
+    def g(k):
+        nonlocal at
+        v = int(bits[at:at + k], 2); at += k; return v
+    def fl(): v = g(10); return (v & 63) << (v >> 6)
+    y, mo, da, s = g(5) + 2020, g(4), g(5), g(17); d = {"build": "%s %2d %d %02d:%02d:%02d" % ("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()[mo - 1], da, y, s // 3600, s // 60 % 60, s % 60)}
+    for k, w in (("id", 21), ("state", 2), ("cable", 2), ("region", 2), ("ja", 1), ("cards", 4), ("blocks", 8), ("packs", 3), ("secs", 9), ("boot", 10), ("seq", 13), ("seek", 12), ("seekmax", 14), ("kbs", 13), ("next", 10), ("jump", 12), ("ram", 14), ("vram", 13), ("burst0", 10), ("burst1", 10), ("sound", 10)) + ((("clock", 5),) if t[4] == "4" else ()): d[k] = g(w)
+    d["pvr"] = [fl() for _ in range(6)]; d["err"] = [sum(d["pvr"])] + [g(5) for _ in range(7)]
+    d["legs"] = [(g(12) * 10, g(11) * 16, g(8) * 10) for _ in legs]; d["spots"] = []; d["rate"] = []
+    for l in legs:
+        d["spots"].append([]); d["rate"].append([])
+        for _ in l[2]:
+            a, b, c, e, n, q = g(10) * .025, g(6) * .15, g(10) * .025, g(6) * .15, g(4), g(5)
+            d["spots"][-1].append((a, a + b, c, c + e, 1 + round((n - 1) * 34 / 14) if n else 0)); d["rate"][-1].append(RATE(q) if n else None)
+    d["tries"] = []
+    for i in tested:
+        k, a, b = g(3), g(3), g(3); d["tries"].append((i, k, a, b, [(g(8) - 1, RATE(g(5)), RATE(g(5)), RATE(g(5))) for _ in WAYS]))
+    if (at + 30) // 31 * 6 != len(body): raise ValueError("長さが合わない(--table の版が違う)")
+    return d
+# T_VAR of diag.c, in its order: what is shown; what is asked; answer when the errors go away with it, when they stay
+WAYS = [("ふつう", None, None, None),
+        ("半透明なし", "半透明の物", "半透明の物を描くと出る", "半透明の物は関係ない"),
+        ("抜き(パンチスルー)なし", "抜きの物", "抜きの物を描くと出る", "抜きの物は関係ない"),
+        ("半透明を並べ替えない", "半透明の自動の並べ替え(ISP の作業)", "自動の並べ替えが原因", "並べ替えは関係ない"),
+        ("画面の外 1000 で切る", "画面から遠く離れた頂点", "遠い座標が原因。切れば直る", "遠い座標は関係ない"),
+        ("見える距離 150 m", "形の量", "遠くの物、つまり量が関係する", "遠くの物の量は関係ない"),
+        ("不透明なし", "不透明の物", "不透明の物を描くと出る", "不透明の物は関係ない"),
+        ("何も描かない", "描く物の全部", "描いた物が原因(KallistiOS の手順や空のリストではない)", "何も描かなくても出る。描く物ではなく、手順か本体の側")]
+def errors(d, legs):                        # version 3: which places, which way of drawing
+    p = print; V = [(q, s[2], "%s %d" % (l[0], i + 1)) for l, r, m in zip(legs, d["rate"], d["spots"]) for i, (q, s) in enumerate(zip(r, m)) if q is not None]
+    p("\n## 描画のエラーの原因調べ\n1コマあたりの回数。0.01 から 11 まで、目盛りは約 26% 刻み(1つの値の誤差は約 12%)。\n")
+    if V:
+        p("- 場所ごと: " + "、".join("%s %.2f" % (n, q) for q, _, n in V))
+        x, y = [v[1] for v in V], [v[0] for v in V]; mx, my = sum(x) / len(x), sum(y) / len(y); sx, sy = sum((a - mx) ** 2 for a in x), sum((a - my) ** 2 for a in y)
+        if sx and sy: c = sum((a - mx) * (b - my) for a, b in zip(x, y)) / (sx * sy) ** .5; p("- GPU の時間との相関 %.2f(1 = 重い場所ほど多い、0 = 関係ない)%s" % (c, "" if len(V) > 9 else "。場所が少なく、参考だけ"))
+    say = {}
+    for leg, k, a, b, W in d["tries"]:
+        l = legs[leg]
+        if W[0][0] < 0: p("\n### %s: 試していない" % l[0]); continue
+        base = sum(W[0][1:]); p("\n### %s %d(その町で一番多かった場所)\n\n| 描き方 | %s | %s | ほかの4種 | 合計 | ふつうとの比 | GPU ms |\n|---|---|---|---|---|---|---|" % (l[0], k + 1, PVR[a], PVR[b]))
+        for w, r in zip(WAYS, W):
+            if r[0] < 0: p("| %s | 試していない |||||" % w[0]); continue
+            q = sum(r[1:]); p("| %s | %.2f | %.2f | %.2f | %.2f | %s | %.1f |" % (w[0], *r[1:], q, "%.2f" % (q / base) if base else "-", r[0] / 10))
+            if w[1]:
+                for n, z, v in zip((PVR[a], PVR[b], "ほかの4種"), W[0][1:], r[1:]):         # every kind for itself: two causes may be at work
+                    if z or v: say.setdefault(n, {}).setdefault(w, []).append((v / z if z else None, l[0], z))
+    p("\n### 結論")
+    if not d["tries"] or all(t[4][0][0] < 0 for t in d["tries"]): p("- 描き方を変える試験まで進んでいない。判定できない。"); return
+    if not any(d["pvr"]): p("- 描画のエラーは、電源を入れてから1回も出ていない。"); return
+    big = max(range(6), key=lambda i: d["pvr"][i]); p("- 一番多い種類: %s(全体の %.0f%%)。%s" % (PVR[big], 100 * d["pvr"][big] / sum(d["pvr"]), MEAN[big]))
+    if not say: p("- 試した場所では出なかった。原因は判定できない。"); return
+    f = lambda w, q: w[2] if q < .25 else w[3] if .7 < q < 1.4 else "減るが、残る。一部だけ関係する" if q < 1 else "かえって増える"
+    for n in sorted(say, key=lambda n: -max(v[2] for L in say[n].values() for v in L)):
+        p("\n**%s**%s\n" % (n, "(ふつうの描き方では 0.1 回未満。弱い証拠)" if max(v[2] for L in say[n].values() for v in L) < .1 else ""))
+        for w, L in say[n].items():
+            A = [v for v in L if v[0] is not None]
+            if not A: p("- %s: ふつうの描き方では出ず、「%s」の時だけ出た" % (w[1], w[0])); continue
+            S = {f(w, v[0]) for v in A}
+            p("- %s: %s" % (w[1], "%s(比 %s)" % (S.pop(), "、".join("%.2f" % v[0] for v in A)) if len(S) == 1 else "場所で違う: " + "、".join("%s は%s(比 %.2f)" % (v[1], f(w, v[0]), v[0]) for v in A)))
 def report(t, fn):
-    version, ident, legs, _ = table(fn); d = decode(t, legs, version); p = print
+    tested, ident, legs, _ = table(fn); d = decode(t, legs, tested); p = print
     mean = lambda L: sum(L) / len(L) if L else 0
     p("# 実機の計測結果\n"); p("プログラム: %s  計測: %s、%d 秒" % (d["build"], {2: "途中で中止", 3: "最後まで"}.get(d["state"], "?"), d["secs"]))
     if d["id"] != ident: p("**注意: 予測の表が、このプログラムの物と違います。** その版の src/dc/measure_data.h を --table で渡してください。下の比較は使えません。")
     p("\n## 速さ(ミリ秒。1コマは 16.67 まで)\n一番重い場所だけを選んで測った値。「予測」は PC の模型(tools/hw)。\n")
     p("| 場所 | CPU 平均 | 予測 | 比 | CPU 最大 | 予測 | GPU 平均 | 予測 | 比 | GPU 最大 | 予測 | 遅れたコマ |\n|---|---|---|---|---|---|---|---|---|---|---|---|")
-    S = {}; allc, alld, allg, allh = [], [], [], []
+    S, late = {}, {}; allc, alld, allg, allh = [], [], [], []
     for l, q in zip(legs, d["spots"]):
         rows = [(i, m, s[5:]) for i, (m, s) in enumerate(zip(q, l[2])) if m[4]]
         for i, m, e in rows: p("| %s %d | %.2f | %.2f | %.2f | %.1f | %.1f | %.2f | %.2f | %.2f | %.1f | %.1f | %d%% |" % (l[0], i + 1, m[0], e[0], m[0] / max(e[0], .01), m[1], e[1], m[2], e[2], m[2] / max(e[2], .01), m[3], e[3], round((m[4] - 1) / 34 * 100)))
         if len(rows) < len(q): p("| %s | %d か所は測っていない |||||||||||" % (l[0], len(q) - len(rows)))
+        late[l[0]] = max([round((m[4] - 1) / 34 * 100) for _, m, e in rows], default=0)
         a, b, g, h = ([m[0] for _, m, e in rows], [e[0] for _, m, e in rows], [m[2] for _, m, e in rows], [e[2] for _, m, e in rows]); S[l[0]] = (mean(a), mean(b), len(rows) == len(q)); allc += a; alld += b; allg += g; allh += h
     if allc and mean(alld) and mean(allh): p("\n全体: CPU は予測の %.2f 倍、GPU は %.2f 倍。" % (mean(allc) / mean(alld), mean(allg) / mean(allh)))
+    if "clock" not in d or d["clock"] > 15:             # up to version 3 it was always the one of KallistiOS
+        p("\n時計: KallistiOS の時計(1秒ごとに 2.5 ms 飛ぶ%s)。**CPU と GPU の「最大」は 2.5 ms まで長すぎることがあり、遅れたコマも多めに出る。** 平均は使える。" % ("。今回の飛び %.1f ms" % (d["clock"] / 10) if "clock" in d else ""))
+    else: p("\n時計: 飛ばない時計(1秒の変わり目の飛び %.1f ms)。最大も使える。前の版の最大とは比べない。" % (d["clock"] / 10))
     p("\n## 判定")
     a, b, full = S.get("SA", (0, 0, False))
     if not a or not b or d["id"] != ident: p("- SMALL APPLE の駐車中の車: 判定できない(数字か、合う予測が無い)")
-    else: p("- SMALL APPLE の駐車中の車: CPU の平均が予測の **%.2f 倍**(目安は 1.10 倍以内)→ **%s**%s" % (a / b, "このまま出す" if a / b <= 1.1 else "出すのをやめる", "" if full else "  ただし一部の場所だけの値"))
+    else: p("- SMALL APPLE の駐車中の車: CPU の平均は予測の %.2f 倍、遅れたコマは一番多い所で **%d%%**(目安は 5%% 以内)→ **%s**%s" % (a / b, late["SA"], "このまま出す" if late["SA"] <= 5 else "減らすことを考える", "" if full else "  ただし一部の場所だけの値"))
     p("\n## ディスク(カード)\n- 続けて読む速さ %d KB/s、別の場所へ飛ぶ時間 平均 %.1f ms、最大 %.1f ms" % (d["seq"], d["seek"] / 10, d["seekmax"] / 10))
     p("- 全部の命令から: %d KB/s、続きの命令 +%.1f ms、飛ぶ命令 +%.1f ms(docs/LOAD.md の仮定は 1500 KB/s、1 ms、10 ms)" % (d["kbs"], d["next"] / 10, d["jump"] / 10))
     p("- 電源から題名の準備が終わるまで %.1f 秒" % (d["boot"] / 10)); p("\n| 読み込み | 秒 | 読んだ KB | 一番長い命令 ms |\n|---|---|---|---|")
     for l, q in zip(legs, d["legs"]): p("| %s | %.2f | %d | %d |" % (l[0], q[0] / 1000, q[1], q[2]) if q[0] else "| %s | - | - | - |" % l[0])
     p("\n## 本体と付けた物"); p("- ケーブル %s、地域 %s、言語 %s" % ({0: "VGA", 2: "RGB", 3: "コンポジット"}.get(d["cable"], "不明"), {1: "日本", 2: "北米", 3: "欧州"}.get(d["region"], "不明"), "日本語" if d["ja"] else "日本語以外"))
+    if "burst0" in d: p("- グラフィックスへ 32 バイト送る時間: 画面の外の頂点 %.1f、画面の中の帯 %.1f(CPU のサイクル。頂点を作る計算も含む)。音のメモリーへ 2 KB: %.1f マイクロ秒" % (d["burst0"] / 10, d["burst1"] / 10, d["sound"] / 10))
     p("- メモリーカード %s、振動パック %s" % ("%d 枚(1枚目の空き %d ブロック)" % (d["cards"], d["blocks"]) if d["cards"] else "なし", "%d 個" % d["packs"] if d["packs"] else "なし")); p("- 空きの最小: 主メモリー %d KB、映像メモリー %d KB" % (d["ram"], d["vram"]))
     e = [(n, v) for n, v in zip(("描画", "描画の時間切れ", "描かなかった物", "ディスク", "読み直し", "曲の途切れ", "無いファイル", "メモリー不足"), d["err"]) if v]
-    p("- エラー: " + ("、".join("%s %d%s" % (n, v, " 以上" if v == 35 else "") for n, v in e) if e else "なし"))
+    p("- エラー: " + ("、".join("%s %d%s" % (n, v, " 以上" if v == (31 if "tries" in d else 35) and not (d["pvr"] and n == "描画") else "") for n, v in e) if e else "なし"))
+    if d["pvr"] and any(d["pvr"]): p("- 描画のエラーの種類(電源を入れてからの割り込みの回数): " + "、".join("%s %d%s" % (n, v, " 以上" if v == 36 ** 4 - 1 else " 前後" if v > 63 and "tries" in d else "") for n, v in zip(PVR, d["pvr"]) if v))
+    if "tries" in d: errors(d, legs)
 def main():
     a = sys.argv[1:]; fn = DATA
     if "--table" in a: i = a.index("--table"); fn = a[i + 1]; del a[i:i + 2]
@@ -127,7 +216,7 @@ def main():
         if x == "-" or x.lower().endswith(".txt"): got = re.findall(r"CT3M[0-9A-Z]+", re.sub(r"[ \t]", "", sys.stdin.read() if x == "-" else open(x, encoding="utf-8", errors="replace").read()))
         else:
             R = read_qr.readers()
-            if not R: sys.exit("pip install opencv-python-headless zxing-cpp   (または、スマートフォンで読んだ文字を .txt で渡す)")
+            if not R: sys.exit("pip install opencv-python-headless zxing-cpp   (または、tools/dc/qr_plain.py か、スマートフォンで読んだ文字を .txt で渡す)")
             got = read_qr.codes_of(x, R, "CT3M")
         if not got: print("%s: 計測のコードが見つかりません" % x, file=sys.stderr)
         for t in got: seen[t] = 1

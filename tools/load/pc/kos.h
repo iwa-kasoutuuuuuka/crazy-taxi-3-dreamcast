@@ -16,4 +16,8 @@ typedef pthread_mutex_t mutex_t; typedef pthread_cond_t condvar_t; typedef uint3
 enum { ERR_OK = 0, ERR_SYS = 1, CDROM_READ_PIO = 0, CDROM_READ_DMA = 1 };
 typedef struct { int x; } CDROM_TOC;
 int cdrom_reinit(void); int cdrom_read_toc(CDROM_TOC *t, bool high); uint32 cdrom_locate_data_track(CDROM_TOC *t);
+typedef struct { int prio; } kthread_t;
+enum { PRIO_DEFAULT = 10 };
+static inline kthread_t *thd_get_current(void) { static __thread kthread_t t; return &t; }
+static inline int thd_set_prio(kthread_t *t, int p) { t->prio = p; return 0; }
 void thd_sleep(int ms); void *thd_create(bool d, void *(*f)(void *), void *a); uint64_t timer_ms_gettime64(void); uint64_t timer_us_gettime64(void);

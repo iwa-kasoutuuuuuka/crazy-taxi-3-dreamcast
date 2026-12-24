@@ -33,6 +33,7 @@ static int ncat, hurry, hold, eager, stuck, alive, bad, lost, want;       /* wan
 #define LATE 0x40000000u                                /* in seq */
 static uint32_t seq, t_sec = 64, t_us = 100000, n_ram, n_drive;                    /* sectors and time of the last commands; sectors given from RAM, read by others themselves */
 static uint64_t last_other;
+static kthread_t *me; static int first;                 /* the thread; first = it comes before the main thread */
 static mutex_t lock = MUTEX_INITIALIZER;
 static condvar_t change = COND_INITIALIZER;
 
@@ -186,9 +187,14 @@ static int right(const block_t *b) {
     return 1;
 }
 static void drop(int tags) { for(int i = 0; i < BLOCKS; i++) if(B[i].state && B[i].tag & tags) { if(B[i].state == LOADING) B[i].tag = 0; else clear(&B[i]); } }
+/* In a hurry the thread comes before the main thread, which unpacks and builds meanwhile: as its equal it got the processor up to 10 ms after the end of a command, and as late again for
+ * the second question the BIOS needs before the drive begins: 10 ms per command lost.  Not for long: a drive that does not begin within RUSH ms (gdrom.c) lets the others go on */
+static void rush(int on) { if(on != first) { first = on; thd_set_prio(me, on ? PRIO_DEFAULT - 1 : PRIO_DEFAULT); } }
+void ra_slow(void) { if(first && thd_get_current() == me) rush(0); }
 
 static void *work(void *p) {
     (void)p;
+    me = thd_get_current();
     mutex_lock(&lock);
     for(;;) {
         block_t *b = NULL;
@@ -205,10 +211,12 @@ static void *work(void *p) {
         if(wait) { mutex_unlock(&lock); thd_sleep(20); mutex_lock(&lock); continue; }
         const int early = boot_fast();
         stuck = 0; b->state = LOADING; head = b->from + b->k;
+        rush(hurry);
         mutex_unlock(&lock);
         uint64_t t = timer_us_gettime64();
         int r = ra_drive(b->mem, (int)b->from, b->k, CDROM_READ_DMA);
         t = timer_us_gettime64() - t;
+        rush(0);
         mutex_lock(&lock);
         t_sec += b->k; t_us += (uint32_t)t; if(t_sec > 1024) { t_sec /= 2; t_us /= 2; }
         bad = r == ERR_OK ? 0 : bad + 1;

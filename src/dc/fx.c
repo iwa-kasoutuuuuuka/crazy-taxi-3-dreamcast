@@ -79,7 +79,7 @@ static int head_ok(const uint32_t *h, size_t size) {
     if(size < 96 || memcmp(h, "CTFX", 4) || h[1] != 1 || h[2] < 2 || h[2] > NTEX || h[3] != size) return 0;
     for(uint32_t i = 0; i < h[2]; i++) {
         const uint32_t *e = h + 8 + i * 8, w = e[1], ht = e[2];
-        if(w < 8 || w > 128 || ht < 8 || ht > 128 || (w & (w - 1)) || (ht & (ht - 1)) || (e[3] & 31) || e[4] != w * ht * 2 || e[3] > size || e[4] > size - e[3]) return 0;
+        if(w < 8 || w > 128 || ht < 8 || ht > 128 || (w & (w - 1)) || (ht & (ht - 1)) || (e[3] & 31) || e[4] != (e[0] >> 30 & 1 ? 2048 + w * ht / 4 : w * ht * 2) || e[3] > size || e[4] > size - e[3]) return 0;
     }
     return 1;
 }

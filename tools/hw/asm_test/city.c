@@ -191,7 +191,7 @@ static int same(const char *who, int nt, int quiet, double loose) {
     return 1;
 }
 /* the table inside slow_strips(): found among its constants */
-static void strips(void) {
+static void slow_table(void) {
     static uint32_t t; uint32_t f = symb("_slow_strips", NEAREST_TO); if(!t) for(uint32_t a = f; a < f + sym_size(f); a += 4) { uint32_t q = W32(a & ~3u); if(q > 0x8c100000u && q < 0x8d000000u && sym_size(q) == MAX_STRIP * sizeof(cv_t)) t = q; }
     if(t) writes(t, MAX_STRIP * sizeof(cv_t)); else bad("slow", "table of slow_strips() not found");
 }
@@ -217,7 +217,7 @@ static void t_slow(int n) {
         int border = 0; for(int k = 0; k < c; k++) { double w = dm[3][3], S = fabs(w); int16_t *x = &V2[k].x; for(int j = 0; j < 3; j++) { w += x[j] * dm[j][3]; S = fmax(S, fabs(x[j] * dm[j][3])); } double g = rel(w, NEAR_W, S); if(g < TOL && (g > 0 || noise > 0)) border = 1; }
         memcpy(at(VA + off), V2, c * 16); float us = 1 / 256.f, vs = 1 / 512.f, zk = 1; int cap = i % 5 ? 1 << 20 : ri(10, 200); lit = i % 7 == 1; odd = i % 7 == 2 ? 2 : 0; sum = i % 7 == 2 ? 1 + i % 2 : 0; li_on = 0;
         if(lit) for(int k = 0; k < c; k++) { float f = rf(0, 1); memcpy(&V2[k].argb, &f, 4); } memcpy(at(VA + off), V2, c * 16);
-        cd_stat.sent = 0; push(); reads(VA + off, c * 16); strips(); r_in[4] = VA + off; r_in[5] = c; r_in[6] = cap; farg(0, us); farg(1, vs); farg(2, zk);
+        cd_stat.sent = 0; push(); reads(VA + off, c * 16); slow_table(); r_in[4] = VA + off; r_in[5] = c; r_in[6] = cap; farg(0, us); farg(1, vs); farg(2, zk);
         if(!go("slow", f_[SLOW], 0, 1)) { lit = odd = sum = 0; continue; }
         if((int)W32(HOT) != nshot || nshot > cap) bad("slow", "counted %d, shot %d, limit %d", W32(HOT), nshot, cap);
         ntw = 0; cd_stat.sent = 0; slow(V2, c, us, vs, zk, 1 << 20); int ok_ = 1; if(cap > 100000) { if(sum) for(int k = 0; k < nshot; k++) if(k < ntw && shot[k * 8 + 7] != tw[k * 8 + 7] && noise == 0 && abs((int)(shot[k * 8 + 7] & 255) - (int)(tw[k * 8 + 7] & 255)) > 1) bad("slow", "offset colour"); ok_ = same("slow", ntw, noise > 0 || border, 20);
@@ -242,7 +242,7 @@ static void one_chunk(int id, const float m[3][3], const float p[3], const float
         for(int i = 0; i < c->mesh_count; i++) for(int k = 0; k < me[i].cluster_count; k += MAX_RUNS) { int nc = me[i].cluster_count - k; if(nc > MAX_RUNS) nc = MAX_RUNS; one_scan("scan (city)", cl + me[i].first_cluster + k, nc, e_, g_s, 0, 0); one_scan("scan_edge (city)", cl + me[i].first_cluster + k, nc, e_, g_s, 1, 0); } n_mesh += c->mesh_count; }
     memcpy(at(CA), cbuf, d->size); W32(symb("_li_on", NULL)) = li_on; memcpy(at(symb("_li_tint", NULL)), li_tint, 12); W32(symb("_cd_cull", NULL)) = cd_cull;
     for(int l = 0; l < 3; l++) {
-        if(!(l == 0 ? c->op_count : l == 1 ? c->pt_count : c->tr_count)) continue; int cap = rn() % 6 ? 1 << 20 : ri(50, 900); cd_stat.sent = 0; memset(&cd_stat, 0, sizeof(cd_stat)); push(); memcpy(at(RA), m, 36); memcpy(at(EA), p, 12); reads(RA, 36); reads(EA, 12); reads(CA, d->size); strips();
+        if(!(l == 0 ? c->op_count : l == 1 ? c->pt_count : c->tr_count)) continue; int cap = rn() % 6 ? 1 << 20 : ri(50, 900); cd_stat.sent = 0; memset(&cd_stat, 0, sizeof(cd_stat)); push(); memcpy(at(RA), m, 36); memcpy(at(EA), p, 12); reads(RA, 36); reads(EA, 12); reads(CA, d->size); slow_table();
         r_in[4] = CA; r_in[5] = l; r_in[6] = RA; r_in[7] = EA; stk_in[0] = cap; farg(0, d->scale); for(int j = 0; j < 4; j++) W32(HOT + H_HDR + j * 4) = c->mesh_count ? ((const uint32_t *)&W32(CA + 32))[j] : 1; if(!go("cd_draw_chunk", f_[DRAW], 0, 0)) continue; if(W32(HOT + H_HDR)) bad("cd_draw_chunk", "last_hdr is not cleared");
         ntw = 0; cd_draw_chunk(c, l, m, p, d->scale, cap); int32_t *st = at(HOT); if(st[0] != nshot || nshot > cap) bad("cd_draw_chunk", "counted %d, shot %d, limit %d", st[0], nshot, cap);
         int tight = cap < 100000 && (cd_stat.dropped || st[1]), soft = 0, un = soft_here || tight || longest > MAX_STRIP; if(!same("cd_draw_chunk", ntw, un || noise > 0, 20)) {

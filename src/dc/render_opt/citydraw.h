@@ -33,6 +33,7 @@ typedef struct { cd_stats_t stat; pvr_dr_state_t dr; float eye[3], fwd[3], rgt[3
 extern struct cd_hot { cd_hot_t h; } cd_hot;
 #define cd_stat cd_hot.h.stat
 #define cd_dr   cd_hot.h.dr
+extern int cd_guard;                    /* 1 = no corner farther than 1000 pixels beside the picture: triangles are cut there (slow, only for the measuring run of diag.c) */
 extern int cd_cull;                     /* PVR culling mode: 3 = normal; 0 or 2 (debugging) also turn the cluster test off */
 extern float cd_min_px;                 /* spheres with a smaller radius on screen are skipped; 0 = off */
 

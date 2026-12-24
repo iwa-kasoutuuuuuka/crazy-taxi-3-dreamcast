@@ -99,7 +99,7 @@ SaveVmu save_vmu_store(int port, int unit, SaveData *d, const uint16_t pal[16], 
     if(r > 0 && s.e[w] == SAVE_OK && vmufs_free_blocks(v) < need) r = 0;      /* 中身が正しければブロックは自分の物。空きが足りないカードで見出しを消すと、もう保存できない */
     if(r < 0 || (r && drop_entry(v, NAME[w], 0))) { free(out); d->serial = serial; return SV_IO; }
     r = vmufs_write(v, NAME[w], out, len, VMUFS_OVERWRITE);
-    if((r == -3 || r == -4) && save_vmu_check && !save_vmu_check(was, &old)) { free(out); d->serial = serial; return SV_CHANGED; }      /* カードが替わっていないか、もう一度 */
+    if((r == -3 || r == -4) && save_vmu_check && !save_vmu_check(was, &old)) { free(out); d->serial = serial; return SV_IO; }      /* カードが替わっていないか、もう一度。新しいデータがもう書かれているかもしれないので、SV_CHANGED (何も書いていない) とは言えない */
     if((r == -3 || r == -4) && s.found[w] && drop_entry(v, NAME[w], r == -4) == 0) r = vmufs_write(v, NAME[w], out, len, VMUFS_OVERWRITE);
     free(out);
     if(r == 0 && scan(v, &back, &s) == SV_OK && s.which == w && back.serial == d->serial) return SV_OK;

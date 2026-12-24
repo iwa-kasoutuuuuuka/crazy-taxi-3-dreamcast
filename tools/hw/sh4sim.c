@@ -2,10 +2,11 @@
  * 8 KB instruction cache, 16 KB direct-mapped operand cache (copy back), store queues, one memory bus. KallistiOS calls that touch
  * hardware or threads are replaced here ("hooks") and get an assumed cost. Description and sources: docs/HWMODEL.md.
  *
- * sh4sim ELF DATA_DIR OUT_PREFIX [frames=1200] [hz=60] [start=ac] [gpu=20] [dump=0] [case=mid|fast|slow|ideal] [seek=0.15] [rate=1e6] [from=0] [call=NAME ...]
+ * sh4sim ELF DATA_DIR OUT_PREFIX [frames=1200] [hz=60] [start=ac] [gpu=20] [dump=0] [case=mid|fast|slow|ideal] [seek=0.15] [rate=1e6] [from=0] [irq=1] [call=NAME ...]
  *   real=1 the clock runs as on a console that waits for the screen: a picture whose processor (with 1.5 ms for what is not modelled) or graphics time is over 1/hz takes two or more
  *          turns of the screen (column us), and the game sees that.  Together with gpu=1
  *   hz     pictures a second of the screen (50 = PAL; hz=30: two physics steps per frame). A picture lasts 1/hz s; one whose work or whose loading took longer lasts to the next full 1/hz
+ *   irq    0 = without the interrupts and the turns of the disc thread that fall into the computing part of a picture
  *   gpu    every n-th frame goes through the PVR model;  dump: every n-th frame is written as .ta + .vram
  *   dumps  a list of frames to write (dumps=380,1237);  conf=1: PREFIX.conf.csv, lines that throw each other out of the operand cache
  *   writes PREFIX.frames.csv, .func.csv, .edge.csv (time by caller), .disc.csv, .log */
@@ -27,7 +28,7 @@ typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u32; typedef uint64_t
 static int LAT = 20;            /* miss: until the wanted word is there */
 static int OCC = 20;            /* bus busy for one 32-byte read */
 static int WB = 16;             /* bus busy for one 32-byte write back */
-static int SQB = 9;             /* bus busy for one store queue burst to the TA */
+static int SQB = 24;            /* bus busy for one store queue burst to the TA */
 static int UNC = 24;            /* uncached access */
 static double HK = 1.0;         /* factor for the assumed costs of replaced calls */
 static int perfect;             /* 1 = no cache misses */
@@ -413,7 +414,7 @@ static void h_note(void) { cost(100); }
 static u32 fake_reent[8];
 static struct { const char *n; hookf f; } HOOK[] = {
     { "_ra_init", h_note }, { "_cond_broadcast", h_zero }, { "_exit", h_abort }, { "_abort", h_abort }, { "_arch_exit", h_abort }, { "_arch_panic", h_abort }, { "___assert", h_abort }, { "_arch_abort", h_abort },
-    { "_timer_us_gettime64", h_us }, { "_timer_ms_gettime64", h_ms }, { "_timer_ns_gettime64", h_ns },
+    { "_timer_us_gettime64", h_us }, { "_timer_ms_gettime64", h_ms }, { "_timer_ns_gettime64", h_ns }, { "___wrap_timer_us_gettime64", h_us }, { "___wrap_timer_ms_gettime64", h_ms }, { "___wrap_timer_ns_gettime64", h_ns },
     { "_thd_sleep", h_sleep }, { "_thd_pass", h_pass }, { "_thd_create", h_thd }, { "_sem_init", h_seminit }, { "_sem_wait", h_semwait }, { "_sem_signal", h_semsig },
     { "_mutex_lock", h_mlock }, { "_mutex_trylock", h_mtry }, { "_mutex_unlock", h_munlock }, { "_mutex_lock_irqsafe", h_mlock }, { "_mm_sbrk", h_sbrk }, { "__sbrk_r", NULL },
     { "_fs_open", h_open }, { "_fs_close", h_close }, { "_fs_seek", h_seek }, { "_fs_total", h_total }, { "_fs_read", h_read }, { "_fs_write", h_write }, { "__write_r", NULL },
@@ -451,7 +452,30 @@ static void exec(const ins *i, u32 w, u32 pc, u32 *npc);
 #define PRD (C->fpscr >> 19 & 1)
 static void fswap(void) { u32 t[16]; memcpy(t, C->fi, 64); memcpy(C->fi, C->fi + 16, 64); memcpy(C->fi + 16, t, 64); }
 static void set_fpscr(u32 v) { if((v ^ C->fpscr) >> 21 & 1) fswap(); C->fpscr = v & 0x3fffff; }
-static void push(u32 target, u32 ret) { if(C->nc < 256) { int f = target >= text0 && target < text1 ? fidx[(target - text0) >> 1] : 0; C->cs[C->nc].f = f; C->cs[C->nc].ret = ret; C->cs[C->nc++].at = cur - (C == mainthr ? io_cyc : 0); fx_calls[f]++; } }
+/* ---- interrupts. In every picture, all while the game computes: two ticks of the timer, vertical blank, answer of the controllers, end of a disc command, four list and picture
+ * events of the graphics chip, two turns of the disc thread that asks whether its command is done. What they run is fetched from its real addresses, 1.5 cycles an instruction; 24 lines
+ * of data, 16 slow registers (100 cycles each) and the BIOS calls (4000 each) are assumptions. 0.25 to 0.5 ms a picture */
+static int irq_on; static u32 q_a[6][40], q_e[6][40]; static int q_n[6], q_i; static u64 q_f0 = ~0ull;
+#define Q_IN "_irq_save_regs _irq_handle_exception _irq_force_return "
+static const char *Q[6] = {
+    Q_IN "_timer_ms_handler _thd_timer_hnd _thd_schedule _thd_schedule_next _genwait_check_timeouts _timer_primary_wakeup _timer_ms_gettime64 ___wrap_timer_ms_gettime64 _irq_set_context",
+    Q_IN "_handler_irq9 _pvr_int_handler _pvr_sync_stats _pvr_sync_reg_buffer _genwait_wake_all _genwait_wake_cnt _genwait_wake_thd _timer_ns_gettime64 ___wrap_timer_ns_gettime64",
+    Q_IN "_handler_irq9 _vblank_handler _pvr_vblank_handler _pvr_sync_stats _pvr_sync_view _genwait_wake_all _genwait_wake_cnt _maple_vbl_irq_hnd _maple_frame_lock _maple_frame_init _maple_queue_frame _maple_driver_foreach _cont_periodic _cont_poll _maple_queue_flush _maple_dma_start _cdrom_vblank _cdrom_get_status ___wrap_cdrom_get_status _mutex_lock_irqsafe _mutex_unlock _on_vblank",
+    Q_IN "_handler_irq9 ___wrap_maple_dma_irq_hnd _maple_dma_irq_hnd _maple_queue_remove _cont_reply _maple_frame_unlock _vbl_autodet_callback _maple_enum_dev _pads_taps _maple_frame_lock _maple_frame_init _maple_queue_frame",
+    Q_IN "_handler_irq9 _g1_dma_irq_hnd _g1_dma_done _sem_signal _genwait_wake_cnt _genwait_wake_thd _thd_schedule _thd_schedule_next _irq_set_context",
+    Q_IN "_thd_pass _thd_schedule _thd_schedule_next _genwait_check_timeouts _irq_set_context _cdrom_poll _cdrom_check_cmd_done _timer_ms_gettime64 ___wrap_timer_ms_gettime64 _cdrom_exec_cmd_timed" };
+static const struct { int at, q, bios; } QF[] = { { 100, 2, 3 }, { 350, 3, 0 }, { 600, 0, 0 }, { 700, 5, 2 }, { 1000, 1, 0 }, { 1300, 4, 1 }, { 1500, 1, 0 }, { 1700, 1, 0 }, { 1900, 1, 0 }, { 2100, 0, 0 }, { 2200, 5, 2 } };      /* 1000 cycles after the start of the picture */
+static void q_run(int k, int bios) {
+    u64 i0 = st_i, d0 = st_d, w0 = st_dw; int l = 0;
+    if(!q_n[k]) { char b[1200], *t; snprintf(b, sizeof(b), "%s", Q[k]); for(t = strtok(b, " "); t; t = strtok(NULL, " ")) for(int i = 0; i < nsy; i++) if(!strcmp(SY[i].name, t)) { u32 a = SY[i].at, e = i + 1 < nsy ? SY[i + 1].at : a + 64; q_a[k][q_n[k]] = a; q_e[k][q_n[k]++] = e - a > 900 ? a + 900 : e; } }
+    for(int j = 0; j < q_n[k]; j++) for(u32 a = q_a[k][j], e = q_e[k][j]; a < e; a += 32) { fetch(a); cost((e - a < 32 ? e - a : 32) / 2 * 1.5 / HK); if(l < 24) { touch(0x8c0f0000u + k * 0x1240u + l * 32, l & 1); l++; } }
+    cost(16 * 100 + bios * 4000); st_i = i0; st_d = d0; st_dw = w0;
+}
+static void q_check(void) {
+    if(q_f0 != f_cyc0) { q_f0 = f_cyc0; q_i = 0; }
+    while(q_i < (int)(sizeof(QF) / sizeof(*QF)) && cur - f_cyc0 > QF[q_i].at * 1000ull) { q_run(QF[q_i].q, QF[q_i].bios); q_i++; }
+}
+static void push(u32 target, u32 ret) { if(irq_on && C == mainthr) q_check(); if(C->nc < 256) { int f = target >= text0 && target < text1 ? fidx[(target - text0) >> 1] : 0; C->cs[C->nc].f = f; C->cs[C->nc].ret = ret; C->cs[C->nc++].at = cur - (C == mainthr ? io_cyc : 0); fx_calls[f]++; } }
 static void pop(u32 to) { while(C->nc > 0) { int k = --C->nc; int f = C->cs[k].f; u64 d = cur - (C == mainthr ? io_cyc : 0) - C->cs[k].at; fx_in[f] += d; { edge *e = edge_of(k ? C->cs[k - 1].f : 0, f); e->n++; e->cyc += d; } if(SY[f].at == a_drive_step) { nsteps++; step_cyc += d; } if(C->cs[k].ret == to) return; } }
 
 static void run(void) {
@@ -613,11 +637,11 @@ static const char *elf_name;
 #include "sh4test.h"
 int main(int c, char **v) {
     if(c < 4) { printf("usage: see the top of sh4sim.c\n"); return 2; }
-    elf_name = v[1]; data = v[2]; prefix = v[3]; const char *cs = "mid"; int test = 0;
+    elf_name = v[1]; data = v[2]; prefix = v[3]; const char *cs = "mid"; int test = 0; irq_on = 1;
     for(int i = 4; i < c; i++) { char *q = strchr(v[i], '='); if(!q) continue; *q++ = 0;
-        if(!strcmp(v[i], "real")) real = atoi(q); else if(!strcmp(v[i], "frames")) nframes = atoi(q); else if(!strcmp(v[i], "hz")) hz = atoi(q); else if(!strcmp(v[i], "start")) snprintf(start_txt, 17, "%s", q); else if(!strcmp(v[i], "gpu")) gpu_every = atoi(q); else if(!strcmp(v[i], "dump")) dump_every = atoi(q);
+        if(!strcmp(v[i], "real")) real = atoi(q); else if(!strcmp(v[i], "irq")) irq_on = atoi(q); else if(!strcmp(v[i], "frames")) nframes = atoi(q); else if(!strcmp(v[i], "hz")) hz = atoi(q); else if(!strcmp(v[i], "start")) snprintf(start_txt, 17, "%s", q); else if(!strcmp(v[i], "gpu")) gpu_every = atoi(q); else if(!strcmp(v[i], "dump")) dump_every = atoi(q);
         else if(!strcmp(v[i], "dumps")) { for(char *z = strtok(q, ","); z && ndumps < 64; z = strtok(NULL, ",")) dumps[ndumps++] = atoi(z); } else if(!strcmp(v[i], "case")) cs = q; else if(!strcmp(v[i], "seek")) seek_s = atof(q); else if(!strcmp(v[i], "rate")) rate_bs = atof(q); else if(!strcmp(v[i], "from")) from_frame = atoi(q); else if(!strcmp(v[i], "test")) test = 1; else if(!strcmp(v[i], "hot")) hotms = atof(q); else if(!strcmp(v[i], "conf")) conf = calloc((1 << 20) + 1, sizeof(*conf)); }
-    if(!strcmp(cs, "fast")) { LAT = 14; OCC = 16; WB = 10; SQB = 8; UNC = 16; HK = 0.5; } if(!strcmp(cs, "slow")) { LAT = 30; OCC = 28; WB = 24; SQB = 13; UNC = 40; HK = 2; } if(!strcmp(cs, "ideal")) perfect = 1;
+    if(!strcmp(cs, "fast")) { LAT = 14; OCC = 16; WB = 10; SQB = 20; UNC = 16; HK = 0.5; } if(!strcmp(cs, "slow")) { LAT = 30; OCC = 28; WB = 24; SQB = 28; UNC = 40; HK = 2; } if(!strcmp(cs, "ideal")) perfect = 1, irq_on = 0;
     if(getenv("B")) { pm_bypass = 1; pm_c.miss[1] = 31; }       /* second reading of the model: docs/GPU.md */
     ram = calloc(1, (16 << 20) + 64); char b[600]; snprintf(b, 600, "%s.log", prefix); lg = fopen(b, "w"); snprintf(b, 600, "%s.frames.csv", prefix); fcsv = fopen(b, "w"); snprintf(b, 600, "%s.disc.csv", prefix); dcsv = fopen(b, "w"); setvbuf(lg, NULL, _IOLBF, 0);
     fprintf(fcsv, "frame,us,cpu,draw,step,io,steps,ins,st_i,st_d,st_dw,st_sq,imiss,dmiss,ta,ex,ey,ez,glow,gmid,ghigh,g0,g1,g2,g3,g4,g5,g6,g7,param,opb_op,opb_pt,opb_tr,opb_extra,layers,px_pt,px_tr,tris,culled,heads,max_pt,max_tr\n"); fprintf(dcsv, "us,thread,what,file,offset,bytes\n");
@@ -627,6 +651,6 @@ int main(int c, char **v) {
     SH.n = 1; SH.b[0].n = (2 << 20) - 0x31000;
     mainthr = C = newthr(a_main, 0x8d000000u - 64, 65536);
     u32 tc = data_of("_thd_current"); if(tc) H32(tc) = 0x8cfd0000u; /* a zeroed thread structure for errno and the like */
-    if(test) { tests(); return 0; }
+    if(test) { irq_on = 0; tests(); return 0; }
     push(a_main, 0xdead0000u); run(); return 0;
 }

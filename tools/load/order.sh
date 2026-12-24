@@ -11,5 +11,5 @@ E=(angel bixbite venus zax slash iceman cinnamon hotd axel bdjoe gena gus bicycl
 for i in {0..14}; do n=$(printf %02d $i); put car$n.pak d$n.pak eng_${E[i]}.snd drv_${E[i]}.vox; done; put ride.mot ps.mot pg.mot
 put stage.pak crazyx.snd crazy1d.snd x0304000{0,1,2,3,4}.str x03020000.str x03010000.str roll.pak note{0,1,2,3}.pak note{0,1,2,3}.snd
 put ac1.ctm ac2.ctm ac3.ctm lv1.ctm lv2.ctm lv3.ctm sa1.ctm sa2.ctm sa3.ctm
-for f in "$D"/x??.pak; do s=$(basename "$f" .pak); put $s.{sky,wal,cl2,prp,run,pak}; done
+for f in "$D"/x??.pak; do s=$(basename "$f" .pak); put $s.{sky,pvs,wal,cl2,prp,run,pak}; done
 for f in "$D"/g*.mot "$D"/c[0-9]*.pak "$D"/land_*.bin "$D"/bgm*.str; do put "$(basename "$f")"; done

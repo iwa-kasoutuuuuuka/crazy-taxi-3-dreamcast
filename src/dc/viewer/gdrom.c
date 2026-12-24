@@ -26,6 +26,7 @@ int __wrap_cdrom_read_toc(CDROM_TOC *t, bool high) {
  * A BIOS call that does not come back cannot be ended from here */
 #define LIMIT      20000                                /* ms, and 4 for every sector: 0.5 MB/s */
 #define LIMIT_FAST 5000                                 /* while the fast start runs: the old order is quicker than waiting on */
+#define RUSH       8                                    /* ms: KallistiOS asks in a loop until the drive begins. Twice what a GDEMU needs; from then on the thread for reading ahead lets the others go on meanwhile */
 #define LIMIT_INIT 8000                                 /* not the first, before main(): there KallistiOS has no limit. And the second for the reset: KallistiOS gives up after 10 s, breaks off with its lock held, which takes the lock again, and hangs */
 static volatile uint32_t dead;                          /* since when nothing has been answered in time, 0 = it answers */
 static volatile uint32_t cmd, since, limit, end_cmd, seen_ms, turns; static volatile int broken, was_reset, end_r; static int32_t end_st[4];
@@ -56,6 +57,7 @@ int __wrap_syscall_gdrom_check_command(uint32_t h, int32_t st[4]) {      /* also
     const int mine = h && h == cmd;
     if(mine) {
         uint32_t t = clock_ms() - since;
+        if(t > RUSH && !irq_inside_int()) ra_slow();
         if(t > 3000 && !gone()) crash_patience(30);                /* this wait has its own end */
         if(!broken && t > limit) { broken = 1; if(!dead) dead = clock_ms() | 1; boot_slow("NO ANSWER FROM THE DRIVE"); syscall_gdrom_abort_command(h); syscall_gdrom_exec_server(); }
         else if(broken == 1 && t > limit + 1000) { broken = 2; was_reset = 1; syscall_gdrom_reset(); syscall_gdrom_init(); }
@@ -142,6 +144,7 @@ static int one_read(void *buf, int sector, int n, int mode) {      /* with its t
 int ra_drive(void *buf, int sector, int n, int mode) {
     int r = one_read(buf, sector, n, mode);
     for(int i = 0; r != ERR_OK && i < 6 && !irq_inside_int(); i++) {
+        ra_slow();                                      /* the others go on while this is tried again */
         if(!gone()) crash_watchdog(60);                 /* the main thread may be waiting for this read: not a hang */
         thd_sleep(10 << i);
         if(i > 1 || r == ERR_DISC_CHG || was_reset) { was_reset = 0; cdrom_reinit(); }

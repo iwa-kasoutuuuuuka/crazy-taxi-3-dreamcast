@@ -191,7 +191,7 @@ static uint64_t t_frame, t_sec, t_ready, t_load;
 static int skip = 1;                                    /* the time since the last second is not a drive */
 static struct { int frames, slow, maxframe, vbuf; uint32_t gpu, gpumax; } f;
 /* the measuring run, further down */
-int diag_test;
+int diag_test, diag_var;
 static int meas;                                        /* it was chosen, not the four long drives of !b */
 static struct { int load, kb, longest; } m_leg[M_LEGS];
 static int m_now, m_vram, m_ram;                        /* which leg */
@@ -266,9 +266,10 @@ static void ov_numbers(const rec_t *r) {
     const diag_sec_t *s = &r->s;
     ov_line(0, 1, "%-4s%4.1fFPS MAX%4dMS GPU%5.1f (MAX%5.1f)", r->s.place >= 0 ? place_name[r->s.place] : s->name, (double)r->fps, r->maxframe / 1000, (double)r->gpu, (double)r->gpumax);
     ov_line(1, 0, "CPU%4.1f WAIT%4.1f ST%4.1f VTX%5d VB%4dK", (double)r->cpu, (double)r->wait, s->step_us * 0.001, s->verts, f.vbuf >> 10);
-    ov_line(2, 0, "RAM%5dK VRAM%5dK SOUND%5luK DROP%d", free_ram() >> 10, (int)(pvr_mem_available() >> 10), (unsigned long)snd_mem_available() >> 10, s->dropped);
+    if(s->pvrerr && (r->t & 1)) ov_line(2, 1, "PVR %d %d %d %d %d %d", s->pvr[0], s->pvr[1], s->pvr[2], s->pvr[3], s->pvr[4], s->pvr[5]);     /* every other second, as there are only five lines */
+    else ov_line(2, 0, "RAM%5dK VRAM%5dK SOUND%5luK DROP%d", free_ram() >> 10, (int)(pvr_mem_available() >> 10), (unsigned long)snd_mem_available() >> 10, s->dropped);
     ov_line(3, 0, "DISC%5dKB/S MAX%4dMS WANT%3d MUSIC%5d", disc_speed(&disc_sec), r->disc_ms, s->pending, s->music_ms);
-    ov_line(4, 0, "POS%7d%6d%7d %3dKM BAD%d,%d,%d", s->pos[0], s->pos[1], s->pos[2], s->kmh, bad_files, no_mem, disc_errors + s->failed + s->pvrerr);
+    ov_line(4, 0, "POS%7d%6d%7d %3dKM BAD%d,%d,%d", s->pos[0], s->pos[1], s->pos[2], s->kmh, bad_files, no_mem, disc_errors + s->failed);
 }
 static void ov_upload(void) { if(ov_dirty && ov_tex) { pvr_txr_load(ov_buf, ov_tex, OV_SIZE); ov_dirty = 0; } }
 
@@ -384,7 +385,8 @@ static void page_result(void) {
     put(13, WHITE, "LOAD KB/MAX MS %s %s %s %s", s[0], s[1], s[2], s[3]);
     disc_fit(&k, &n, &j);
     put(16, YELLOW, "DRIVE %dKB/S NEXT %d.%dMS JUMP %d.%dMS N%d", k, n / 10, abs(n % 10), j / 10, abs(j % 10), fit[0].n + fit[1].n);
-    put(14, bad_files ? RED : WHITE, "MISSING FILES %d %s", bad_files, bad_file);
+    if(cur.pvrerr && !bad_files) put(14, RED, "PVR %d %d %d %d %d %d", cur.pvr[0], cur.pvr[1], cur.pvr[2], cur.pvr[3], cur.pvr[4], cur.pvr[5]);
+    else put(14, bad_files ? RED : WHITE, "MISSING FILES %d %s", bad_files, bad_file);
     put(15, no_mem ? RED : WHITE, "OUT OF MEMORY %d (%lu FOR %08lx)", no_mem, (unsigned long)mem_size, (unsigned long)mem_from);
 }
 static void page_worst(int from) {
@@ -495,6 +497,7 @@ static void qr_collect(void) {
     if(seq_speed) qr_say("DISCTEST KBS %d SEEK %.1f MAX %.1f", seq_speed, seek_ms * 0.1, seek_max * 0.1);
     qr_say("LOWEST RAM %d VRAM %d SOUND %lu", ram >> 10, vram >> 10, (unsigned long)snd_mem_available() >> 10);
     qr_say("ERRORS PVR %d LATE %d DROP %d DISC %d BAD %d GAPS %d", cur.pvrerr, cur.late, cur.dropped, disc_errors, cur.failed, cur.held);
+    if(cur.pvrerr) qr_say("PVR %d %d %d %d %d %d", cur.pvr[0], cur.pvr[1], cur.pvr[2], cur.pvr[3], cur.pvr[4], cur.pvr[5]);
     qr_say("MISSING %d %s", bad_files, bad_file);
     qr_say("NOMEM %d SIZE %lu FOR %08lx", no_mem, (unsigned long)mem_size, (unsigned long)mem_from);
     qr_say("SLOWEST PLACE FPS MAX CPU WAIT GPU X Y Z VTX CARS OBJ WANT DISC SEC");
@@ -517,6 +520,7 @@ static void crash_qr(void) {
     qr_say("NOMEM %d SIZE %lu FOR %08lx", no_mem, (unsigned long)mem_size, (unsigned long)mem_from);
     qr_say("AT %.12s X %d Y %d Z %d SEG %d KMH %d", cur.name ? cur.name : "NOWHERE", cur.pos[0], cur.pos[1], cur.pos[2], cur.seg, cur.kmh);
     qr_say("ERRORS PVR %d LATE %d DISC %d BAD %d", cur.pvrerr, cur.late, disc_errors, cur.failed);
+    if(cur.pvrerr) qr_say("PVR %d %d %d %d %d %d", cur.pvr[0], cur.pvr[1], cur.pvr[2], cur.pvr[3], cur.pvr[4], cur.pvr[5]);
     if(bad_files) qr_say("MISSING %d %s", bad_files, bad_file);
     qr_say("FILE %s", last_file);
     if(nlines) qr_say("LOG %d %.60s", line_sec[(nlines - 1) % LINES], line_text[(nlines - 1) % LINES]);
@@ -527,9 +531,80 @@ static void crash_qr(void) {
  * that the console computes exactly what the model computed. Then one page: a verdict, the numbers beside those of the model, one QR code with everything (letters: tools/dc/measure.py) */
 #define M_STEPS  110                                    /* on every place */
 #define M_SETTLE 20                                     /* the first ones do not count: the streets are read, other cars appear */
-#define M_LAST   150                                    /* s; later than this no other city is loaded */
-#define M_END    170                                    /* s; later than this no other place */
-static struct { int n, late, cpumax, gpumax; uint32_t cpu, gpu; } m_got[M_SPOTS];
+#define M_LAST   170                                    /* s; later than this no other city is loaded */
+#define M_END    190                                    /* s; later than this no other place */
+static struct { int n, late, cpumax, gpumax, err; uint32_t cpu, gpu; } m_got[M_SPOTS];
+/* After the places of some cities (M_TESTED): the one with the most PVR errors again and again, each time drawn in another way. measure.py knows the order */
+#define T_STEPS  90
+#define T_SETTLE 12
+#define T_COUNT  8
+static const uint8_t T_VAR[T_COUNT] = { 0, DIAG_NO_TR, DIAG_NO_PT, DIAG_PRESORT, DIAG_CLIP, DIAG_NEAR, DIAG_NO_OP, DIAG_NO_OP | DIAG_NO_PT | DIAG_NO_TR };
+typedef struct { int n, gpu, err[6]; } try_t;
+static try_t t_got[M_TRIES][T_COUNT];
+static int t_at[M_TRIES], t_now, t_leg;                 /* the place; which way now, -1 = does not count */
+static uint32_t t_kind[6], t_mat[2];                    /* errors so far; the two tables of tiles */
+static int t_sorted;
+/* Translucent polygons in the order they came: bit 29 of every tile. Not pvr_set_presort_mode(): it moves the table by 72 bytes at every call. 0 = the tables do not look as expected, nothing was changed */
+static __attribute__((noinline)) int t_presort(int on) {
+    if(on == t_sorted) return 1;
+    for(int go = 0; go < 2; go++) for(int b = 0; b < 2; b++) {
+        if(!t_mat[b] || t_mat[b] > 0x7f0000) return 0;
+        volatile uint32_t *p = (volatile uint32_t *)(0xa5000018u + t_mat[b]);
+        for(uint32_t x = 0; x < 20; x++) for(uint32_t y = 0; y < 15; y++, p += 6) {
+            if(!go) { if((*p & 0x5fffffff) != (y << 8 | x << 2)) return 0; }
+            else *p = (*p & ~(1u << 29)) | (uint32_t)on << 29;
+        }
+    }
+    t_sorted = on;
+    return 1;
+}
+static void t_end(void) { diag_var = 0; t_now = -1; if(!t_presort(0)) printf("MEAS tables of tiles not found again\n"); }
+/* Once, before the first city: processor cycles x 10 of one 32-byte burst to the graphics chip, [0] vertices beside the picture, [1] small strips in it, one in every tile; and a copy of 2 KB to the sound memory, 1/10 us.
+ * The shortest of eight parts: an interrupt or another thread does not count */
+static int m_burst[2], m_sound, m_jump;
+/* The clock of KallistiOS runs 0.25 % slow and jumps 2.5 ms ahead once a second (docs/CONSOLE10.md): how far it jumps when a second begins, 1/10 ms, 31 = 3.1 or more.
+ * The shorter one of two, if the first was long: another thread may run in just that moment */
+static __attribute__((noinline)) void clock_test(void) {
+    m_jump = 31;
+    for(int i = 0; i < 2 && m_jump > 15; i++) {
+        uint64_t a = now_us(), b = a;
+        while(b / 1000000 == a / 1000000) { a = b; b = now_us(); }
+        int j = (int)(b - a + 50) / 100;
+        if(j < m_jump) m_jump = j;
+    }
+    printf("MEAS clock jumps %d x 0.1 ms\n", m_jump);
+}
+static __attribute__((noinline)) void bus_test(void) {
+    enum { PARTS = 8, STRIPS = 128 };
+    void *b = memalign(32, 2048); uint32_t ram = snd_mem_malloc(2048), best = ~0u;
+    if(b && ram) { memset(b, 0, 2048); for(int i = 0; i < PARTS; i++) { uint64_t t = timer_ns_gettime64(); spu_memload_sq(ram, b, 2048); uint32_t n = (uint32_t)(timer_ns_gettime64() - t); if(n < best) best = n; } }
+    m_sound = b && ram ? (int)(best / 100) : 0;
+    if(ram) snd_mem_free(ram);
+    free(b);
+    for(int in = 0; in < 2; in++) {
+        pvr_dr_state_t dr; pvr_poly_cxt_t c; pvr_poly_hdr_t h;
+        best = ~0u;
+        if(cb.gpu_idle) cb.gpu_idle();
+        pvr_scene_begin(); pvr_list_begin(PVR_LIST_OP_POLY); pvr_dr_init(&dr);
+        pvr_poly_cxt_col(&c, PVR_LIST_OP_POLY); c.gen.culling = PVR_CULLING_NONE; pvr_poly_compile(&h, &c);
+        void *o = pvr_dr_target(dr); memcpy(o, &h, 32); pvr_dr_commit(o);
+        for(int p = 0; p < PARTS; p++) {
+            uint64_t t = timer_ns_gettime64();
+            for(int i = 0; i < STRIPS; i++) {
+                float x = in ? (float)(i % 20 * 32 + 8) : -200.0f, y = in ? (float)(i / 20 * 32 + 8) : -200.0f;
+                for(int k = 0; k < 4; k++) {
+                    pvr_vertex_t *v = pvr_dr_target(dr);
+                    v->flags = k == 3 ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX; v->x = k & 1 ? x + 8.0f : x; v->y = k & 2 ? y + 8.0f : y; v->z = 1.0f; v->u = v->v = 0; v->argb = 0xff000000; v->oargb = 0;
+                    pvr_dr_commit(v);
+                }
+            }
+            uint32_t n = (uint32_t)(timer_ns_gettime64() - t); if(n < best) best = n;
+        }
+        pvr_list_finish(); pvr_scene_finish();
+        m_burst[in] = (int)(best * 2 / (STRIPS * 4));   /* ns -> cycles x 10 at 200 MHz */
+    }
+    printf("MEAS burst %d %d x 0.1 cycles, 2 KB to sound memory %d x 0.1 us\n", m_burst[0], m_burst[1], m_sound);
+}
 static int m_state;                                     /* 0 none, 1 in progress, 2 broken off, 3 finished */
 static int m_cards, m_blocks, m_packs, m_secs, m_spot, m_step;
 static uint64_t m_t0, m_prev;
@@ -546,14 +621,33 @@ int diag_note(const char *s, uint16_t *buf, int stride) {
     for(int i = 0; q[i]; i++) { const uint8_t *g = crash_glyph(q[i]); for(int r = 0; r < 24; r++) { int b = r / 2 * 3, w = r & 1 ? (g[b + 1] & 15) << 8 | g[b + 2] : g[b] << 4 | g[b + 1] >> 4; for(int c = 0; c < 12; c++) if(w >> (11 - c) & 1) buf[r * stride + x + 12 * i + c] = YELLOW; } }
     return 1;
 }
+const float *diag_hold;
+int diag_clock;
 int diag_test_step(const float **at) {
     int first = 0, n = m_step++ - M_LEG[m_now].wait;
     for(int i = 0; i < m_now; i++) first += M_LEG[i].spots;
+    m_spot = t_now = -1; diag_hold = NULL;
     if(n < 0) return -1;
-    int k = n / M_STEPS; n %= M_STEPS;
-    if(k >= M_LEG[m_now].spots || (!n && k && now_us() - m_t0 > M_END * 1000000ull)) { m_spot = -1; diag_jump = 1; return 0; }
-    m_spot = n >= M_SETTLE ? first + k : -1;
+    int k = n / M_STEPS, late = now_us() - m_t0 > M_END * 1000000ull;
+    if(k < M_LEG[m_now].spots) {
+        n %= M_STEPS;
+        if(!n && k && late) { diag_jump = 1; return 0; }
+        if(n >= M_SETTLE) m_spot = first + k;
+    }
+    else {
+        n -= M_LEG[m_now].spots * M_STEPS; k = n / T_STEPS; n %= T_STEPS;
+        if(!(M_TESTED >> m_now & 1) || k >= T_COUNT || (!n && late)) { t_end(); diag_jump = 1; return 0; }
+        t_leg = __builtin_popcount(M_TESTED & ((1 << m_now) - 1));
+        if(!n) {
+            if(!k) { t_at[t_leg] = 0; for(int i = 1; i < M_LEG[m_now].spots; i++) if(m_got[first + i].err > m_got[first + t_at[t_leg]].err) t_at[t_leg] = i; }
+            diag_var = T_VAR[k];
+            if(!t_presort(!!(diag_var & DIAG_PRESORT))) { printf("MEAS tables of tiles not found\n"); diag_var = 0; }
+        }
+        if(n >= T_SETTLE && diag_var == T_VAR[k]) t_now = k;
+        k = t_at[t_leg];
+    }
     *at = M_SPOT[first + k].at;
+    for(int i = 0; i < M_HOLDS; i++) if(M_HOLD[i].spot == first + k) { diag_hold = M_HOLD[i].v; diag_clock = (int)diag_hold[DIAG_H_TIME] + n; }
     return n == 0 ? 1 : n == 1 ? 2 : 0;
 }
 void diag_test_frame(uint32_t us) {
@@ -561,8 +655,14 @@ void diag_test_frame(uint32_t us) {
     uint64_t t = now_us();
     int d = (int)(t - m_prev);
     m_prev = t;
-    if(m_spot < 0 || diag_jump) return;
+    uint32_t mat = PVR_GET(PVR_ISP_TILEMAT_ADDR) & 0xfffffc;
+    if(mat != t_mat[0] && mat != t_mat[1]) { t_mat[1] = t_mat[0]; t_mat[0] = mat; }
+    int e[6], all = 0;
+    for(int i = 0; i < 6; i++) { uint32_t q = pvr_kind[i]; all += e[i] = q - t_kind[i]; t_kind[i] = q; }
+    if((m_spot < 0 && t_now < 0) || diag_jump) return;
     int g = pvr_get_stats(&p) < 0 ? 0 : (int)(p.rnd_last_time / 1000);
+    if(t_now >= 0) { try_t *w = &t_got[t_leg][t_now]; w->n++; w->gpu += g; for(int i = 0; i < 6; i++) w->err[i] += e[i]; return; }
+    m_got[m_spot].err += all;
     m_got[m_spot].n++; m_got[m_spot].cpu += us; m_got[m_spot].gpu += g; m_got[m_spot].late += d > 17500;
     if((int)us > m_got[m_spot].cpumax) m_got[m_spot].cpumax = us;
     if(g > m_got[m_spot].gpumax) m_got[m_spot].gpumax = g;
@@ -572,31 +672,60 @@ static int m_mean(int from, int n, int what) {          /* over places that have
     for(int i = from; i < from + n; i++) if(m_got[i].n) { k++; s += what == 0 ? m_got[i].cpu / m_got[i].n / 10 : what == 1 ? M_SPOT[i].cpu : what == 2 ? m_got[i].gpu / m_got[i].n / 10 : M_SPOT[i].gpu; }
     return k ? (int)(s / k) : 0;
 }
-static char m_code[M_SPOTS * 9 + 128];                  /* numbers to the base 36, always the same count of digits: measure.py knows the order */
-static int m_len;
-static void m_put(int v, int digits) {
-    int top = 1;
-    for(int i = 0; i < digits; i++) top *= 36;
-    if(v < 0) v = 0;
-    if(v >= top) v = top - 1;
+/* Bits, packed: 31 of them in 6 digits to the base 36. measure.py knows the order */
+static char m_code[512];
+static int m_len, m_nbit; static uint32_t m_acc;
+static __attribute__((noinline)) void m_put(int v, int digits) {
     for(int i = digits - 1; i >= 0; i--, v /= 36) m_code[m_len + i] = v % 36 < 10 ? '0' + v % 36 : 'A' + v % 36 - 10;
     m_len += digits;
 }
-static void m_collect(void) {
+static __attribute__((noinline)) void m_bits(int v, int n) {
+    if(v < 0) v = 0;
+    if(v >> n) v = (1 << n) - 1;
+    while(n--) {
+        m_acc = m_acc << 1 | (v >> n & 1);
+        if(++m_nbit == 31) { if(m_len < (int)sizeof(m_code) - 12) m_put((int)m_acc, 6); m_acc = 0; m_nbit = 0; }
+    }
+}
+static int m_float(int v) { int e = 0; while(v > 63) { v >>= 1; e++; } return e << 6 | v; }      /* 10 bits */
+static __attribute__((noinline)) int m_rate(int err, int n) {                     /* errors per picture: 0 none, 1 = 1 in 90 pictures, 3 more = twice as many; 5 bits */
+    int c = 1;
+    if(!err || !n) return 0;
+    for(float x = 90.0f * err / n, lim = 1.122462f; x > lim && c < 31; c++) lim *= 1.259921f;
+    return c;
+}
+static __attribute__((noinline)) void m_collect(void) {
     int k, n, j, sum = 0, boots = nboot ? boot[nboot - 1].ms : 0;
     static const char mon[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
     char m[4] = { build[0], build[1], build[2], 0 };
     disc_fit(&k, &n, &j);
-    m_len = 0; memcpy(m_code, "CT3M" M_VERSION, 5); m_len = 5;
-    m_put(atoi(build + 7) % 36, 1); m_put((int)(strstr(mon, m) - mon) / 3 + 1, 1); m_put(atoi(build + 4), 1); m_put(atoi(build + 12) * 3600 + atoi(build + 15) * 60 + atoi(build + 18), 4);
-    m_put(M_ID, 4); m_put(m_state, 1);
-    m_put(vid_check_cable(), 1); m_put(flashrom_get_region(), 1); m_put(ja_on(), 1); m_put(m_cards, 1); m_put(m_blocks, 2); m_put(m_packs, 1);
-    m_put(m_secs, 2); m_put(boots / 100, 2);
-    m_put(seq_speed, 3); m_put(seek_ms, 3); m_put(seek_max, 3); m_put(k, 3); m_put(n, 2); m_put(j, 3);
-    m_put(m_ram >> 10, 3); m_put(m_vram >> 10, 3);
-    m_put(cur.pvrerr, 1); m_put(cur.late, 1); m_put(cur.dropped, 1); m_put(disc_errors, 1); m_put(cur.failed, 1); m_put(cur.held, 1); m_put(bad_files, 1); m_put(no_mem, 1);
-    for(int i = 0; i < M_LEGS; i++) { m_put(m_leg[i].load / 10, 3); m_put(m_leg[i].kb / 16, 2); m_put(m_leg[i].longest / 10, 2); }
-    for(int i = 0; i < M_SPOTS; i++) { int c = m_got[i].n ? m_got[i].n : 1; m_put((int)(m_got[i].cpu / c + 10) / 20, 2); m_put((m_got[i].cpumax + 25) / 50, 2); m_put((int)(m_got[i].gpu / c + 10) / 20, 2); m_put((m_got[i].gpumax + 25) / 50, 2); m_put(m_got[i].n ? 1 + m_got[i].late * 34 / c : 0, 1); }
+    m_len = 0; memcpy(m_code, "CT3M" M_VERSION, 5); m_len = 5; m_nbit = 0; m_acc = 0;
+    m_bits(atoi(build + 7) - 2020, 5); m_bits((int)(strstr(mon, m) - mon) / 3 + 1, 4); m_bits(atoi(build + 4), 5); m_bits(atoi(build + 12) * 3600 + atoi(build + 15) * 60 + atoi(build + 18), 17);
+    m_bits(M_ID, 21); m_bits(m_state, 2); m_bits(vid_check_cable(), 2); m_bits(flashrom_get_region(), 2); m_bits(ja_on(), 1); m_bits(m_cards, 4); m_bits(m_blocks, 8); m_bits(m_packs, 3);
+    m_bits(m_secs, 9); m_bits(boots / 100, 10); m_bits(seq_speed, 13); m_bits(seek_ms, 12); m_bits(seek_max, 14); m_bits(k, 13); m_bits(n, 10); m_bits(j, 12); m_bits(m_ram >> 10, 14); m_bits(m_vram >> 10, 13);
+    m_bits(m_burst[0], 10); m_bits(m_burst[1], 10); m_bits(m_sound, 10); m_bits(m_jump, 5);
+    for(int i = 0; i < 6; i++) m_bits(m_float((int)pvr_kind[i]), 10);
+    m_bits(cur.late, 5); m_bits(cur.dropped, 5); m_bits(disc_errors, 5); m_bits(cur.failed, 5); m_bits(cur.held, 5); m_bits(bad_files, 5); m_bits(no_mem, 5);
+    for(int i = 0; i < M_LEGS; i++) { m_bits(m_leg[i].load / 10, 12); m_bits(m_leg[i].kb / 16, 11); m_bits(m_leg[i].longest / 10, 8); }
+    for(int i = 0; i < M_SPOTS; i++) {
+        int c = m_got[i].n ? m_got[i].n : 1, a = (int)m_got[i].cpu / c, g = (int)m_got[i].gpu / c;
+        m_bits((a + 12) / 25, 10); m_bits((m_got[i].cpumax - a + 75) / 150, 6); m_bits((g + 12) / 25, 10); m_bits((m_got[i].gpumax - g + 75) / 150, 6); m_bits(m_got[i].n ? 1 + m_got[i].late * 14 / c : 0, 4); m_bits(m_rate(m_got[i].err, c), 5);
+    }
+    for(int i = 0; i < M_TRIES; i++) {                  /* the two most frequent kinds, the others together */
+        int all[6] = { 0 }, a = 0, b;
+        for(int v = 0; v < T_COUNT; v++) for(int q = 0; q < 6; q++) all[q] += t_got[i][v].err[q];
+        for(int q = 1; q < 6; q++) if(all[q] > all[a]) a = q;
+        b = !a;
+        for(int q = 0; q < 6; q++) if(q != a && all[q] > all[b]) b = q;
+        m_bits(t_at[i], 3); m_bits(a, 3); m_bits(b, 3);
+        for(int v = 0; v < T_COUNT; v++) {
+            const try_t *t = &t_got[i][v];
+            int rest = 0, done = t->n == T_STEPS - T_SETTLE;
+            for(int q = 0; q < 6; q++) if(q != a && q != b) rest += t->err[q];
+            m_bits(done ? 1 + t->gpu / t->n / 100 : 0, 8); m_bits(m_rate(t->err[a], t->n), 5); m_bits(m_rate(t->err[b], t->n), 5); m_bits(m_rate(rest, t->n), 5);
+        }
+    }
+    if(m_nbit) m_bits(0, 31 - m_nbit);
     for(int i = 0; i < m_len; i++) sum = (sum * 37 + m_code[i]) % 46649;
     m_put(sum, 3);
     printf("MEAS code %.*s\n", m_len, m_code);
@@ -607,13 +736,13 @@ static void m_page(void) {
     uint16_t *fb = m_frame();
     for(int i = 0; i < M_SPOTS; i++) { pics += m_got[i].n; late += m_got[i].late; }
     for(int i = 0; i < M_LEGS; i++) if(m_leg[i].load > load) load = m_leg[i].load;
-    m_say(M_P_PHOTO, 32, 24, YELLOW, fb, 640);
-    m_say(!pics ? M_P_NONE : late * 100 < pics ? M_P_FAST : late * 10 < pics ? M_P_ALMOST : M_P_SLOW, 32, 48, WHITE, fb, 640);
-    if(bad) m_say(M_P_ERROR, 32, 72, RED, fb, 640);
-    else if(m_state == 2 && pics) m_say(M_P_BROKEN, 32, 72, GREY, fb, 640);
-    else if(load > 9000) m_say(M_P_CARD, 32, 72, GREY, fb, 640);
-    else { snprintf(s, sizeof(s), "DISC %dKB/S SEEK %d.%dMS LOAD %d.%dS CARD%d VIB%d", seq_speed, seek_ms / 10, seek_ms % 10, load / 1000, load / 100 % 10, m_cards, m_packs); crash_text(32, 72, 1, GREY, s); }
-    int q = qr_make(m_code, m_len, 11), y = 98, x = 32 + (q + 8) * 5 + 14;
+    m_say(M_P_PHOTO, 32, 16, YELLOW, fb, 640);
+    m_say(!pics ? M_P_NONE : late * 100 < pics ? M_P_FAST : late * 10 < pics ? M_P_ALMOST : M_P_SLOW, 32, 38, WHITE, fb, 640);
+    if(bad) m_say(M_P_ERROR, 32, 60, RED, fb, 640);
+    else if(m_state == 2 && pics) m_say(M_P_BROKEN, 32, 60, GREY, fb, 640);
+    else if(load > 9000) m_say(M_P_CARD, 32, 60, GREY, fb, 640);
+    else { snprintf(s, sizeof(s), "DISC %dKB/S SEEK %d.%dMS LOAD %d.%dS CARD%d VIB%d", seq_speed, seek_ms / 10, seek_ms % 10, load / 1000, load / 100 % 10, m_cards, m_packs); crash_text(32, 59, 1, GREY, s); }
+    int q = qr_make(m_code, m_len, 13), y = 84, x = 32 + (q + 8) * 5 + 14, two = M_LEGS <= 6;       /* version 13 = 385 lines */
     if(q) {
         crash_box(32, y, (q + 8) * 5, (q + 8) * 5, WHITE);
         for(int b = 0; b < q; b++) for(int a = 0; a < q; a++) if(qr_dark(a, b)) crash_box(32 + (a + 4) * 5, y + (b + 4) * 5, 5, 5, 0);
@@ -622,10 +751,10 @@ static void m_page(void) {
     for(int i = 0, from = 0; i < M_LEGS; from += M_LEG[i++].spots) {
         int c = m_mean(from, M_LEG[i].spots, 0), d = m_mean(from, M_LEG[i].spots, 1), g = m_mean(from, M_LEG[i].spots, 2), h = m_mean(from, M_LEG[i].spots, 3);
         if(c) snprintf(s, sizeof(s), "%-4s%5.1f%5.1f", M_LEG[i].name, c * 0.01, g * 0.01); else snprintf(s, sizeof(s), "%-4s    -    -", M_LEG[i].name);
-        crash_text(x, y + 24 + 48 * i, 1, c * 10 > d * 11 || g * 10 > h * 13 ? RED : WHITE, s);
-        if(c) { snprintf(s, sizeof(s), "   (%5.1f%5.1f)", d * 0.01, h * 0.01); crash_text(x, y + 48 + 48 * i, 1, GREY, s); }
+        crash_text(x, y + 24 + (two ? 48 : 24) * i, 1, c * 10 > d * 11 || g * 10 > h * 13 ? RED : WHITE, s);
+        if(c && two) { snprintf(s, sizeof(s), "   (%5.1f%5.1f)", d * 0.01, h * 0.01); crash_text(x, y + 48 + 48 * i, 1, GREY, s); }
     }
-    m_say(M_P_BACK, x, y + 24 + 48 * M_LEGS, GREY, fb, 640);
+    m_say(M_P_BACK, x, y + 24 + (two ? 48 : 24) * M_LEGS, GREY, fb, 640);
 }
 
 /* ---------------------------------------------------------------- crash screen: crash.c shows the registers, then these, again and again */
@@ -891,20 +1020,22 @@ extern int cx_by_stage(int);
 static int m_next(int *city, int *stage) {
     if(bench == 1) {
         bench = 2; m_now = -1; m_state = 1; m_t0 = now_us(); m_ram = m_vram = m_cards = m_blocks = m_packs = 0;
-        memset(m_got, 0, sizeof(m_got)); memset(m_leg, 0, sizeof(m_leg)); ov_switch(0);
+        memset(m_got, 0, sizeof(m_got)); memset(m_leg, 0, sizeof(m_leg)); memset(t_got, 0, sizeof(t_got)); memset(t_at, 0, sizeof(t_at)); memset(t_mat, 0, sizeof(t_mat)); t_sorted = 0; ov_switch(0);
         for(int p = 0; p < MAPLE_PORT_COUNT; p++) for(int u = 0; u < MAPLE_UNIT_COUNT; u++) {
             maple_device_t *d = maple_enum_dev(p, u);
             if(!d) continue;
             if(d->info.functions & MAPLE_FUNC_MEMCARD && !m_cards++) { crash_watchdog(20); m_blocks = vmufs_free_blocks(d); }
             if(d->info.functions & MAPLE_FUNC_PURUPURU && !m_packs++) { purupuru_rumble_raw(d, 0x11u | 7u << 12 | 40u << 16 | 1u << 24); thd_sleep(700); purupuru_rumble_raw(d, 0x10u); }
         }
-        crash_watchdog(60); disc_test(); crash_watchdog(60);
+        crash_watchdog(60); disc_test(); crash_watchdog(60); bus_test(); clock_test();
     }
+    t_end();                                            /* also after the B button */
     m_now++; m_step = 0; m_spot = -1; diag_test = 1;
     if(m_state == 1 && (m_now >= M_LEGS || (m_now && now_us() - m_t0 > M_LAST * 1000000ull))) m_state = 3;
     if(m_state > 1) {
         diag_test = bench = meas = 0; m_secs = (int)((now_us() - m_t0) / 1000000);
         for(int i = 0; i < M_SPOTS; i++) if(m_got[i].n) printf("MEAS spot %d cpu %d max %d gpu %d max %d late %d of %d\n", i, (int)(m_got[i].cpu / m_got[i].n), m_got[i].cpumax, (int)(m_got[i].gpu / m_got[i].n), m_got[i].gpumax, m_got[i].late, m_got[i].n);
+        for(int i = 0; i < M_TRIES; i++) for(int v = 0; v < T_COUNT; v++) { const try_t *t = &t_got[i][v]; if(t->n) printf("MEAS try %d place %d way %d: %d pictures gpu %d errors %d %d %d %d %d %d\n", i, t_at[i], v, t->n, t->gpu / t->n, t->err[0], t->err[1], t->err[2], t->err[3], t->err[4], t->err[5]); }
         m_collect();
         if(has_opt('x')) { fflush(stdout); for(int i = 0; ser_out != ser_in && i < 10000000; i++) drain(); exit(0); }      /* the model of tools/hw has what it needs */
         pages(1);
@@ -972,6 +1103,7 @@ void diag_pad(cont_state_t *in) {
     ov_upload();
     if(ov_on && t - t_sec > 1500000) {                  /* menus */
         diag_sec_t s = { .place = -1, .name = "MENU", .pvrerr = cur.pvrerr, .late = cur.late, .failed = cur.failed, .held = cur.held };
+        memcpy(s.pvr, cur.pvr, sizeof(s.pvr));
         diag_second(&s);
     }
     /* driving: the cross steers, also with both pedals down. Only up and down belong to this file then */

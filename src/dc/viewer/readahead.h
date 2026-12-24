@@ -16,6 +16,7 @@ void boot_ready(void);                                        /* the drive has b
 int  boot_fresh(void);                                        /* 1 = for this one time cdrom_reinit() has nothing to do */
 void boot_end(void);                                          /* before the logo */
 int  ra_drive(void *buf, int sector, int n, int mode);        /* gdrom.c: one command, tried again after an error */
+void ra_slow(void);                                           /* gdrom.c: the drive has not begun yet. The thread no longer comes before the main thread */
 void ra_init(void);                                           /* once, first thing after the start: reads the directory */
 int  ra_want(const char *name, uint32_t off, uint32_t len, int tag);      /* "ac.wal"; len 0 = to the end. 0 = no such file. Calling it again costs nothing */
 int  ra_ready(const char *name, uint32_t off, uint32_t len);  /* 1 = all of it is in RAM */
