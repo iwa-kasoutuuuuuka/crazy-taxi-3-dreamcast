@@ -1,6 +1,6 @@
 /* VMU にセーブを置く薄い層。形式と検査は src/reference/save_ref.c、宣言は save_ref.h の末尾。説明: docs/MODES.md
    CT3_SAVE.A と CT3_SAVE.B (各 4 ブロック。まれに 5: docs/MODES.md) に交互に書く。書き込み中に電源が切れたり抜かれたりしても片方は残る。
-   ただし FAT とディレクトリの更新中の事故は防げない (vmufs の制限)。実機・エミュレーターでは未確認。 */
+   ただし FAT の1ブロックを書いている途中の事故は防げない (vmufs の制限)。実機・エミュレーターでは未確認。 */
 #include <kos.h>
 #include <dc/vmu_pkg.h>
 #include <dc/vmufs.h>
@@ -21,6 +21,7 @@ static SaveVmu scan(maple_device_t *v, SaveData *d, state *s) {
     void *b[2] = { NULL, NULL }; int n[2] = { 0, 0 };
     for(int i = 0; i < 2; i++) {
         int r = vmufs_read(v, NAME[i], &b[i], &n[i]);
+        if(r == -3) { free(b[i]); b[i] = NULL; n[i] = 0; r = vmufs_read(v, NAME[i], &b[i], &n[i]); }      /* 一度の読み損ないで、1つ前のセーブを選ばない */
         if(r == -1) { free(b[0]); return SV_IO; }                      /* カードの管理領域が読めない */
         s->found[i] = r != -2;                                         /* -2 = ファイルなし、-3 = 読めない */
         s->blocks[i] = n[i] / 512;
@@ -38,6 +39,20 @@ SaveVmu save_vmu_load(int port, int unit, SaveData *d) {
     return v ? scan(v, d, &s) : SV_NOCARD;
 }
 
+/* 電源が FAT とディレクトリの書き込みの間で切れると、見出しだけが古いまま残り、vmufs は二度とその名前に書けない (-3)。見出しが2つになることもある (-4)。
+   その名前の見出しだけを消す。FAT には触らない (その場所はもう空いているか、使われないまま残るだけ) */
+static int drop_entry(maple_device_t *v, const char *name, int keep) {
+    static vmu_root_t root; vmu_dir_t *dir; int r = -1, i;
+    vmufs_mutex_lock();
+    if(vmufs_root_read(v, &root) == 0 && (dir = malloc(vmufs_dir_blocks(&root)))) {
+        if(vmufs_dir_read(v, &root, dir) == 0) {
+            for(i = 0; i < root.dir_size * 16; i++) if(dir[i].filetype && !strncmp(dir[i].filename, name, 12) && keep-- <= 0) { memset(dir + i, 0, sizeof *dir); dir[i].dirty = 1; }
+            r = vmufs_dir_write(v, &root, dir);
+        }
+        free(dir);
+    }
+    vmufs_mutex_unlock(); return r;
+}
 int (*save_vmu_check)(SaveVmu st, const SaveData *old);
 SaveVmu save_vmu_store(int port, int unit, SaveData *d, const uint16_t pal[16], const uint8_t icon[512]) {
     static SaveData old, back;                                         /* 大きいのでスタックに置かない。複数スレッドから呼ばないこと */
@@ -52,7 +67,7 @@ SaveVmu save_vmu_store(int port, int unit, SaveData *d, const uint16_t pal[16], 
     if(!s.found[w] || s.blocks[w] < need) {                            /* 新しいファイルか、前より大きくなる。vmufs_write は前の分を空けてから数える */
         const int n = vmufs_free_blocks(v), w0 = w;
         if(n < 0) return SV_IO;                                        /* 読めないのは満杯ではない */
-        if(n + s.blocks[w] < need) return SV_FULL;
+        if((!s.found[w] || s.blocks[w]) && n + s.blocks[w] < need) return SV_FULL;      /* あるのに大きさが読めない時は vmufs_write が数える */
         was = r = scan(v, &old, &s);                                   /* 数える間にも替わりうる。確認は書く直前の中身で */
         if(r == SV_IO || r == SV_NEWER) return r;
         if((w = s.which == 0) != w0) return SV_CHANGED;
@@ -66,6 +81,7 @@ SaveVmu save_vmu_store(int port, int unit, SaveData *d, const uint16_t pal[16], 
     if(save_encode(d, raw, sizeof raw) != (size_t)size || vmu_pkg_build(&p, &out, &len) < 0) { d->serial = serial; return SV_IO; }
     if(save_vmu_check && !save_vmu_check(was, &old)) { free(out); d->serial = serial; return SV_CHANGED; }
     r = vmufs_write(v, NAME[w], out, len, VMUFS_OVERWRITE);
+    if((r == -3 || r == -4) && s.found[w] && drop_entry(v, NAME[w], r == -4) == 0) r = vmufs_write(v, NAME[w], out, len, VMUFS_OVERWRITE);
     free(out);
     if(r == 0 && scan(v, &back, &s) == SV_OK && s.which == w && back.serial == d->serial) return SV_OK;
     d->serial = serial;

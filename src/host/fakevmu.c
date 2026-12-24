@@ -34,3 +34,6 @@ int vmu_block_read(maple_device_t *m, uint16_t b, uint8_t *o) { if(delay_us) usl
 int vmu_block_write(maple_device_t *m, uint16_t b, const uint8_t *i) { if(delay_us) usleep((unsigned)delay_us / 4); if(!cd(m)->plug) return -1; memcpy(block(m, b), i, 512); return 0; }
 void vmufs_dir_fill_time(vmu_dir_t *d) { d->timestamp.cent = 0x20; }
 int vmufs_mutex_lock(void) { return 0; } int vmufs_mutex_unlock(void) { return 0; }
+/* save.c が壊れた見出しを消す時だけ使う。ファイル単位のこの模型には見出しが無いので、いつも読めない。本物の vmufs.c での試験は tools/regress/card_test.sh */
+int vmufs_root_read(maple_device_t *m, vmu_root_t *r) { (void)m; (void)r; return -1; } int vmufs_dir_blocks(vmu_root_t *r) { return r->dir_size * 512; }
+int vmufs_dir_read(maple_device_t *m, vmu_root_t *r, vmu_dir_t *d) { (void)m; (void)r; (void)d; return -1; } int vmufs_dir_write(maple_device_t *m, vmu_root_t *r, vmu_dir_t *d) { (void)m; (void)r; (void)d; return -1; }
