@@ -117,14 +117,17 @@ void aud_shutdown(void) {
 
 /* ---- effects */
 static int to_ram(aud_read_fn rd, void *user, uint32_t off, uint32_t ram, uint32_t len) {
-    uint8_t *t = memalign(32, AUD_READ_MAX);
+    static uint8_t *own; static mutex_t busy = MUTEX_INITIALIZER;       /* kept: in a full city the largest piece is some 18 KB, and a line that found no 16 was not spoken */
+    const int mine = !mutex_trylock(&busy);                 /* the disc thread and the game may both load */
+    if(mine && !own) own = memalign(32, AUD_READ_MAX);
+    uint8_t *t = mine ? own : memalign(32, AUD_READ_MAX);
     int r = t ? 0 : -1;
     while(!r && len) {
         uint32_t n = len > AUD_READ_MAX ? AUD_READ_MAX : len;
         if(!(r = rd(user, off, t, n))) for(uint32_t i = 0; i < n; i += PIECE) spu_memload_sq(ram + i, t + i, n - i > PIECE ? PIECE : n - i);      /* interrupts are off meanwhile: PIECE */
         off += n; ram += n; len -= n;
     }
-    free(t);
+    if(mine) mutex_unlock(&busy); else free(t);
     return r;
 }
 

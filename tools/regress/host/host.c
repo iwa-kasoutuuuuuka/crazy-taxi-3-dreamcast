@@ -97,7 +97,7 @@ void *__wrap_malloc(size_t n) { return refuse(n) ? NULL : note(__real_malloc(n),
 void *__wrap_calloc(size_t a, size_t b) { return refuse(a * b) ? NULL : note(__real_calloc(a, b), a * b, __builtin_return_address(0)); }
 extern int city_give(void) __attribute__((weak));
 static int frag, frag_n;                                /* frag=N: a large block finds its room only after N parts of the city were given back */
-void *__wrap_memalign(size_t a, size_t n) { if(frag && n >= 100000 && city_give) for(int k = 0; k < frag && city_give(); k++) frag_n++;
+void *__wrap_memalign(size_t a, size_t n) { if(frag && n >= 64000 && city_give) for(int k = 0; k < frag && city_give(); k++) frag_n++;
     return refuse(n) ? NULL : note(__real_memalign(a, n), n, __builtin_return_address(0)); }
 void __wrap_free(void *p) { if(!p) return; unsigned i = slot_of(p), k = 0; while(B[i].p && B[i].p != p && k++ < NB) i = (i + 1) & (NB - 1); if(B[i].p == p) { live -= B[i].n + 8; nlive--; B[i].p = (void *)1; } __real_free(p); }
 void *__wrap_realloc(void *p, size_t n) { if(!p) return refuse(n) ? NULL : note(__real_malloc(n), n, __builtin_return_address(0)); unsigned i = slot_of(p), k = 0; while(B[i].p && B[i].p != p && k++ < NB) i = (i + 1) & (NB - 1); if(!n) { __wrap_free(p); return NULL; } size_t o = B[i].p == p ? B[i].n : 0; if(refuse(n)) return NULL; void *q = note(__real_malloc(n), n, __builtin_return_address(0)); if(q) { memcpy(q, p, o < n ? o : n); __wrap_free(p); } return q; }
@@ -361,7 +361,7 @@ cont_state_t *host_pad(int p) { if(p) return NULL; if(nin) return in_now(); if(n
 #endif
 #endif
 movie_stat movie_last;
-int movie_play(const char *path, const movie_opts *o) { (void)path; (void)o; return MOVIE_FAILED; }     /* tested on its own: tools/dc/movie_test.sh */
+int movie_play(const char *path, const movie_opts *o) { (void)path; if(frag && o && o->take) { void *p = o->take(318432); if(p) o->give(p); } return MOVIE_FAILED; }     /* tested on its own: tools/dc/movie_test.sh. frag: only its memory */
 
 int main(int c, char **v) {
     if(c < 4) return 2;
