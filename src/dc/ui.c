@@ -221,7 +221,7 @@ static struct {
     struct { int life; float x, y, v, a; } pay[18];         /* 0x55560 */
     int sign, rate_t, rate; uint32_t rate_mix; int tip_t, tip_kind, tip_combo, tip_cents; float slide, word;
     struct { int t, cents, level, n; float x, y, vy; } coin[8]; int ncoin, tip_last;
-    int cu, cu_b, cu_old, cu_v; float cu_x, cu_y, cu_vx, cu_k, cu_s, cu_f;      /* 客の残り時間: 0 なし 1 近付く 2 付いて行く、色 */
+    int cu, cu_b, cu_old; float cu_x, cu_y, cu_vx, cu_k, cu_kk, cu_s, cu_f;      /* 客の残り時間 (cust_step)、色 */
     int pan, pan_ev, pan_p, pan_t, pan_key; float pan_x;        /* 行き先の写真 (2c16f4): 0 隠れている 1 入る 2 出ている 3 出て行く 4 大きな名前が入る 5 名前が出て行く。出来事 (1cbc30) */
     int ndest, party, dest[4], city, big, ord[4], was[4]; float swap, dist[4]; int warn, warn_t, msg, msg_t, cls; float pulse;      /* 並び順、前の並び順、入れ替えの進み */
 } H;
@@ -271,23 +271,30 @@ static void money_step(const hud_state_t *s) {
     }
 }
 
-static void cust_step(const hud_state_t *s) {   /* 0x98290: 腰の所から頭の右上へ回りながら飛び、後は付いて行く */
+static void cust_step(const hud_state_t *s) {   /* 0x98290: 腰の所から出て、頭の右上へ引かれながら (0x98481、飛んでいる間も毎コマ) 回り込み、後は付いて行く。cu = 2 飛ぶ 3 付いて行く 4 残り少ない (大きさが脈打つ) 5 時間切れ: 止まる */
     static const float A[5] = { 1, 1.12f, 1.24f, 1.12f, 1 }, B[5] = { 1, 1.16f, 1.28f, 1.16f, 1 };
-    float tx = s->cust_x + 28, ty = s->cust_y - 28, dx, dy, d; int f = s->cust_time, r = clampi(f, 0, 999 * 60), b = f <= 0 ? 4 : f < 180 ? 3 : f > s->cust_fast ? 0 : f > s->cust_slow ? 1 : 2;
+    float tx = s->cust_x + 28, ty = s->cust_y - 28, dx, dy, d; int f = s->cust_time, b = -1, r; static int last;
     if(!s->cust_on || !s->cust_near) { if(!s->cust_on) H.cu = 0; return; }
     if(!(fabsf(s->cust_x) < 4000 && fabsf(s->cust_y) < 4000 && fabsf(s->cust_hx) < 4000 && fabsf(s->cust_hy) < 4000)) return;
-    if(!H.cu) { H.cu = 1; H.cu_x = s->cust_hx; H.cu_y = s->cust_hy; H.cu_s = 15; H.cu_k = 1; H.cu_b = H.cu_old = b; H.cu_f = 1; }
-    dx = tx - H.cu_x; dy = ty - H.cu_y; d = fsqrt(dx * dx + dy * dy);
-    if(H.cu == 1 && d < 5) { H.cu = 2; H.cu_vx = 1; }
-    if(H.cu == 1) { dx /= d; dy /= d; H.cu_x += .9f * dx + H.cu_s * dy; H.cu_y += .9f * dy - H.cu_s * dx; H.cu_s *= .94f; if(++H.cu_v > 300) { H.cu = 2; H.cu_vx = 1; } }
-    else { H.cu_vx += (tx - H.cu_x - H.cu_vx) * .18f; H.cu_x += H.cu_vx; H.cu_y += (ty - H.cu_y) * .25f; H.cu_v = 0; }
-    if(b != H.cu_b) { H.cu_old = H.cu_b; H.cu_b = b; H.cu_f = 0; } else if(H.cu_f < 1) { H.cu_f += .075f; if(H.cu_f > 1) H.cu_f = 1; }
-    if(f > s->cust_slow || f <= 0) H.cu_k = 1;
-    else if(f < 180) H.cu_k = B[r % 30 % 5];
-    else if(r % 60 >= 45) H.cu_k = A[r % 60 % 5];
-    else if(r % 60 >= 30) H.cu_k -= (H.cu_k - 1) * .02f;
-    else H.cu_k += .02f;
-    if(H.cu_k > 1.6f) H.cu_k = 1.6f;
+    if(!H.cu) { H.cu = 2; H.cu_x = s->cust_hx; H.cu_y = s->cust_hy; H.cu_s = 15; H.cu_vx = -1; H.cu_k = 1; H.cu_kk = .5f; H.cu_b = H.cu_old = 0; H.cu_f = 1; return; }
+    if(H.cu_f < 1) H.cu_f += .075f;
+    if(H.cu > 4) return;
+    if(H.cu == 2) {
+        dx = tx - H.cu_x; dy = ty - H.cu_y; d = fsqrt(dx * dx + dy * dy);
+        if(d < 5) { H.cu = 3; H.cu_vx = 1; }
+        else { dx /= d; dy /= d; H.cu_x += .9f * dx + H.cu_s * dy; H.cu_y += .9f * dy - H.cu_s * dx; H.cu_s *= .94f; }
+    }
+    H.cu_vx += (tx - H.cu_x - H.cu_vx) * .18f; H.cu_x += H.cu_vx; H.cu_y += (ty - H.cu_y) * .25f;
+    if(H.cu < 4) { if(f <= s->cust_slow) { b = 2; H.cu++; } else if(f <= s->cust_fast) b = 1; }
+    else {
+        r = f > 0 ? f % 60 : 0;
+        if(f < 180) { b = f > 0 ? 3 : 4; if(f <= 0) H.cu = 5; H.cu_kk = B[r % 30 % 5]; }
+        else if(r < 30) H.cu_kk += .02f;
+        else if(r < 45) H.cu_kk -= (H.cu_kk - 1) * .02f;
+        else H.cu_kk = A[r % 5];
+        H.cu_k = H.cu_kk;
+    }
+    if(b >= 0 && b != last) { H.cu_old = H.cu_b; H.cu_b = last = b; H.cu_f = 0; }        /* 0x523a6: 元は最後の色を客が替わっても忘れない。緑で降ろした次の客は、黄色になるまで青のまま */
 }
 
 /* 0x5b180 と 0x5afe0。写真: 乗車中は出したまま、走り出して 180 ステップで隠す。ボタンでまた出し、押している間は出したまま。出てから 20 ステップ過ぎに押すか離すと隠す。
@@ -536,14 +543,15 @@ static void draw_tip(void) {                    /* 0x53290。言葉の色 0x1cb7
 
 static void cust_draw(int t) {                  /* 0x981C0 の後半: 数字の左 = x+15,40,65 (1桁は28) - 幅/2 */
     static const uint16_t S[10] = { S_SMALL0, S_SMALL1, S_SMALL2, S_SMALL3, S_SMALL4, S_SMALL5, S_SMALL6, S_SMALL7, S_SMALL8, S_SMALL9 };
-    int d[3], n = 0; float x = H.cu_x, y = H.cu_y - 10 - 16 * H.cu_k; x = x < -5 ? -5 : x > 545 ? 545 : x; y = y < 40 ? 40 : y > 430 ? 430 : y;
+    int d[3], n = 0; float x = H.cu_x, y = (float)((int)H.cu_y - 10 - (int)(16 * H.cu_k)); x = (float)(int)x;       /* 端で止めない (0x522f0) */
+    if(x < -100 || x > 640 || y < -100 || y > 480) return;
     if(t >= 100) d[n++] = t / 100;
     if(t >= 10) d[n++] = t / 10 % 10;
     d[n++] = t % 10;
-    for(int i = 0; i < n; i++) {
-        const ui_spr_t *g = &SPR[S[d[i]]]; float l = floorf(x + (float)(n == 1 ? 28 : 15 + 25 * i) - (float)g->w * .5f);
+    for(int i = n - 1; i >= 0; i--) {        /* 0x52430: 一の位から。左の数字が上 */
+        const ui_spr_t *g = &SPR[S[d[i]]]; float l = x + (float)((n == 1 ? 28 : 15 + 25 * i) - g->w / 2);
         if(H.cu_f < 1) spr_to(S[d[i]], H.cu_old, l, floorf(y), g->w * H.cu_k, g->h * H.cu_k, WHITE);
-        spr_to(S[d[i]], H.cu_b, l, floorf(y), g->w * H.cu_k, g->h * H.cu_k, fade(WHITE, H.cu_f));
+        spr_to(S[d[i]], H.cu_b, l, floorf(y), g->w * H.cu_k, g->h * H.cu_k, fade(WHITE, H.cu_f > 1 ? 1 : H.cu_f));
     }
 }
 static void draw_cust(const hud_state_t *s) {   /* 0x52430 */

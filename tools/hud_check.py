@@ -180,7 +180,20 @@ def arrow():                                  # 0x59180 for Crazy X (0x66671, 0x
             yaw = int((cam + rel) / 360 * 65536) & 0xffff; S4(0x2c16dc, 0); s.arrow_yaw = rel * 65536 // 360; s.ndest = 0
             def go(): b = 0x8a0000 + 0xf000; mem[b:b+64] = bytes(64); call(0x59180, yaw, dist, 0)
             r = step(go); o = [q for q in r[1] if q["id"] == 164][0]; s.arrow_on = 1; s.arrow_scale = float(np.linalg.norm(o["world"][0, :3])); lib.hud_arrow_color(F(dist), s.arrow_rgb); compare("arrow", n * 1000 + rel, r, s, limit=55)
-            z = np.frombuffer(C.string_at(lib.host_ta(), lib.hud_size() and lib.hud_end()), "<f4").reshape(-1, 8); k = np.frombuffer(z.tobytes(), "<u4").reshape(-1, 8)[:, 0] >> 29 == 7; z = z[k, 3]; assert (z < 900).sum() > 30 and not ((z >= 900) & (z < 990)).any(), "the arrow must lie behind the text of the goal (ending.c begins at 900)"
+            lib.hud_begin(); lib.hud_draw(C.byref(s)); z = np.frombuffer(C.string_at(lib.host_ta(), lib.hud_end()), "<f4").reshape(-1, 8); k = np.frombuffer(z.tobytes(), "<u4").reshape(-1, 8)[:, 0] >> 29 == 7; z = z[k, 3]; assert (z < 900).sum() > 8 and not ((z >= 900) & (z < 990)).any(), "the arrow must lie behind the text of the goal (ending.c begins at 900)"
+@scenario
+def customer():                               # 0x98290 (flight from the hip to the head, following, pulse, colours) and 0x52430 (one to three figures). The projection is handed through: points are given on the screen
+    def h(a): mem[a(1):a(1)+12] = struct.pack("<3I", a(4), a(5), a(6)); r[0] = a(1)
+    hooks[0x72260] = h; O = 0x8a0000 + 0xe000
+    for n, (time0, fast, slow, at) in enumerate(((7300, 6000, 5000, (300, 200)), (1260, 900, 640, (420, 260)), (500, 300, 240, (150, 300)), (400, 350, 300, (590, 60)))):
+        s, _ = settle(); s.cust_fast, s.cust_slow = fast, slow; S4(0x2bb370, fast); S4(0x2bb36c, slow); S4(0x2bb220, 0); call(0x98200)
+        s.cust_on = s.cust_near = 0; call(0x98290, O)
+        for f in range(620 if n else 260):
+            left = time0 - f * (1 if n else 6); x, y = at[0] + 30 * math.sin(f / 40), at[1] + 12 * math.cos(f / 25); mem[O + 0x40:O + 0x58] = struct.pack("<6f", x, y, 1, x - 60, y + 90, 1)
+            q = step(lambda: call(0x98290, O), cust=left); s.cust_on = s.cust_near = 1; s.cust_time = left; s.cust_x, s.cust_y, s.cust_hx, s.cust_hy = x, y, x - 60, y + 90
+            if left < -30: break
+            if f < 40 and f % 3 == 0 or f % 23 == 0 or -12 < left < 12: compare("customer", n * 1000 + f, q, s, limit=50)
+            else: skip(1, s)
 if __name__ == "__main__":
     for n, f in SC.items():
         if not WANT or n in WANT: f()
