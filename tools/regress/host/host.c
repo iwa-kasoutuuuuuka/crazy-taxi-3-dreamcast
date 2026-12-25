@@ -92,7 +92,10 @@ static int refuse(size_t n) {
 static void *note(void *p, size_t n, void *who) { if(!p) return p; unsigned i = slot_of(p); while(B[i].p && B[i].p != (void *)1) i = (i + 1) & (NB - 1); B[i].p = p; B[i].n = n; B[i].who = who; live += n + 8; nlive++; if(live > peak) peak = live; return p; }
 void *__wrap_malloc(size_t n) { return refuse(n) ? NULL : note(__real_malloc(n), n, __builtin_return_address(0)); }
 void *__wrap_calloc(size_t a, size_t b) { return refuse(a * b) ? NULL : note(__real_calloc(a, b), a * b, __builtin_return_address(0)); }
-void *__wrap_memalign(size_t a, size_t n) { return refuse(n) ? NULL : note(__real_memalign(a, n), n, __builtin_return_address(0)); }
+extern int city_give(void) __attribute__((weak));
+static int frag, frag_n;                                /* frag=N: a large block finds its room only after N parts of the city were given back */
+void *__wrap_memalign(size_t a, size_t n) { if(frag && n >= 100000 && city_give) for(int k = 0; k < frag && city_give(); k++) frag_n++;
+    return refuse(n) ? NULL : note(__real_memalign(a, n), n, __builtin_return_address(0)); }
 void __wrap_free(void *p) { if(!p) return; unsigned i = slot_of(p), k = 0; while(B[i].p && B[i].p != p && k++ < NB) i = (i + 1) & (NB - 1); if(B[i].p == p) { live -= B[i].n + 8; nlive--; B[i].p = (void *)1; } __real_free(p); }
 void *__wrap_realloc(void *p, size_t n) { if(!p) return refuse(n) ? NULL : note(__real_malloc(n), n, __builtin_return_address(0)); unsigned i = slot_of(p), k = 0; while(B[i].p && B[i].p != p && k++ < NB) i = (i + 1) & (NB - 1); if(!n) { __wrap_free(p); return NULL; } size_t o = B[i].p == p ? B[i].n : 0; if(refuse(n)) return NULL; void *q = note(__real_malloc(n), n, __builtin_return_address(0)); if(q) { memcpy(q, p, o < n ? o : n); __wrap_free(p); } return q; }
 struct mallinfo __wrap_mallinfo(void) { struct mallinfo m = { 0 }; m.uordblks = (int)live; return m; }
@@ -311,7 +314,7 @@ static int set_machine(const char *s) {
     else if(!strncmp(s, "carddelay=", 10)) delay_us = (int)kv(s);                 /* microseconds: the memory card takes time, as a real one does */
 #ifdef SOAK
     else if(!strncmp(s, "until=", 6)) clk_max = kv(s); else if(!strncmp(s, "slow=", 5)) slow_max = kv(s); else if(!strncmp(s, "failread=", 9)) fail_read = kv(s); else if(!strncmp(s, "failnth=", 8)) fail_nth = (int)kv(s);
-    else if(!strncmp(s, "shortread=", 10)) short_read = kv(s); else if(!strncmp(s, "failopen=", 9)) fail_open = kv(s); else if(!strncmp(s, "failmem=", 8)) fail_mem = kv(s); else if(!strncmp(s, "failmemnth=", 11)) fail_after = (int)kv(s); else if(!strncmp(s, "failvram=", 9)) fail_vram = kv(s);
+    else if(!strncmp(s, "shortread=", 10)) short_read = kv(s); else if(!strncmp(s, "failopen=", 9)) fail_open = kv(s); else if(!strncmp(s, "failmem=", 8)) fail_mem = kv(s); else if(!strncmp(s, "frag=", 5)) frag = (int)kv(s); else if(!strncmp(s, "failmemnth=", 11)) fail_after = (int)kv(s); else if(!strncmp(s, "failvram=", 9)) fail_vram = kv(s);
     else if(!strncmp(s, "failfile=", 9)) { snprintf(fail_file, 40, "%s", s + 9); char *q = strchr(fail_file, ':'); fail_file_n = q ? atoi(q + 1) : 1; if(q) *q = 0; }
     else if(!strncmp(s, "missing=", 8)) snprintf(missing, sizeof missing, "%s", s + 8); else if(!strncmp(s, "pads=", 5)) { npad = (int)kv(s); if(!npad) pad_gone = 1; } else if(!strncmp(s, "deaf=", 5)) deaf = (int)kv(s); else if(!strncmp(s, "stall=", 6)) stall = (int)kv(s); else if(!strncmp(s, "lidread=", 8)) { const char *q = strchr(s, ':'); lid_n = (int)kv(s); lid_s = q ? atof(q + 1) : 3; } else if(!strncmp(s, "idlepad=", 8)) idle_pad = (int)kv(s); else if(!strncmp(s, "vmudelay=", 9)) delay_us = (int)(kv(s) * 1e6);
 #endif

@@ -588,6 +588,24 @@ static float chunk_dist(int i) {
     return fsqrt(dx * dx + dz * dz);
 }
 
+/* While a round is loaded the streets around the start are read first, then blocks of up to 0.8 MB (people, trams, customers).  After some rounds the free memory lies in many pieces and none
+ * is that large, although there are megabytes: a round began without trams.  Then diag.c asks here for a part of the city, the last one in memory first, so that one large piece comes free;
+ * load_things() reads them again at its end */
+#ifndef _arch_dreamcast
+#define thd_get_current() ((void *)1)                   /* PC */
+#define irq_inside_int() 0
+#endif
+static void *city_spare;                                /* the thread that loads; NULL = nothing is given */
+static int city_gave;
+int city_give(void) {
+    int b = -1;
+    if(!city_spare || irq_inside_int() || thd_get_current() != city_spare || !slot) return 0;
+    for(uint32_t i = 0; i < hd.chunk_count; i++) if(slot[i].state == 2 && (b < 0 || slot[i].data > slot[b].data)) b = i;
+    if(b < 0) return 0;
+    free(slot[b].data); slot[b].data = NULL; slot[b].state = 0; resident -= dir[b].size; idle_far = -1.0f; city_gave++;
+    return 1;
+}
+
 /* chunks next to "best" in the file that are wanted too; nothing is thrown out for them */
 static void join_reads(int best) {
     join_n = 1; join_list[0] = best;
@@ -3135,6 +3153,12 @@ static int steps_now(int due, float work_ms, float step_ms) {
 }
 
 /* ---------------------------------------------------------------- main */
+static void load_things(int ci) {
+    city_gave = 0; city_spare = thd_get_current();
+    load_tick(); load_traffic(ci); load_tick(); load_people(ci); load_rail(ci);
+    city_spare = NULL;
+    if(city_gave) { printf("CT3DC: %d parts of the city gave room\n", city_gave); fill(cx_own() ? far_dist : 2500.0f, 2000); }
+}
 int main(void) {
     pas_ram = memalign(32, PAS_RAM);
     static const char *city[3] = { "ac", "lv", "sa" };
@@ -3278,7 +3302,7 @@ load_failed:
     crash_stage("game data");
     load_game(ci); if(!have_game && !nscript) load_game(ci);
     if(menus && !have_game) goto load_failed;           /* without the rules the round would never end */
-    load_tick(); load_traffic(ci); load_tick(); load_people(ci); load_rail(ci);
+    load_things(ci);
     if(rp && rp_file) {
         film_n = 0; film_t = -1; head_song = attract || rp_number < 0 ? -1 : ci * 5 + (rp_number > 2 ? 5 : 2); ahead_scenes(); head_song = -1;     /* behind a film the song goes on */
         while(ra_busy() && !due_ok()) { load_tick(); do_sound(NULL, 0, 0); thd_sleep(10); }      /* the first cuts come within seconds */
@@ -3386,7 +3410,7 @@ load_failed:
             else if(cx_now >= 0 && ((cx.state == CX_CLEAR && cx.frames > 180) || (cx.state == CX_FAIL && cx.retry))) {
                 int q = menus ? run_stage_result() : 0;
                 if(q) { stage_dropped = 0; open_stages = q == 1 ? cx_stage(cx_now)->stage + 1 : 0; cx_now = -1; goto new_round; }
-                if(stage_dropped) { stage_dropped = 0; note_frame("LOADING"); load_traffic(ci); load_people(ci); load_rail(ci); }
+                if(stage_dropped) { stage_dropped = 0; note_frame("LOADING"); load_things(ci); }
                 if(menus) { ui_load_file(UI_SET_HUD, "/cd/hud.pak"); pvr_set_bg_color(0.45f, 0.60f, 0.85f); wet_bg = 1; }
                 record_stop(); start_game(seg = 0, cam); drive_song(ci); record_start(); last = timer_us_gettime64(); pad_press(&in); let_go |= 3;       /* the buttons of now, not of before the result */
             }
