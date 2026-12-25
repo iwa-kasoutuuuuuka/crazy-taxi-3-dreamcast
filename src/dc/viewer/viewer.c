@@ -651,6 +651,9 @@ static int make_hole(size_t need, float near) {
     for(int k = from; from >= 0 && k <= to; k++) { int v = list[k]; free(slot[v].data); slot[v].data = NULL; slot[v].state = 0; resident -= dir[v].size; }
     return from >= 0;
 }
+static uint32_t see[32];                                /* chunks a camera sees that are not there: see_from() */
+static int see_only;                                    /* 1 = stream() reads nothing else */
+#define SEEN(i) (see[(i) >> 5] >> ((i) & 31) & 1)
 static int stream(void) {
     static int pending;
     int best = -1, busy = 0;
@@ -661,6 +664,7 @@ static int stream(void) {
     pending = 0;
     for(uint32_t i = 0; i < hd.chunk_count; i++) {
         if(slot[i].state == 0) {
+            if(see_only && !SEEN(i)) continue;
             /* most are far away: no square root for them */
             float ax = fabsf(eye[0] - dir[i].origin[0]) - dir[i].half[0] - far_dist, az = fabsf(eye[2] - dir[i].origin[2]) - dir[i].half[2] - far_dist;
             if(az > ax) ax = az;
@@ -675,7 +679,7 @@ static int stream(void) {
         else if(slot[i].state == 3) { free(slot[i].data); slot[i].data = NULL; slot[i].state = 0; resident -= dir[i].size; failed_reads++; busy = 1; }
         else if(slot[i].state == 1) busy = 1;
     }
-    if(best < 0 && !busy) { idle_x = eye[0]; idle_z = eye[2]; idle_free = room - 2.0f; idle_far = far_dist; }      /* 2: rounding */
+    if(best < 0 && !busy && !see_only) { idle_x = eye[0]; idle_z = eye[2]; idle_free = room - 2.0f; idle_far = far_dist; }      /* 2: rounding */
     if(best < 0 || io_chunk >= 0) return pending;
     int holes = 0;
     while(resident + dir[best].size > RAM_BUDGET || !(slot[best].data = memalign(32, dir[best].size))) {
@@ -696,6 +700,8 @@ static int stream(void) {
 }
 
 static void fill(float dist, int tries);
+static int in_lv;                                       /* the city that is there is GLITTER OASIS */
+#define FILL_VIEW_US 150000                             /* a card without a word in RAM reads 0.5 MB in this time */
 /* fill the surroundings of the start point before the first frame */
 static void preload(void) {
     for(int i = 0; i < 3; i++) { eye[i] = path[0][i]; fwd[i] = path[1][i] - path[0][i]; }
@@ -714,6 +720,35 @@ static void fill(float dist, int tries) {               /* waits until everythin
     }
     if(still) printf("CT3DC: no memory for all of the streets\n");
     far_dist = full;
+}
+static const void *see_ask(int i) { if(slot[i].state != 2 && zone_shows(i, dir[i].origin[1]) && (pvs_shown(i) || zone_kept(i))) see[i >> 5] |= 1u << (i & 31); return NULL; }
+static float city_far(void) {                           /* how far one looks from eye[]. In the outer part of LV the original sees further than in town (0x2C100, docs/LOOK.md) */
+    if(!in_lv) return hd.draw_distance;
+    float dx = eye[0] + 165.0f, dz = eye[2] + 3015.0f, d = fsqrt(dx * dx + dz * dz);
+    return d < 5000.0f ? 4000.0f : d < 7000.0f ? d - 1000.0f : 6000.0f;
+}
+/* what the camera eye[], fwd[], roll sees and is not there, is added to see[]. As the drawing does it, which begins anew after this */
+static void see_from(float roll, float deg) {
+    const float up[3] = { 0, 1, 0 }, s = fsin(roll), c = fcos(roll), far = city_far();
+    float r[3], u[3], a[3], b[3];
+    cross(fwd, up, r); norm(r); cross(r, fwd, u);
+    for(int i = 0; i < 3; i++) { a[i] = r[i] * c - u[i] * s; b[i] = r[i] * s + u[i] * c; }
+    pvs_at(zones_at(eye) < 0 ? NULL : eye); cd_view_angle(deg);
+    cd_begin(eye, fwd, a, b, far); cd_collect(dir, (int)hd.chunk_count, see_ask);
+}
+/* a cut, after fill(): also what is farther away, but only what is in the picture.  The old picture stays meanwhile; mostly ahead_scenes() has asked for it in time and it is in RAM */
+static void fill_view(float roll, float deg) {
+    uint64_t t = timer_us_gettime64(), us = 0;
+    int n = 0, left = 0;
+    if(cx_own() || hd.chunk_count > 1024) return;
+    memset(see, 0, sizeof(see)); see_from(roll, deg);
+    for(uint32_t i = 0; i < hd.chunk_count; i++) n += SEEN(i);
+    if(!n) return;
+    const float full = far_dist;
+    far_dist = city_far(); see_only = 1; idle_far = -1.0f;
+    while((left = stream()) || io_chunk >= 0) { if((us = timer_us_gettime64() - t) > FILL_VIEW_US) break; do_sound(NULL, 0, 0); thd_sleep(1); }
+    see_only = 0; far_dist = full;
+    printf("CT3DC: a cut, %d parts in the picture were not there, %d left after %d ms\n", n, left, (int)(us / 1000));
 }
 static void city_back(float dist) {                     /* reads again what city_give() gave */
     city_spare = NULL;
@@ -2686,6 +2721,21 @@ static void ahead_customer(const RpyCar *c) {           /* as pass_replay */
 #else
 static int due_ok(void) { return ndue == 0; }
 #endif
+/* into see[]: what the camera of the scene q stands in sees at its beginning, and on a line also a second later */
+static void see_scene(RpyPlay *q, const RpyBlock *b) {
+    RpyCam k = rcam;
+    RpyCar c;
+    float e[3], f[3], at[3], ro, deg;
+    memcpy(e, eye, 12); memcpy(f, fwd, 12);
+    rpyCamInit(&k, 1); rpySeek(q, (float)b->tick, &c); rpyCamScene(&k, q);
+    for(int i = 0; i < (b->cam == RPC_PATH ? 3 : 1) && b->cam != RPC_CHASE; i++) {
+        if(i) rpySeek(q, (float)b->tick + 30.0f * (float)i, &c);
+        drive_replay_camera(&k, &c, q, eye, at, &ro, &deg);
+        for(int j = 0; j < 3; j++) fwd[j] = at[j] - eye[j];
+        norm(fwd); see_from(ro, deg);
+    }
+    memcpy(eye, e, 12); memcpy(fwd, f, 12);
+}
 static int ending_wait(void);                           /* steps until the first scene of an ending */
 static void ahead_scenes(void) {
 #ifndef CT3_HOST
@@ -2721,13 +2771,14 @@ static void ahead_scenes(void) {
             play.ride = ride; play.driver = driver;
         }
         ahead_customer(&c);
+        memset(see, 0, sizeof(see)); see_scene(&q, b);
         for(uint32_t k = 0; k <= hd.chunk_count; k++) {                         /* in file order, and what join_reads would read in one go as one piece */
             const ctpk_dir_t *d = k < hd.chunk_count ? &dir[by_pos[k]] : NULL;
             if(d) {
                 float dx = fabsf(at[0] - d->origin[0]) - d->half[0], dz = fabsf(at[2] - d->origin[2]) - d->half[2];
                 if(dx < 0) dx = 0;
                 if(dz < 0) dz = 0;
-                if(slot[by_pos[k]].state != 0 || dx * dx + dz * dz >= r * r) continue;
+                if(slot[by_pos[k]].state != 0 || (dx * dx + dz * dz >= r * r && !(by_pos[k] < 1024 && SEEN(by_pos[k])))) continue;
             }
             if(to && (!d || d->offset > to + JOIN_GAP)) { ra_want(city[play.city % 3], from, to - from, RA_SCENE); to = 0; }
             if(!d) break;
@@ -3333,6 +3384,7 @@ bench:
     crash_stage("city data");
     if(cx_now >= 0 && !cx_own()) ci = cx_stage(cx_now)->city;
     const char *place = cx_now >= 0 ? cx_stage(cx_now)->file : city[ci];
+    in_lv = ci == 1;
     load_tick(); int have_city = 0, have_col = 0;
     for(int k = 0; k < 2 && !have_col; k++) { have_city = load_city(place); have_col = have_city && load_collision(place); if(!have_col) printf("CT3DC: load failed\n"); }
     if(menus && (!have_col || !have_car)) {
@@ -3607,7 +3659,7 @@ load_failed:
             cd_view_angle(fov);
             for(int i = 0; i < 3; i++) fwd[i] = r[0][i] - eye[i];
             norm(fwd);
-            if(cut) { fill(1500.0f, 200); ahead_scenes(); last = timer_us_gettime64(); fresh = FRESH; }        /* another place: at most a second */
+            if(cut) { fill(1500.0f, 200); fill_view(roll, fov); ahead_scenes(); cd_view_angle(fov); last = timer_us_gettime64(); fresh = FRESH; }        /* another place: at most a second */
         }
         else if(mode == 2) {
             float v = (in.rtrig - in.ltrig) * (1200.0f / 255.0f) * dt;
@@ -3646,13 +3698,9 @@ load_failed:
         /* the processor.  A limit of 16.7 ms: from 15.2 on (smoothed, single slow pictures do not count) the far edge comes nearer, thin 0..1, to the 3000 that the vertex limit below
            allows itself as well.  Only if that is not enough, thin 1..2, on to 2600.  Under 14 ms it goes back, 4 s for each: far slower than it came, so that nothing flickers */
         if(diag_test) { thin = 0; cd_detail_far = 900.0f; } else if(work_ms > 15.2f) { if(thin < 1.0f || work_ms > 15.4f) thin = thin < 1.95f ? thin + 0.05f : 2.0f; } else if(work_ms < 14.0f && thin > 0) { thin -= pic_steps * (1.0f / 240.0f); if(thin < 0) thin = 0; }
-        if(mode == 0 && !cx_own()) {                    /* how far to look. In the outer part of LV the original sees further than in town (0x2C100, docs/LOOK.md) */
+        if(mode == 0 && !cx_own()) {                    /* how far to look */
             static float room = 6000.0f;                /* gets smaller while the vertex buffer is nearly full, so that nothing is left out */
-            float want = hd.draw_distance;
-            if(ci == 1) {
-                float dx = eye[0] + 165.0f, dz = eye[2] + 3015.0f, d = fsqrt(dx * dx + dz * dz);
-                want = d < 5000.0f ? 4000.0f : d < 7000.0f ? d - 1000.0f : 6000.0f;
-            }
+            const float want = city_far();
             if(sent > ROOM_LESS) { room = (room < want ? room : want) - 150.0f; if(room < 3000.0f) room = 3000.0f; } else if(sent < ROOM_MORE && room < 6000.0f) room += 15.0f * pic_steps;
             far_dist = room < want ? room : want;
             if(far_dist > 3000.0f) far_dist -= (far_dist - 3000.0f) * (thin < 1.0f ? thin : 1.0f);
