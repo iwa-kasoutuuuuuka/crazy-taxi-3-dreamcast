@@ -622,6 +622,31 @@ static void join_reads(int best) {
         }
 }
 
+/* No piece of memory is large enough although much is free (WEST COAST: 0.8 MB in 320 pieces, the largest 68 to 97 KB, for a chunk of 117 KB).
+   The farthest ones one after another make a hole only by luck, after 33 to 71 of them: here the fewest bytes that lie side by side and are all farther away */
+static int make_hole(size_t need, float near) {
+    static uint16_t list[1024];                         /* by address */
+    int n = 0, from = -1, to = -1;
+    size_t least = ~(size_t)0;
+    for(uint32_t i = 0; i < hd.chunk_count && n < 1024; i++) {
+        if(slot[i].state != 2 || chunk_dist(i) <= near) continue;
+        int k = n++;
+        for(; k > 0 && (uintptr_t)slot[list[k - 1]].data > (uintptr_t)slot[i].data; k--) list[k] = list[k - 1];
+        list[k] = i;
+    }
+    for(int a = 0; a < n; a++) {
+        uintptr_t start = (uintptr_t)slot[list[a]].data, end = start;
+        size_t sum = 0;
+        for(int b = a; b < n && (uintptr_t)slot[list[b]].data <= end + 64; b++) {      /* 64: what memalign leaves between two */
+            end = (uintptr_t)slot[list[b]].data + dir[list[b]].size; sum += dir[list[b]].size;
+            if(end - start < need + 64) continue;
+            if(sum < least) { least = sum; from = a; to = b; }
+            break;
+        }
+    }
+    for(int k = from; from >= 0 && k <= to; k++) { int v = list[k]; free(slot[v].data); slot[v].data = NULL; slot[v].state = 0; resident -= dir[v].size; }
+    return from >= 0;
+}
 static int stream(void) {
     static int pending;
     int best = -1, busy = 0;
@@ -648,7 +673,9 @@ static int stream(void) {
     }
     if(best < 0 && !busy) { idle_x = eye[0]; idle_z = eye[2]; idle_free = room - 2.0f; idle_far = far_dist; }      /* 2: rounding */
     if(best < 0 || io_chunk >= 0) return pending;
+    int holes = 0;
     while(resident + dir[best].size > RAM_BUDGET || !(slot[best].data = memalign(32, dir[best].size))) {
+        if(resident + dir[best].size <= RAM_BUDGET && !holes++ && make_hole(dir[best].size, bd)) continue;
         int v = -1;
         float vd = bd;
         for(uint32_t i = 0; i < hd.chunk_count; i++)
