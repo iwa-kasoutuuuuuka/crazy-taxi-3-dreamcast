@@ -502,7 +502,7 @@ uint32_t hud_arrow_color(float dist, float rgb[3]) {            /* 0x59180、色
 }
 /* 物体164 を (0, .65, -1) に置く。光 0x5C3E0 はカメラに付いている: 向き (-.15, -.4, -.5)、環境 .8、拡散 .9。物体の環境色は .498 (元の色に掛ける: 0xA4899) */
 static void draw_arrow(const hud_state_t *s) {
-    float rgb[3] = { s->arrow_rgb[0], s->arrow_rgb[1], s->arrow_rgb[2] }, k = s->arrow_scale, a = (float)((s->arrow_yaw + 0x8000) & 0xffff) * TURN /* the model points at the viewer */, c = fcos(a), n = fsin(a); int i, j;
+    float rgb[3] = { s->arrow_rgb[0], s->arrow_rgb[1], s->arrow_rgb[2] }, k = s->arrow_scale, a = (float)(s->arrow_yaw & 0xffff) * TURN /* the tip of the model is at -z, away from the viewer (0x59180: no half turn) */, c = fcos(a), n = fsin(a); int i, j;
     if(rgb[0] + rgb[1] + rgb[2] <= 0) hud_arrow_color(s->ndest > 0 ? s->dist[0] : 1e9f, rgb);
     if(!(k > 0) || k > 8) k = s->ndest > 0 && s->dist[0] < 1800 ? 3.8f + fsin(H.pulse) : 2.8f;
     if(!begin_poly(0, 0, 3, 1)) return;
