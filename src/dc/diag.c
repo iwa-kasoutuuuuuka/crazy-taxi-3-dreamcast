@@ -961,7 +961,7 @@ static void pages(int only) {                           /* only: after the bench
             else {
                 put(0, YELLOW, "%s %d/%d  %s", p0 == 0 ? (benched ? "BENCHMARK" : "RESULT") : p0 < 4 ? "SLOWEST" : p0 == 4 ? "BOOT" : "LOG", no + 1, count, build);
                 if(p0 == 0) page_result(); else if(p0 < 4) page_worst((p0 - 1) * 8); else if(p0 == 4) page_boot(); else log_rows(1, (p0 - TOP_PAGES) * LOGROWS, LOGROWS);
-                put(17, GREY, page ? "PHOTO PLEASE.  LEFT/RIGHT: PAGE  B: BACK" : "PHOTO PLEASE.  RIGHT: QR CODES  B: BACK");
+                put(17, GREY, page ? "PHOTO PLEASE.  LEFT/RIGHT: PAGE  B: BACK" : mem ? "PHOTO PLEASE.  RIGHT: MEMORY, QR CODES  B: BACK" : "PHOTO PLEASE.  RIGHT: QR CODES  B: BACK");
             }
         }
         page = all;

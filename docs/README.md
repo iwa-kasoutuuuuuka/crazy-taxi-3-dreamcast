@@ -686,7 +686,7 @@ PY=<Pythonの場所> bash tools/setup/build_cd.sh build/disc/ct3cd_new/ct3cd.cdi
 | データの形式 | [FORMATS](FORMATS.md)、[GAMEDATA](GAMEDATA.md)、[DCPACK](DCPACK.md)、[COL2](COL2.md) |
 | 運転 | [PHYSICS](PHYSICS.md)、[HIT](HIT.md)、[CAMERA](CAMERA.md)、[TRAFFIC](TRAFFIC.md)、[RAIL](RAIL.md) |
 | 絵 | [RENDER](RENDER.md)、[LOOK](LOOK.md)、[SCENERY](SCENERY.md)、[LOOK2](LOOK2.md)、[GPU](GPU.md)、[FX](FX.md)、[PVR_NOTES](PVR_NOTES.md)、[DCSPLAT](DCSPLAT.md) |
-| 速さと実機対策 | [SPEED](SPEED.md)、[LOAD](LOAD.md)、[THREADS](THREADS.md)、[HWMODEL](HWMODEL.md)、[HARDWARE](HARDWARE.md)、[HWSAFE](HWSAFE.md) |
+| 速さと実機対策 | [SPEED](SPEED.md)、[LOAD](LOAD.md)、[THREADS](THREADS.md)、[HWMODEL](HWMODEL.md)、[HARDWARE](HARDWARE.md)、[HWSAFE](HWSAFE.md)、[MEMORY](MEMORY.md) |
 | 人と物 | [CHARS](CHARS.md)、[MOTION](MOTION.md)、[PEDS](PEDS.md)、[PASSENGER](PASSENGER.md)、[DETAIL](DETAIL.md)、[CARS12](CARS12.md) |
 | 遊びの規則 | [GAME](GAME.md)、[MODES](MODES.md)、[DEST](DEST.md)、[CRAZYX](CRAZYX.md)、[CRAZYX2](CRAZYX2.md)、[ENDING](ENDING.md)、[REPLAY](REPLAY.md)、[REPLAY2](REPLAY2.md) |
 | 画面と設定 | [UI](UI.md)、[OPTIONS](OPTIONS.md)、[MISC](MISC.md)、[SMALL](SMALL.md)、[SMALL2](SMALL2.md) |
