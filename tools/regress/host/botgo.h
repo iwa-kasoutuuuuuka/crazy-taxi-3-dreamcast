@@ -13,14 +13,21 @@ static int botgo_set(const char *s) {
 static int bot_set(const char *s) { return botgo_set(s); }
 #define bot_round(i, o, w) ((void)0)
 #endif
+#ifdef AGAIN
+#define ROUND_BEGINS() (memset(bot_was, 0, sizeof bot_was), bot_n = bot_t = bot_ask = 0, ag_open())
+static float bot_was[3];
+#else
+#define ROUND_BEGINS() ((void)0)
+#endif
 void __real_drive_start(int, const float *, const float *);
-void __wrap_drive_start(int car, const float *p, const float *a) { bot_car = car; memcpy(bot_ahead, a, 12); __real_drive_start(car, p, a); }
+void __wrap_drive_start(int car, const float *p, const float *a) { bot_car = car; memcpy(bot_ahead, a, 12); ROUND_BEGINS(); __real_drive_start(car, p, a); }
 /* before the next step of the car: 1 = it was put somewhere */
 static int bot_jump(void) { if(!bot_ask) return 0; bot_ask = 0; bot_t = 0; __real_drive_start(bot_car, bot_to, bot_ahead); return !bot_quiet; }
 /* the first place around p with level ground under the whole car; asked for the same p again: the next one */
+static float bot_was[3]; static int bot_nth;
 static void bot_go(const char *w, const float *p) {
-    static float was[3]; static int nth; float y, q; int k = 0, left;
-    nth = memcmp(was, p, 12) ? 0 : nth + 1; memcpy(was, p, 12); left = nth; memcpy(bot_to, p, 12);
+    float y, q; int k = 0, left;
+    bot_nth = memcmp(bot_was, p, 12) ? 0 : bot_nth + 1; memcpy(bot_was, p, 12); left = bot_nth; memcpy(bot_to, p, 12);
     for(k = 0; k < 41; k++) {
         float r = (float)((k + 7) / 8) * 18, t = (float)(k & 7) * .7854f, x = p[0] + r * sinf(t), z = p[2] + r * cosf(t); int ok = drive_ground(x, p[1] + 5, z, &y) && fabsf(y - p[1]) < 35;
         for(int i = 0; ok && i < 4; i++) ok = drive_ground(x + (i & 1 ? 18 : -18), y + 5, z + (i & 2 ? 18 : -18), &q) && fabsf(q - y) < 4;
