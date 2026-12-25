@@ -2935,7 +2935,7 @@ static void result_sound(const result_t *r) {           /* what this step asks f
 static void run_result(int total, int served, int rank) {
     ProgResult pr = { 0 };
     if(play.quick) { total = 250000 + auto_round * 1000; printf("RESULT test amount\n"); }      /* the short test rounds earn nothing: something to put on the memory card */
-    prog_arcade(play.city, prog_rule(play.minutes, play.another), total, play.place, RIDE_IS(play.ride) ? play.ride - 11 : 0, &pr);
+    prog_arcade(play.city, prog_rule(play.minutes, play.another), total, play.place, RIDE_IS(play.ride) ? play.ride - 11 : 0, &pr); progress(1);      /* the card is written while the pictures load */
     static const uint8_t place[12] = { 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3 };         /* original driver number -> place in the menu */
     result_t r = { .total = total, .customers = served, .cls = rank, .ranking = pr.top100, .driver = place[play.driver % 12], .timed = play.minutes != 0 };
     crash_stage("result");

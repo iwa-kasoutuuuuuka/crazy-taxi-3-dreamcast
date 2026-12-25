@@ -12,13 +12,13 @@ enum { PROG_SLOTS = 8 };                                          /* 0..7 = A1 A
 typedef enum {
     PROG_LOADING,                                                 /* 起動時の読込中。設定は既定値 */
     PROG_OK,                                                      /* slot に自動保存する */
-    PROG_NOCARD,                                                  /* メモリーカードがない。保存なしで続ける */
+    PROG_NOCARD,                                                  /* メモリーカードがない。保存なしで続ける。見えるようになったら自動で読む */
     PROG_REMOVED,                                                 /* 使っていたカードが抜かれた。同じ内容のカードが戻れば自動で続ける */
-    PROG_FULL,                                                    /* 空きが足りない (はじめは 8 ブロック要る) */
+    PROG_FULL,                                                    /* 空きが足りない (はじめは 8 ブロック要る)。次の変更か、リプレイを消した後にもう一度試す */
     PROG_BROKEN,                                                  /* セーブが壊れている。確認なしには上書きしない */
     PROG_NEWER,                                                   /* 新しい版のセーブ。上書きしない */
     PROG_OTHER,                                                   /* 別の内容のセーブが入ったカードに替わった。確認なしには上書きしない */
-    PROG_IO                                                       /* 読み書きに失敗した */
+    PROG_IO                                                       /* 読み書きに失敗した。間をあけて試し続ける */
 } ProgState;
 enum { PROG_EV_LOADED = 1, PROG_EV_SAVED = 2, PROG_EV_FAILED = 4, PROG_EV_SCANNED = 8 };   /* LOADED の時は音量などを設定し直す */
 int  prog_start(void);                                            /* 既定値にして、スレッドを作り、全スロットからの読込を始める。1=成功 (0 でも保存なしで遊べる) */
@@ -35,7 +35,12 @@ int  prog_dirty(void);                                            /* 保存し�
 int  prog_call(void (*fn)(void *arg), void *arg);                 /* カードを触る別の仕事(リプレイ)を同じスレッドで1つ実行する。1 = 受け付けた。その間、自動保存は待つ */
 const uint16_t *prog_icon(const uint8_t **icon);                  /* カードの絵: 色表16個と、4bpp 512バイト */
 const char *prog_slot_name(int slot);                             /* "A1" など */
-const char *prog_notice(void);                                    /* 画面に出す文。NULL = なし */
+const char *prog_notice(void);                                    /* 画面に出す文。NULL = なし。知らせは、呼ばれている (= 画面に出ている) 間だけ時間が減る */
+/* 電源を入れてからの様子。SAVE & LOAD の画面の下の1行 */
+typedef struct { unsigned bad_read, bad_write, silent; int last; } ProgIo;                /* card_io.c: 失敗した読み書きの回数 (やり直しで直った分も)、返事が無かった回数、最後の断りの返事 (MAPLE_RESPONSE_*) */
+typedef struct { int looks, load, store, loads, saves, fails; } ProgDiag;                 /* カードを探した回数、最後の読込と保存の結果 (SaveVmu、-1 = まだ)、成功した読込と保存、失敗した保存 */
+const ProgDiag *prog_diag(void);
+const char *prog_diag_text(void);
 
 /* ---- SAVE & LOAD 画面用 */
 typedef struct { int known, present, free_blocks; SaveVmu st; int same; } ProgSlot;     /* known=0 は調べている最中。same = 使用中のセーブと同じ中身 */
