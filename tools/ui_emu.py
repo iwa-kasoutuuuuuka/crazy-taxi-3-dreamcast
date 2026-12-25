@@ -12,7 +12,7 @@ MGRS = {"g": (0x2bb2f8, "gSprites", 0x1dd3f0), "game": (0x2bb2a4, "gameSprites",
         "menu": (0x2bb2d8, "mSprites", 0x1d6440), "sel": (0x2bb2bc, "sSprites", 0x1ddeb0), "text": (0x2bb29c, "tSprites", 0x1e6d40), "font": (0x2bb298, "pfont", 0x1d2798)}
 B = 0x900000; MB = 0x880000; TB = 0x890000; OBJ = 0x8a0000; OSZ = 0x100
 img = {}; free = []; order = []; cur = {}; log = []
-class St: view = None; world = None; proj = None; uv = None; mat = None
+class St: view = None; world = None; proj = None; uv = None; mat = None; light = None
 def art(name, sub="Sprites"):
     k = sub + name
     if k not in img:
@@ -20,6 +20,7 @@ def art(name, sub="Sprites"):
     return img[k]
 def mgr(i, key, over=None):
     g, name, tab = MGRS[key]; name, tab = over or (name, tab); m = MB + 0x100 * i; arr = B + 0x20000 * i; t = TB + 0x1000 * i; im = art(name); mem[m:m+0x100] = bytes(0x100)
+    S4(m + 0x38, 0x302); S4(m + 0x3c, 0x303); S4(m + 0x40, 0x8006)      # 0xab9f7: 始めの混ぜ方
     S4(g, m); S4(m, arr); S4(m + 4, 0); S4(m + 8, 1500); S4(m + 0xc, t); S4(m + 0x10, len(im)); S4(m + 0x14, len(im)); cur[key] = (m, arr, name)
     for q in range(4): S4(m + 0x18 + 4*q, 0xffffffff)
     SF(m + 0x28, 1.0); SF(m + 0x2c, 1.0)
@@ -35,7 +36,7 @@ def h_mat(a): St.mat = (up("<17f", mem[a(1):a(1)+68]), a(2)); return 8
 def h_uv(a): St.uv = mtx(a(4)); return 16
 def rec(n, al):
     def f(a):
-        log.append(dict(id=a(1), world=St.world.copy(), view=St.view.copy(), proj=St.proj, alpha=a(3) if al else 255, uv=St.uv, mat=St.mat, seq=sum(L4(cur[k][0] + 4) for k in cur))); St.uv = None; return n
+        log.append(dict(id=a(1), world=St.world.copy(), view=St.view.copy(), proj=St.proj, alpha=a(3) if al else 255, uv=St.uv, mat=St.mat, light=St.light, seq=sum(L4(cur[k][0] + 4) for k in cur))); St.uv = None; return n
     return f
 def h_malloc(a): return 4
 def h_new(a):
@@ -68,7 +69,7 @@ LN = []
 def h_line(a): LN.append((up("<3f", mem[a(1):a(1)+12]), up("<3f", mem[a(2):a(2)+12]), a(3), up("<f", pk("<I", a(4)))[0])); return 16
 nul = lambda n: lambda a: n
 hooks.update({0xe4bb9: h_mul, 0xa6f90: h_view, 0xa6fe0: nul(0), 0xa79a0: h_world, 0xa7430: h_proj, 0xa4480: h_mat, 0xa44b0: lambda a: setattr(St, "mat", None) or 0, 0xab0f0: h_uv,
-              0xa5640: rec(8, 0), 0xa5690: rec(12, 1), 0xa5600: lambda a: r.__setitem__(0, 0x100) or 4, 0xa46e0: nul(0), 0x5c3e0: nul(0), 0x5c380: nul(0), 0x15680: nul(0), 0x15650: nul(0),
+              0xa5640: rec(8, 0), 0xa5690: rec(12, 1), 0xa5600: lambda a: r.__setitem__(0, 0x100) or 4, 0xa46e0: nul(0), 0x5c3e0: lambda a: setattr(St, "light", "camera") or 0, 0x5c380: lambda a: setattr(St, "light", None) or 0, 0x15680: nul(0), 0x15650: nul(0),
               0x88720: h_new, 0x88860: h_del, 0x82330: nul(0), 0x96ad0: nul(0), 0xe5b51: h_sprintf, 0xe5d60: h_strchr, 0xe5e24: h_pow, 0xe60f6: h_modf, 0xe58b9: h_floor, 0xe581f: h_rand,
               0xa8840: h_line, 0x5ae30: lambda a: r.__setitem__(0, 1) or 0, 0xa2a20: nul(12), 0xa0c80: nul(12), 0x10640c: nul(4), 0xc5fb0: nul(0), 0x4d620: nul(0)})
 def start(game=True):
@@ -88,7 +89,9 @@ def flush():
         S4(m + 4, 0)
     L = log[:]; log.clear(); return S, L
 # ---- 絵にする(PCの確認用。3Dは三角形を1枚ずつ塗る)
-def tri(fb, zb, P, U, tex, C, A):
+def factor(k, s, a, d):                 # 0x40344/0x40348 の値。s, d = 色、a = 絵の濃さ
+    return {0: 0.0, 1: 1.0, 0x300: s, 0x301: 1 - s, 0x302: a, 0x303: 1 - a, 0x306: d, 0x307: 1 - d}[k]
+def tri(fb, zb, P, U, tex, C, A, spec=None, blend=(0x8006, 0x302, 0x303), over=None):      # blend = (式 0x40350, 元の係数, 先の係数)
     """P: 画面xyと1/z(3,3), U: uv(3,2) か None, C: rgb(3,3) 0..1, A: alpha"""
     x0, y0 = np.floor(P[:, :2].min(0)).astype(int); x1, y1 = np.ceil(P[:, :2].max(0)).astype(int); H, W = zb.shape
     x0, y0, x1, y1 = max(x0, 0), max(y0, 0), min(x1, W - 1), min(y1, H - 1)
@@ -101,32 +104,44 @@ def tri(fb, zb, P, U, tex, C, A):
     if not ok.any(): return
     w = np.stack([a * P[0, 2], b * P[1, 2], c * P[2, 2]], -1) / iz[..., None]; rgb = w @ C; al = np.full(iz.shape, A, float)
     if U is not None and tex is not None:
-        uv = w @ U; h, ww = tex.shape[:2]; t = tex[(np.floor(uv[..., 1] * h).astype(int)) % h, np.floor(uv[..., 0] * ww).astype(int) % ww] / 255.0; rgb = rgb * t[..., :3]; al = al * t[..., 3]
-    ok &= al > 0.02; f = fb[y0:y1+1, x0:x1+1]; aa = np.where(ok, al, 0)[..., None]; f[..., :3] = f[..., :3] * (1 - aa) + np.clip(rgb, 0, 1) * aa; f[..., 3:] = 1 - (1 - f[..., 3:]) * (1 - aa); z[ok] = iz[ok]
+        uv = w @ U; h, ww = tex.shape[:2]; tu, tv = uv[..., 0] * ww - .5, uv[..., 1] * h - .5; iu, iv = np.floor(tu).astype(int), np.floor(tv).astype(int); fu, fv = (tu - iu)[..., None], (tv - iv)[..., None]; g = lambda y, x: tex[y % h, x % ww].astype(float)
+        t = ((g(iv, iu) * (1 - fu) + g(iv, iu + 1) * fu) * (1 - fv) + (g(iv + 1, iu) * (1 - fu) + g(iv + 1, iu + 1) * fu) * fv) / 255.0; rgb = rgb * t[..., :3]; al = al * t[..., 3]
+    ok &= al > 0.02; f = fb[y0:y1+1, x0:x1+1]; aa = np.where(ok, al, 0)[..., None]
+    if over is not None: q = w @ over[0]; g2 = over[1]; h, ww = g2.shape[:2]; o2 = g2[np.floor(q[..., 1] * h).astype(int) % h, np.floor(q[..., 0] * ww).astype(int) % ww] / 255.0; rgb = o2[..., :3] + rgb * (1 - o2[..., 3:])      # 2枚目の絵: 0x20 -> D3DTOP 0x10 (0xaabd9) = 前乗算の絵の濃さで重ねる
+    if spec is not None: rgb = np.clip(rgb, 0, 1) + w @ spec
+    s, d = np.clip(rgb, 0, 1), f[..., :3]; x, y = s * factor(blend[1], s, aa, d), d * factor(blend[2], s, aa, d); q = {0x8006: x + y, 0x800a: x - y, 0x800b: y - x, 0x8007: np.minimum(s, d), 0x8008: np.maximum(s, d)}[blend[0]]
+    f[..., :3] = np.where(ok[..., None], np.clip(q, 0, 1), d); f[..., 3:] = 1 - (1 - f[..., 3:]) * (1 - aa); z[ok] = iz[ok]
 BK = {}
 def bank(n):
     if n not in BK: BK[n] = gxmd.parse(open(os.path.join(MED, f"bank{n}.mdl"), "rb").read())
     return BK[n]
+CAMERA_LIGHT = (.8, .9, .8, (.2281, .6083, .7603))      # 0x5c3e0 (値 0x1cc064): 環境、拡散、鏡面、光へ向かう向き (カメラの向きの空間)
 def draw3d(fb, zb, o, bk="00", S=1):  # 射影行列(0xa9e60)は [3][3]=1 のまま: w = 1 - z
+    """元の描き方 (0xa4710): 絵の番号の語の 0x400 = 周りの映り込み。0x30000 (0xf3e6d: NV2A の 0x8512) = 反射した向き u - 2n(n・u)、u = 目 (カメラの空間の原点) から頂点へ。a6f90 の行列で絵の座標にする。
+    tag 2 = 光を受ける (材質 = hdr 11 拡散、12 環境、13 鏡面、10 鋭さ。0xa4480 の色は 旗4 = 拡散、旗2 = 環境 に掛かる)、受けない時は頂点の色"""
     vb, ob, _ = bank(bk); tx = art("bank" + bk, ""); M = o["world"]; f = 320 * S / math.tan(math.radians(o["proj"][0]) / 2); q = ob[o["id"]]
     for m in q["meshes"]:
         v = vb[m["vb"]]; p = gxmd.field(v, "pos").astype(float) @ M[:3, :3] + M[3, :3]; n = gxmd.field(v, "nrm") @ M[:3, :3]; n /= np.maximum(np.linalg.norm(n, axis=1), 1e-9)[:, None]
         uv = gxmd.field(v, "uv0").astype(float) if "uv0" in v["off"] else None; tex = tx[m["tex"][0]] if m["tex"] else None
-        env = tex is not None and uv is None or (m["tex"] == [0])
-        if env: nv = gxmd.field(v, "nrm") @ (M[:3, :3] @ o["view"][:3, :3]); nv /= np.maximum(np.linalg.norm(nv, axis=1), 1e-9)[:, None]; uv = nv[:, :2] * .5 + .5  # 0x2bb240 = 環境マップ用の行列
-        if o["uv"] is not None and uv is not None: uv = uv @ o["uv"][:2, :2] + o["uv"][2, :2]
-        d = [(m["diffuse"] >> s & 255) / 255 for s in (24, 16, 8)] if True else 0; em = [(m["hdr"][14] >> s & 255) / 255 for s in (24, 16, 8)]
-        if o["mat"]: col = np.tile(np.array(o["mat"][0][:3]), (len(p), 1)) * (.35 + .65 * np.clip(n @ np.array([.3, .8, -.5]), 0, 1))[:, None]
-        else: col = np.array(em) + np.array(d) * (.4 + .6 * np.clip(n @ np.array([.3, .7, -.6]), 0, 1))[:, None]
-        if "col" in v["off"] and m["tag"] & 0x10: c = gxmd.field(v, "col"); col = np.maximum(col, c[:, [2, 1, 0]] / 255)
+        env = bool(m["stages"]) and m["stages"][0] >> 30 & 1 and m["stages"][0] >> 31; eye = p / np.maximum(np.linalg.norm(p, axis=1), 1e-9)[:, None]
+        if env: q3 = eye - 2 * n * (eye * n).sum(1)[:, None]; uv = q3 @ o["view"][:3, :2] + o["view"][3, :2]
+        elif o["uv"] is not None and uv is not None: uv = uv @ o["uv"][:2, :2] + o["uv"][2, :2]
+        spec = None; rgbf = lambda c: np.array([(c >> s & 255) / 255 for s in (24, 16, 8)])
+        if m["tag"] & 2:
+            A, D, X, L = o.get("light") if isinstance(o.get("light"), tuple) else CAMERA_LIGHT; dif, amb = rgbf(m["hdr"][11]), rgbf(m["hdr"][12]); mt = o["mat"]
+            if mt: dif = dif * (mt[0][:3] if mt[1] & 4 else 1); amb = amb * (mt[0][4:7] if mt[1] & 2 else 1)
+            col = amb * A + dif * D * np.maximum(n @ np.array(L), 0)[:, None]
+            if m["tag"] & 8: h = np.array(L) - eye; h /= np.linalg.norm(h, axis=1)[:, None]; e = up("<f", struct.pack("<I", m["hdr"][10]))[0] * .5; spec = rgbf(m["hdr"][13]) * X * (np.maximum((n * h).sum(1), 0) ** e * (n @ np.array(L) > 0))[:, None]
+        elif "col" in v["off"] and m["tag"] & 0x10: col = gxmd.field(v, "col")[:, [2, 1, 0]] / 255
+        else: col = np.ones((len(p), 3))
         z = np.maximum(1 - p[:, 2], .01); P = np.stack([320 * S + f * p[:, 0] / z, 240 * S - f * p[:, 1] / z, 1 / z], 1)
-        for t in gxmd.tris(m): tri(fb, zb, P[t], uv[t] if uv is not None else None, tex, np.clip(col[t], 0, 1), o["alpha"] / 255)
+        for t in gxmd.tris(m): tri(fb, zb, P[t], uv[t] if uv is not None else None, tex, np.clip(col[t], 0, 1), o["alpha"] / 255, None if spec is None else spec[t], over=(gxmd.field(v, "uv1").astype(float)[t], tx[m["tex"][1]]) if len(m["tex"]) > 1 and m["stages"][7] & 0xfff == 0x20 else None)
 def draw2d(fb, s, tex=None, S=1):
     a = tex if tex is not None else art(s["art"])[s["i"]]
     t = s["ang"] * math.pi / 32768; c, n = math.cos(t), math.sin(t); w, h = s["w"], s["h"]
-    P = np.array([[0, 0], [w * c, w * n], [-h * n, h * c], [w * c - h * n, w * n + h * c]]) + [s["x"], s["y"]]; u0, v0, u1, v1 = s["uv"]
-    U = np.array([[u0, v0], [u1, v0], [u0, v1], [u1, v1]]); C = np.array([[(q >> k & 255) / 255 for k in (16, 8, 0)] for q in s["col"]]); A = [(q >> 24) / 255 for q in s["col"]]; z = np.zeros(fb.shape[:2])
-    for q in ((0, 1, 2), (1, 3, 2)): q = list(q); tri(fb, z, np.c_[P[q] * S, np.ones(3)], U[q], a, C[q], np.mean(A)); z[:] = 0
+    P = np.array([[0, 0], [w * c, w * n], [-h * n, h * c], [w * c - h * n, w * n + h * c]]) + [s["x"] + .5, s["y"] + .5]; u0, v0, u1, v1 = s["uv"]
+    U = np.array([[u0, v0], [u1, v0], [u0, v1], [u1, v1]]); C = np.array([[(q >> k & 255) / 255 for k in (16, 8, 0)] for q in s["col"]]); A = [(q >> 24) / 255 for q in s["col"]]; z = np.zeros(fb.shape[:2]); bl = s["blend"][1:4] if s["blend"][0] else (0x8006, 1, 0)
+    for q in ((0, 1, 2), (1, 3, 2)): q = list(q); tri(fb, z, np.c_[P[q] * S, np.ones(3)], U[q], a, C[q], np.mean(A), None, bl); z[:] = 0
 def show(fb): return Image.fromarray((np.clip(fb[..., :3], 0, 1) * 255).astype(np.uint8))
 def hud_state(time=45*60, fare=0, total=0, tip=0, rank=99, gear=1, mode=0, cust=0, state=4):
     S4(0x2ba38c, mode); S4(0x2ba384, 0); S4(0x2ba370, 1); S4(0x2ba388, 0); S4(0x2bb32c, time); S4(0x2bb340, total); S4(0x2bb344, fare); S4(0x2bb350, tip); S4(0x1cb4d0, rank); S4(0x21c964, gear); S4(0x2bb364, cust); S4(0x21c8b4, 0)

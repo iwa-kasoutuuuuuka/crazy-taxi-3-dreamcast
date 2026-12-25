@@ -143,19 +143,16 @@ def main():
         o = [x for x in L if x["id"] == 25][0]; uvm = np.eye(4) if o["uv"] is None else o["uv"].copy(); uvm[2, 1] = 0 if r == 0 else -.25 * r; im = bake([dict(o, uv=uvm)], (25,)); items.append((f"R_{r}", [im[0]], "ord")); off[f"R_{r}"] = im[1:3]
         if A.png: Image.fromarray(im[0]).save(os.path.join(A.png, f"ord{r}.png"))
     items += [fontblock(5, 256, chars("Crazy Through!Jump!Drift!Finish!COMBO0123456789$.,x+-:EXPERTno arrowsno destination mark")), fontblock(9, 256, chars(allnames + "0123456789.km")), fontblock(14, 256, chars(allnames + "0123456789"))]
-    go = bake([dict(id=i, world=np.array([[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [x, 0, -8.0, 1.0]]), view=np.eye(4), proj=[60, 1.33, .1, 1e4], alpha=255, uv=None, mat=None) for i, x in ((3, -1.25), (8, 1.25))], (3, 8), scale=.68); items.append(("GO", [go[0]], "chrome"))
-    # コイン: 元は色だけの3D(物体45/49)。正面の絵を描く
-    coin = bake([dict(id=i, world=np.array([[.03, 0, 0, 0], [0, .03, 0, 0], [0, 0, .001, 0], [0, 0, z, 1.0]]), view=np.eye(4), proj=[60, 1.33, .1, 1e4], alpha=255, uv=None, mat=([*col, 1] + [0]*13, 0)) for i, z, col in ((45, 0, (1, .7, .3)), (49, .02, (.45, .25, .05)))], (45, 49), scale=1 / 17); items.append(("COIN", [coin[0]], "coin"))
-    items += [("G_D", [GD[0]], "gd"), ("G_R", [GR[0]], "gr")]; T8 = ("G_D", "W_BRAKE", "COIN", "R_0", "R_1", "R_2", "R_3"); TF = ("FONT9", "FONT14", "GAMETIME", "TIMEBONUS")    # 置き場所の割り振り(空きが出ないように手で決めた)
+    items += [("G_D", [GD[0]], "gd"), ("G_R", [GR[0]], "gr")]; T8 = ("G_D", "W_BRAKE", "R_0", "R_1", "R_2", "R_3"); TF = ("FONT9", "FONT14", "GAMETIME", "TIMEBONUS")    # 置き場所の割り振り(空きが出ないように手で決めた)
     hud.atlas(256, 256, [(nm, [b[0]], "board") for nm, b in big8[:3]] + [(q[0], q[1], "board") for q in items if q[0] in T8], 8); hud.atlas(512, 512, [q for q in items if q[0] not in T8 + TF], 4); hud.atlas(256, 256, [q for q in items if q[0] in TF], 4)
     strip = art("bank00", "")[8]; ix, pl = quant([[strip.astype(float)]], 16); b0 = hud.p4; hud.pal.append((b0 * 16, pl[0])); hud.p4 += 1; hud.spr("STRIP", hud.add(5 << 27, 32, 512, tw(ix[0], 4), pl[0][ix[0]]), 0, 0, 32, 512, b0)
+    env = art("bank00", "")[0]; hud.vq("CHROME", env, 565)                          # HERE WE READY GO TIME UP GAME OVER の映り込み (msg_data.h)
     # ---- 終了時
-    _, L = frames(130, lambda: call(0x56790), time=0); L = [o for o in L if o["id"] in (11, 5, 7, 2, 12, 9)]; TU = bake(L, (11, 5, 7, 2, 12, 9), scale=.75); _, L = frames(60, lambda: call(0x552b0), time=2700); L = [o for o in L if o["id"] in (3, 0, 7, 2, 8, 13, 10)]; GO_ = bake(L, (3, 0, 7, 2, 8, 13, 10), scale=.75)
-    oi = [("TIMEUP", [TU[0]], "chrome"), ("GAMEOVER", [GO_[0]], "chrome")]; w = [L4(L4(0x1cb8a0 + 4*i)) & 0xffff for i in range(9)]; w = [next(k for k in range(43) if L4(0x1f2908 + 0x118*k + 0x114) == L4(0x1cb8a0 + 4*i)) for i in range(9)]; print("  rank words", w)
+    oi = []; w = [L4(L4(0x1cb8a0 + 4*i)) & 0xffff for i in range(9)]; w = [next(k for k in range(43) if L4(0x1f2908 + 0x118*k + 0x114) == L4(0x1cb8a0 + 4*i)) for i in range(9)]; print("  rank words", w)
     for i, k in enumerate(w): im, x, y = crop(upright("gmcSprites", k)); sc = 1 if im.shape[1] <= 511 else 511 / im.shape[1]; oi.append((f"WORD{i}", [im[:, :511]], "word")); off[f"WORD{i}"] = (x - upright("gmcSprites", k).shape[1] // 2, y - 32)
-    over.atlas(512, 512, oi[2:], 4); over.atlas(512, 128, oi[:2], 4)
+    over.atlas(512, 512, oi, 4)
     for i, V in enumerate(over.png): b = vq(V, 4444); h, w = V.shape[:2]; over.tex[i] = (1 << 30 | 2 << 27, w, h, b); over.png[i] = from_vq(b, w, h, 4444)    # VQ: 街の中では VRAM が足りない(164KB -> 84KB)
-    over.pal.clear()
+    over.pal.clear(); over.vq("CHROME_O", env, 565)                             # GAME OVER は hud.pak の無い所でも出る
     # ---- メニュー
     m = lambda i: upright("mSprites", i); full = np.zeros((512, 128, 4), np.uint8); menu.vq("BG0", m(60), 565); menu.vq("BG1", m(61), 565)
     for i, nm in ((10, "H_MODE"), (16, "H_WC"), (9, "H_GO"), (14, "H_SA")): menu.vq(nm, m(i), 565 if m(i)[..., 3].min() > 250 else 4444); 
@@ -205,7 +202,7 @@ def main():
     ks = sorted(FONT); H.append("enum { " + ", ".join(f"F_{k}" for k in ks) + ", F_COUNT };")
     ctab("ui_font_t", "FNT[F_COUNT]", ["{S_FONT%d,%d,%d,{%s}}" % (k, FONT[k][0], FONT[k][1], ",".join("{%d,%d,%d,%d}" % FONT[k][2].get(c, (0, 0, 0, FONT[k][1])) for c in CH)) for k in ks], 1)
     f1 = lambda v: "%.2ff" % v; Q = lambda t: ["{%s}" % ",".join("{%s,%s}" % (f1(x), f1(y)) for x, y in c) for c in t]; ctab("float", f"QTOTAL[{len(qT)}][4][2]", Q(qT), 2); ctab("float", f"QFARE[{len(fr)}][4][2]", Q(fr), 2); ctab("float", f"QRANK[{len(rk)}][4][2]", Q(rk), 2); ctab("float", "QUV[4][2]", ["{%.5ff,%.5ff}" % tuple(a) for a in quv])
-    for nm, b in big8 + [("TIMEUP", TU), ("GAMEOVER", GO_)]: off[nm] = b[1:3]
+    for nm, b in big8: off[nm] = b[1:3]
     H.append("enum { " + ", ".join(f"X_{k} = {v[0]}, Y_{k} = {v[1]}" for k, v in off.items()) + " };")
     ctab("float", f"ARROW[{len(AR)}][4][3]", ["{%s}" % ",".join("{%.4ff,%.4ff,%.4ff}" % tuple(a) for a in (*q, n)) for q, n in AR], 1)
     for c, n in zip(("ac", "lv", "sa"), NM): ctab("ui_dest_t", f"DEST_{c}[{len(n)}]", ['{"%s",%d}' % (a, z) for a, z in n], 4)
