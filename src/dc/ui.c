@@ -578,7 +578,7 @@ static void draw_arrow(const hud_state_t *s) {
         /* 裏向きは送らない: 並べ替えの負担を減らす */
         { const float *q = ARROW[i][0]; float x = (q[0] * c + q[2] * n) * k, y = q[1] * k + .65f, z = (q[2] * c - q[0] * n) * k - 1; if(nx * -x + ny * -y + nz * (1 - z) <= 0) continue; }
         l = .398f + .9f * (l > 0 ? l : 0); uint32_t col = 0xff000000u | (uint32_t)(clampi((int)(rgb[0] * l * 255), 0, 255)) << 16 | (uint32_t)(clampi((int)(rgb[1] * l * 255), 0, 255)) << 8 | (uint32_t)clampi((int)(rgb[2] * l * 255), 0, 255);
-        for(j = 0; j < 3; j++) vert(p[j][0], p[j][1], zq + p[j][2] * .4f, 0, 0, col, j == 2);
+        for(j = 0; j < 3; j++) vert(p[j][0], p[j][1], 880 + p[j][2] * .4f, 0, 0, col, j == 2);             /* 元は 3D の物が先で、字と絵は全部その上: Crazy X の目標の字 (ending.c、900 から) も矢印の上 */
     }
 }
 

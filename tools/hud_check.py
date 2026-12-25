@@ -171,6 +171,16 @@ def photos():                                 # 0x5b180 with the events of 0x5af
             for j, i in enumerate(left): s.dest[j] = ids[i]; s.dist[j] = dist[i]
             if f in (1, 3, 7, 8, 9, 60, 99, 101, 105, 110, 239, 240, 245, 250, 301, 305, 330, 365, 419, 422, 425, 501, 510, 516, 530, 545, 561, 575, 585, 600, 670, 690, 730, 760): compare("photos", n * 1000 + f, r, s)
             else: skip(1, s)
+@scenario
+def arrow():                                  # 0x59180 for Crazy X (0x66671, 0x66abe) as for the cities: place, size, colour, light; the text of the goal lies over it
+    hooks[0x587d0] = nul(0); hooks[0x54020] = nul(0); hooks[0x54140] = nul(0); hooks[0x540b0] = nul(0)
+    for n, (dist, cam) in enumerate(((3000., 0), (1500., 70), (900., 200), (300., 310), (1900., 20))):
+        for rel in range(0, 360, 45):
+            s, _ = settle(); S4(0x1cb4c8, 1); h = math.radians(cam); f = np.array([math.sin(h) * .98, -.199, math.cos(h) * .98]); r_ = np.cross(f, [0, 1, 0]); r_ /= np.linalg.norm(r_); V = np.eye(4); V[:3, 0] = r_; V[:3, 1] = np.cross(r_, f); V[:3, 2] = -f; put(0x8b0000 + 0x105590, V)
+            yaw = int((cam + rel) / 360 * 65536) & 0xffff; S4(0x2c16dc, 0); s.arrow_yaw = rel * 65536 // 360; s.ndest = 0
+            def go(): b = 0x8a0000 + 0xf000; mem[b:b+64] = bytes(64); call(0x59180, yaw, dist, 0)
+            r = step(go); o = [q for q in r[1] if q["id"] == 164][0]; s.arrow_on = 1; s.arrow_scale = float(np.linalg.norm(o["world"][0, :3])); lib.hud_arrow_color(F(dist), s.arrow_rgb); compare("arrow", n * 1000 + rel, r, s, limit=55)
+            z = np.frombuffer(C.string_at(lib.host_ta(), lib.hud_size() and lib.hud_end()), "<f4").reshape(-1, 8); k = np.frombuffer(z.tobytes(), "<u4").reshape(-1, 8)[:, 0] >> 29 == 7; z = z[k, 3]; assert (z < 900).sum() > 30 and not ((z >= 900) & (z < 990)).any(), "the arrow must lie behind the text of the goal (ending.c begins at 900)"
 if __name__ == "__main__":
     for n, f in SC.items():
         if not WANT or n in WANT: f()
