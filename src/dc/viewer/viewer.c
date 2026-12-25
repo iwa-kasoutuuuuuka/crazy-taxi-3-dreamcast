@@ -2002,15 +2002,17 @@ static void drive_song(int c) {
 static pvr_ptr_t note_tex;
 static uint16_t note_buf[512 * 32] __attribute__((aligned(32)));
 
+static int note_empty = 1;                              /* no line: nothing is drawn, or its black ground would lie over the end of CRAZY DRIVIN' */
 static void note_text(const char *s) {
     if(!note_tex) return;
+    if((note_empty = !*s)) return;
     memset(note_buf, 0, sizeof(note_buf));
     if(!diag_note(s, note_buf, 512) && !ja_note(s, note_buf, 512)) bfont_draw_str_ex(note_buf, 512, 0xffff, 0x0000, 16, true, s);
     pvr_txr_load(note_buf, note_tex, sizeof(note_buf));
 }
 
 static void note_draw(void) {
-    if(!note_tex) return;
+    if(!note_tex || note_empty) return;
     pvr_poly_cxt_t cx;
     pvr_poly_hdr_t h, *o = (pvr_poly_hdr_t *)pvr_dr_target(dr);
     pvr_poly_cxt_txr(&cx, PVR_LIST_TR_POLY, PVR_TXRFMT_RGB565 | PVR_TXRFMT_NONTWIDDLED, 512, 32, note_tex, PVR_FILTER_NONE);
