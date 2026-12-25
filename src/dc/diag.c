@@ -1,5 +1,6 @@
 /* diag.c - see diag.h and docs/DIAG.md */
 #include <kos.h>
+#include "pvr_internal.h"                           /* KallistiOS' own, for t_swap() */
 #include <assert.h>
 #include <errno.h>
 #include <malloc.h>
@@ -558,7 +559,22 @@ static __attribute__((noinline)) int t_presort(int on) {
     t_sorted = on;
     return 1;
 }
-static void t_end(void) { diag_var = 0; t_now = -1; if(!t_presort(0)) printf("MEAS tables of tiles not found again\n"); }
+/* Then the place with the most graphics time, four times: as always, swapped, swapped, as always (so a slow drift falls out of the difference).
+ * The video memory is two modules of 4 MB. KallistiOS reads the vertices and lists of a picture from one and writes the picture to the other, where the next vertices go too; the TV is fed from the first.
+ * Swapped: the picture goes to the module its vertices are read from, and the TV is fed from the other. Only between two pictures, with nothing being drawn: the TA gets the set of tables that was drawn last */
+#define B_COUNT 4
+typedef struct { int n, cpu, gpu, same; } swap_t;       /* same: pictures drawn into the module of their own vertices */
+static swap_t b_got[M_TRIES][B_COUNT];
+static int b_at[M_TRIES], t_swapped, m_vbuf, m_opb;     /* the most bytes in the vertex buffer, and in the spare tile lists */
+static __attribute__((noinline)) int t_swap(int on) {
+    if(on == t_swapped) return 1;
+    if(pvr_wait_ready() < 0 || pvr_wait_render_done() < 0) return 0;
+    int old = irq_disable();
+    if(!pvr_state.ta_busy && !pvr_state.render_busy) { pvr_state.ta_target ^= 1; pvr_sync_reg_buffer(); t_swapped = on; }
+    irq_restore(old);
+    return on == t_swapped;
+}
+static void t_end(void) { t_swap(0); diag_var = 0; t_now = -1; if(!t_presort(0)) printf("MEAS tables of tiles not found again\n"); }
 /* Once, before the first city: processor cycles x 10 of one 32-byte burst to the graphics chip, [0] vertices beside the picture, [1] small strips in it, one in every tile; and a copy of 2 KB to the sound memory, 1/10 us.
  * The shortest of eight parts: an interrupt or another thread does not count */
 static int m_burst[2], m_sound, m_jump;
@@ -636,15 +652,18 @@ int diag_test_step(const float **at) {
     }
     else {
         n -= M_LEG[m_now].spots * M_STEPS; k = n / T_STEPS; n %= T_STEPS;
-        if(!(M_TESTED >> m_now & 1) || k >= T_COUNT || (!n && late)) { t_end(); diag_jump = 1; return 0; }
+        if(!(M_TESTED >> m_now & 1) || k > T_COUNT + B_COUNT || (!n && late)) { t_end(); diag_jump = 1; return 0; }
         t_leg = __builtin_popcount(M_TESTED & ((1 << m_now) - 1));
         if(!n) {
             if(!k) { t_at[t_leg] = 0; for(int i = 1; i < M_LEG[m_now].spots; i++) if(m_got[first + i].err > m_got[first + t_at[t_leg]].err) t_at[t_leg] = i; }
-            diag_var = T_VAR[k];
+            if(k == T_COUNT) { b_at[t_leg] = 0; for(int i = 1; i < M_LEG[m_now].spots; i++) if(m_got[first + i].gpu > m_got[first + b_at[t_leg]].gpu) b_at[t_leg] = i; }
+            diag_var = k < T_COUNT ? T_VAR[k] : 0;
             if(!t_presort(!!(diag_var & DIAG_PRESORT))) { printf("MEAS tables of tiles not found\n"); diag_var = 0; }
         }
-        if(n >= T_SETTLE && diag_var == T_VAR[k]) t_now = k;
-        k = t_at[t_leg];
+        const int b = k - T_COUNT - 1, on = b == 1 || b == 2;       /* b = -1: once more without counting, the place is new and nothing was drawn before it */
+        if(n >= T_SETTLE && (b >= 0 ? t_swapped == on : b < -1 && diag_var == T_VAR[k])) t_now = b >= 0 ? T_COUNT + b : k;
+        if(!n) t_swap(on);                              /* did not work: the pictures of this turn do not count */
+        k = b >= -1 ? b_at[t_leg] : t_at[t_leg];
     }
     *at = M_SPOT[first + k].at;
     for(int i = 0; i < M_HOLDS; i++) if(M_HOLD[i].spot == first + k) { diag_hold = M_HOLD[i].v; diag_clock = (int)diag_hold[DIAG_H_TIME] + n; }
@@ -657,10 +676,15 @@ void diag_test_frame(uint32_t us) {
     m_prev = t;
     uint32_t mat = PVR_GET(PVR_ISP_TILEMAT_ADDR) & 0xfffffc;
     if(mat != t_mat[0] && mat != t_mat[1]) { t_mat[1] = t_mat[0]; t_mat[0] = mat; }
-    int e[6], all = 0;
+    int e[6], all = 0, v = (int)(PVR_GET(PVR_TA_VERTBUF_POS) - PVR_GET(PVR_TA_VERTBUF_START));
+    uint32_t o = PVR_GET(PVR_TA_OPB_POS), o0 = PVR_GET(PVR_TA_OPB_INIT);
+    if(o < o0) o <<= 2;                                 /* counts words, if the names in pvr_misc.c are right */
+    if(v > m_vbuf && v < 1 << 22) m_vbuf = v;
+    if((int)(o - o0) > m_opb && o - o0 < 1 << 20) m_opb = (int)(o - o0);
     for(int i = 0; i < 6; i++) { uint32_t q = pvr_kind[i]; all += e[i] = q - t_kind[i]; t_kind[i] = q; }
     if((m_spot < 0 && t_now < 0) || diag_jump) return;
     int g = pvr_get_stats(&p) < 0 ? 0 : (int)(p.rnd_last_time / 1000);
+    if(t_now >= T_COUNT) { swap_t *w = &b_got[t_leg][t_now - T_COUNT]; w->n++; w->cpu += us; w->gpu += g; w->same += !((PVR_GET(PVR_ISP_VERTBUF_ADDR) ^ PVR_GET(PVR_RENDER_ADDR)) >> 22 & 1); return; }
     if(t_now >= 0) { try_t *w = &t_got[t_leg][t_now]; w->n++; w->gpu += g; for(int i = 0; i < 6; i++) w->err[i] += e[i]; return; }
     m_got[m_spot].err += all;
     m_got[m_spot].n++; m_got[m_spot].cpu += us; m_got[m_spot].gpu += g; m_got[m_spot].late += d > 17500;
@@ -723,6 +747,14 @@ static __attribute__((noinline)) void m_collect(void) {
             int rest = 0, done = t->n == T_STEPS - T_SETTLE;
             for(int q = 0; q < 6; q++) if(q != a && q != b) rest += t->err[q];
             m_bits(done ? 1 + t->gpu / t->n / 100 : 0, 8); m_bits(m_rate(t->err[a], t->n), 5); m_bits(m_rate(t->err[b], t->n), 5); m_bits(m_rate(rest, t->n), 5);
+        }
+    }
+    m_bits(m_vbuf >> 11, 10); m_bits(m_opb >> 10, 8);
+    for(int i = 0; i < M_TRIES; i++) {
+        m_bits(b_at[i], 3);
+        for(int v = 0; v < B_COUNT; v++) {
+            const swap_t *t = &b_got[i][v]; int done = t->n == T_STEPS - T_SETTLE;
+            m_bits(done ? (t->cpu / t->n + 12) / 25 : 0, 10); m_bits(done ? (t->gpu / t->n + 12) / 25 : 0, 10); m_bits(!t->same ? 0 : t->same == t->n ? 1 : 2, 2);
         }
     }
     if(m_nbit) m_bits(0, 31 - m_nbit);
@@ -1018,7 +1050,7 @@ extern int cx_by_stage(int);
 static int m_next(int *city, int *stage) {
     if(bench == 1) {
         bench = 2; m_now = -1; m_state = 1; m_t0 = now_us(); m_ram = m_vram = m_cards = m_blocks = m_packs = 0;
-        memset(m_got, 0, sizeof(m_got)); memset(m_leg, 0, sizeof(m_leg)); memset(t_got, 0, sizeof(t_got)); memset(t_at, 0, sizeof(t_at)); memset(t_mat, 0, sizeof(t_mat)); t_sorted = 0; ov_switch(0);
+        memset(m_got, 0, sizeof(m_got)); memset(m_leg, 0, sizeof(m_leg)); memset(t_got, 0, sizeof(t_got)); memset(t_at, 0, sizeof(t_at)); memset(b_got, 0, sizeof(b_got)); memset(b_at, 0, sizeof(b_at)); m_vbuf = m_opb = 0; memset(t_mat, 0, sizeof(t_mat)); t_sorted = 0; ov_switch(0);
         for(int p = 0; p < MAPLE_PORT_COUNT; p++) for(int u = 0; u < MAPLE_UNIT_COUNT; u++) {
             maple_device_t *d = maple_enum_dev(p, u);
             if(!d) continue;
@@ -1034,6 +1066,8 @@ static int m_next(int *city, int *stage) {
         diag_test = bench = meas = 0; m_secs = (int)((now_us() - m_t0) / 1000000);
         for(int i = 0; i < M_SPOTS; i++) if(m_got[i].n) printf("MEAS spot %d cpu %d max %d gpu %d max %d late %d of %d\n", i, (int)(m_got[i].cpu / m_got[i].n), m_got[i].cpumax, (int)(m_got[i].gpu / m_got[i].n), m_got[i].gpumax, m_got[i].late, m_got[i].n);
         for(int i = 0; i < M_TRIES; i++) for(int v = 0; v < T_COUNT; v++) { const try_t *t = &t_got[i][v]; if(t->n) printf("MEAS try %d place %d way %d: %d pictures gpu %d errors %d %d %d %d %d %d\n", i, t_at[i], v, t->n, t->gpu / t->n, t->err[0], t->err[1], t->err[2], t->err[3], t->err[4], t->err[5]); }
+        for(int i = 0; i < M_TRIES; i++) for(int v = 0; v < B_COUNT; v++) { const swap_t *t = &b_got[i][v]; if(t->n) printf("MEAS swap %d place %d turn %d: %d pictures cpu %d gpu %d, %d in the module of their vertices\n", i, b_at[i], v, t->n, t->cpu / t->n, t->gpu / t->n, t->same); }
+        printf("MEAS vertex buffer %d of %d, spare tile lists %d\n", m_vbuf, (int)(PVR_GET(PVR_TA_VERTBUF_END) - PVR_GET(PVR_TA_VERTBUF_START)), m_opb);
         m_collect();
         if(has_opt('x')) { fflush(stdout); for(int i = 0; ser_out != ser_in && i < 10000000; i++) drain(); exit(0); }      /* the model of tools/hw has what it needs */
         pages(1);

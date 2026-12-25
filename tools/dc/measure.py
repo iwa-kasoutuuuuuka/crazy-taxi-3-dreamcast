@@ -5,7 +5,7 @@ measure.py report PHOTO|TEXT.txt|-  the QR code of the result page (a photo of t
                                     --table FILE: the measure_data.h of that version, when the source has moved on"""
 import sys, os, re, zlib
 HERE = os.path.dirname(os.path.abspath(__file__)); DATA = os.path.join(HERE, "..", "..", "src", "dc", "measure_data.h")
-VERSION = "4"                               # 1: one digit for all PVR errors together; 2: four for each of the six kinds; 3: bits, errors of every place, the tries; 4: the jump of the clock. All can be read
+VERSION = "5"                               # 1: one digit for all PVR errors together; 2: four for each of the six kinds; 3: bits, errors of every place, the tries; 4: the jump of the clock; 5: the two modules of the video memory, how full the buffers were. All can be read
 TESTED = ("SA", "AC")                       # after the places of these cities: the one with the most PVR errors, drawn in eight ways (T_VAR of diag.c). 12 s each
 # name, city or -1, stage number or -1, steps until the car is free; then x y z, direction x z. The heaviest places of the sweeps of docs/SPEED.md (processor) and docs/GPU.md (the last one of every city; 1-A = the bottom of the valley)
 LEGS = [
@@ -65,7 +65,7 @@ def keys(leg, P):                            # of every place: leg, x y z and di
 def old_pred():
     if not os.path.exists(DATA): return {}
     return {k: tuple(round(x * 100) for x in p[5:]) for l in table()[2] for p, k in zip(l[2], keys(l[0], l[2]))}
-def letters(L, S, T): return 8 + (324 + 31 * L + 41 * S + 193 * T + 30) // 31 * 6       # of the code: legs, places, legs with tries. 483 fit into version 13
+def letters(L, S, T): return 8 + (324 + 31 * L + 41 * S + 193 * T + 18 + 91 * T + 30) // 31 * 6       # of the code: legs, places, legs with tries. 483 fit into version 13
 def make():
     n = letters(len(LEGS), sum(len(l[4]) for l in LEGS), len(TESTED)); assert n <= 483, "%d letters: too many places for one QR code of version 13" % n; print(n, "letters in the QR code, 483 fit")
     from PIL import Image, ImageDraw, ImageFont
@@ -97,7 +97,7 @@ def decode(t, legs, tested):
     n = 0
     for c in t[:-3]: n = (n * 37 + ord(c)) % 46649
     if n != int(t[-3:], 36): raise ValueError("文字の写し間違いがあります(検査の数が合わない)")
-    if t[4] in "34": return decode3(t, legs, tested)
+    if t[4] in "345": return decode3(t, legs, tested)
     if t[4] not in "12": raise ValueError("コードの版が違います: %s" % t[4])
     at = 5
     def g(k):
@@ -121,7 +121,7 @@ def decode3(t, legs, tested):
         v = int(bits[at:at + k], 2); at += k; return v
     def fl(): v = g(10); return (v & 63) << (v >> 6)
     y, mo, da, s = g(5) + 2020, g(4), g(5), g(17); d = {"build": "%s %2d %d %02d:%02d:%02d" % ("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()[mo - 1], da, y, s // 3600, s // 60 % 60, s % 60)}
-    for k, w in (("id", 21), ("state", 2), ("cable", 2), ("region", 2), ("ja", 1), ("cards", 4), ("blocks", 8), ("packs", 3), ("secs", 9), ("boot", 10), ("seq", 13), ("seek", 12), ("seekmax", 14), ("kbs", 13), ("next", 10), ("jump", 12), ("ram", 14), ("vram", 13), ("burst0", 10), ("burst1", 10), ("sound", 10)) + ((("clock", 5),) if t[4] == "4" else ()): d[k] = g(w)
+    for k, w in (("id", 21), ("state", 2), ("cable", 2), ("region", 2), ("ja", 1), ("cards", 4), ("blocks", 8), ("packs", 3), ("secs", 9), ("boot", 10), ("seq", 13), ("seek", 12), ("seekmax", 14), ("kbs", 13), ("next", 10), ("jump", 12), ("ram", 14), ("vram", 13), ("burst0", 10), ("burst1", 10), ("sound", 10)) + ((("clock", 5),) if t[4] in "45" else ()): d[k] = g(w)
     d["pvr"] = [fl() for _ in range(6)]; d["err"] = [sum(d["pvr"])] + [g(5) for _ in range(7)]
     d["legs"] = [(g(12) * 10, g(11) * 16, g(8) * 10) for _ in legs]; d["spots"] = []; d["rate"] = []
     for l in legs:
@@ -132,6 +132,7 @@ def decode3(t, legs, tested):
     d["tries"] = []
     for i in tested:
         k, a, b = g(3), g(3), g(3); d["tries"].append((i, k, a, b, [(g(8) - 1, RATE(g(5)), RATE(g(5)), RATE(g(5))) for _ in WAYS]))
+    if t[4] == "5": d["vbuf"], d["opb"] = g(10) * 2048, g(8) * 1024; d["swap"] = [(i, g(3), [(g(10) * .025, g(10) * .025, g(2)) for _ in range(4)]) for i in tested]
     if (at + 30) // 31 * 6 != len(body): raise ValueError("長さが合わない(--table の版が違う)")
     return d
 # T_VAR of diag.c, in its order: what is shown; what is asked; answer when the errors go away with it, when they stay
@@ -183,6 +184,17 @@ def errors(d, legs):                        # version 3: which places, which way
             S = {f(w, v[0]) for v in A}; slow = w is WAYS[4] and min(v[0] for v in A) < .7      # the cut is computed on the slow way
             p("- %s: %s" % (w[1], "%s(比 %s)" % (S.pop(), "、".join("%.2f" % v[0] for v in A)) if len(S) == 1 else "場所で違う: " + "、".join("%s は%s(比 %.2f)" % (v[1], f(w, v[0]), v[0]) for v in A)))
             if slow: p("  - 注意: この描き方だけ CPU が 1 コマ 42〜49 ms かかる(模型)ので、送る速さと、描画との重なり方も変わる。「遠い座標が原因」の証明にはならない。同じ遅さで切らない描き方と比べるまで、直しを決めない。")
+def modules(d, legs):                       # version 5: normal, swapped, swapped, normal
+    p = print; p("\n## 映像メモリーの2つの 4 MB\n- 一番多く使った量: 頂点バッファ %d KB、タイルの表の予備 %d KB(%s)" % (d["vbuf"] >> 10, d["opb"] >> 10, "0 は、実機でその番地が読めないという意味かもしれない" if not d["opb"] else "予備は 150 KB")); good = []
+    for leg, k, W in d["swap"]:
+        n = "%s %d" % (legs[leg][0], k + 1)
+        if any(not w[1] for w in W): p("- %s: 試していない、または途中まで" % n); continue
+        if [w[2] for w in W] != [0, 1, 1, 0]: p("- %s: 入れ替えが効いていない(印 %s)。数字は使わない" % (n, " ".join(str(w[2]) for w in W))); continue
+        c, g = [(W[1][i] + W[2][i] - W[0][i] - W[3][i]) / 2 for i in (0, 1)]; e, f = [max(abs(W[0][i] - W[3][i]), abs(W[1][i] - W[2][i]), .025) for i in (0, 1)]
+        p("- %s: 入れ替えると CPU %+.2f ms(同じ設定2回の差 %.2f)、GPU %+.2f ms(同 %.2f)" % (n, c, e, g, f)); good.append((c, e, g, f))
+    if good:
+        gain = all(g < -max(.1, 2 * f) and c < max(.1, 2 * e) for c, e, g, f in good); loss = all(g > max(.1, 2 * f) or c > max(.1, 2 * e) for c, e, g, f in good)
+        p("- 結論: " + ("**入れ替えた方が速い。採用を考える**" if gain else "今の置き方の方が速い。変えない" if loss else "はっきりした差はない。変えない"))
 def report(t, fn):
     tested, ident, legs, _ = table(fn); d = decode(t, legs, tested); p = print
     mean = lambda L: sum(L) / len(L) if L else 0
@@ -217,6 +229,7 @@ def report(t, fn):
     p("- エラー: " + ("、".join("%s %d%s" % (n, v, " 以上" if v == (31 if "tries" in d else 35) and not (d["pvr"] and n == "描画") else "") for n, v in e) if e else "なし"))
     if d["pvr"] and any(d["pvr"]): p("- 描画のエラーの種類(電源を入れてからの割り込みの回数): " + "、".join("%s %d%s" % (n, v, " 以上" if v == 36 ** 4 - 1 else " 前後" if v > 63 and "tries" in d else "") for n, v in zip(PVR, d["pvr"]) if v))
     if "tries" in d: errors(d, legs)
+    if "swap" in d: modules(d, legs)
 def main():
     a = sys.argv[1:]; fn = DATA
     if "--table" in a: i = a.index("--table"); fn = a[i + 1]; del a[i:i + 2]

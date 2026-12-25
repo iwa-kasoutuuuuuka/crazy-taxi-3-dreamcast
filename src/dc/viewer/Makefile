@@ -23,6 +23,7 @@ disc.o viewer.o: disc.h crash.h
 pads.o viewer.o: pads.h
 diag.o viewer.o gdrom.o: diag.h crash.h
 diag.o: measure_data.h ja.h
+diag.o: KOS_CFLAGS += -I$(KOS_BASE)/kernel/arch/dreamcast/hardware/pvr       # pvr_internal.h
 diag.o qr.o: qr.h
 qr.o: KOS_CFLAGS += -Os
 bigscreen.o viewer.o: bigscreen.h
