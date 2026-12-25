@@ -29,6 +29,7 @@ static void spotBoxes(void) {
         if (q[2] > b[3]) b[3] = q[2];
     }
 }
+static const int16_t *spot2; static int nSpot2[2];            /* the second set of routes, for the roadside camera of the replays only (rgPath); a file without them is fine */
 static float boxDist(const int16_t *b, Vec3 p) {              /* squared, height left out */
     float x0 = b[0] - p.x, x1 = p.x - b[1], z0 = b[2] - p.z, z1 = p.z - b[3], x = x0 > x1 ? x0 : x1, z = z0 > z1 ? z0 : z1;
     if (!(x > 0)) x = 0;
@@ -37,9 +38,15 @@ static float boxDist(const int16_t *b, Vec3 p) {              /* squared, height
 }
 int drive_walls(const void *file, size_t len) {
     const int32_t *h = file; const uint8_t *b = file; size_t need;
-    walls.count = nSpot = nBox = 0;
+    walls.count = nSpot = nBox = nSpot2[0] = nSpot2[1] = 0; spot2 = NULL;
     if (len < 40 || memcmp(b, "CTWL", 4)) return 0;
-    need = 40 + (size_t)h[6]*32 + (size_t)h[7]*28 + (size_t)h[9]*6 + (size_t)h[4]*2 + (size_t)h[8]*2; if (need != len) return 0;
+    need = 40 + (size_t)h[6]*32 + (size_t)h[7]*28 + (size_t)h[9]*6 + (size_t)h[4]*2 + (size_t)h[8]*2;
+    if (need != len) {
+        const int32_t *q; size_t at = (need + 3) & ~(size_t)3;
+        if (at + 12 > len || memcmp(b + at, "PTS2", 4)) return 0;
+        q = (const void *)(b + at); if (q[1] < 0 || q[2] < 0 || q[1] > 32767 || q[2] > 32767 || at + 12 + ((size_t)q[1] + (size_t)q[2])*6 != len) return 0;
+        spot2 = (const void *)(b + at + 12); nSpot2[0] = q[1]; nSpot2[1] = q[2];
+    }
     walls.minx = h[1]; walls.minz = h[2]; walls.nx = h[3]; memcpy(&walls.size, h + 5, 4);
     b += 40; walls.wall = (const void *)b; b += h[6]*32; walls.pole = (const void *)b; b += h[7]*28; spot = (const void *)b; b += h[9]*6;
     walls.grid = (const void *)b; b += h[4]*2; walls.list = (const void *)b; nSpot = h[9]; spotBoxes(); walls.count = h[4]; return 1;
