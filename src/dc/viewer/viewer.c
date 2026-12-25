@@ -3365,18 +3365,20 @@ load_failed:
 
         if(mode == 0) {
             float p[3], r[3][3];
+            int again = 0;
             if(cx_now >= 0 && !rp && end_loaded(END_STAGE)) {
                 int q = stage_over(press, dt > 0 ? (int)(dt * 60.0f + 0.5f) : 0);
                 if(q == 2 && menus) { int a = clr_on ? clr_from : 0, b = clr_on ? clr_to : 0; open_stages = cx_stage(cx_now)->stage + 1; drop_city(); run_notices(a, b); cx_now = -1; goto new_round; }
-                if(q) { clr_on = 0; record_stop(); start_game(seg = 0, cam); drive_song(ci); record_start(); last = timer_us_gettime64(); }
+                if(q) { clr_on = 0; record_stop(); start_game(seg = 0, cam); drive_song(ci); record_start(); last = timer_us_gettime64(); again = 1; }
             }
             else if(cx_now >= 0 && ((cx.state == CX_CLEAR && cx.frames > 180) || (cx.state == CX_FAIL && cx.retry))) {
                 int q = menus ? run_stage_result() : 0;
                 if(q) { stage_dropped = 0; open_stages = q == 1 ? cx_stage(cx_now)->stage + 1 : 0; cx_now = -1; goto new_round; }
                 if(stage_dropped) { stage_dropped = 0; note_frame("LOADING"); load_traffic(ci); load_people(ci); load_rail(ci); }
                 if(menus) { ui_load_file(UI_SET_HUD, "/cd/hud.pak"); pvr_set_bg_color(0.45f, 0.60f, 0.85f); }
-                record_stop(); start_game(seg = 0, cam); drive_song(ci); record_start(); last = timer_us_gettime64();
+                record_stop(); start_game(seg = 0, cam); drive_song(ci); record_start(); last = timer_us_gettime64(); again = 1;
             }
+            if(again && prog_opt()->pad_layout != 1) { held = let_go = CONT_A | CONT_B; in.buttons &= ~let_go; }      /* 0x69421, 0x85843: "Try again?" counts as a pause too. The A of YES is the R gear: without this the car began in reverse */
             if(card_test && rec_on && rec.tick >= (uint32_t)card_test) goto new_round;
             if(have_game && go.phase == GP_RESULT && play.drivin) {     /* 0x576F0, 0x73AF0: no result, a window with what to do with the recording */
                 if(rec_on) record_stop();
