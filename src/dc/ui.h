@@ -24,6 +24,7 @@ enum { UI_F_SMALL = 9, UI_F_BIG = 14 };                         /* HUD の素材
 int  ui_text_width(int font, const char *s, float scale, float spacing);
 void ui_text(int font, float x, float y, int align, float scale, float spacing, uint32_t top, uint32_t bottom, const char *s);
 void ui_put(uint32_t tcw, uint32_t tsp, float x, float y, float w, float h, float sx, float sy, float sw, float sh, uint32_t c);     /* 別の素材の一部を置く (乗算済み、ja.h の ja_put_t) */
+float ui_slide(int i, int right, int frame, float stop);         /* メニューの i 番目の行 (左から、右から) が入って来る時の x (0x6A800) */
 float ui_pulse(int frame);                                       /* 選んだ行の帯の濃さ (0x61210) */
 void ui_line(float x0, float y0, float x1, float y1, float width, uint32_t c);          /* 太さのある線。半透明リスト */
 void ui_photo(int slot, int dest, float x, float y, float size);  /* 目的地の写真を縁なしで置く。hud_landmark の番号が合う時だけ */
