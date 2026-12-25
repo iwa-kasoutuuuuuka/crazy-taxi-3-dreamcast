@@ -62,7 +62,7 @@ typedef struct {
     int   dest_key;                 /* 目的地の写真をもう一度出すボタンを押している (0x5b180、元は X) */
     int   gear;                     /* 1 = D、0 = R、-1 = 出さない */
     int   speed;                    /* km/h。0以上で右下に数字を出す。元のアーケードHUDには無いので普段は -1 */
-    float sun[3], sun_amb, sun_dif;     /* コインの光 (0x5c380): 光へ向かう向き (カメラの空間) と強さ */
+    float sun[3], sun_amb[3], sun_dif[3];     /* コインの光 (0x5c380): 光へ向かう向き (カメラの空間) と強さ */
     int   warn, msg, cls;           /* HUD_WARN_*、HUD_MSG_*、cls = GameOut.rank (0..10) */
 } hud_state_t;
 void hud_reset(void);                                             /* 営業開始の時 */

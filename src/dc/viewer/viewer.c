@@ -1840,6 +1840,8 @@ static void step_view(int steps) {
 static void hud_view(int steps) {
     float h = atan2f(fwd[0], fwd[2]) * (65536.0f / 6.2831853f);
     hs.arrow_yaw = (go.arrow_yaw - (int)h) & 0xffff;
+    static const float day[2][2][3] = { { { .75f, .75f, .75f }, { .9f, .9f, .9f } }, { { .7f, .7f, .8f }, { .3f, .3f, .36f } } }, sun[3] = { .5f, .70711f, .5f };        /* 0x5C510: the light on the coins, by the city */
+    memcpy(hs.sun_amb, day[play.city != 0][0], sizeof(hs.sun_amb)); memcpy(hs.sun_dif, day[play.city != 0][1], sizeof(hs.sun_dif)); hs.sun[0] = dot(sun, rgt); hs.sun[1] = dot(sun, upv); hs.sun[2] = -dot(sun, fwd);
     hud_cust(steps); memcpy(head_car, car_now.pos, sizeof(head_car));
     static int idle;
     idle = pas_ask || io_chunk >= 0 || go.phase == GP_ALIGHT ? 0 : idle + 1;     /* the other photos of a group never go before the people and the city */

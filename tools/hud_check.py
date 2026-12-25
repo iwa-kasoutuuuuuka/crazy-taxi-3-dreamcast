@@ -3,17 +3,17 @@ Both go step by step through the same events; at chosen steps both pictures are 
 usage: hud_check.py DIR [NAME ...] [--png]     DIR = the folder with hud.dll; pictures (original | port | difference) go to DIR/check.  Needs build/data/ui (convert_ui.py).  exit 1 = a difference over the limit"""
 import sys, os, ctypes as C; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "dc"))
 from ui_emu import *; import ui_emu as U, ui_render
-HERE = os.path.abspath(sys.argv[1]); PNG = "--png" in sys.argv; WANT = [a for a in sys.argv[2:] if a[0] != "-"]; UI = os.path.join(ROOT, "build", "data", "ui")
+U.HALF = .5; HERE = os.path.abspath(sys.argv[1]); PNG = "--png" in sys.argv; WANT = [a for a in sys.argv[2:] if a[0] != "-"]; UI = os.path.join(ROOT, "build", "data", "ui")
 I, F = C.c_int, C.c_float
 class S_(C.Structure): _fields_ = [(k, I) for k in "time clock_mode clock_run total money money_count".split()] + [("money_t", F)] + [(k, I) for k in "fare_on fare ranking tip combo tip_kind tip_level tip_count rating cust_on cust_time cust_fast cust_slow cust_near".split()] + \
     [(k, F) for k in "cust_hx cust_hy cust_x cust_y".split()] + [("arrow_on", I), ("arrow_yaw", I), ("arrow_scale", F), ("arrow_rgb", F * 3), ("city", I), ("ndest", I), ("dest", I * 4), ("party", I), ("board", I), ("dist", F * 4)] + \
-    [(k, I) for k in "chosen reached hard dest_key gear speed".split()] + [("sun", F * 3), ("sun_amb", F), ("sun_dif", F), ("warn", I), ("msg", I), ("cls", I)]
+    [(k, I) for k in "chosen reached hard dest_key gear speed".split()] + [("sun", F * 3), ("sun_amb", F * 3), ("sun_dif", F * 3), ("warn", I), ("msg", I), ("cls", I)]
 os.add_dll_directory(HERE); lib = C.CDLL(os.path.join(HERE, "hud.dll")); lib.hud_size.restype = C.c_size_t; assert lib.hud_size() == C.sizeof(S_), "hud_state_t changed"
 for k, n in enumerate(("hud.pak", "over.pak")): assert lib.ui_load_file(k, os.path.join(UI, n).encode()), n
 PAL = (C.c_uint32 * 1024).in_dll(lib, "pal"); VR = (C.c_uint8 * (8 << 20)).in_dll(lib, "vram")
 SUN = (.75, .9, .7, (.28, .7071, .649)); BG = np.zeros((480, 640, 3)); BG[:] = (.35, .45, .55); BG[:, ::2] += .0; BG[240:] = (.75, .72, .6)        # two backgrounds, dark and bright: the blending shows
 def state(**k):
-    s = S_(time=2700, total=0, tip_kind=-1, rating=-1, gear=1, speed=-1, clock_run=0); s.sun[:] = SUN[3]; s.sun_amb, s.sun_dif = SUN[:2]
+    s = S_(time=2700, total=0, tip_kind=-1, rating=-1, gear=1, speed=-1, clock_run=0); s.sun[:] = SUN[3]; s.sun_amb[:], s.sun_dif[:] = [SUN[0]] * 3, [SUN[1]] * 3
     for a, v in k.items():
         if isinstance(v, (list, tuple)): getattr(s, a)[:len(v)] = v
         else: setattr(s, a, v)
@@ -25,7 +25,12 @@ def port(s, step=True):
 def original(S, L):
     fb = np.zeros((480, 640, 4)); fb[..., :3] = BG; zb = np.zeros((480, 640))
     for o in L: draw3d(fb, zb, dict(o, alpha=o["alpha"] & 255, light=None if o["light"] == "camera" else SUN))
-    for s in S: draw2d(fb, s, EXTRA.get(s["tex"]) if s["i"] < 0 else None)
+    for s in S:
+        if s["i"] >= 0: draw2d(fb, s); continue
+        im = EXTRA[s["tex"]]; n = im.shape[0]; u0, v0, u1, v1 = s["uv"]; c = np.array([s["c2"] >> k & 255 for k in (16, 8, 0)]) / 255          # a photo: outside of it the colour of the border
+        X, Y = np.meshgrid(np.arange(s["w"]), np.arange(s["h"])); u = (u0 + (u1 - u0) * X / s["w"]) * n; v = (v0 + (v1 - v0) * Y / s["h"]) * n; ok = (u >= 0) & (u < n) & (v >= 0) & (v < n); q = np.where(ok[..., None], im[np.clip(v, 0, n - 1).astype(int), np.clip(u, 0, n - 1).astype(int), :3] / 255.0, c)
+        x0 = max(0, -s["x"])
+        if x0 < s["w"]: fb[s["y"]:s["y"] + s["h"], s["x"] + x0:s["x"] + s["w"], :3] = q[:, x0:]
     return fb[..., :3] * 255
 EXTRA = {}; bad = 0; seen = {}
 lib.host_ta.restype = C.c_void_p
@@ -102,6 +107,23 @@ def tips():                                   # both sides draw the coins' speed
                 else: skip(1, s)
                 if f == (30 if g == 0 and kind == 3 else 99): break
 @scenario
+def money():                                  # the three boards: opening, fare, the money flying to the meter, the total rolling, closing (0x556a0 runs its own states)
+    for total, fare, rank in ((999, 1550, 3), (9876543, 204075, 21), (99999000, 123456, 11)):
+        s, _ = settle(total=total, rank=rank); s.total = total; s.ranking = rank; seen_ = {}
+        for f in range(330):
+            def go():
+                if f == 0: S4(0x2bb208, 5); mem[0x2bb158:0x2bb15c] = bytes(4); S4(0x2bb34c, 0)
+                if f == 130: S4(0x2bb208, 9); S4(0x2bb210, 0); mem[0x2bb158:0x2bb15c] = bytes(4)
+            if f == 0: total_, fare_ = total, fare
+            r = step(go, total=total_, fare=fare_, rank=rank); rank = L4(0x1cb4d0); total_, fare_ = L4(0x2bb340), L4(0x2bb344); m = L4(0x2bb208); c = L4(0x2bb210)
+            s.total, s.fare, s.money, s.ranking = total_, fare_, m, L4(0x1cb4d0); s.money_count = c - 1 if m >= 9 else 0; s.money_t = LF(0x2bb158); s.fare_on = m in (2, 3, 6, 7, 8, 9, 10); k = seen_.setdefault(m, f)
+            if f - k in (0, 1, 2, 5, 9, 14) or f % 23 == 0: compare("money", total % 1000 * 1000 + f, r, s, limit=40)
+            else: skip(1, s)
+        print("   states", seen_)
+@scenario
+def gear():
+    for g in (1, 0): s, r = settle(gear=g); compare("gear", g, step(gear=g), s)
+@scenario
 def messages():
     for msg, fn, at in (("TIMEUP", lambda: call(0x56790), 0), ("GAMEOVER", lambda: call(0x552b0), 0), ("HERE", lambda: call(0x54f90, 0x28, 0), 0), ("READY", lambda: call(0x54f90, 0x50, 1), 0)):
         s, _ = settle(); ids = {"HERE": 1, "WE": 2, "READY": 3, "GO": 4, "TIMEUP": 5, "GAMEOVER": 6}; cur = msg; t = 0
@@ -110,6 +132,44 @@ def messages():
             if msg == "HERE": cur = "HERE" if f < 26 else "WE" if f < 40 else "GO" if f < 100 else ""
             s.msg = ids.get(cur, 0)
             if f in (0, 1, 2, 3, 4, 6, 9, 14, 20, 25, 26, 28, 32, 39, 40, 41, 50, 60, 69, 80, 95, 99, 100): compare("message_" + msg, f, r, s, limit=45)
+            else: skip(1, s)
+@scenario
+def classes():                                # 0x54cc0 of all nine
+    for k in range(9):
+        s, _ = settle(); s.cls = k; s.msg = 7; S4(0x2ba38c, 0); S4(0x2bb238, k); S4(0x2bb23c, 16 if k < 2 else 8)
+        for f in range(18): compare("classes", k * 100 + f, step(lambda: call(0x54cc0)), s, limit=80)          # thin lines, half a pixel
+@scenario
+def signs():                                  # each function draws its sign while it is called; the blinking (27 of 32 steps) is the caller's, viewer.c
+    for fn, w in ((0x53f90, 1), (0x54020, 2), (0x540b0, 3), (0x54140, 4)):
+        s, _ = settle(); s.warn = w; compare("signs", w, step(lambda: call(fn)), s, 45)
+@scenario
+def hard():
+    for h in (1, 2, 3): s, _ = settle(); s.hard = h; compare("hard", h, step(lambda: (S4(0x2c16d8, h & 1), S4(0x2bb398, h >> 1))), s)
+@scenario
+def photos():                                 # 0x5b180 with the events of 0x5afe0: get in, drive off, order changes, hidden after 180 steps, button, arrival, second arrival
+    import convert_ui as K
+    d = open(os.path.join(MED, "landmark_ac.bin"), "rb").read(); L = open(os.path.join(UI, "land_ac.bin"), "rb").read()
+    for ids in ([3], [3, 17, 9], [30, 4], [5, 6, 7, 8]):
+        s, _ = settle(); call(0x5af40); EXTRA.clear(); n = len(ids); dist = [4500., 1200., 15000., 99990.][:n]; left = list(range(n)); S4(0x2ba394, 0)
+        for i, k in enumerate(ids):
+            lib.hud_landmark(i, k, L[6144 * k:6144 * k + 6144]); a = d[10240 * k:10240 * k + 10240]; EXTRA[0xa00000 + i] = K.dxt1(a[8192:], 64, 64); EXTRA[0xb00000 + i] = K.dxt1(a[:8192], 128, 128)
+            S4(0x2c1790 + 20 * i, 0xa00000 + i); S2(0x2c1790 + 20 * i + 12, 64); S2(0x2c1790 + 20 * i + 14, 64)
+        S4(0x2c17e0, 0xb00000); S2(0x2c17ec, 128); S2(0x2c17ee, 128); s.party = n; s.city = 0; s.board = 1; end = 800 if n > 1 else 560
+        for f in range(end):
+            key = 300 <= f < 303 or 360 <= f < 420
+            def go():
+                nonlocal left
+                if f == 0: [call(0x5b070, k, i) for i, k in enumerate(ids)]; call(0x5b060, n); S4(0x2c178c, 1); call(0x5afe0, 0)
+                if f == 60: call(0x5afe0, 1); s.board = 0
+                if f in (500, 660) and left: s.chosen, s.reached = 1, ids[left[0]]; call(0x5b0a0, left[0]); call(0x5afe0, 2); left = left[1:]
+                if f in (560, 720): s.chosen = 0; call(0x5afe0, 4)
+                S2(0x2ba280, key and f in (300, 360)); S2(0x2ba282, f in (303, 420)); S2(0x2ba27e, key); S4(0x2c178c, 1)
+                for i in range(n): call(0x5b090, dist[i], i)
+                call(0x5b180)
+            if f == 100 and n > 1: dist[0], dist[1] = 900., 2500.
+            dist = [q - 3 for q in dist]; r = step(go); s.dest_key = key; s.ndest = len(left)
+            for j, i in enumerate(left): s.dest[j] = ids[i]; s.dist[j] = dist[i]
+            if f in (1, 3, 7, 8, 9, 60, 99, 101, 105, 110, 239, 240, 245, 250, 301, 305, 330, 365, 419, 422, 425, 501, 510, 516, 530, 545, 561, 575, 585, 600, 670, 690, 730, 760): compare("photos", n * 1000 + f, r, s)
             else: skip(1, s)
 if __name__ == "__main__":
     for n, f in SC.items():

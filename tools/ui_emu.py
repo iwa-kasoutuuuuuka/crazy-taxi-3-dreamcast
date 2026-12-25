@@ -136,10 +136,11 @@ def draw3d(fb, zb, o, bk="00", S=1):  # 射影行列(0xa9e60)は [3][3]=1 のま
         else: col = np.ones((len(p), 3))
         z = np.maximum(1 - p[:, 2], .01); P = np.stack([320 * S + f * p[:, 0] / z, 240 * S - f * p[:, 1] / z, 1 / z], 1)
         for t in gxmd.tris(m): tri(fb, zb, P[t], uv[t] if uv is not None else None, tex, np.clip(col[t], 0, 1), o["alpha"] / 255, None if spec is None else spec[t], over=(gxmd.field(v, "uv1").astype(float)[t], tx[m["tex"][1]]) if len(m["tex"]) > 1 and m["stages"][7] & 0xfff == 0x20 else None)
+HALF = 0                                # .5 = as on the Xbox, where sprites lie half a pixel off (0x100d80). 0 = the picture itself, for the converters
 def draw2d(fb, s, tex=None, S=1):
     a = tex if tex is not None else art(s["art"])[s["i"]]
     t = s["ang"] * math.pi / 32768; c, n = math.cos(t), math.sin(t); w, h = s["w"], s["h"]
-    P = np.array([[0, 0], [w * c, w * n], [-h * n, h * c], [w * c - h * n, w * n + h * c]]) + [s["x"] + .5, s["y"] + .5]; u0, v0, u1, v1 = s["uv"]
+    P = np.array([[0, 0], [w * c, w * n], [-h * n, h * c], [w * c - h * n, w * n + h * c]]) + [s["x"] + HALF, s["y"] + HALF]; u0, v0, u1, v1 = s["uv"]
     U = np.array([[u0, v0], [u1, v0], [u0, v1], [u1, v1]]); C = np.array([[(q >> k & 255) / 255 for k in (16, 8, 0)] for q in s["col"]]); A = [(q >> 24) / 255 for q in s["col"]]; z = np.zeros(fb.shape[:2]); bl = s["blend"][1:4] if s["blend"][0] else (0x8006, 1, 0)
     for q in ((0, 1, 2), (1, 3, 2)): q = list(q); tri(fb, z, np.c_[P[q] * S, np.ones(3)], U[q], a, C[q], np.mean(A), None, bl); z[:] = 0
 def show(fb): return Image.fromarray((np.clip(fb[..., :3], 0, 1) * 255).astype(np.uint8))

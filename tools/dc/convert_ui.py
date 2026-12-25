@@ -137,7 +137,7 @@ def main():
         im, x, y = crop(upright("gmcSprites", i)); items.append((nm, [im], "warn")); off[nm] = (x, y)
     S, L = frames(130, time=2700, total=1234567, fare=0); qT, quv = quads(L); T = bake(L, (26, 27)); GD = bake(L, (16, 17, 19)); _, Lr = frames(130, time=2700, gear=0); GR = bake(Lr, (16, 18, 19))
     drop = lambda: (S4(0x1cb4c4, 1), S4(0x1cb4c8, 1), S4(0x2bb208, 9), SF(0x2bb158, 1.0)); S, L = frames(41, drop, total=1234567, fare=9999999, rank=11); q = quads(L)[0]; q8 = lambda y0, y1: [c for c in q if y0 <= c[0][1] <= y1]
-    ys = sorted(c[0][1] for c in q); print("  board digit rows", [round(y) for y in ys]); F = bake(L, (20, 21), hide=(23, 24, 26, 27)); K = bake(L, (23, 24), hide=(20, 21, 26, 27)); big8 = [("B_TOTAL", T), ("B_FARE", F), ("B_RANK", K), ("G_D", GD), ("G_R", GR)]
+    ys = sorted(c[0][1] for c in q); print("  board digit rows", [round(y) for y in ys]); F = bake(L, (20, 21), hide=(26, 27)); K = bake(L, (23, 24), hide=(20, 21, 26, 27)); big8 = [("B_TOTAL", T), ("B_FARE", F), ("B_RANK", K), ("G_D", GD), ("G_R", GR)]
     H8 = [(c[2][1] - c[0][1], c) for c in q]; hs = sorted(set(round(h) for h, _ in H8)); rk = [c for h, c in H8 if h > 1.4 * min(hs)]; fr = [c for h, c in H8 if h <= 1.4 * min(hs)]; fr = [c for c in fr if min(abs(c[0][0] - t[0][0]) + abs(c[0][1] - t[0][1]) for t in qT) > 6]; print("  digits", len(qT), len(fr), len(rk))
     for r in range(4):                       # st nd rd th: 物体25
         o = [x for x in L if x["id"] == 25][0]; uvm = np.eye(4) if o["uv"] is None else o["uv"].copy(); uvm[2, 1] = 0 if r == 0 else -.25 * r; im = bake([dict(o, uv=uvm)], (25,)); items.append((f"R_{r}", [im[0]], "ord")); off[f"R_{r}"] = im[1:3]

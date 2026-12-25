@@ -219,7 +219,7 @@ static struct {
     float dig[17], digv[17];                /* 運賃機械の数字の位置: 0 空白、1..10 = 数字 0..9。その速さ */
     int money, pay_kind, npay; float board_y, board_v;      /* 前の状態、払いのコインの色。3枚の板の揺れ (2bb17c, 2bb180) */
     struct { int life; float x, y, v, a; } pay[18];         /* 0x55560 */
-    int rate_t, rate; uint32_t rate_mix; int tip_t, tip_kind, tip_combo, tip_cents; float slide, word;
+    int sign, rate_t, rate; uint32_t rate_mix; int tip_t, tip_kind, tip_combo, tip_cents; float slide, word;
     struct { int t, cents, level, n; float x, y, vy; } coin[8]; int ncoin, tip_last;
     int cu, cu_b, cu_old, cu_v; float cu_x, cu_y, cu_vx, cu_k, cu_s, cu_f;      /* 客の残り時間: 0 なし 1 近付く 2 付いて行く、色 */
     int pan, pan_ev, pan_p, pan_t, pan_key; float pan_x;        /* 行き先の写真 (2c16f4): 0 隠れている 1 入る 2 出ている 3 出て行く 4 大きな名前が入る 5 名前が出て行く。出来事 (1cbc30) */
@@ -250,23 +250,24 @@ static void money_step(const hud_state_t *s) {
     int m = s->money, pay = m == 9 || m == 10, c = s->money_count;
     if(m != H.money) {
         if(m == 7) H.board_v = -1.8f; else if(m == 10) H.board_v = -1.7f; else if(m == 4 && H.money == 3) H.board_v = 1.8f;
-        if(m == 9) H.pay_kind = s->fare < 100000 ? 0 : s->fare < 200000 ? 1 : 2;
+        if(m == 9 || (m == 10 && H.money != 9)) H.pay_kind = s->fare < 100000 ? 0 : s->fare < 200000 ? 1 : 2;
         H.money = m;
     }
     H.board_v = (H.board_v - H.board_y * .25f) * .55f; H.board_y += H.board_v;
     set_digits(0, 8, clampi(s->total, 0, 99999999), 3, pay && c >= 60 && c < 90, 1);
     if(s->fare_on) set_digits(8, 7, clampi(s->fare, 0, 9999999), 3, pay && c < 30, 1);
     if(rank_shown(s)) set_digits(15, 2, clampi(s->ranking, 1, 99), 1, 0, 0);
+    /* 0x55560、0x53820: 生まれたコインは同じコマのうちに 1 回動く。50 コマ見える */
+    if(pay && c >= 0 && c < 70 && c % 3 == 0) {
+        int k = H.npay++ % N(H.pay), a;
+        H.pay[k].life = 51; H.pay[k].v = 20 - 10 * rnd1(); H.pay[k].x = 300 + 40 * rnd1(); H.pay[k].y = 220 + 40 * rnd1(); a = (int)(rnd1() * 20480); a += a < 0x2800 ? -0x1000 : 0x1000; H.pay[k].a = (float)a * TURN;
+    }
     for(int i = 0; i < N(H.pay); i++) if(H.pay[i].life > 0) {
         float d = atan2f(480 - H.pay[i].x, H.pay[i].y - 70) - H.pay[i].a;
         H.pay[i].life--; H.pay[i].v *= .97f;
         while(d > 3.1415927f) d -= 6.2831853f;
         while(d < -3.1415927f) d += 6.2831853f;
         H.pay[i].a += d * .15f; H.pay[i].x += fsin(H.pay[i].a) * H.pay[i].v; H.pay[i].y -= fcos(H.pay[i].a) * H.pay[i].v;
-    }
-    if(pay && c >= 0 && c < 70 && c % 3 == 0) {
-        int k = H.npay++ % N(H.pay), a;
-        H.pay[k].life = 50; H.pay[k].v = 20 - 10 * rnd1(); H.pay[k].x = 300 + 40 * rnd1(); H.pay[k].y = 220 + 40 * rnd1(); a = (int)(rnd1() * 20480); a += a < 0x2800 ? -0x1000 : 0x1000; H.pay[k].a = (float)a * TURN;
     }
 }
 
@@ -307,8 +308,9 @@ static void panel_step(const hud_state_t *s) {
         H.ndest = n; H.party = clampi(s->party, n, 4); H.city = s->city;
         for(int i = 0; i < 4; i++) { H.dest[i] = i < n ? s->dest[i] : -1; H.dist[i] = i < n ? s->dist[i] : 0; }
     }
+    if(H.pan == 3) for(int i = 0; i < H.ndest; i++) for(int k = 0; k < n; k++) if(s->dest[k] == H.dest[i]) H.dist[i] = s->dist[k];         /* 隠れて行く間も距離は数える */
     switch(H.pan) {
-    case 0: if(H.pan_ev == 2) H.pan = 4; else if(H.pan_ev == 1 && press && n) H.pan = 1; H.pan_x = -300; break;
+    case 0: if(H.pan_ev == 2) H.pan = 4; else if(H.pan_ev == 6) { H.pan_ev = 0; H.pan = 1; } else if(H.pan_ev == 1 && press && n) H.pan = 1; H.pan_x = -300; break;
     case 1: H.pan_x += 48; if(H.pan_x >= 52) { H.pan_x = 52; H.pan_t = 180; H.pan = 2; } break;
     case 2:
         if(H.pan_ev == 0) H.pan_t = 180;
@@ -326,13 +328,16 @@ static void panel_step(const hud_state_t *s) {
         H.pan_x -= 48;
         if(H.pan_x > -300) break;
         H.pan_x = -300;
-        if(H.pan_ev == 6 || H.pan_ev == 1 || (H.pan_ev == 4 && n > 0)) { H.pan_ev = H.pan_ev != 6; H.pan = 1; } else H.pan = 0;
+        if(H.pan_ev == 1 || (H.pan_ev == 4 && n > 0)) { H.pan_ev = 1; H.pan = 1; } else H.pan = 0;           /* 6: 1 コマ待ってから (0x5b407) */
     }
     /* 0x5b41d: 近い順に並べ、順が変わると .08 ずつ入れ替わる */
     int o[4] = { -1, -1, -1, -1 };
     for(int i = 0; i < H.ndest; i++) { int k = i; for(; k > 0 && H.dist[i] < H.dist[o[k - 1]]; k--) o[k] = o[k - 1]; o[k] = i; }
     for(int i = 0; i < 4; i++) o[i] = o[i] >= 0 ? H.dest[o[i]] : -1;
-    if(memcmp(o, H.ord, sizeof(o))) { H.swap = 0; memcpy(H.ord, o, sizeof(o)); }
+    if(memcmp(o, H.ord, sizeof(o))) {        /* 降りた客の分は動かずに詰まる。元の並びは降りた客も含む番号なので変わらない */
+        int same = 1; for(int i = 0; i < 4; i++) { int k = 0; while(k < 4 && H.ord[k] != o[i]) k++; if(k == 4) same = 0; k = 0; while(k < 4 && o[k] != H.ord[i]) k++; if(k == 4) same = 0; }
+        H.swap = same ? 0 : 1; memcpy(H.ord, o, sizeof(o));
+    }
     if((H.swap += .08f) > 1 || H.pan < 1) { H.swap = 1; memcpy(H.was, o, sizeof(o)); }
 }
 
@@ -357,6 +362,7 @@ void hud_step(const hud_state_t *s) {
     cust_step(s);
     panel_step(s);
     if(s->warn != H.warn) { H.warn = s->warn; H.warn_t = 0; } else H.warn_t++;
+    if(H.warn == HUD_WARN_EXIT || H.warn == HUD_WARN_BRAKE) H.warn_t = H.sign++;         /* この2つは点滅を営業の始めから通しで数える (2c16e4) */
     if(s->msg != H.msg) { H.msg = s->msg; H.msg_t = 0; } else H.msg_t++;
     H.cls = clampi(s->cls, 0, 10);
 }
@@ -388,14 +394,18 @@ static void draw_time(const hud_state_t *s) {
     spr(S_GAMETIME, (s->clock_mode ? 85 : 57) + X_GAMETIME, 98 + Y_GAMETIME, WHITE);
 }
 
-static void digit(const float q[4][2], float p, float dy, uint32_t c) {     /* 物体22。上下を暗くして円筒に見せる: 画像9 (黒、濃さは縦だけに変わる) を 3 枚の帯で写す。差は 32 段で最大 .052、平均 .027 */
+/* cut: この線 y = cut[0] x + cut[1] より上は描かない (上の板の陰)。NULL = 全部 */
+static void digit(const float q[4][2], float p, const float *cut, uint32_t c) {     /* 物体22。上下を暗くして円筒に見せる: 画像9 (黒、濃さは縦だけに変わる。2枚目の絵、0xaabd9 = 前乗算の濃さで重ねる) を 3 枚の帯で写す。差は 32 段で最大 .052、平均 .027 */
     static const float at[4] = { 0, .29f, .51f, 1 };
-    uint32_t tcw, tsp, a = c & 0xff000000u; int kind; vt_t v[4]; float o = -p * .0625f;
+    uint32_t tcw, tsp, a = c & 0xff000000u; int kind; vt_t v[4]; float o = -p * .0625f, from[2] = { 0, 0 };
     if(!spr_tex(S_STRIP, 0, &tcw, &tsp, &kind)) return;
+    if(cut) for(int s = 0; s < 2; s++) { from[s] = (cut[0] * q[s][0] + cut[1] - q[s][1]) / (q[2 + s][1] - q[s][1]); if(from[s] >= 1) return; }
     for(int i = 0; i < 4; i++) {
-        float t = at[i], b = 1 - t; uint32_t k = a | (i % 3 ? 0xf5f5f5 : 0x333333);
-        v[2] = (vt_t){ q[0][0] * b + q[2][0] * t, q[0][1] * b + q[2][1] * t + dy, QUV[0][0], QUV[0][1] * b + QUV[2][1] * t + o, k };
-        v[3] = (vt_t){ q[1][0] * b + q[3][0] * t, q[1][1] * b + q[3][1] * t + dy, QUV[1][0], QUV[1][1] * b + QUV[3][1] * t + o, k };
+        uint32_t k = a | (i % 3 ? 0xf5f5f5 : 0x333333);
+        for(int s = 0; s < 2; s++) {
+            float t = at[i] > from[s] ? at[i] : from[s], b = 1 - t;
+            v[2 + s] = (vt_t){ q[s][0] * b + q[2 + s][0] * t, q[s][1] * b + q[2 + s][1] * t, QUV[s][0], QUV[s][1] * b + QUV[2 + s][1] * t + o, k };
+        }
         if(i) poly4(tcw, tsp, kind, v);
         v[0] = v[2]; v[1] = v[3];
     }
@@ -415,37 +425,51 @@ static void intro(int id, float x, float y, const float *c, float k) {
     poly4(tcw, tsp, kind, v);
 }
 static const float AT_TOTAL[3] = { .279f, .321f, -.03f }, AT_GEAR[3] = { .441f, -.267f, -.03f };
+/* 板は斜めなので、上下に動くと右 (手前) の端が左より 1 割余計に動く。y = 中央での動き */
+static float lift(float x, float y) { return y * (1 + (x - 469.5f) * .000508f); }
+static const float UNDER_TOTAL[2] = { -.0764f, 118.23f }, UNDER_FARE[2] = { -.0611f, 138.44f };         /* 上の板の銀の縁の下の線。その下の黒い裏板は、下の段の板より奥にある */
+static void plate(int id, float x, float y, float dy, const float *cut) {
+    const ui_spr_t *s = &SPR[id]; uint32_t tcw, tsp; int kind; if(!spr_tex(id, 0, &tcw, &tsp, &kind)) return;
+    float iu = 1.0f / tw(tsp), iv = 1.0f / th(tsp); vt_t v[4];
+    for(int i = 0; i < 2; i++) {
+        float px = x + (i ? s->w : 0), py = y + lift(px, dy), c = cut ? cut[0] * px + cut[1] - py : 0, u = (s->x + (i ? s->w : 0)) * iu;
+        if(c < 0) c = 0;
+        if(c >= s->h) return;
+        v[i] = (vt_t){ px, py + c, u, (s->y + c) * iv, WHITE }; v[2 + i] = (vt_t){ px, py + s->h, u, (s->y + s->h) * iv, WHITE };
+    }
+    poly4(tcw, tsp, kind, v);
+}
+static void drum(const float q[4][2], float p, float dy, const float *cut) { float r[4][2]; for(int j = 0; j < 4; j++) { r[j][0] = q[j][0]; r[j][1] = q[j][1] + lift(q[j][0], dy); } digit((const float (*)[2])r, p, cut, WHITE); }
+static void cut_at(float out[2], const float in[2], float y) { out[0] = in[0] + y * .000508f; out[1] = in[1] + y * (1 - 469.5f * .000508f); }
 static void board_rank(const hud_state_t *s, float y, float up) {
     int r = clampi(s->ranking, 1, 99); static const uint16_t ord[4] = { S_R_0, S_R_1, S_R_2, S_R_3 }; int o = r % 100 / 10 != 1 && r % 10 >= 1 && r % 10 <= 3 ? r % 10 - 1 : 3; static const int16_t ox[4][2] = { { X_R_0, Y_R_0 }, { X_R_1, Y_R_1 }, { X_R_2, Y_R_2 }, { X_R_3, Y_R_3 } };
-    float dy = y - up;
-    spr(S_B_RANK, X_B_RANK, Y_B_RANK + dy, WHITE);
-    for(int i = 0; i < 2; i++) digit(QRANK[i], H.dig[15 + i], dy, WHITE);
-    spr(ord[o], ox[o][0], ox[o][1] + dy, WHITE);
+    float dy = y - up, cut[2]; cut_at(cut, UNDER_FARE, y);
+    plate(S_B_RANK, X_B_RANK, Y_B_RANK, dy, cut);
+    for(int i = 0; i < 2; i++) drum(QRANK[i], H.dig[15 + i], dy, cut);
+    plate(ord[o], ox[o][0], ox[o][1], dy, cut);
 }
 static void board_fare(float y, float up) {
-    float dy = y - up;
-    spr(S_B_FARE, X_B_FARE, Y_B_FARE + dy, WHITE); for(int i = 0; i < 7; i++) digit(QFARE[i], H.dig[8 + i], dy, WHITE);
+    float dy = y - up, cut[2]; cut_at(cut, UNDER_TOTAL, y);
+    plate(S_B_FARE, X_B_FARE, Y_B_FARE, dy, up > 0 ? cut : NULL); for(int i = 0; i < 7; i++) drum(QFARE[i], H.dig[8 + i], dy, up > 0 ? cut : NULL);
 }
-/* 0x556a0。位置は元のコードを動かした記録 (docs/UI.md)。FARE と RANKING の絵は、止まっている時に隠れる所を抜いてあるので TOTAL の上に重ねる。上下に動いている板だけは先に描き、陰に入れる */
+/* 0x556a0。位置は元のコードを動かした記録 (docs/UI.md)。上の段から描き、下の段は上の板の銀の縁の線で切って重ねる (上の板の黒い裏板よりは手前) */
 static void draw_boards(const hud_state_t *s) {
     float k = clampi(H.t - 20, 0, 40) / 40.0f, y = -16.07f * H.board_y, t = s->money_t > 0 && s->money_t < 1 ? s->money_t : s->money_t >= 1;
     float fu = s->money == 3 || s->money == 6 ? 26.1f * t : 0, ru = s->money == 10 ? 0 : 52.2f * t;
     int rank = rank_shown(s);
-    if(rank && ru > 0) board_rank(s, y, ru);
-    if(s->fare_on && fu > 0) board_fare(y, fu);
     if(s->total >= 0) {
         float f = s->money == 5 ? fabsf(fcos(t * 6.2831853f)) : 1;     /* 客を乗せると縦の軸で1回転する */
         if(k < 1) {
             intro(S_B_TOTAL, X_B_TOTAL, Y_B_TOTAL, AT_TOTAL, k);          /* 数字の帯も板に付いて回る */
-            for(int i = 0; i < 8 && k > 0; i++) { float q[4][2]; memcpy(q, QTOTAL[i], sizeof(q)); for(int j = 0; j < 4; j++) spin(q[j], AT_TOTAL, k); digit((const float (*)[2])q, H.dig[i], 0, WHITE); }
+            for(int i = 0; i < 8 && k > 0; i++) { float q[4][2]; memcpy(q, QTOTAL[i], sizeof(q)); for(int j = 0; j < 4; j++) spin(q[j], AT_TOTAL, k); digit((const float (*)[2])q, H.dig[i], NULL, WHITE); }
         }
         else if(f > .02f) {
-            spr_to(S_B_TOTAL, 0, 470 + (X_B_TOTAL - 470) * f, Y_B_TOTAL + y, SPR[S_B_TOTAL].w * f, SPR[S_B_TOTAL].h, WHITE);
-            for(int i = 0; i < 8; i++) { float q[4][2]; for(int j = 0; j < 4; j++) { q[j][0] = 470 + (QTOTAL[i][j][0] - 470) * f; q[j][1] = QTOTAL[i][j][1]; } digit((const float (*)[2])q, H.dig[i], y, WHITE); }
+            if(f >= 1) plate(S_B_TOTAL, X_B_TOTAL, Y_B_TOTAL, y, NULL); else spr_to(S_B_TOTAL, 0, 470 + (X_B_TOTAL - 470) * f, Y_B_TOTAL + y, SPR[S_B_TOTAL].w * f, SPR[S_B_TOTAL].h, WHITE);
+            for(int i = 0; i < 8; i++) { float q[4][2]; for(int j = 0; j < 4; j++) { q[j][0] = 470 + (QTOTAL[i][j][0] - 470) * f; q[j][1] = QTOTAL[i][j][1]; } drum((const float (*)[2])q, H.dig[i], y, NULL); }
         }
     }
-    if(rank && ru <= 0) board_rank(s, y, 0);
-    if(s->fare_on && fu <= 0) board_fare(y, 0);
+    if(s->fare_on) board_fare(y, fu);
+    if(rank) board_rank(s, y, ru);
     if(s->gear >= 0) intro(s->gear ? S_G_D : S_G_R, s->gear ? X_G_D : X_G_R, s->gear ? Y_G_D : Y_G_R, AT_GEAR, k);
 }
 
@@ -475,16 +499,17 @@ static void coin(const hud_state_t *s, float x, float y, float turn, int metal, 
             for(j = 0; j < 3; j++) { const int16_t *v = q[t[j]].p; float w = FOCAL / (2 - ((float)v[2] * c - (float)v[0] * n) * sc); p[j][2] = mz + w * (2 / FOCAL); p[j][0] = 320 + (px + ((float)v[0] * c + (float)v[2] * n) * sc) * w; p[j][1] = 240 - (py + (float)v[1] * sc) * w; }
             if(!(part && flat) && (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[1][1] - p[0][1]) * (p[2][0] - p[0][0]) >= 0) continue;
             for(j = 0; j < 3; j++) {
-                const int8_t *v = q[t[j]].n; float d = part ? (((float)v[0] * c + (float)v[2] * n) * s->sun[0] + (float)v[1] * s->sun[1] + ((float)v[2] * c - (float)v[0] * n) * s->sun[2]) * (1 / 127.0f) * s->sun_dif : 0, e = s->sun_amb * (part ? 127 / 255.0f : 1);
+                const int8_t *v = q[t[j]].n; float d = part ? (((float)v[0] * c + (float)v[2] * n) * s->sun[0] + (float)v[1] * s->sun[1] + ((float)v[2] * c - (float)v[0] * n) * s->sun[2]) * (1 / 127.0f) : 0, e = part ? 127 / 255.0f : 1; uint32_t rgb = 0xff;
                 if(d < 0) d = 0;
-                vert(p[j][0], p[j][1], p[j][2], 0, 0, 0xff000000u | (uint32_t)clampi((int)((m[0] * e + d) * 255), 0, 255) << 16 | (uint32_t)clampi((int)((m[1] * e + d) * 255), 0, 255) << 8 | (uint32_t)clampi((int)((m[2] * e + d) * 255), 0, 255), j == 2);
+                for(int i = 0; i < 3; i++) rgb = rgb << 8 | (uint32_t)clampi((int)((m[i] * e * s->sun_amb[i] + d * s->sun_dif[i]) * 255), 0, 255);
+                vert(p[j][0], p[j][1], p[j][2], 0, 0, rgb, j == 2);
             }
         }
     }
 }
 static void draw_coins(const hud_state_t *s) {                  /* 運賃機械の後ろを通る */
     mz = zq;
-    for(int i = 0; i < N(H.pay); i++) if(H.pay[i].life > 0) coin(s, H.pay[i].x, H.pay[i].y, (float)((50 - H.pay[i].life) * 0x200) * TURN, H.pay_kind, 0);
+    for(int i = 0; i < N(H.pay); i++) if(H.pay[i].life > 0) coin(s, H.pay[i].x, H.pay[i].y, (float)((51 - H.pay[i].life) * 0x200) * TURN, H.pay_kind, 0);
     for(int i = 0; i < N(H.coin); i++) if(H.coin[i].t >= 0) {   /* チップのコイン (0x53540) */
         int l = H.coin[i].level; coin(s, H.coin[i].x, H.coin[i].y, (float)((int)(H.coin[i].vy * H.coin[i].vy) << 11 & 0xffff) * TURN, l <= 1 ? 0 : l == 2 ? 1 : 2, H.coin[i].n != 1);
     }
@@ -568,7 +593,7 @@ static void dist_text(char *b, size_t n, float d) { if(!(d >= 0)) d = 0; if(d > 
 static int photo_op;                        /* 1 = このコマの写真は hud_solid() が不透明のリストで描いた */
 static void photo(int dest, float x, float y, float z, uint32_t frame) {      /* 縁の色は地区 (0x19c140) */
     if(photo_op && cur_list != UI_OP) return;
-    vt_t v[4] = { { x, y, 0, 0, frame }, { x + z, y, 0, 0, frame }, { x, y + z, 0, 0, frame }, { x + z, y + z, 0, 0, frame } }; float e = floorf(z * .03f + .5f); int slot = 0;
+    vt_t v[4] = { { x, y, 0, 0, frame }, { x + z, y, 0, 0, frame }, { x, y + z, 0, 0, frame }, { x + z, y + z, 0, 0, frame } }; float e = z > 100 ? 1 : 2;          /* 絵の外側 .01、小さい写真は .03 が縁の色 (0x5b592、0x5b802) */ int slot = 0;
     while(slot < 4 && !(land[slot].mem && land[slot].dest == dest)) slot++;
     if(slot < 4) {
         poly4(0, 0, cur_list == UI_OP ? 4 : 3, v);
@@ -587,14 +612,19 @@ static void draw_dest(void) {                   /* 0x5b180 */
     static const uint32_t zone[5] = { 0xffffffff, 0xffff0000, 0xff0000ff, 0xff00ff00, 0xffffff00 }; char b[16]; float x = H.pan_x;
     if(H.pan >= 4) { if(x > -300) text_i(F_14, x, 380, UI_CENTER, 1, -3, 0xffffff40, 0xff7f7f00, dest_info(H.city, H.big)->name); return; }      /* 0x5B92D、色 0x1cbe64 */
     if(H.pan < 1 || x <= -250) return;
-    for(int i = 0; i < H.ndest; i++) {
-        const ui_dest_t *d = dest_info(H.city, H.dest[i]); if(cur_list != UI_OP) dist_text(b, sizeof(b), H.dist[i]);
-        if(H.party < 2) { photo(H.dest[i], x, 139, 128, zone[d->zone % 5]); if(cur_list == UI_OP) break; text_i(F_9, x, 268, UI_LEFT, 1, -1, 0xffffff00, 0xffa0a000, d->name); text_i(F_9, x + 66, 283, UI_RIGHT, 1, -1, 0xffffffff, 0xff808080, b); break; }
+    for(int text = 0; text < (cur_list == UI_OP ? 1 : 2); text++) for(int q = 0; q < (H.party < 2 ? 1 : 4); q++) {         /* 元は写真を全部描いてから字。前の並びの順に描くので、入れ替わる間は後の物が前に出る (0x1cbc50) */
+        int i = 0; if(H.party > 1) while(i < H.ndest && H.dest[i] != H.was[q]) i++;
+        if(i >= H.ndest || H.dest[i] < 0) continue;
+        const ui_dest_t *d = dest_info(H.city, H.dest[i]); if(text) dist_text(b, sizeof(b), H.dist[i]);
+        if(H.party < 2) {
+            if(!text) photo(H.dest[i], x, 139, 128, zone[d->zone % 5]); else { text_i(F_9, x, 268, UI_LEFT, 1, -1, 0xffffff00, 0xffa0a000, d->name); text_i(F_9, x + 66, 283, UI_RIGHT, 1, -1, 0xffffffff, 0xff808080, b); }
+            break;
+        }
         int to = 0, from = 0;
         while(to < 3 && H.ord[to] != H.dest[i]) to++;
         while(from < 3 && H.was[from] != H.dest[i]) from++;
         float y = floorf(78 * ((float)from + (float)(to - from) * H.swap));
-        photo(H.dest[i], x, 125 + y, 64, zone[d->zone % 5]); if(cur_list == UI_OP) continue; text_i(F_9, x, 183 + y, UI_LEFT, 1, -1, 0xffffff00, 0xffa0a000, d->name); text_i(F_9, x + 131, 168 + y, UI_RIGHT, 1, -1, 0xffffffff, 0xff808080, b);
+        if(!text) photo(H.dest[i], x, 125 + y, 64, zone[d->zone % 5]); else { text_i(F_9, x, 183 + y, UI_LEFT, 1, -1, 0xffffff00, 0xffa0a000, d->name); text_i(F_9, x + 131, 168 + y, UI_RIGHT, 1, -1, 0xffffffff, 0xff808080, b); }
     }
 }
 
@@ -652,8 +682,17 @@ static void draw_class(void) {
     int t = H.msg_t;
     if(H.msg == HUD_MSG_CLASS) {         /* 0x54cc0、画像の表 0x1cb8a0 */
         static const uint16_t w[9] = { S_WORD0, S_WORD1, S_WORD2, S_WORD3, S_WORD4, S_WORD5, S_WORD6, S_WORD7, S_WORD8 }; static const int16_t o[9][2] = { { X_WORD0, Y_WORD0 }, { X_WORD1, Y_WORD1 }, { X_WORD2, Y_WORD2 }, { X_WORD3, Y_WORD3 }, { X_WORD4, Y_WORD4 }, { X_WORD5, Y_WORD5 }, { X_WORD6, Y_WORD6 }, { X_WORD7, Y_WORD7 }, { X_WORD8, Y_WORD8 } };
-        int i = H.cls > 8 ? 8 : H.cls; float k = clampi(t, 0, 16) / 16.0f, r = (k - 1) * 6.2831853f, ox = (o[i][0] + SPR[w[i]].w * .5f) * k, oy = (o[i][1] + SPR[w[i]].h * .5f) * k;
-        if(t) spr_rot(w[i], 0, 320 + ox * fcos(r) - oy * fsin(r), 220 + ox * fsin(r) + oy * fcos(r), SPR[w[i]].w * k, SPR[w[i]].h * k, r, WHITE);
+        int i = H.cls > 8 ? 8 : H.cls; const ui_spr_t *s = &SPR[w[i]]; float ox = o[i][0] + s->w * .5f, oy = o[i][1] + s->h * .5f;
+        if(i < 2) {             /* 上の2つは反時計回りに1回転しながら 16 ステップで大きくなる */
+            float k = clampi(t, 0, 16) / 16.0f, r = (1 - k) * 6.2831853f, c = fcos(r) * k, n = fsin(r) * k;
+            if(t) spr_rot(w[i], 0, 320 + ox * c - oy * n, 220 + ox * n + oy * c, s->w * k, s->h * k, t < 16 ? r : 0, WHITE);
+        } else if(i < 4) {      /* 半分の濃さの2枚が左右から 64 ずつ寄る。8 ステップ */
+            float d = 64.0f * (float)(8 - clampi(t, 0, 8));
+            if(t < 8) spr(w[i], 320 + o[i][0] - d, 220 + o[i][1], fade(WHITE, .5f));
+            spr(w[i], 320 + o[i][0] + d, 220 + o[i][1], t < 8 ? fade(WHITE, .5f) : WHITE);
+        } else {                /* その場で大きくなる。8 ステップ */
+            float k = clampi(t, 0, 8) * .125f; if(t) spr_rot(w[i], 0, 320 + ox * k, 220 + oy * k, s->w * k, s->h * k, 0, WHITE);
+        }
     }
 }
 
