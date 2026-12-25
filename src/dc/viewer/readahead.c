@@ -8,6 +8,9 @@
 #include <unistd.h>
 #include "readahead.h"
 #include "unlz.h"
+#if defined(_arch_dreamcast)
+#pragma GCC optimize("Os")                              /* only the unpacking has to be fast; 5 KB of RAM */
+#endif
 
 #define SEC    2048
 #define BLOCK  64                                       /* sectors: one command, 128 KB. Longer ones would keep music and voices waiting */
@@ -18,7 +21,7 @@
 
 #define ONCE   (RA_CITY | RA_COMMON | RA_DRIVER | RA_OLD)
 enum { FREE, QUEUED, LOADING, READY };
-typedef struct { uint32_t sec, seq; uint64_t left; uint8_t *mem; uint8_t n, state, tag, k, zip, easy, grp; int16_t ent; uint32_t from; } block_t;     /* easy: RA_EASY; grp: 1 + number in G, 0 = the memory is its own. k sectors at from: where it lies on the disc, zip = packed; ent: in start.lz. left: sectors nobody has read yet; tag 0 while LOADING = dropped */
+typedef struct { uint32_t sec, seq; uint64_t left; uint8_t *mem; uint8_t n, state, tag, k, zip, easy : 1, grp : 7; int16_t ent; uint32_t from; } block_t;     /* easy: RA_EASY; grp: number in G, 0 = the memory is its own. k sectors at from: where it lies on the disc, zip = packed; ent: in start.lz. left: sectors nobody has read yet; tag 0 while LOADING = dropped */
 typedef struct { char name[24]; uint32_t sec, size; } entry_t;
 /* start.lz (tools/load/pack.c): blocks of the files that are read ahead, packed, those of one place one after the other; a block may be there several times. Without it everything comes from the files */
 typedef struct { uint16_t file; uint8_t unit, n; uint32_t at; } ent_t;       /* file: number in cat; at: sector << 8 | sectors */
@@ -31,8 +34,9 @@ static block_t B[BLOCKS];
 /* In a hurry one command reads several blocks that lie one behind the other on the disc: each command costs 1.8 ms and more, and in start.lz a block is 75 KB on the average. They share one
  * piece of memory, which goes when the last one of them goes */
 #define RUN    112                                      /* sectors of such a command. The main thread waits for all of it */
+#define RUNS   16                                       /* and blocks */
 #define GROUPS 48
-static struct { uint8_t *mem; int refs; uint32_t k; } G[GROUPS];
+static struct { uint8_t *mem; uint16_t refs, k; } G[GROUPS + 1];                  /* 0 = none */
 static entry_t *cat;
 static int ncat, hurry, hold, eager, stuck, alive, bad, lost, want;       /* want: others at the drive now */
 #define LATE 0x40000000u                                /* in seq */
@@ -78,7 +82,7 @@ static uint8_t *hall_find(size_t n, int blocks) {       /* first fit; blocks = 0
     return NULL;
 }
 static void put(block_t *b) {                           /* its memory */
-    if(b->grp) { if(!--G[b->grp - 1].refs) { free(G[b->grp - 1].mem); G[b->grp - 1].mem = NULL; } }
+    if(b->grp) { if(!--G[b->grp].refs) { free(G[b->grp].mem); G[b->grp].mem = NULL; } }
     else if(!in_hall(b->mem)) free(b->mem);
     b->mem = NULL; b->grp = 0;
 }
@@ -188,12 +192,12 @@ static block_t *next(const uint8_t *not) {              /* the queued one whose 
     return b;
 }
 /* b, which has its place, and what comes after it if that is the next on the disc too: with one piece of memory for all of them. How many; 1 = only b, without memory */
-static int run_of(block_t *b, block_t **l) {
+__attribute__((cold)) static int run_of(block_t *b, block_t **l) {
     uint8_t in[BLOCKS] = { 0 };
     uint32_t k = b->k, was = head;
     int n = 1, g = 0;
     l[0] = b; in[b - B] = 1;
-    for(block_t *q; n < RUN && (q = next(in)); n++) {
+    for(block_t *q; n < RUNS && (q = next(in)); n++) {
         head = b->from + k; locate(q);
         if(q->from != b->from + k || k + q->k > RUN) break;
         k += q->k; in[q - B] = 1; l[n] = q;
@@ -202,17 +206,17 @@ static int run_of(block_t *b, block_t **l) {
     if(n < 2) return 1;
     uint8_t *m = b->tag & (RA_CITY | RA_COMMON | RA_DRIVER | RA_SCENE) ? hall_find(k * SEC, 1) : NULL;
     if(!m) {
-        while(g < GROUPS && G[g].mem) g++;
-        if(g == GROUPS || room() < ROOM + (size_t)k * SEC || !(m = __real_memalign(32, k * SEC))) return 1;
-        G[g].mem = m; G[g].refs = n; G[g].k = k; g++;
+        for(g = 1; g <= GROUPS && G[g].mem; ) g++;
+        if(g > GROUPS || room() < ROOM + (size_t)k * SEC || !(m = __real_memalign(32, k * SEC))) return 1;
+        G[g].mem = m; G[g].refs = (uint16_t)n; G[g].k = (uint16_t)k;
     }
-    for(int i = 0; i < n; i++) { l[i]->mem = m; l[i]->grp = (uint8_t)g; m += l[i]->k * SEC; }
+    for(int i = 0; i < n; i++) { l[i]->mem = m; l[i]->grp = g & 127; m += l[i]->k * SEC; }
     return n;
 }
 
 static void *work(void *p) {
     (void)p;
-    static block_t *l[RUN];
+    static block_t *l[RUNS];
     me = thd_get_current();
     mutex_lock(&lock);
     for(;;) {
@@ -345,7 +349,7 @@ int ra_want(const char *name, uint32_t off, uint32_t len, int tag) {
         }
         for(b = B; b < B + BLOCKS && b->state; b++) ;
         if(b == B + BLOCKS) break;                      /* too much: the rest is read the usual way */
-        *b = (block_t){ .sec = s, .seq = seq++ | late, .left = bits(0, n), .n = (uint8_t)n, .k = (uint8_t)n, .state = QUEUED, .tag = (uint8_t)tag, .easy = (uint8_t)easy, .ent = (int16_t)x };
+        *b = (block_t){ .sec = s, .seq = seq++ | late, .left = bits(0, n), .n = (uint8_t)n, .k = (uint8_t)n, .state = QUEUED, .tag = (uint8_t)tag, .easy = easy & 1, .ent = (int16_t)x };
         s += n;
     }
     cond_broadcast(&change);
@@ -400,44 +404,53 @@ static size_t beside(const uint8_t *mem, int dir) {
 #define beside(mem, dir) ((size_t)0)
 #endif
 static uint32_t worth(const block_t *b) { return b->k * (b->easy ? 2u : b->tag & (RA_KEEP | RA_MENU) ? 6u : hurry ? 4u : 1u); }
-int ra_give(size_t need) {
-    static struct { uint8_t *mem, *end; uint32_t worth; int8_t g, ok; int16_t b; } u[BLOCKS];      /* one piece from malloc each, by address */
+/* the piece from malloc a block lies in */
+static uint8_t *piece(const block_t *b) { return b->grp ? G[b->grp].mem : b->mem; }
+static uint8_t *piece_end(const block_t *b) { return piece(b) + (b->grp ? G[b->grp].k : b->k) * SEC; }
+static uint32_t piece_worth(const block_t *b) {         /* ~0 = the drive is still writing to it */
+    uint32_t w = 0;
+    if(!b->grp) return b->state == READY ? worth(b) : ~0u;
+    for(int i = 0; i < BLOCKS; i++) if(B[i].state && B[i].grp == b->grp) { if(B[i].state != READY) return ~0u; w += worth(&B[i]); }
+    return w;
+}
+__attribute__((cold)) int ra_give(size_t need) {
+    static uint8_t u[BLOCKS];                           /* one block of each piece, by address */
     uint32_t least = ~0u;
-    int n = 0, from = -1, to = -1, r = 0;
+    int n = 0, from = -1, to = -1;
     if(!alive || irq_inside_int()) return 0;
     mutex_lock(&lock);
     for(int i = 0; i < BLOCKS; i++) {
-        block_t *b = &B[i];
+        const block_t *b = &B[i];
         if(b->state < LOADING || !b->mem || in_hall(b->mem)) continue;
-        uint8_t *m = b->grp ? G[b->grp - 1].mem : b->mem; int k = 0;
-        while(b->grp && k < n && u[k].mem != m) k++;
-        if(!b->grp || k == n) {
-            for(k = n++; k > 0 && u[k - 1].mem > m; k--) u[k] = u[k - 1];
-            u[k].mem = m; u[k].end = m + (b->grp ? G[b->grp - 1].k : b->k) * SEC; u[k].worth = 0; u[k].ok = 1; u[k].g = (int8_t)b->grp; u[k].b = (int16_t)i;
-        }
-        u[k].worth += worth(b); u[k].ok &= b->state == READY;
+        const uint8_t *m = piece(b); int k = n;
+        while(k > 0 && piece(&B[u[k - 1]]) > m) k--;
+        if(k > 0 && piece(&B[u[k - 1]]) == m) continue;
+        memmove(u + k + 1, u + k, (size_t)(n++ - k)); u[k] = (uint8_t)i;
     }
     for(int a = 0; a < n; a++) {
+        const uint8_t *m = piece(&B[u[a]]); const size_t front = beside(m, -1);
         uint32_t w = 0;
-        for(int c = a; c < n && u[c].ok; c++) {
-            size_t gap = beside(u[c].mem, 1);
-            w += u[c].worth;
-            if(w >= least) break;
-            if((size_t)(u[c].end - u[a].mem) + beside(u[a].mem, -1) + gap >= need + 128) { least = w; from = a; to = c; break; }
-            if(c + 1 < n && u[c + 1].mem > u[c].end + gap + 128) break;
+        for(int c = a; c < n; c++) {
+            const uint32_t x = piece_worth(&B[u[c]]);
+            const uint8_t *e = piece_end(&B[u[c]]);
+            if(x == ~0u || (w += x) >= least) break;
+            const size_t gap = beside(piece(&B[u[c]]), 1);
+            if((size_t)(e - m) + front + gap >= need + 128) { least = w; from = a; to = c; break; }
+            if(c + 1 < n && piece(&B[u[c + 1]]) > e + gap + 128) break;
         }
     }
     if(from < 0) {                                      /* the last one in memory, the menus after everything else */
-        for(int k = 0; k < n; k++) if(u[k].ok && (from < 0 || !!(B[u[k].b].tag & (RA_KEEP | RA_MENU)) <= !!(B[u[from].b].tag & (RA_KEEP | RA_MENU)))) from = to = k;
+        int menu = 1;
+        for(int k = 0; k < n; k++) { const block_t *b = &B[u[k]]; const int q = !!(b->tag & (RA_KEEP | RA_MENU)); if(q <= menu && piece_worth(b) != ~0u) { from = to = k; menu = q; } }
     }
     for(int k = from; from >= 0 && k <= to; k++) {
-        if(!u[k].g) clear(&B[u[k].b]);
-        else for(int i = 0; i < BLOCKS; i++) if(B[i].state && B[i].grp == u[k].g) clear(&B[i]);
-        r = 1;
+        const int g = B[u[k]].grp;
+        if(!g) clear(&B[u[k]]);
+        else for(int i = 0; i < BLOCKS; i++) if(B[i].state && B[i].grp == g) clear(&B[i]);
     }
-    if(r) cond_broadcast(&change);
+    if(from >= 0) cond_broadcast(&change);
     mutex_unlock(&lock);
-    return r;
+    return from >= 0;
 }
 void *ra_claim(size_t n) {
     int c = 0;
