@@ -276,13 +276,18 @@ static void load_close(void) {
     free(load_buf); load_buf = NULL;
 }
 
+/* room for a chunk. What was read ahead goes for it, as with memalign(), but it is no fault if there is none: another chunk makes room then, or a smaller piece does */
+static void *chunk_room(uint32_t n) { void *p = ra_spare(n, 0); while(!p && ra_give()) p = ra_spare(n, 0); return p; }
 static const char *tex_file;                            /* the pack fd belongs to */
 static uint32_t tex_mask;               /* only textures with this city bit (trafcar.pak), 0 = all */
 static int load_textures(const ctpk_header_t *h, const ctpk_texture_t *tx, pvr_ptr_t *ad) {
     size_t bufsz = 0;
     for(uint32_t i = 0; i < h->texture_count; i++) if(tx[i].size > bufsz) bufsz = tx[i].size;
+    const size_t least = bufsz > 32768 ? bufsz : 32768;
     if(bufsz < 256 * 1024) bufsz = 256 * 1024;
-    uint8_t *buf = memalign(32, bufsz + 32);
+    uint8_t *buf;
+    while(!(buf = chunk_room(bufsz + 32)) && bufsz > least) bufsz = bufsz / 2 > least ? bufsz / 2 : least;        /* after hours there may be no 256 KB in one piece: more and shorter reads */
+    if(!buf) buf = memalign(32, bufsz + 32);
     if(!buf || !ad) { free(buf); return 0; }
     /* textures lie in file order: read big windows instead of one seek per texture */
     uint32_t w0 = 1, w1 = 0;
@@ -507,10 +512,12 @@ static int cmp_pos(const void *a, const void *b) {
     return x < y ? -1 : x > y;
 }
 
+static void rail_room(int city); static int rail_city;
 static int load_city(const char *name) {
     char fn[32];
     unload_city();
     scenery_free();
+    rail_room(rail_city);
     sprintf(fn, "/cd/%s.sky", name); coming(fn, 0, 0);
     if(!scenery_load_file(fn)) printf("CT3DC: no %s\n", fn);
     load_tick();
@@ -620,7 +627,7 @@ static void join_reads(int best) {
             uint32_t a = dir[c].offset, b = a + SECTORS(dir[c].size);
             if(step > 0 ? a > join_to + JOIN_GAP || b - join_from > JOIN_BYTES : b + JOIN_GAP < join_from || join_to - a > JOIN_BYTES) break;
             if(slot[c].state != 0 || chunk_dist(c) >= far_dist) continue;
-            if(resident + dir[c].size > RAM_BUDGET || !(slot[c].data = memalign(32, dir[c].size))) break;
+            if(resident + dir[c].size > RAM_BUDGET || !(slot[c].data = chunk_room(dir[c].size))) break;
             resident += dir[c].size; slot[c].state = 1; join_list[join_n++] = c;
             if(step > 0) join_to = b; else join_from = a;
         }
@@ -682,7 +689,7 @@ static int stream(void) {
     if(best < 0 && !busy && !see_only) { idle_x = eye[0]; idle_z = eye[2]; idle_free = room - 2.0f; idle_far = far_dist; }      /* 2: rounding */
     if(best < 0 || io_chunk >= 0) return pending;
     int holes = 0;
-    while(resident + dir[best].size > RAM_BUDGET || !(slot[best].data = memalign(32, dir[best].size))) {
+    while(resident + dir[best].size > RAM_BUDGET || !(slot[best].data = chunk_room(dir[best].size))) {
         if(resident + dir[best].size <= RAM_BUDGET && !holes++ && ((bd < far_dist && make_hole(dir[best].size, far_dist)) || make_hole(dir[best].size, bd))) continue;     /* first of what is not drawn */
         int v = -1;
         float vd = bd;
@@ -1187,11 +1194,22 @@ static void draw_cars(int l) {
     if(l == CTPK_LIST_OP && ntflare) draw_flares();
 }
 
+static void *pack_room; static size_t pack_room_n; static int pack_use;      /* memory that was taken before the city came; pack_use = 1: this load_pack() is the one it is for */
+static void pack_spare(size_t n) { big_free(pack_room); pack_room = n ? chunk_room(n) : NULL; pack_room_n = pack_room ? n : 0; }
+static void *pack_mem(size_t n) {
+    void *p = NULL;
+    if(pack_use) {
+        if(pack_room_n >= n) { p = pack_room; pack_room = NULL; } else if(pack_room) printf("CT3DC: %u bytes were set aside, %u are needed\n", (unsigned)pack_room_n, (unsigned)n);
+        pack_spare(0);
+    }
+    if(!p) p = memalign(32, n);
+    return p ? p : ra_claim(n);
+}
 /* a version 1 pack in RAM without its texture data: header, tables, then everything behind the textures, offsets corrected */
 typedef struct { uint8_t *mem; const ctpk_header_t *h; const ctpk_dir_t *dir; const ctpk_texture_t *tex; pvr_ptr_t *addr; size_t size; uint32_t moved; } pack_t;
 static void drop_pack(pack_t *p) {
     if(p->addr) for(uint32_t i = 0; i < p->h->texture_count; i++) if(p->addr[i]) pvr_mem_free(p->addr[i]);
-    free(p->addr); free(p->mem); memset(p, 0, sizeof(*p));
+    free(p->addr); big_free(p->mem); memset(p, 0, sizeof(*p));
 }
 static int load_pack(pack_t *p, const char *fn) {
     ctpk_header_t h;
@@ -1202,7 +1220,7 @@ static int load_pack(pack_t *p, const char *fn) {
         if(read_at(0, &h, sizeof(h)) && h.magic == CTPK_MAGIC && (h.version == CTPK_VERSION || h.version == CTPK2_VERSION)) {
             uint32_t top = (h.texture_data_offset + 31) & ~31u, rest = h.file_size - h.chunk_data_offset;
             p->size = top + rest; p->moved = h.chunk_data_offset - top;
-            if((p->mem = memalign(32, (p->size + 31) & ~31u)) && read_at(0, p->mem, h.texture_data_offset) && read_at(h.chunk_data_offset, p->mem + top, rest)) {
+            if((p->mem = pack_mem((p->size + 31) & ~31u)) && read_at(0, p->mem, h.texture_data_offset) && read_at(h.chunk_data_offset, p->mem + top, rest)) {
                 ctpk_header_t *m = (ctpk_header_t *)p->mem;
                 ctpk_dir_t *d = (ctpk_dir_t *)(p->mem + h.chunk_dir_offset);
                 p->h = m; p->dir = d; p->tex = (ctpk_texture_t *)(p->mem + h.texture_dir_offset);
@@ -1215,7 +1233,7 @@ static int load_pack(pack_t *p, const char *fn) {
         fs_close(fd);
     }
     fd = keep;
-    if(!ok) { printf("CT3DC: no %s\n", fn); if(p->h) drop_pack(p); else { free(p->mem); memset(p, 0, sizeof(*p)); } }
+    if(!ok) { printf("CT3DC: no %s\n", fn); if(p->h) drop_pack(p); else { big_free(p->mem); memset(p, 0, sizeof(*p)); } }
     return ok;
 }
 
@@ -2125,7 +2143,7 @@ static void drop_city(void) {                           /* everything that belon
     crash_watchdog(60); crash_stage("leave city");
     idle_pvr(); pvr_set_bg_color(0, 0, 0);
     while(land_ask >= 0) thd_pass();
-    pass_close(); unload_city(); scenery_free(); drive_traffic(NULL, 0, 0); drive_people(NULL, 0, NULL); drop_pack(&prp); drop_pack(&pedpak); rail_drop(); nthing = npeople = 0;
+    pass_close(); unload_city(); pack_spare(0); scenery_free(); drive_traffic(NULL, 0, 0); drive_people(NULL, 0, NULL); drop_pack(&prp); drop_pack(&pedpak); rail_drop(); nthing = npeople = 0;
     big_free(wallbuf); wallbuf = NULL; free(gambuf); gambuf = NULL; have_game = 0;
     for(uint32_t i = 0; i < ttexn; i++) if(ttx[i]) pvr_mem_free(ttx[i]);
     ttexn = 0; free(trfbuf); trfbuf = NULL;
@@ -3054,6 +3072,7 @@ static int run_stage_result(void) {
         ttexn = 0; free(trfbuf); trfbuf = NULL; stage_dropped = 1;
     }
     ui_load_file(UI_SET_RESULT, "/cd/result.pak");
+    if(stage_dropped) rail_room(cx_stage(cx_now)->city);        /* for RETRY: the city stays */
     printf("STAGE result VRAM free %lu\n", (unsigned long)pvr_mem_available());
     uint64_t last = timer_us_gettime64();
     for(int done = 0; !done; ) {
@@ -3384,7 +3403,7 @@ bench:
     crash_stage("city data");
     if(cx_now >= 0 && !cx_own()) ci = cx_stage(cx_now)->city;
     const char *place = cx_now >= 0 ? cx_stage(cx_now)->file : city[ci];
-    in_lv = ci == 1;
+    in_lv = ci == 1; rail_city = ci;
     load_tick(); int have_city = 0, have_col = 0;
     for(int k = 0; k < 2 && !have_col; k++) { have_city = load_city(place); have_col = have_city && load_collision(place); if(!have_col) printf("CT3DC: load failed\n"); }
     if(menus && (!have_col || !have_car)) {

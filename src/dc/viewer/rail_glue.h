@@ -75,6 +75,11 @@ static int nrailsay;
 static int zone_now;                                    /* part of the city the camera is in, -1 = none: 0x223570 */
 
 static void rail_drop(void) { run_close(); drive_rail(NULL, 0); drop_pack(&railpak); free(railtcw); railtcw = NULL; fly_on = nrailpart = nrailsay = ness_here = beasts = foam.n = nessmot.count = 0; yard.h = NULL; free(runmem); runmem = NULL; }
+/* before the city is read: with its streets there no piece of 0.4 MB is left after hours of play, not even when all of them are given back, and a round had no trains */
+static void rail_room(int city) {                      /* load_city(), as soon as the last city is gone */
+    static const uint32_t need[3] = { 242880, 410624, 263296 };      /* what "rails ... bytes" says; a file that grew takes its memory as before */
+    rail_drop(); pack_spare(nscript || cx_own() ? 0 : need[city]);
+}
 static void load_rail(int city) {                       /* after load_traffic: the lines need the table of the traffic */
     static const char *fn[3] = { "/cd/ac.ral", "/cd/lv.ral", "/cd/sa.ral" };
     rail_drop();
@@ -84,7 +89,10 @@ static void load_rail(int city) {                       /* after load_traffic: t
         if((runmem = whole_file(name, &n))) run_open(runmem, n);
         break;
     }
-    if(nscript || cx_own() || !trfbuf || !load_pack(&railpak, fn[city])) return;
+    pack_use = 1;
+    int ok = !nscript && !cx_own() && trfbuf && load_pack(&railpak, fn[city]);
+    pack_use = 0; pack_spare(0);
+    if(!ok) return;
     uint32_t n = railpak.h->texture_count;
     if(!(railtcw = calloc(n + 1, sizeof(*railtcw)))) { rail_drop(); return; }
     for(uint32_t i = 0; i < n; i++) railtcw[i] = cd_tcw(&railpak.tex[i], railpak.addr[i]);
