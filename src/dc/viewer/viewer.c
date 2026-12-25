@@ -1192,8 +1192,10 @@ static void collect_cx(void) {
 static float longest(const float m[4][3]) { float a = dot(m[0], m[0]), b = dot(m[1], m[1]), c = dot(m[2], m[2]); if(b > a) a = b; return fsqrt(c > a ? c : a); }
 static void add_thing(int chunk, float m[4][3]) {
     if(chunk < 0 || chunk >= (int)prp.h->chunk_count || nthing >= (int)(sizeof(thing) / sizeof(thing[0]))) return;
-    if(!in_view(m[3], (prp.dir[chunk].radius + fsqrt(dot(prp.dir[chunk].origin, prp.dir[chunk].origin))) * longest((const float (*)[3])m))) return;
     const ctpk_chunk_t *c = (const ctpk_chunk_t *)((const uint8_t *)prp.mem + prp.dir[chunk].offset);
+    /* the flames of the rings of 1-H keep the small sphere: the camera is inside of them for one or two pictures, which take 18.5 ms with all of them */
+    const int flame = cx_own() && cx_stage(cx_now)->stage == 7 && !c->op_count && !c->pt_count;
+    if(!in_view(m[3], (prp.dir[chunk].radius + fsqrt(dot(prp.dir[chunk].origin, prp.dir[chunk].origin))) * (flame ? 1.0f : longest((const float (*)[3])m)))) return;
     thing[nthing].lists = (c->op_count != 0) | (c->pt_count != 0) << 1 | (c->tr_count != 0) << 2;
     thing[nthing].d = &prp.dir[chunk]; thing_c[nthing].on = 0; memcpy(thing[nthing++].m, m, sizeof(thing[0].m));
 }
