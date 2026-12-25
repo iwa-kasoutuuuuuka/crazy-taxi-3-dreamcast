@@ -540,6 +540,24 @@ static uint32_t mixc(uint32_t a, uint32_t b, float t) {
     return r;
 }
 
+/* the part of a convex polygon that is on the screen, in pixels */
+static float on_screen(const sv_t *s, int n) {
+    float a[12][2], b[12][2], r = 0;
+    for(int i = 0; i < n; i++) { a[i][0] = s[i].X; a[i][1] = s[i].Y; }
+    for(int e = 0; e < 4 && n > 2; e++) {
+        const int k = e & 1; const float g = e < 2 ? 1.0f : -1.0f, d = e < 2 ? 0 : k ? 480.0f : 640.0f;
+        int m = 0;
+        for(int i = 0; i < n; i++) {
+            const float *p = a[i], *q = a[i + 1 < n ? i + 1 : 0], u = (p[k] - d) * g, v = (q[k] - d) * g;
+            if(u >= 0) { b[m][0] = p[0]; b[m++][1] = p[1]; }
+            if((u >= 0) != (v >= 0)) { const float t = u / (u - v); b[m][0] = p[0] + (q[0] - p[0]) * t; b[m++][1] = p[1] + (q[1] - p[1]) * t; }
+        }
+        memcpy(a, b, sizeof a); n = m;
+    }
+    for(int i = 0; i < n; i++) { const float *p = a[i], *q = a[i + 1 < n ? i + 1 : 0]; r += p[0] * q[1] - q[0] * p[1]; }
+    return n > 2 ? fabsf(r) * .5f : 0;
+}
+
 /* convex polygon of n points already multiplied out (screen x, y, 1/w): limits, then one strip */
 static void polygon(uint32_t hdr, const sv_t *s, int n, float pull) {
     float x0 = 640, x1 = 0, y0 = 480, y1 = 0, area = 0, box;
@@ -560,6 +578,7 @@ static void polygon(uint32_t hdr, const sv_t *s, int n, float pull) {
     if(area < .25f) return;                                               /* the PVR dislikes empty triangles */
     box = (x1 - x0) * (y1 - y0);
     if(area > box) area = box;
+    if(area > 4000.0f) area = on_screen(s, n);                            /* a wall beside the car reaches far out of the picture: only what is seen costs */
     if(fx_pixels + (int)area > limit || sent + n + 1 > room) { fx_skipped++; return; }
     fx_pixels += (int)area;
     header(hdr);
