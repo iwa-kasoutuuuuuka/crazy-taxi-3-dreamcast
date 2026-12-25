@@ -26,11 +26,13 @@ static int fetch(maple_device_t *d, uint64_t now) {
     return 1;
 }
 /* the answers of the controllers are here, about once per vertical blank and no matter how long a picture takes */
+void card_io_irq(maple_state_t *s);             /* card_io.c */
 void __real_maple_dma_irq_hnd(uint32_t code, void *data); void __wrap_maple_dma_irq_hnd(uint32_t code, void *data);
 void __wrap_maple_dma_irq_hnd(uint32_t code, void *data) {
     uint64_t now = timer_ms_gettime64();
     cont_state_t s = { 0 };
     int n = 0;
+    card_io_irq(data);
     __real_maple_dma_irq_hnd(code, data);
     for(int i = 0; i < MAPLE_PORT_COUNT; i++) {
         maple_device_t *d = maple_enum_dev(i, 0);

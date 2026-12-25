@@ -7,7 +7,7 @@
 #include <dc/maple.h>
 #include <dc/maple/vmu.h>
 #include "progress.h"
-void card_io_count(ProgIo *p) __attribute__((weak));
+void card_io_count(ProgIo *p) __attribute__((weak)); void card_io_irq(maple_state_t *s) __attribute__((weak));
 #define SCALE 16
 /* ---- irq_disable, genwait: one lock */
 static pthread_mutex_t L = PTHREAD_RECURSIVE_MUTEX_INITIALIZER_NP; static pthread_cond_t cv; static __thread int in_irq; static long wakes; static void *woken;
@@ -45,10 +45,10 @@ static void bus(void) {                                           /* answers eve
         if(last) break;
         p += 3 + n;
     }
-    maple_state.dma_in_progress = 0; in_irq = 1; maple_dma_irq_hnd(0, &maple_state); in_irq = 0;
+    maple_state.dma_in_progress = 0; in_irq = 1; if(card_io_irq) card_io_irq(&maple_state); /* as pads.c */ maple_dma_irq_hnd(0, &maple_state); in_irq = 0;
 }
 static void *vblank(void *x) {
-    (void)x; while(!stop) { usleep(1000); pthread_mutex_lock(&L); in_irq = 1; if(!started) maple_queue_flush(); in_irq = 0; if(started) { started = 0; bus(); maple_state.dma_in_progress = 0; } pthread_mutex_unlock(&L); } return NULL; }
+    (void)x; while(!stop) { usleep(1000); pthread_mutex_lock(&L); in_irq = 1; if(!started) maple_queue_flush(); in_irq = 0; if(started) { started = 0; bus(); maple_state.dma_in_progress = 0; } else if(card_io_irq) card_io_irq(&maple_state);      /* the controllers are asked in every picture */ pthread_mutex_unlock(&L); } return NULL; }
 /* ---- the cases, each with a limit: KallistiOS can hang */
 static int kind, rv; static volatile int over; static uint8_t in[512], out[512];
 static void *job(void *x) { (void)x; rv = kind ? vmu_block_write(&card, 7, out) : vmu_block_read(&card, 7, in); over = 1; return NULL; }
