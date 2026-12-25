@@ -139,7 +139,8 @@ static void out_of_memory(size_t n, uint32_t from) {
     log_write((const uint8_t *)s, k, 1);
 }
 extern int ra_give(void) __attribute__((weak));       /* viewer/readahead.c: what was read ahead makes room for what is needed now */
-#define AGAIN(p, call) while(!p && ra_give && ra_give()) p = call
+extern int city_give(void) __attribute__((weak));     /* viewer.c: only while a round is loaded, a part of the city that is already there */
+#define AGAIN(p, call) do { while(!p && ra_give && ra_give()) p = call; while(!p && city_give && city_give()) p = call; } while(0)
 #define FROM ((uint32_t)__builtin_return_address(0))
 void *__real_malloc(size_t n);             void *__wrap_malloc(size_t n);
 void *__real_calloc(size_t n, size_t m);   void *__wrap_calloc(size_t n, size_t m);
