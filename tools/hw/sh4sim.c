@@ -332,8 +332,9 @@ static void h_mlock(void) { int k = ko(A0); cost(60); RET(0); if(!KO[k].own || K
 static void h_mtry(void) { int k = ko(A0); cost(60); if(!KO[k].own || KO[k].own == C) { KO[k].own = C; RET(0); } else RET(-1); }
 static void h_munlock(void) { KO[ko(A0)].own = NULL; RET(0); cost(60); }
 static u32 a_memalign;
-static void h_thd(void) { u32 sp = 0x8cfe0000u - 0x10000u * nth; thr *t = newthr(A1, sp, 32768); t->r[4] = A2; t->state = RUN; RET(sp + 64); cost(3000); }
-static void h_sbrk(void) { u32 o = sbrk_now; sbrk_now += (A0 + 3) & ~3u; if(sbrk_now > 0x8cff0000u) { fprintf(lg, "HEAP FULL %08x\n", sbrk_now); printf("HEAP FULL\n"); sbrk_now = o; RET(-1); return; } if(sbrk_now - 0x8c000000u > brk_max) brk_max = sbrk_now - 0x8c000000u; RET(o); }
+static u32 stk_low = 0x8cfe8000u;                       /* the stacks of the threads lie above the heap (KallistiOS takes 32 KB each from it): it must end below them */
+static void h_thd(void) { u32 sp = stk_low; stk_low -= 0x8000u; if(sbrk_now > stk_low) die("no room for the stack of a thread"); thr *t = newthr(A1, sp, 32768); t->r[4] = A2; t->state = RUN; RET(sp + 64); cost(3000); }
+static void h_sbrk(void) { u32 o = sbrk_now; sbrk_now += (A0 + 3) & ~3u; if(sbrk_now > stk_low) { fprintf(lg, "HEAP FULL %08x\n", sbrk_now); printf("HEAP FULL\n"); sbrk_now = o; RET(-1); return; } if(sbrk_now - 0x8c000000u > brk_max) brk_max = sbrk_now - 0x8c000000u; RET(o); }
 static void h_open(void) {
     char b[600], *s = strrchr(str(A0), '/'); s = s ? s + 1 : str(A0); cost(20000);
     if(strncmp(str(A0), "/cd/", 4)) { RET(-1); return; }
@@ -650,7 +651,7 @@ int main(int c, char **v) {
     sbrk_now = (end_sym + 31) & ~31u; u32 sb = data_of("_sbrk_base"); if(sb) H32(sb) = sbrk_now;
     SH.n = 1; SH.b[0].n = (2 << 20) - 0x31000;
     mainthr = C = newthr(a_main, 0x8d000000u - 64, 65536);
-    u32 tc = data_of("_thd_current"); if(tc) H32(tc) = 0x8cfd0000u; /* a zeroed thread structure for errno and the like */
+    u32 tc = data_of("_thd_current"); if(tc) H32(tc) = 0x8cfe8000u; /* a zeroed thread structure for errno and the like */
     if(test) { irq_on = 0; tests(); return 0; }
     push(a_main, 0xdead0000u); run(); return 0;
 }
