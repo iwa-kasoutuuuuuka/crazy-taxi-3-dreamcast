@@ -11,7 +11,10 @@ float li_tint[3] = { 1, 1, 1 };
 uint32_t li_fog = ~0u;
 int li_on;
 static const LiPlace *at = &LI_PLACE[0];
-static uint32_t under;                  /* colour of the water over the picture, 0 = the eye is not in it */
+uint32_t li_wet;                        /* light.h */
+int li_sky;
+uint32_t li_fog_rgb;
+static uint32_t under;                  /* 0x80RRGGBB of the same, 0xC0 with the layer; 0 = not under water */
 static float fog_now;                   /* density in the table of the PVR */
 static void fog(float dens, const float rgb[3]);
 
@@ -22,7 +25,7 @@ void li_open(const char *place) {
     at = &LI_PLACE[0];
     for(int i = 0; i < LI_PLACES; i++) if(!strcmp(LI_PLACE[i].name, place)) at = &LI_PLACE[i];
     li_tint[0] = li_tint[1] = li_tint[2] = 1.0f; li_on = 0; li_fog = ~0u;
-    under = 0; fog_now = 0;
+    under = li_wet = li_sky = 0; fog_now = 0;
     if(at->dens > 0.0f) { fog(at->dens, at->fog); li_fog = ~(3u << 22); }
 }
 
@@ -36,40 +39,45 @@ static void fog(float dens, const float rgb[3]) {
         v = a;
     }
     PVR_SET(0xb8, 0x800f);              /* fog density register: 1.0 * 2^15 */
-    PVR_SET(0xb0, (uint32_t)(rgb[0] * 255.0f + 0.5f) << 16 | (uint32_t)(rgb[1] * 255.0f + 0.5f) << 8 | (uint32_t)(rgb[2] * 255.0f + 0.5f));
+    PVR_SET(0xb0, li_fog_rgb = (uint32_t)(rgb[0] * 255.0f + 0.5f) << 16 | (uint32_t)(rgb[1] * 255.0f + 0.5f) << 8 | (uint32_t)(rgb[2] * 255.0f + 0.5f));
     fog_now = dens;
 }
 
-/* 0x1BDC58 + 0x6c * city: light and fog while the eye is under water. The city is baked with the light of its place, so the whole picture is multiplied
- * by (light under water) / (light of the place), and the colour of the fog divided by it beforehand */
+/* 0x1BDC58 + 0x6c * city: light and fog while the eye is under water. The city is baked with the light of its place, so all colours are multiplied
+ * by (light under water) / (light of the place) on their way to the PVR, and the fog has its own colour; or the
+ * whole picture, with the colour of the fog divided by it beforehand */
 static const struct { float amb[3], dif[3], fog[3], dens, deep; } WATER[4] = {
     { { .1f, .4f, .6f }, { .4f, .9f, .9f }, { 0, .25f, .7f }, .001f, .06e-4f }, { { .25f, .25f, .35f }, { .04f, .34f, .44f }, { .07f, .05f, .2f }, .001f, .01e-4f },
     { { 0, .4f, .6f }, { 0, .25f, .4f }, { 0, .15f, .2f }, .0007f, .01e-4f }, { { 0, .3f, .5f }, { 0, .5f, .6f }, { .05f, .2f, .3f }, .00015f, .01e-4f } };
-void li_under(int city, float depth) {
+float li_under_far(int city, float depth) { return depth <= 0.0f || city < 0 || city > 3 || WET_FAR <= 0 ? 1e9f : WET_FAR / (WATER[city].dens + depth * WATER[city].deep); }
+void li_under(int city, float depth, int quad) {
     if(depth <= 0.0f || city < 0 || city > 3) {
-        if(under) { under = 0; li_fog = ~0u; if(at->dens > 0.0f) { fog(at->dens, at->fog); li_fog = ~(3u << 22); } }
+        if(under) { under = li_wet = li_sky = 0; li_fog = ~0u; if(at->dens > 0.0f) { fog(at->dens, at->fog); li_fog = ~(3u << 22); } }
         return;
     }
-    uint32_t c = 0xff000000u; float f[3];
+    uint32_t c = 0; float f[3];
     for(int j = 0; j < 3; j++) {
         float k = (WATER[city].amb[j] + WATER[city].dif[j] * FACING) / (li_tint[j] * base[j] + 1e-3f);
         if(k > 1.0f) k = 1.0f;
-        f[j] = k > WATER[city].fog[j] ? WATER[city].fog[j] / k : 1.0f;
-        if(k <= 0.0f) f[j] = 0;
-        c |= (uint32_t)(k * 255.0f + 0.5f) << (16 - 8 * j);
+        uint32_t q = (uint32_t)(k * 256.0f + 0.5f);
+        c |= (q > 255 ? 255 : q) << (16 - 8 * j);
+        f[j] = !quad ? WATER[city].fog[j] : k <= 0.0f ? 0 : k > WATER[city].fog[j] ? WATER[city].fog[j] / k : 1.0f;
+        if(!quad) li_tint[j] *= k;                      /* li_at() makes it anew for every picture */
     }
     float d = WATER[city].dens + depth * WATER[city].deep;
-    if(c != under || fabsf(d - fog_now) > .02f * fog_now) fog(d, f);
-    under = c; li_fog = ~(3u << 22);
+    c |= quad ? 0xC0000000u : 0x80000000u;
+    if((quad ? c != under : !under || under >> 30 == 3) || fabsf(d - fog_now) > .02f * fog_now) fog(d, f);
+    under = c; li_fog = ~(3u << 22); li_sky = WET_SKY && city < 3;
+    li_wet = quad ? 0 : c & 0xffffff ? c & 0xffffff : 1; if(!quad) li_on = 1;
 }
 int li_under_draw(pvr_dr_state_t *dr) {
-    if(!under) return 0;
+    if(under >> 30 != 3) return 0;
     uint32_t *h = (uint32_t *)pvr_dr_target(*dr);
     h[0] = 0x82840000u; h[1] = 7u << 29 | 1u << 26; h[2] = 2u << 29 | 2u << 22; h[3] = h[4] = h[5] = h[6] = h[7] = 0;     /* flat, always, no depth write; picture * colour */
     pvr_dr_commit(h);
     for(int i = 0; i < 4; i++) {
         pvr_vertex_t *v = pvr_dr_target(*dr);
-        v->flags = i == 3 ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX; v->x = i & 2 ? 640.0f : 0.0f; v->y = i & 1 ? 0.0f : 480.0f; v->z = 500.0f; v->u = v->v = 0; v->argb = under; v->oargb = 0;
+        v->flags = i == 3 ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX; v->x = i & 2 ? 640.0f : 0.0f; v->y = i & 1 ? 0.0f : 480.0f; v->z = 500.0f; v->u = v->v = 0; v->argb = under | 0xff000000u; v->oargb = 0;
         pvr_dr_commit(v);
     }
     return 4;

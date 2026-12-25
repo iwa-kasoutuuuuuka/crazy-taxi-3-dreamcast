@@ -167,12 +167,19 @@ def main():
     title.atlas(256, 128, [("LOADING", [crop(upright("gSprites", 0))[0]], "a"), ("HITMAKER", [crop(upright("gSprites", 1))[0]], "b"), ("SEGA", [crop(upright("gSprites", 2))[0]], "c")], 4); off["LOADING"] = crop(upright("gSprites", 0))[1:]
     # ---- 運転手選択: 元の描画に使わせた番号を記録する
     s = lambda i: upright("sSprites", i); fx = np.zeros((256, 512, 4), np.uint8); fs = []
+    CARQ = ((0, 0, 512, 128), (0, 128, 512, 128), (0, 416, 64, 64), (64, 416, 64, 64), (0, 256, 512, 128), (0, 384, 512, 32))
     for d, (car, nm, on, on32) in enumerate(DRV):
         C = np.zeros((512, 512, 4), np.uint8); p = [s(k) for k in car]; C[0:128] = p[0]; C[128:256] = p[1]; C[256:384] = p[3]; C[384:416] = p[4]; C[416:480, 0:64] = p[2][:64]; C[416:480, 64:128] = p[2][64:]
-        al = C[..., 3:].astype(float) / 255; W = np.concatenate([C[..., :3] * al + 255 * (1 - al), np.where(al > .3, 255, 0)], 2); W[..., :3] = np.where(al > .3, W[..., :3], 0); sel.vq(f"CAR{d}", W, 1555, [(f"CAR{d}_{k}", *q) for k, q in enumerate(((0, 0, 512, 128), (0, 128, 512, 128), (0, 416, 64, 64), (64, 416, 64, 64), (0, 256, 512, 128), (0, 384, 512, 32)))])
+        al = C[..., 3:].astype(float) / 255; W = np.concatenate([C[..., :3] * al + 255 * (1 - al), np.where(al > .3, 255, 0)], 2); W[..., :3] = np.where(al > .3, W[..., :3], 0); sel.vq(f"CAR{d}", W, 1555, [(f"CAR{d}_{k}", *q) for k, q in enumerate(CARQ)])
         sel.vq(f"NAME{d}", s(nm), 565)
         for k, (i, z) in enumerate(((on, 64), (on + 1, 64), (on32, 32), (on32 + 1, 32))):
             x, y = ((d + 12 * k) % 8 * 64, (d + 12 * k) // 8 * 64) if k < 2 else ((d + 12 * (k - 2)) % 16 * 32, 192 + (d + 12 * (k - 2)) // 16 * 32); im = s(i); im = np.where(im[..., 3:] > 100, np.concatenate([im[..., :3], np.full_like(im[..., 3:], 255)], 2), 0); fx[y:y+z, x:x+z] = im; fs.append((("FACE", "FACEG", "FS", "FSG")[k] + str(d), x, y, z, z))
+    for k, L in enumerate((((1, 0, 0),), ((0, 0, 0),), ((2, 64, 64), (3, 0, 192), (4, 512, 192), (5, 0, 320), (6, 0, 448)))):       # 自転車、ベビーカー、馬車: [+0x2D0] = 1..3 の時、車の代わりに出る (0x6EB65)。車と同じ 6 枚に切る
+        W = np.zeros((512, 640, 4), np.uint8)
+        for i, x, y in L: im = s(i); al = im[..., 3:].astype(float) / 255; h, w = im.shape[:2]; W[y:y+h, x:x+w] = np.where(al > .3, np.concatenate([im[..., :3] * al + 255 * (1 - al), np.full_like(al, 255)], 2), W[y:y+h, x:x+w])
+        C = np.zeros((512, 512, 4), np.uint8); left = W[:480].copy()
+        for (cx, cy, w, h), (x, y) in zip(CARQ, ((64, 64), (0, 192), (512, 192), (512, 256), (0, 320), (0, 448))): C[cy:cy+h, cx:cx+w] = W[y:y+h, x:x+w]; left[y:y+h, x:x+w] = 0
+        print("  ride", k, "pixels outside the pieces", int((left[..., 3] > 0).sum())); sel.vq(f"RIDE{k}", C, 1555, [(f"RIDE{k}_{n}", *q) for n, q in enumerate(CARQ)])
     sel.vq("FACES", fx, 1555, fs); sel.atlas(256, 256, [(f"CITY{i}", [crop(s(77 + (2, 1, 0)[i]))[0]], "city") for i in range(3)], 4)
     for i in range(3): off[f"CITY{i}"] = crop(s(77 + (2, 1, 0)[i]))[1:]
     # ---- 結果
@@ -186,7 +193,8 @@ def main():
     for k, (x, y, w, h, _) in enumerate(LET): ri.append((f"L{k}" if k < 14 else "CLS%d" % (k - 10), [big46[y:y+h, x:x+w]], "letter"))      # 0..9, st nd rd th, S A B C D E
     for k in range(13): ri.append((f"M{k}", [r_(47)[32*k:32*k+32]], "letter"))
     for k in range(4, 10): off[f"CLS{k}"] = (140, 322)
-    ri.append(("LINE", [r_(48)], "letter")); ri.append(fontblock(1, 511, "0123456789")); res.atlas(512, 512, [q for q in ri if q[0] in ("CLS0", "CLS1", "CLS2")], 4); res.atlas(512, 512, [q for q in ri if q[0] in ("CLS3", "CLS10", "CLSB", "OUT0", "OUT1")], 4); res.atlas(512, 256, [q for q in ri if q[2] != "tyre"], 4)
+    ln = r_(48); ln[..., 3] = 255 - ln[..., :3].max(2); ln[..., :3] = 255      # 元は白地に暗い点の不透明な絵を MIN 合成 (0x8007): 白は何も変えず、点だけが残る。濃さ = 255 - 明るさ
+    ri.append(("LINE", [ln], "letter")); ri.append(fontblock(1, 511, "0123456789")); res.atlas(512, 512, [q for q in ri if q[0] in ("CLS0", "CLS1", "CLS2")], 4); res.atlas(512, 512, [q for q in ri if q[0] in ("CLS3", "CLS10", "CLSB", "OUT0", "OUT1")], 4); res.atlas(512, 256, [q for q in ri if q[2] != "tyre"], 4)
     # ---- 目的地の写真
     for c, n in zip(("ac", "lv", "sa"), (35, 40, 35)):
         d = open(os.path.join(MED, f"landmark_{c}.bin"), "rb").read(); b = b"".join(vq(dxt1(d[10240*i:10240*i+8192], 128, 128)[::LAND_FLIP], 565) for i in range(n)); open(os.path.join(OUT, f"land_{c}.bin"), "wb").write(b); print(f"land_{c}.bin", len(b))

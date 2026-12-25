@@ -57,6 +57,12 @@ int pvs_at(const float eye[3]) {
     return v_last;
 }
 
+int pvs_drawn(int object, const void *chunk, int mesh) {
+    const ctpk2_chunk_t *c = chunk;
+    if(!pf || c->magic == CTPK2_CHUNK_MAGIC || c->magic < 2) return 1;
+    return v_bits[v_first[object] + (c->magic - 2) * ((c->mesh_count + 7) >> 3) + (mesh >> 3)] >> (mesh & 7) & 1;
+}
+
 /* A hidden mesh carries the mark CTPK2_ZONES, and cd_begin() was told that it is in no zone (cd_hide): the test of citydraw.c leaves it out.  A chunk remembers in its v_first word which pattern
  * it carries, so that the work is only done when the pattern changes, and only for chunks that are in the picture */
 int pvs_chunk(int object, void *chunk, int whole) {

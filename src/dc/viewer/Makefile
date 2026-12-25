@@ -8,7 +8,7 @@ all: $(TARGET)
 include $(KOS_BASE)/Makefile.rules
 # The linker script of KallistiOS takes the sections file by file, so the functions marked CD_NEAR (citydraw.h) would lie in three places and push each other out of the
 # instruction cache whenever a file before them grows (up to 0.3 ms in the model). Joined first, they are one piece: those of the city, then those of the models
-NEAR = citydraw.o viewer.o chars.o
+NEAR = citydraw.o viewer.o chars.o scenery.o
 near.o: $(NEAR)
 	echo 'SECTIONS { .text.hot.draw : { *(.text.hot.draw) } }' > near.ld
 	$(KOS_LD) -m shlelf -r -T near.ld -o $@ $(NEAR)
@@ -16,13 +16,14 @@ $(TARGET): near.o $(filter-out $(NEAR),$(OBJS))
 	kos-cc $(DIAG_WRAP) -Wl,--wrap=timer_ns_gettime64,--wrap=timer_us_gettime64 -Wl,--wrap=cdrom_read_toc,--wrap=fs_open,--wrap=fs_read,--wrap=cdrom_read_sectors_ex,--wrap=maple_dev_status,--wrap=maple_dma_irq_hnd,--wrap=cdrom_get_status,--wrap=cdrom_reinit,--wrap=syscall_gdrom_send_command,--wrap=syscall_gdrom_check_command -o $@ $^ -lm
 # KallistiOS compiles with -fno-builtin: fabsf was a call, 3,000 times in a picture, and so was every memcpy of 12 bytes. Only what draws: the arithmetic of the car must not be regrouped (fastmath.c)
 viewer.o citydraw.o scenery.o light.o chars.o ride.o fx.o: KOS_CFLAGS += -Dfabsf=__builtin_fabsf -Dmemcpy=__builtin_memcpy
-viewer.o: zones.c zones.h pvs.c pvs.h
+viewer.o: zones.c zones.h pvs.c pvs.h cores.c cores.h
 crash.o: crash.h
 readahead.o gdrom.o viewer.o: readahead.h
 disc.o viewer.o: disc.h crash.h
 pads.o viewer.o: pads.h
 diag.o viewer.o gdrom.o: diag.h crash.h
 diag.o: measure_data.h ja.h
+diag.o: KOS_CFLAGS += -I$(KOS_BASE)/kernel/arch/dreamcast/hardware/pvr       # pvr_internal.h
 diag.o qr.o: qr.h
 qr.o: KOS_CFLAGS += -Os
 bigscreen.o viewer.o: bigscreen.h

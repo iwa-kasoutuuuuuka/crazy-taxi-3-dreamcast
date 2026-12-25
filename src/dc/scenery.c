@@ -211,7 +211,7 @@ void scenery_turn(const float at[3], int angle) {
     for(int i = 0; i < nitem; i++) if(fabsf(item[i].pos[0] - at[0]) < 1.0f && fabsf(item[i].pos[1] - at[1]) < 1.0f && fabsf(item[i].pos[2] - at[2]) < 1.0f) item[i].angle = angle;
 }
 
-static int visible(const float *c, float r, int back) {
+CD_NEAR static int visible(const float *c, float r, int back) {
     for(int i = 0; i < 5; i++) if(plane[i][0] * c[0] + plane[i][1] * c[1] + plane[i][2] * c[2] + plane[i][3] < -r) return 0;
     return back || plane[4][0] * c[0] + plane[4][1] * c[1] + plane[4][2] * c[2] + plane[4][3] - r <= far_dist;
 }
@@ -246,7 +246,7 @@ static inline void put(uint32_t flags, float x, float y, float z, float u, float
     sent++;
 }
 
-static void header(const ctpk_mesh_t *m, int back) {
+CD_NEAR static void header(const ctpk_mesh_t *m, int back) {
     static const uint32_t lists[3] = { 0, 4, 2 };       /* OP, PT, TR */
     uint32_t *h = (uint32_t *)pvr_dr_target(*drp), h3 = 0;
     int t = m->texture != CTPK_NO_TEXTURE;
@@ -260,13 +260,14 @@ static void header(const ctpk_mesh_t *m, int back) {
     h[0] = 0x808C0000u | lists[m->list] << 24 | (t ? 8 : 0) | 2;
     /* the opaque dome ignores the depth: KOS's background plane lies at 1/w = 0.0001, in front of everything beyond 10000 units */
     h[1] = (back && m->list == CTPK_LIST_OP ? 7u : 6u) << 29 | ((m->flags & CTPK_MESH_TWO_SIDED) ? 0u : 3u) << 27 | (t ? 1u << 25 : 0) | 1u << 23;
-    h[2] = back ? tsp : li_tsp(tsp); h[3] = h3;
+    h[2] = back && !li_sky ? tsp : li_tsp(tsp);       /* the original leaves the fog on for the sky of the cities (0x13140 is called for Crazy X only): under water it is all fog */
+    h[3] = h3;
     h[4] = h[5] = h[6] = h[7] = 0;
     pvr_dr_commit(h);
     sent++;
 }
 
-static void clip_tri(const cv_t *tri, float zk) {
+static __attribute__((noinline)) void clip_tri(const cv_t *tri, float zk) {
     cv_t buf[2][9], *b = buf[0];
     const cv_t *a = tri;
     int n = 3;
@@ -311,7 +312,7 @@ static void clip_tri(const cv_t *tri, float zk) {
 
 enum { LEFT = 1, RIGHT = 2, ABOVE = 4, BELOW = 8, BEHIND = 16, CLIP = 32, ONE_SIDE = 31 };     /* CLIP: in front, but outside the guard band. That is no side: a large triangle can have all its corners there and cover the picture */
 /* n vertices -> tv[]; returns the codes all of them have | the codes any of them has << 8 */
-static __attribute__((noinline)) int transform(const ctpk_vertex_t *vb, int n) {
+CD_NEAR static __attribute__((noinline)) int transform(const ctpk_vertex_t *vb, int n) {
     int all = 63, any = 0;
 #ifdef __sh__
     tv_t *t = tv + 1;
@@ -396,7 +397,8 @@ static __attribute__((noinline)) int transform(const ctpk_vertex_t *vb, int n) {
     return all | any << 8;
 }
 
-static void mesh(const ctpk_chunk_t *c, const ctpk_mesh_t *m, int back, float u0, float v0) {
+extern ctpk_vertex_t tinted[];           /* viewer.c: room for a mesh with other colours */
+CD_NEAR static void mesh(const ctpk_chunk_t *c, const ctpk_mesh_t *m, int back, float u0, float v0) {
     const ctpk_vertex_t *vb = (const ctpk_vertex_t *)((const uint8_t *)c + c->vertex_offset) + m->first_vertex;
     const uint16_t *ix = (const uint16_t *)((const uint8_t *)c + c->index_offset) + m->first_index, *end = ix + m->index_count, *e, *from = ix;
     float us = m->u_scale, vs = m->v_scale, zk = back ? BACK_Z : 1.0f + m->z_bias * 0.0004f;
@@ -406,6 +408,15 @@ static void mesh(const ctpk_chunk_t *c, const ctpk_mesh_t *m, int back, float u0
     if((codes & ONE_SIDE) || ix == end) return;
     header(m, back);
     scenery_tris += m->triangle_count;
+    if(li_wet && m->src_blend != 2 && !(back && li_sky)) {                   /* under water: a copy with the colours times li_wet */
+        uint32_t was = argb(vb), now = li_wetc(was);
+        for(int i = 0; i < m->vertex_count; i++) {
+            const ctpk_argb_t *q = (const ctpk_argb_t *)&vb[i]; ctpk_argb_t *o = (ctpk_argb_t *)&tinted[i];
+            if(argb(&vb[i]) != was) { was = argb(&vb[i]); now = li_wetc(was); }
+            o[0] = q[0]; o[1] = q[1]; o[2] = q[2]; CTPK_ARGB(&tinted[i]) = now;
+        }
+        vb = tinted;
+    }
     #define SEND(to) if((to) > from) { sent += (to) - from; cd_indexed(vb, from, (to) - from, us, vs, zk, u0, v0); }
     if(!(codes >> 8)) { SEND(end); return; }            /* all of it on the screen */
     for(; ix < end; ix = e) {                           /* strip by strip: outside on one side - nothing; no clipping needed - as it is, with its neighbours; else triangle by triangle */

@@ -89,11 +89,11 @@ static float width(int f, const char *s, float sc, float sp) { float w = 0; for(
 /* sc = 横、sy = 縦の倍率。戻り値は次の字の x */
 static float text2(int f, float x, float y, int align, float sc, float sy, float sp, uint32_t c, const char *s) {
     const o_font_t *F = &OFNT[f]; const o_spr_t *S = &OSPR[F->spr];
-    if(align) { float w = width(f, s, sc, sp); x -= align == UI_CENTER ? floorf(w * .5f) : w; }
+    if(align) { float w = width(f, s, sc, sp); x = align == UI_CENTER ? floorf(x - w * .5f) : x - w; }
     for(; *s; s++) {
         if(*s <= 32 || *s >= 127) { x += F->space * sc + sp; continue; }
         const o_glyph_t *g = &F->g[*s - 33];
-        if(g->w) part(S->tex, S->bank, x, y, g->w * sc, F->h * sy, S->x + g->x, S->y + g->y, g->w, F->h, c);
+        if(g->w) part(S->tex, S->bank, floorf(x), y, g->w * sc, F->h * sy, S->x + g->x, S->y + g->y, g->w, F->h, c);
         x += g->adv * sc + sp;
     }
     return x;
@@ -106,7 +106,7 @@ static void help_tile(float x, float y) { spr(O_HELP_MID, x, y, WHITE); }
 static void help(const char *s) {               /* 0x60690 */
     if(ja_help(s, help_tile, ja_put)) return;                     /* 「お待ちください」だけは独自なので、下で帯の上に置く */
     for(int i = 0; i < 17; i++) spr(O_HELP_MID, 10.0f + 30.0f * (float)i, 406, WHITE);
-    spr(O_HELP_END, 520, 405, WHITE); if(!ja_text(s, 110, 410, UI_LEFT, WHITE, ja_put)) text(OF_15, 110, 410, UI_LEFT, WHITE, s);
+    spr(O_HELP_END, 522, 405, WHITE); if(!ja_text(s, 110, 410, UI_LEFT, WHITE, ja_put)) text(OF_15, 110, 410, UI_LEFT, WHITE, s);
 }
 static const char HELP_PICK[] = "Use the D-pad to select.", HELP_OK[] = "Use the D-pad to select. / Press the A button to accept.", HELP_CHANGE[] = "Use the D-pad to select. / Use the D-pad to change.";
 /* 選択の帯。x = 左端、n = 8 画素の数。右端は左右を返す */
@@ -238,16 +238,19 @@ int opt_step(options_t *o, uint32_t p) {
 }
 
 /* ================= 描く ================= */
+/* 行と値は、画面に入るたびに左右から来る (0x6A800、止まる所 0x1a2bc0 0x1a2bfc)。入力は待たせない。値は止まる所からの差 */
+static float from_left(const options_t *o, int i, float stop) { return ui_slide(i, 0, o->frame, stop); }
+static float from_right(const options_t *o, int i, float stop) { return ui_slide(i, 1, o->frame, stop) - stop; }
 static void draw_options(const options_t *o) {
     static const char *const L[9] = { "TIME SETTING", "TIME DIFFICULTY", "TRAFFIC DIFFICULTY", "VIBRATION", "CONTROLLER SETTING", "SOUND", "SAVE & LOAD", "STAGES & CABS", "EXIT" };     /* SAVE & LOAD と STAGES & CABS は移植で足した行 */
     static const uint8_t W[9] = { 24, 28, 33, 19, 37, 13, 24, 27, 10 }; const SaveOpt *s = prog_opt(); int c = o->cursor; char b[8];
     backdrop(O_W_OPTIONS, X_W_OPTIONS, Y_W_OPTIONS);
-    for(int i = 0; i < 9; i++) row_right(o, i, 340, 135 + 28.0f * (float)i, W[i], L[i]);
-    snprintf(b, sizeof b, "%d", 70 - 5 * s->time_setting); text(OF_4, 390, 135, UI_LEFT, BLACK, b); arrows(o, c == 0, 360, 430, 135, s->time_setting > 0, s->time_setting < 8);
-    gauge(360, 163, s->time_difficulty, "EASY ", " HARD", .5f); arrows(o, c == 1, 344, 548, 163, s->time_difficulty > 0, s->time_difficulty < 8);
-    gauge(360, 191, s->traffic_difficulty, "EASY ", " HARD", .5f); arrows(o, c == 2, 344, 548, 191, s->traffic_difficulty > 0, s->traffic_difficulty < 8);
-    text(OF_4, 380, 219, UI_LEFT, BLACK, s->vibration ? "ON" : "OFF"); arrows(o, c == 3, 360, 430, 219, !s->vibration, s->vibration);
-    { const char *v = s->locks ? "ORIGINAL" : "ALL OPEN"; float x = ja_text(v, 380, 329, UI_LEFT, BLACK, ja_put) ? 380.0f + (float)ja_text_width(v) : text(OF_4, 380, 331, UI_LEFT, BLACK, v); arrows(o, c == 7, 360, x + 9, 331, s->locks, !s->locks); }
+    for(int i = 0; i < 9; i++) row_right(o, i, from_left(o, i, 340), 135 + 28.0f * (float)i, W[i], L[i]);
+    float d = from_right(o, 0, 360); snprintf(b, sizeof b, "%d", 70 - 5 * s->time_setting); text(OF_4, 390 + d, 135, UI_LEFT, BLACK, b); arrows(o, c == 0, 360 + d, 430 + d, 135, s->time_setting > 0, s->time_setting < 8);
+    d = from_right(o, 1, 360); gauge(360 + d, 163, s->time_difficulty, "EASY ", " HARD", .5f); arrows(o, c == 1, 344 + d, 548 + d, 163, s->time_difficulty > 0, s->time_difficulty < 8);
+    d = from_right(o, 2, 360); gauge(360 + d, 191, s->traffic_difficulty, "EASY ", " HARD", .5f); arrows(o, c == 2, 344 + d, 548 + d, 191, s->traffic_difficulty > 0, s->traffic_difficulty < 8);
+    d = from_right(o, 3, 360); text(OF_4, 380 + d, 219, UI_LEFT, BLACK, s->vibration ? "ON" : "OFF"); arrows(o, c == 3, 360 + d, 430 + d, 219, !s->vibration, s->vibration);
+    d = from_right(o, 7, 360); { const char *v = s->locks ? "ORIGINAL" : "ALL OPEN"; float x = ja_text(v, 380 + d, 329, UI_LEFT, BLACK, ja_put) ? 380.0f + d + (float)ja_text_width(v) : text(OF_4, 380 + d, 331, UI_LEFT, BLACK, v); arrows(o, c == 7, 360 + d, x + 9, 331, s->locks, !s->locks); }
     help(c < 4 || c == 7 ? HELP_CHANGE : HELP_OK);
 }
 static void draw_sound(const options_t *o) {
@@ -255,10 +258,10 @@ static void draw_sound(const options_t *o) {
     static const uint8_t W[7] = { 23, 23, 23, 26, 20, 26, 10 }; const SaveOpt *s = prog_opt(); const uint8_t v[6] = { s->bgm[0], s->bgm[1], s->bgm[2], s->vol_music, s->vol_se, s->vol_voice };
     backdrop(O_W_SOUND, X_W_SOUND, Y_W_SOUND);
     for(int i = 0; i < 7; i++) {
-        float y = 135 + 28.0f * (float)i;
-        row_right(o, i, 270, y, W[i], L[i]);
-        if(i < 3) { float x = text(OF_4, 310, y, UI_LEFT, BLACK, M[v[i] & 3]); arrows(o, o->cursor == i, 290, x + 9, y, v[i] > 0, v[i] < 3); }
-        else if(i < 6) { gauge(290, y, v[i], "min ", " max", .8f); arrows(o, o->cursor == i, 274, 458, y, v[i] > 0, v[i] < 8); }
+        float y = 135 + 28.0f * (float)i, d = from_right(o, i, 290);
+        row_right(o, i, from_left(o, i, 270), y, W[i], L[i]);
+        if(i < 3) { float x = text(OF_4, 310 + d, y, UI_LEFT, BLACK, M[v[i] & 3]); arrows(o, o->cursor == i, 290 + d, x + 9, y, v[i] > 0, v[i] < 3); }
+        else if(i < 6) { gauge(290 + d, y, v[i], "min ", " max", .8f); arrows(o, o->cursor == i, 274 + d, 458 + d, y, v[i] > 0, v[i] < 8); }
     }
     help(o->cursor < 6 ? HELP_CHANGE : HELP_OK);
 }
@@ -266,8 +269,9 @@ static void draw_control(const options_t *o) {  /* 元は Xbox のコントロ�
     static const char *const K[6] = { "R TRIGGER", "L TRIGGER", "A BUTTON", "B BUTTON", "Y BUTTON", "ANALOG STICK" }, *const F[2][6] = { { "accelerator", "brake", "R gear", "D gear", "CRAZY HOP", "steering wheel" }, { "D gear", "R gear", "accelerator", "brake", "CRAZY HOP", "steering wheel" } };
     int t = prog_opt()->pad_layout == 1, on = o->cursor == 0;
     backdrop(O_W_CONTROL, X_W_CONTROL, Y_W_CONTROL);
-    if(on) bar(110 - 44, 132, 11, o->frame); else bar(110 - 40, 188, 10, o->frame);                 /* 0x60d20 */
-    text(OF_4, 110, 135, UI_CENTER, on ? WHITE : BLACK, "TYPE"); text(OF_4, 110, 191, UI_CENTER, on ? BLACK : WHITE, "EXIT");
+    float x0 = from_left(o, 0, 110), x1 = from_left(o, 1, 110);
+    if(on) bar(x0 - 44, 132, 11, o->frame); else bar(x1 - 40, 188, 10, o->frame);                 /* 0x60d20 */
+    text(OF_4, x0, 135, UI_CENTER, on ? WHITE : BLACK, "TYPE"); text(OF_4, x1, 191, UI_CENTER, on ? BLACK : WHITE, "EXIT");
     text(OF_4, 200, 135, UI_LEFT, BLACK, t ? "B" : "A"); arrows(o, on, 176, 224, 135, t, !t);
     for(int i = 0; i < 6; i++) { float y = 191 + 28.0f * (float)i; text(OF_4, 350, y, UI_RIGHT, BLACK, K[i]); text(OF_4, 370, y, UI_LEFT, BLACK, F[t][i]); }
     help(on ? HELP_CHANGE : HELP_OK);
@@ -322,7 +326,7 @@ static void draw_records(const options_t *o) {
     static const char *const S[SAVE_STAGES] = { "JUMP", "HOME-RUN", "BALL", "TORNADO", "BALLOONS", "FOOTBALL", "UFOS", "RING", "POLES", "RAMPS", "LOGS", "PLATES", "HOPPER", "RISE", "FLOOR", "CANYON", "AIR", "BOWLING", "TURN", "INFINITY", "RUSH", "ZIGZAG", "ATTACK", "TOUR", "SPECIAL" };
     int c = o->cursor; char b[40];
     backdrop(O_W_RECORDS, X_W_RECORDS, Y_W_RECORDS);
-    for(int i = 0; i < 5; i++) { float y = 135 + 28.0f * (float)i; int n = i == 4 ? 10 : 8; if(c == i) bar(95 - 4.0f * (float)n, y - 3, n, o->frame); text(OF_4, 95, y, UI_CENTER, c == i ? WHITE : BLACK, L[i]); }
+    for(int i = 0; i < 5; i++) { float x = from_left(o, i, 95), y = 135 + 28.0f * (float)i; int n = i == 4 ? 10 : 8; if(c == i) bar(x - 4.0f * (float)n, y - 3, n, o->frame); text(OF_4, x, y, UI_CENTER, c == i ? WHITE : BLACK, L[i]); }
     if(c < 3) { text(OF_4, 150, 130, UI_LEFT, BLACK, R[o->rule]); arrows(o, 1, 130, 470, 130, o->rule > 0, o->rule < rule_count() - 1); draw_city(c, o->rule); }
     else if(c == 3) {
         for(int k = 0; k < 2 && o->stage + k < SAVE_STAGES; k++) {
@@ -367,7 +371,7 @@ static void draw_save(const options_t *o) {
         else if(on || !ja_text(b, 320, y - 2, UI_CENTER, WHITE, ja_put)) text2(OF_4, 320, y, UI_CENTER, .8f, .9f, 0, BLACK, b);
     }
     s = prog_notice();
-    if(s) { for(int i = 0; i < 17; i++) spr(O_HELP_MID, 10.0f + 30.0f * (float)i, 346, WHITE); spr(O_HELP_END, 520, 345, WHITE); if(!ja_text(s, 110, 350, UI_LEFT, WHITE, ja_put)) text(OF_15, 110, 350, UI_LEFT, WHITE, s); }
+    if(s) { for(int i = 0; i < 17; i++) spr(O_HELP_MID, 10.0f + 30.0f * (float)i, 346, WHITE); spr(O_HELP_END, 522, 345, WHITE); if(!ja_text(s, 110, 350, UI_LEFT, WHITE, ja_put)) text(OF_15, 110, 350, UI_LEFT, WHITE, s); }
     help(o->ask || o->cursor == 0 ? HELP_CHANGE : busy ? "Please wait." : HELP_OK);
 }
 

@@ -13,6 +13,7 @@
 static void big_free(void *p);
 #define PVS_FREE big_free
 #include "pvs.c"                                        /* which meshes can be seen from where, worked out beforehand */
+#include "cores.c"                                      /* the solid middles of the leaf cards of 2-I */
 #include "ui.h"
 #include "drive_replay.h"
 #include "replay_card.h"
@@ -113,7 +114,7 @@ static int cx_rule(int r) { return cx_now >= 0 && cx_stage(cx_now)->rule == r; }
 static int cx_falls(void) { return cx_now >= 0 && cx_stage(cx_now)->stage == 3; }      /* 1-D: cars fall from the sky */
 static float (*path)[3];
 static int npath; static float path_jump;                /* 1 / the longest way in x between a point of path[] and the fourth after it */
-static ctpk_vertex_t tinted[MAX_VERTS] __attribute__((aligned(32)));      /* the vertices of a mesh with the colours of this place, draw_mesh() */
+ctpk_vertex_t tinted[MAX_VERTS] __attribute__((aligned(32)));      /* the vertices of a mesh with the colours of this place, draw_mesh() */
 static size_t resident;
 static int failed_reads;
 static float eye[3], fwd[3], rgt[3], upv[3], far_dist;
@@ -217,7 +218,7 @@ static void *big(size_t n);
 static void col_drop(void) { big_free(colbuf); free(colcells); colbuf = colcells = NULL; }
 static void unload_city(void) {
     while(io_chunk >= 0 || late_go) thd_pass();
-    zones_free(); pvs_free();
+    zones_free(); pvs_free(); cores_reset();
     bigscreen_close();
     if(slot) for(uint32_t i = 0; i < hd.chunk_count; i++) free(slot[i].data);
     cd_hide = 0;
@@ -561,6 +562,7 @@ static int load_city(const char *name) {
         cd_hide = pvs_set(z, n, hd.chunk_count);
         printf("CT3DC: hidden meshes %s\n", cd_hide ? "ok" : "not usable");
     }
+    if(cx_own()) cd_hide = 1;                           /* also without the table: in 2-I the mark tells which of whole card, middle and ring is drawn (cores.c), no other stage of its own has it */
     if(cx_now >= 0) {                                   /* no route file: start point and direction of the stage */
         const CxStage *s = cx_stage(cx_now);
         float a = s->yaw * (6.283185f / 65536.0f);
@@ -696,10 +698,10 @@ static void begin_scenery(uint32_t t60) {
 static inline uint32_t argb(const ctpk_vertex_t *v) { return CTPK_ARGB((ctpk_vertex_t *)v); }     /* after cd_ready_chunk() */
 
 static float mul_c[4]; static int mul_on;               /* colour of the thing being drawn (Crazy X), r g b a */
-static int lit, odd;                                    /* this mesh has a brightness instead of a colour, or many hues: light.h */
+static int lit, odd, wet;                                    /* this mesh has a brightness instead of a colour, or many hues: light.h */
 CD_NEAR static uint32_t argbx(const ctpk_vertex_t *v) {
     uint32_t c = argb(v);
-    if(odd) c = li_mul(c);
+    if(odd) c = li_mul(c); else if(wet) c = li_wetc(c);
     if(!mul_on || lit) return c;
     return (uint32_t)((float)(c >> 24) * mul_c[3]) << 24 | (uint32_t)((float)(c >> 16 & 255) * mul_c[0]) << 16 | (uint32_t)((float)(c >> 8 & 255) * mul_c[1]) << 8 | (uint32_t)((float)(c & 255) * mul_c[2]);
 }
@@ -844,14 +846,15 @@ CD_NEAR static void draw_mesh(const ctpk_chunk_t *c, const ctpk_mesh_t *m) {
     if(c->magic != CTPK_READY_MAGIC) cd_ready_chunk((ctpk_chunk_t *)c);
     if(unseen(m)) return;
     odd = li_on && (m->flags & CTPK_MESH_LIT) && !m->reserved;
-    if((!mul_on || m->reserved) && !odd && draw_direct(c, m)) return;
+    wet = li_wet && !odd && !m->reserved && m->src_blend != 2;
+    if((!mul_on || m->reserved) && !odd && !wet && draw_direct(c, m)) return;
     const ctpk_vertex_t *vb = (const ctpk_vertex_t *)((const uint8_t *)c + c->vertex_offset) + m->first_vertex;
     const uint16_t *ix = (const uint16_t *)((const uint8_t *)c + c->index_offset) + m->first_index, *end = ix + m->index_count;
     int n = m->vertex_count;
     float us = m->u_scale, vs = m->v_scale, zk = 1.0f + m->z_bias * 0.0004f;
     if(n > MAX_VERTS) { dropped++; return; }
     if(!m->index_count) return;
-    if((mul_on && !m->reserved) || odd) {               /* first the colours, then like all the others */
+    if((mul_on && !m->reserved) || odd || wet) {               /* first the colours, then like all the others */
         uint32_t was = argb(vb), now;
         lit = m->reserved != 0; now = argbx(vb);
         for(int i = 0; i < n; i++) {
@@ -934,6 +937,7 @@ static int lamps_off;                                   /* switched off by hand,
 static void *trfbuf, *tcar, *tcar_mem;  /* xx.trf: lanes; trafcar.pak without its textures: all car models (tcar = NULL: not read), and their memory, which stays */
 static size_t trflen;
 static int car_layer;                                   /* SMALL APPLE: 0 = streets, 1 and 2 = below (0x223590) */
+static int wet_quad;                    /* li_under() */
 static int taxi_wet; static float wet_y;                 /* the taxi is under the surface of water; its height */
 static ctpk_texture_t *ttex;
 static pvr_ptr_t *ttx;
@@ -1070,7 +1074,7 @@ static void draw_flares(void) {
         float q = 1.0f / w, x = 320.0f + FOCAL * dot(d, rgt) * q, y = 240.0f - FOCAL * dot(d, upv) * q; r *= FOCAL * q;
         if(x < -r || x > 640.0f + r || y < -r || y > 480.0f + r) continue;
         if(first) { pvr_vertex_t *o = pvr_dr_target(dr); memcpy(o, hdr, 32); pvr_dr_commit(o); sent++; first = 0; }
-        for(int k = 0; k < 6; k++) put(k == 5 ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX, x + r * c[k][0], y + r * c[k][1], q, 0, 0, 0xffffffff);
+        for(int k = 0; k < 6; k++) put(k == 5 ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX, x + r * c[k][0], y + r * c[k][1], q, 0, 0, li_wet ? li_wetc(0xffffffff) : 0xffffffff);
     }
 }
 
@@ -1883,6 +1887,14 @@ static void start_car(int seg, float *cam) {
 }
 
 static const CxWorld cx_world = { NULL, drive_ground_n, drive_sweep };
+
+/* 0x85843, 0x85A23, 0x85A9B: while a menu is open the gears are forgotten, whatever buttons they are on, and count again with a new press. Gas, brake and wheel go on at once */
+static uint32_t gears_anew(ProgPad *p, uint32_t let_go) {
+    let_go &= (uint32_t)(p->gear_d != 0) | (uint32_t)(p->gear_r != 0) << 1;
+    if(let_go & 1) p->gear_d = 0;
+    if(let_go & 2) p->gear_r = 0;
+    return let_go;
+}
 
 /* car at a route point and a new round of the rules */
 /* 0x240F5, 0x24866: every round and every RETRY begins with the same random numbers (0x50110(0x3039), 0x71BF0(0x3039), customers 0x965C0(0xD431)), so the same cars at the start.
@@ -3149,7 +3161,7 @@ int main(void) {
     float work_ms = 10, step_ms = 2, thin = 0;                       /* what a picture with one step costs the processor, one step of it; how much is left out because of that, 0..1 */
     float t = 0, yaw = 0, roll = 0;
     int menus = 1, attract = 0, paused = 0;
-    uint32_t let_go = 0;                                /* buttons still held from the pause menu: not for the car */
+    uint32_t let_go = 0;                                /* 1 = D, 2 = R: not for the car until pressed anew (gears_anew) */
     pause_t pz = { 0 };
 
     choose_50hz();
@@ -3221,7 +3233,7 @@ bench:
     by_menu = menus;
     if(diag_bench_on()) showing = 0;                    /* it may start in the middle of the ending */
     if(showing) { attract = demo = 0; ci = play.city; }
-    else if(menus && !diag_bench_on()) { sound_quiet(); drop_city(); sound_voices_drop(); note_frame("LOADING"); sound_scene(-1); ahead_always(); attract = !run_menu(); demo = attract || auto_menu; ci = play.city; crash_watchdog(60); }
+    else if(menus && !diag_bench_on()) { sound_quiet(); drop_city(); sound_voices_drop(); note_frame("LOADING"); sound_scene(-1); ahead_always(); let_go = 0; attract = !run_menu(); demo = attract || auto_menu; ci = play.city; crash_watchdog(60); }      /* 0x85A2C: a button of the menus before the round, still held, counts in the original too */
     if(diag_bench_on()) {                               /* diag.c says what is next; the round goes as with start.txt "ac", "lv", "sa", "x0" */
         int c, x;
         replay_close(); drop_city(); sound_quiet(); note_frame("BENCHMARK");
@@ -3341,6 +3353,7 @@ load_failed:
         if(attract && (press & CONT_START)) goto new_round;     /* 0x857B0 */
         if(showing && ((press & CONT_START) || (auto_menu && show.frame > 900))) end_show_step(&show, 1);
         if(showing && show.state != END_SHOW_ROLL) { ending_close(); goto new_round; }
+        if(paused || mode || asking()) let_go |= 3;     /* 0x85843; "Try again?" counts as a pause (0x69421) */
         int had = paused && !mode && win_loaded(WIN_PAUSE);      /* the pause menu (0x738E0) was open before this picture */
         if(press & CONT_START && !showing && !asking() && !clr_on && !had && (rp || cx_now < 0 || cx.state != CX_CLEAR)) { if(mode) { mode = colbuf ? 0 : 1; paused = 0; cull_mode = 3; far_dist = hd.draw_distance; }      /* Y and B of the view */ else { paused = !paused; pause_init(&pz, rp != NULL, menus && rec_ok && rp_number == -1, prog_opt()->vibration); if(paused) rumble_stop(); } }
         if(had) {
@@ -3361,12 +3374,10 @@ load_failed:
             }
             if(q == PAUSE_RETRY) { clr_on = 0; record_stop(); start_game(seg = 0, cam); drive_song(ci); acc = 0; record_start(); last = timer_us_gettime64(); }
             if(q == PAUSE_AGAIN && rp) { RpyCar c; rpySeek(rp, rp->first, &c); rp_first = 1; rp_chosen = 0; acc = 0; rp_step0 = steps; }
-            if(q == PAUSE_EXIT || q == PAUSE_MENU || q == PAUSE_RETRY || q == PAUSE_AGAIN) { paused = 0; note_text(""); let_go = prog_opt()->pad_layout == 1 ? 0 : in.buttons & (CONT_A | CONT_B); }     /* 0x85843: only the gears must be pressed anew; gas, brake and wheel go on */
+            if(q == PAUSE_EXIT || q == PAUSE_MENU || q == PAUSE_RETRY || q == PAUSE_AGAIN) { paused = 0; note_text(""); }
             press &= pz.replay == 2 ? 0 : CONT_X;       /* the rest was for the menu */
         }
         else if(paused && !mode && !win_loaded(WIN_PAUSE) && (press & CONT_B) && menus) { open_main = 1; goto new_round; }
-        uint32_t held = let_go;                         /* for the states between two pictures, below */
-        let_go &= in.buttons; in.buttons &= ~let_go;
         if(press & CONT_X && !rp && (mode || paused)) { if(!mode && cx_now < 0) { seg = view_seg(); t = 0; } mode = mode == 1 ? 2 : 1; yaw = atan2f(fwd[0], fwd[2]); }      /* view along the route, free view */
         if(press & CONT_X && !hs.ndest && night && have_game && mode == 0 && !paused && !rp && !attract && !showing && !asking()) lamps_off ^= 1;
         if(press & (CONT_START | CONT_X) && !showing && !asking()) note_text(mode ? "" : paused && win_loaded(WIN_PAUSE) ? (rp ? "" : "X: VIEW CHECK") : paused && rp ? "PAUSE  START:RETURN B:MENU" : paused ? "PAUSE  START:RETURN B:TITLE X:VIEW" : "");
@@ -3395,7 +3406,7 @@ load_failed:
                 if(q) { stage_dropped = 0; open_stages = q == 1 ? cx_stage(cx_now)->stage + 1 : 0; cx_now = -1; goto new_round; }
                 if(stage_dropped) { stage_dropped = 0; note_frame("LOADING"); load_traffic(ci); load_people(ci); load_rail(ci); }
                 if(menus) { ui_load_file(UI_SET_HUD, "/cd/hud.pak"); pvr_set_bg_color(0.45f, 0.60f, 0.85f); }
-                record_stop(); start_game(seg = 0, cam); drive_song(ci); record_start(); last = timer_us_gettime64();
+                record_stop(); start_game(seg = 0, cam); drive_song(ci); record_start(); last = timer_us_gettime64(); pad_press(&in); let_go |= 3;       /* the buttons of now, not of before the result */
             }
             if(card_test && rec_on && rec.tick >= (uint32_t)card_test) goto new_round;
             if(have_game && go.phase == GP_RESULT && play.drivin) {     /* 0x576F0, 0x73AF0: no result, a window with what to do with the recording */
@@ -3411,7 +3422,8 @@ load_failed:
             prog_pad(in.rtrig, in.ltrig, !!(in.buttons & CONT_A), !!(in.buttons & CONT_B), !!(in.buttons & CONT_Y), &pad);     /* layout A or B of the settings */
             static int wheel = 128;                     /* as the original keeps it: 0..255, moves by quarters */
             int st = wheel, ac = pad.accel, br = pad.brake;
-            if(ac > 30 || br > 30 || in.joyx > 40 || in.joyx < -40 || (in.buttons & (CONT_A | CONT_B | CONT_Y | CONT_DPAD_LEFT | CONT_DPAD_RIGHT))) demo = attract;
+            gears_anew(&pad, let_go);
+            if(ac > 30 || br > 30 || pad.gear_d || pad.gear_r || pad.hop || in.joyx > 40 || in.joyx < -40 || (in.buttons & (CONT_DPAD_LEFT | CONT_DPAD_RIGHT))) demo = attract;
             crash_stage("drive");
             static int trig;
             int cut = 0, tr = (in.ltrig > 128) | (in.rtrig > 128) << 1, tp = tr & ~trig;
@@ -3467,9 +3479,9 @@ load_failed:
             if(nstep) got = pads_take(each, nstep); else if(rp || paused) pads_drop();
             for(; !rp && istep < nstep; acc -= 1.0f, istep++) {
                 const cont_state_t *q0 = istep < got ? &each[istep] : &in;
-                uint32_t b = q0->buttons;
-                if(istep < got) { held &= b; b &= ~held; }
+                const uint32_t b = q0->buttons;
                 prog_pad(q0->rtrig, q0->ltrig, !!(b & CONT_A), !!(b & CONT_B), !!(b & CONT_Y), &pad);
+                let_go = gears_anew(&pad, let_go);
                 st = wheel = pad_wheel(wheel, q0->joyx, !!(b & CONT_DPAD_LEFT), !!(b & CONT_DPAD_RIGHT)); ac = pad.accel; br = pad.brake; hs.dest_key = !!(b & CONT_X);
                 { static int down; const int y = (b & CONT_DPAD_UP) && !(q0->ltrig > 128 && q0->rtrig > 128); arrow_key = y && !down; down = y; }      /* the original's White, which is no button here; both triggers with it are diag.c's */
                 drive_pose(p, r);
@@ -3604,9 +3616,20 @@ load_failed:
         pvs_at(mode || rp_all || (zone_now < 0 && !cx_own()) ? NULL : eye);     /* the table of 2-I was made for the camera of the drive; outside every zone of a city everything is drawn: the lists know only what the zones around allow */
         if(cxl_on && cx_now >= 0) cxl_frame(steps - posed);
         cd_guard = diag_var & DIAG_CLIP;
+        const int wet_at = cx_own() ? 3 : ci; const float wet_d = mode == 0 && taxi_wet ? wet_y - eye[1] : 0;
+        const float far_all = far_dist, far_wet = li_under_far(wet_at, wet_d);
+        if(far_dist > far_wet) far_dist = far_wet;      /* for drawing only: what is loaded stays */
+        {                                               /* the colour of the water: on the processor, unless it is short of time and the graphics chip is not.  Nobody sees the change */
+            static int since; pvr_stats_t st;
+            pvr_get_stats(&st); since += pic_steps;
+            float g = (float)st.rnd_last_time * 1e-6f;
+            if(diag_test || !WET_MUL) wet_quad = !WET_MUL; else if(since > 60 && (wet_quad ? g > 15.0f || work_ms < 12.5f : work_ms > WET_LAYER_MS && g < 11.8f)) { wet_quad ^= 1; since = 0; }
+        }
         cd_begin(eye, fwd, rgt, upv, diag_var & DIAG_NEAR ? 1500.0f : far_dist);
         cd_collect(dir, hd.chunk_count, ready_chunk);
-        { float tp[3], tr[3][3]; if(mode == 0) { drive_pose(tp, tr); li_at(tp); } else li_at(eye); li_under(cx_own() ? 3 : ci, mode == 0 && taxi_wet ? wet_y - eye[1] : 0); if(!cx_own()) { li_mall(chunk_data); li_city(cd_picked); } }
+        if(cd_hide && cx_own()) cores_frame(eye, fwd, rgt, upv, dir, hd.chunk_count, chunk_data);
+        { float tp[3], tr[3][3]; if(mode == 0) { drive_pose(tp, tr); li_at(tp); } else li_at(eye); li_under(wet_at, wet_d, wet_quad); if(!cx_own()) { li_mall(chunk_data); li_city(cd_picked); } }
+        { static uint32_t was = 1; uint32_t c = wet_d > 0 ? li_sky ? li_fog_rgb : li_wet ? li_wetc(0x7399d9) : 0 : 0; if(c != was) { was = c; if(c) pvr_set_bg_color((c >> 16) / 255.0f, (c >> 8 & 255) / 255.0f, (c & 255) / 255.0f); else pvr_set_bg_color(0.45f, 0.60f, 0.85f); } }     /* behind everything, where neither sky nor ground is: under water the colour of the fog */
         if(mode == 0 && play.ride) pose_ride(); else if(mode == 0 && have_man) pose_man(steps - posed);
         if(mode == 0) pass_frame(steps - posed);
         posed = steps;
@@ -3621,6 +3644,7 @@ load_failed:
         begin_list(CTPK_LIST_PT, showing); if(!(diag_var & DIAG_NO_PT)) { sent += scenery_draw(CTPK_LIST_PT, &dr, CAP_PT - sent); if(mode == 0) { draw_car(CTPK_LIST_PT); draw_cars(CTPK_LIST_PT); draw_rail(CTPK_LIST_PT); draw_people(CTPK_LIST_PT); draw_pass(CTPK_LIST_PT); } cd_draw_city(CTPK_LIST_PT, CAP_PT); } pvr_list_finish();
         begin_list(CTPK_LIST_TR, showing); if(!(diag_var & DIAG_NO_TR)) { sent += scenery_draw(CTPK_LIST_TR, &dr, CAP_TR - sent); if(mode == 0) { draw_car(CTPK_LIST_TR); draw_cars(CTPK_LIST_TR); draw_rail(CTPK_LIST_TR); draw_people(CTPK_LIST_TR); draw_pass(CTPK_LIST_TR); } cd_draw_city(CTPK_LIST_TR, CAP_TR); if(mode == 0) sent += fx_draw(&dr, CAP_TR + 600 - sent); sent += li_under_draw(&dr); if(showing) sent += end_show_draw(&show, &dr, UI_TR) / 32; if(cx_now >= 0 && have_game && mode == 0 && end_loaded(END_STAGE)) sent += stage_over_draw() / 32; if(attract && !showing && mode == 0) { press_steps += steps - press_seen; press_seen = steps; sent += press_draw(press_steps, &dr) / 32; } if(rp && !showing && mode == 0) { ui_begin(&dr, UI_TR); replay_text(!attract && steps - rp_step0 < 600); ui_end(); if(tape_loaded()) sent += tape_show() / 32; } if(have_game && mode == 0) { ui_begin(&dr, UI_TR); hud_draw(&hs); if(cx_now >= 0) stage_text(); sent += ui_end() / 32; if(play.drivin) sent += tape_draw_rec(&tape, go.time, go.phase == GP_COUNTDOWN, &dr) / 32; } if(mode || (paused && !(rp && win_loaded(WIN_PAUSE))) || (attract && !win_loaded(WIN_PAUSE)) || diag_test) note_draw(); if(paused && !mode) sent += pause_draw(&pz, &dr) / 32; } pvr_list_finish();
         pvr_dr_finish();
+        far_dist = far_all;
         bigscreen_upload();
         uint64_t e = timer_us_gettime64();
         pvr_scene_finish();

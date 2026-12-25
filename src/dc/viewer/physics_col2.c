@@ -269,6 +269,13 @@ static int faceY(const Face *f, Vec3 p, float *y) {
 }
 /* 0x2A2D0: 足元の地面。p.y以下で最も高い面から始め、tol以内で上に重なる面へ繰り上げる。属性13は見ない */
 static Vec3 groundN;     /* normal of the face groundAt() returned last */
+/* what lies under one x, z: up to two faces in the order of the cell, the same for every height.  groundAt() fills it in when it is asked to (drive.c, moveGround) */
+typedef struct { union { float f[2]; uint32_t b[2]; } at; uint8_t full, n, attr[2]; float y[2]; Vec3 nor[2]; } GroundNote;
+static GroundNote *groundNote;
+static void groundKeep(int n, const float *y, const int *at, const int *gi, const Face *fc) {
+    GroundNote *g = groundNote; int i; g->full = n <= 2; if (n > 2) return;
+    g->n = (uint8_t)n; for (i = 0; i < n; i++) { g->y[i] = y[i]; g->attr[i] = (uint8_t)at[i]; g->nor[i] = fc[gi[i]].n; }
+}
 API int groundAt(const World *w, Vec3 p, float tol, float *yOut) {
     static int gi[160];
     int idx = floorInt(p.x / w->size) - w->x0 + w->nx * (floorInt(p.z / w->size) - w->z0), i, n = 0, below = 0, best = -1, cur;
@@ -282,6 +289,7 @@ API int groundAt(const World *w, Vec3 p, float tol, float *yOut) {
         if (y < lo) { lo = y; best = n; }
         ys[n] = y; gi[n] = i; at[n++] = f->attr;
     }
+    if (groundNote) groundKeep(n, ys, at, gi, fc);
     if (!n) return -1;
     if (n == 1) { *yOut = ys[0]; groundN = fc[gi[0]].n; return at[0]; }     /* the usual case: nothing above it to step up to */
     if (yb < lo) cur = best; else { lo = p.y; cur = below; }
