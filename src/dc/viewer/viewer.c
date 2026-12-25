@@ -938,6 +938,7 @@ static void *trfbuf, *tcar, *tcar_mem;  /* xx.trf: lanes; trafcar.pak without it
 static size_t trflen;
 static int car_layer;                                   /* SMALL APPLE: 0 = streets, 1 and 2 = below (0x223590) */
 static int wet_quad;                    /* li_under() */
+static uint32_t wet_bg = 1;             /* the colour behind everything as set last: 0 = above the water, 1 = not known */
 static int taxi_wet; static float wet_y;                 /* the taxi is under the surface of water; its height */
 static ctpk_texture_t *ttex;
 static pvr_ptr_t *ttx;
@@ -3326,7 +3327,7 @@ load_failed:
     int step0 = steps;
     int f0 = frame, worst = 0;
     diag_load(0, here);
-    pvr_set_bg_color(0.45f, 0.60f, 0.85f);
+    pvr_set_bg_color(0.45f, 0.60f, 0.85f); wet_bg = 1;
     posed = steps; note_text(attract && !win_loaded(WIN_PAUSE) ? "DEMONSTRATION   PRESS START" : "");
 
     for(;;) {
@@ -3405,7 +3406,7 @@ load_failed:
                 int q = menus ? run_stage_result() : 0;
                 if(q) { stage_dropped = 0; open_stages = q == 1 ? cx_stage(cx_now)->stage + 1 : 0; cx_now = -1; goto new_round; }
                 if(stage_dropped) { stage_dropped = 0; note_frame("LOADING"); load_traffic(ci); load_people(ci); load_rail(ci); }
-                if(menus) { ui_load_file(UI_SET_HUD, "/cd/hud.pak"); pvr_set_bg_color(0.45f, 0.60f, 0.85f); }
+                if(menus) { ui_load_file(UI_SET_HUD, "/cd/hud.pak"); pvr_set_bg_color(0.45f, 0.60f, 0.85f); wet_bg = 1; }
                 record_stop(); start_game(seg = 0, cam); drive_song(ci); record_start(); last = timer_us_gettime64(); pad_press(&in); let_go |= 3;       /* the buttons of now, not of before the result */
             }
             if(card_test && rec_on && rec.tick >= (uint32_t)card_test) goto new_round;
@@ -3629,7 +3630,7 @@ load_failed:
         cd_collect(dir, hd.chunk_count, ready_chunk);
         if(cd_hide && cx_own()) cores_frame(eye, fwd, rgt, upv, dir, hd.chunk_count, chunk_data);
         { float tp[3], tr[3][3]; if(mode == 0) { drive_pose(tp, tr); li_at(tp); } else li_at(eye); li_under(wet_at, wet_d, wet_quad); if(!cx_own()) { li_mall(chunk_data); li_city(cd_picked); } }
-        { static uint32_t was = 1; uint32_t c = wet_d > 0 ? li_sky ? li_fog_rgb : li_wet ? li_wetc(0x7399d9) : 0 : 0; if(c != was) { was = c; if(c) pvr_set_bg_color((c >> 16) / 255.0f, (c >> 8 & 255) / 255.0f, (c & 255) / 255.0f); else pvr_set_bg_color(0.45f, 0.60f, 0.85f); } }     /* behind everything, where neither sky nor ground is: under water the colour of the fog */
+        { uint32_t c = wet_d > 0 ? li_sky ? li_fog_rgb : li_wet ? li_wetc(0x7399d9) : 0 : 0; if(c != wet_bg) { wet_bg = c; if(c) pvr_set_bg_color((c >> 16) / 255.0f, (c >> 8 & 255) / 255.0f, (c & 255) / 255.0f); else pvr_set_bg_color(0.45f, 0.60f, 0.85f); } }     /* behind everything, where neither sky nor ground is: under water the colour of the fog */
         if(mode == 0 && play.ride) pose_ride(); else if(mode == 0 && have_man) pose_man(steps - posed);
         if(mode == 0) pass_frame(steps - posed);
         posed = steps;
