@@ -13,7 +13,7 @@
 **答え合わせ**: `tools/hud_check.py DIR [名前]`(先に `tools/hud_build.sh DIR`)は、元の描画コードと `ui.c`・`fx.c` を同じ出来事で1ステップずつ進め、両方の絵を同じ背景の上で比べる。向き、大きさ、色、順、時間、出る条件の間違いはここで落ちる。絵を見て判断しない。
 - 場面: intro seconds seconds_low clock clock_low money gear rating tips message classes signs hard photos arrow customer coins。
 - 残る差(分かっているもの): 元の絵は半画素ずれてにじむ。BAD と SLOW の板は16色。始めの回転の間、黒い裏板が最大約4画素。運賃機械の金属の縁は、元はカメラの向きで光が動くが、移植は動かない。
-- 比べていない: リプレイの表示(0x54690)、客が乗った時の TOTAL の回転の細かい所。
+- 動かして比べていない: リプレイの表示(0x54690。位置、色、字、点滅、出る条件の値は逆アセンブルと同じ)、客が乗った時の TOTAL の回転の細かい所。
 
 ## 1. 素材と大きさ
 | pak | VRAM | 使う時 |
