@@ -649,7 +649,7 @@ static void fill(float dist, int tries);
 static void preload(void) {
     for(int i = 0; i < 3; i++) { eye[i] = path[0][i]; fwd[i] = path[1][i] - path[0][i]; }
     norm(fwd);
-    fill(2500.0f, 12000);
+    fill(cx_own() ? far_dist : 2500.0f, 12000);         /* a course of its own is small: all of it, or hills and stands come up in the first half second */
 }
 static void fill(float dist, int tries) {               /* waits until everything that near to the eye is there */
     float full = far_dist;
@@ -1188,9 +1188,11 @@ static void collect_cx(void) {
         thing_c[n].on = d.alpha != 255 || d.rgb[0] != 1.0f || d.rgb[1] != 1.0f || d.rgb[2] != 1.0f;
     }
 }
+/* the longest axis: things of Crazy X are stretched, the platforms of 2-A 3.6 times in one direction, the shadow of the ball of 1-C 10 times */
+static float longest(const float m[4][3]) { float a = dot(m[0], m[0]), b = dot(m[1], m[1]), c = dot(m[2], m[2]); if(b > a) a = b; return fsqrt(c > a ? c : a); }
 static void add_thing(int chunk, float m[4][3]) {
     if(chunk < 0 || chunk >= (int)prp.h->chunk_count || nthing >= (int)(sizeof(thing) / sizeof(thing[0]))) return;
-    if(!in_view(m[3], prp.dir[chunk].radius + fsqrt(dot(prp.dir[chunk].origin, prp.dir[chunk].origin)))) return;
+    if(!in_view(m[3], (prp.dir[chunk].radius + fsqrt(dot(prp.dir[chunk].origin, prp.dir[chunk].origin))) * longest((const float (*)[3])m))) return;
     const ctpk_chunk_t *c = (const ctpk_chunk_t *)((const uint8_t *)prp.mem + prp.dir[chunk].offset);
     thing[nthing].lists = (c->op_count != 0) | (c->pt_count != 0) << 1 | (c->tr_count != 0) << 2;
     thing[nthing].d = &prp.dir[chunk]; thing_c[nthing].on = 0; memcpy(thing[nthing++].m, m, sizeof(thing[0].m));
@@ -1294,7 +1296,7 @@ static void draw_chunk1(const uint8_t *base, const ctpk_dir_t *d, const float r[
     float p[3];
     if(!(l == CTPK_LIST_OP ? c->op_count : l == CTPK_LIST_PT ? c->pt_count : c->tr_count)) return;
     for(int k = 0; k < 3; k++) p[k] = r[3][k] + g[0] * r[0][k] + g[1] * r[1][k] + g[2] * r[2][k];
-    load_matrix(r, p, d->scale);
+    load_matrix(r, p, d->scale); cur_scale = d->scale * longest(r);
     for(int j = 0; j < c->mesh_count; j++) if(m[j].list == l) draw_mesh(c, &m[j]);
 }
 static void draw_people(int l) {
@@ -3292,7 +3294,7 @@ load_failed:
     if(showing && !end_load_file(END_ROLL, "/cd/roll.pak")) printf("CT3DC: no roll.pak\n");
     if(cx_now >= 0 && !rp && !end_load_file(END_STAGE, "/cd/stage.pak")) printf("CT3DC: no stage.pak, VRAM free %lu\n", (unsigned long)pvr_mem_available());
     clr_on = 0;
-    seg = 0; t = 0; paused = 0; acc = rp ? 0 : 1; stuck = 0;                   /* one step before the first picture: it places the camera and fills the display */
+    seg = 0; t = 0; paused = 0; acc = 1; stuck = 0;                            /* one step before the first picture: it places the camera and fills the display; without it a replay began with an empty screen while the streets were read */
     want_pause = 0;
     if(mode == 0) start_game(0, cam);
     if(showing) drive_replay_get(&stand);
