@@ -370,7 +370,7 @@ static void draw_save(const options_t *o) {
         if(on) snprintf(b, sizeof b, "AUTOSAVE: %s", prog_slot_name(prog_slot())); else strcpy(b, "AUTOSAVE: OFF");
         if(on && ja_text(b, 340, y - 2, UI_RIGHT, WHITE, ja_put)) text2(OF_4, 352, y, UI_LEFT, .8f, .9f, 0, BLACK, prog_slot_name(prog_slot()));
         else if(on || !ja_text(b, 320, y - 2, UI_CENTER, WHITE, ja_put)) text2(OF_4, 320, y, UI_CENTER, .8f, .9f, 0, BLACK, b);
-        if(!prog_notice()) text2(OF_4, 320, 331, UI_CENTER, .6f, .7f, 0, BLACK, prog_diag_text());      /* 独自: 写真1枚で様子が分かるように */
+        if(!prog_notice()) text2(OF_4, 320, 331, UI_CENTER, .6f, .7f, 0, BLACK, prog_diag_text());      /* 独自: 写真1枚で様子が分かるように (docs/OPTIONS.md) */
     }
     s = prog_notice();
     if(s) { for(int i = 0; i < 17; i++) spr(O_HELP_MID, 10.0f + 30.0f * (float)i, 346, WHITE); spr(O_HELP_END, 522, 345, WHITE); if(!ja_text(s, 110, 350, UI_LEFT, WHITE, ja_put)) text(OF_15, 110, 350, UI_LEFT, WHITE, s); }

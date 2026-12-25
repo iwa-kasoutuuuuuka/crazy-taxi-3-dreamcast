@@ -1,5 +1,5 @@
-/* card_bus_test.c - blocks of a memory card over a model of the bus (card_test.sh). maple_queue.c, maple_irq.c and vmu.c are those of KallistiOS, unchanged; with -DOURS card_io.c
- * takes the place of its reading and writing. One "vertical blank" is 1 ms here instead of 16.7, the waiting times are shortened as much.
+/* card_bus_test.c - blocks of a memory card over a model of the bus (card_test.sh). maple_queue.c, maple_irq.c and vmu.c are those of KallistiOS, unchanged; with card_io.c around
+ * them the second time. One "vertical blank" is 1 ms here instead of 16.7, the waiting times are shortened as much.
  * The model of the card is made after the description of the protocol, it is not a real card: how often one says "again" or keeps silent nobody has measured. */
 #include <kos.h>
 #include <errno.h>
@@ -67,6 +67,6 @@ int main(int argc, char **argv) {
     card.valid = true; card.unit = 1; card.info.functions = MAPLE_FUNC_MEMCARD; for(int i = 0; i < 512; i++) { mem[7][i] = (uint8_t)(i * 7 + 1); out[i] = (uint8_t)(i * 5 + 3); }
     pthread_create(&t, NULL, vblank, NULL); go(0);
     if(c == 1) again = 1; if(c == 2) again = 3; if(c == 3) again = 9; if(c == 4) refuse = 1; if(c == 5) refuse = 3; if(c == 6) silent = 1; if(c == 7) give = 1; if(c == 8) dead = 1;
-    printf("%s, %s: ", W[c], k ? "writing" : "reading"); const char *r = go(k); printf("%s", r); if(garbled) printf(" (garbled commands seen)"); if(c == 8) dead = 0; give = 0;
+    printf("%s, %s: ", W[c], k ? "writing" : "reading"); const char *r = go(k); printf("%s", r); if(!over) { printf("\n"); _exit(0); } if(garbled) printf(" (garbled commands seen)"); if(c == 8) dead = 0; give = 0;
     printf("; afterwards reading %s", go(0)); printf(", writing %s\n", go(1)); _exit(0);
 }

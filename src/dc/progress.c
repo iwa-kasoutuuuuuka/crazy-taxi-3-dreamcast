@@ -278,9 +278,9 @@ const ProgDiag *prog_diag(void) { return &diag; }
 void card_io_count(ProgIo *p) __attribute__((weak));               /* 実機だけ */
 const char *prog_diag_text(void) {
     static const char *const V[9] = { "--", "OK", "NO CARD", "NONE", "DAMAGED", "NEWER", "FULL", "ERROR", "OTHER" }, *const P[9] = { "LOADING", "OK", "NO CARD", "REMOVED", "FULL", "DAMAGED", "NEWER", "OTHER", "ERROR" };
-    static char b[128]; ProgIo q = { 0, 0, 0, 0 };
+    static char b[128]; ProgIo q = { 0, 0, 0 };
     if(card_io_count) card_io_count(&q);
-    snprintf(b, sizeof b, "%s %s   LOAD %s %d/%d   SAVE %s %d/%d   IO %u.%u.%u.%d", prog_slot_name(slot), P[state], V[diag.load + 1], diag.loads, diag.looks, V[diag.store + 1], diag.saves, diag.saves + diag.fails, q.bad_read, q.bad_write, q.silent, q.last);
+    snprintf(b, sizeof b, "%s %s   LOAD %s %d/%d   SAVE %s %d/%d   IO %u.%u.%u", prog_slot_name(slot), P[state], V[diag.load + 1], diag.loads, diag.looks, V[diag.store + 1], diag.saves, diag.saves + diag.fails, q.bad_read, q.bad_write, q.stuck);
     return b;
 }
 

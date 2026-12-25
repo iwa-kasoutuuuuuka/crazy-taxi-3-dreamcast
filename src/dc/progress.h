@@ -37,7 +37,7 @@ const uint16_t *prog_icon(const uint8_t **icon);                  /* カード�
 const char *prog_slot_name(int slot);                             /* "A1" など */
 const char *prog_notice(void);                                    /* 画面に出す文。NULL = なし。知らせは、呼ばれている (= 画面に出ている) 間だけ時間が減る */
 /* 電源を入れてからの様子。SAVE & LOAD の画面の下の1行 */
-typedef struct { unsigned bad_read, bad_write, silent; int last; } ProgIo;                /* card_io.c: 失敗した読み書きの回数 (やり直しで直った分も)、返事が無かった回数、最後の断りの返事 (MAPLE_RESPONSE_*) */
+typedef struct { unsigned bad_read, bad_write, stuck; } ProgIo;                           /* card_io.c、実機だけ: 失敗したブロックの読み取り (やり直しで直った分も)、書き込み、列に残った命令を外した回数 */
 typedef struct { int looks, load, store, loads, saves, fails; } ProgDiag;                 /* カードを探した回数、最後の読込と保存の結果 (SaveVmu、-1 = まだ)、成功した読込と保存、失敗した保存 */
 const ProgDiag *prog_diag(void);
 const char *prog_diag_text(void);
