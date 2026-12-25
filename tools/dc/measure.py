@@ -149,6 +149,9 @@ def errors(d, legs):                        # version 3: which places, which way
     if V:
         p("- 場所ごと: " + "、".join("%s %.2f" % (n, q) for q, _, n in V))
         x, y = [v[1] for v in V], [v[0] for v in V]; mx, my = sum(x) / len(x), sum(y) / len(y); sx, sy = sum((a - mx) ** 2 for a in x), sum((a - my) ** 2 for a in y)
+        got, tried = 90 * sum(y), 78 * sum(sum(w[1:]) for t in d["tries"] for w in t[4] if w[0] >= 0); total = sum(d["pvr"]); rest = max(0, total - got - tried)
+        p("- どこで出たか: 電源を入れてから約 %d 回。うち計測の場所で約 %d、描き方の試験で約 %d、残り約 %d(読み込み、題名、メニュー、各場所の初めの 20 コマなど)" % (total, got, tried, rest))
+        if total > 9 and got + tried < .1 * total: p("- **ほとんどが計測の場所の外で出ている。街の描き方ではなく、読み込み、題名、メニューを先に調べる。**")
         if sx and sy: c = sum((a - mx) * (b - my) for a, b in zip(x, y)) / (sx * sy) ** .5; p("- GPU の時間との相関 %.2f(1 = 重い場所ほど多い、0 = 関係ない)%s" % (c, "" if len(V) > 9 else "。場所が少なく、参考だけ"))
     say = {}; full = []
     for leg, k, a, b, W in d["tries"]:
@@ -167,15 +170,19 @@ def errors(d, legs):                        # version 3: which places, which way
     if not d["tries"] or all(t[4][0][0] < 0 for t in d["tries"]): p("- 描き方を変える試験まで進んでいない。判定できない。"); return
     if not any(d["pvr"]): p("- 描画のエラーは、電源を入れてから1回も出ていない。"); return
     big = max(range(6), key=lambda i: d["pvr"][i]); p("- 一番多い種類: %s(全体の %.0f%%)。%s" % (PVR[big], 100 * d["pvr"][big] / sum(d["pvr"]), MEAN[big]))
-    if not say: p("- 多すぎて数の上限に達し、比べられない。" if full else "- 試した場所では出なかった。原因は判定できない。"); return
+    if not say:
+        p("- 多すぎて数の上限に達し、比べられない。" if full else "- 試した場所では出なかった。原因は判定できない。")
+        if not full and V and max(V)[0]: p("- ただし、ほかの場所では出た: " + "、".join("%s 1コマ %.2f 回" % (n, q) for q, _, n in sorted(V, reverse=True)[:5] if q) + "。その場所だけの物を調べる。")
+        return
     f = lambda w, q: w[2] if q < .25 else w[3] if .7 < q < 1.4 else "減るが、残る。一部だけ関係する" if q < 1 else "かえって増える"
     for n in sorted(say, key=lambda n: -max(v[2] for L in say[n].values() for v in L)):
         p("\n**%s**%s\n" % (n, "(ふつうの描き方では 0.1 回未満。弱い証拠)" if max(v[2] for L in say[n].values() for v in L) < .1 else ""))
         for w, L in say[n].items():
             A = [v for v in L if v[0] is not None]
             if not A: p("- %s: ふつうの描き方では出ず、「%s」の時だけ出た" % (w[1], w[0])); continue
-            S = {f(w, v[0]) for v in A}
+            S = {f(w, v[0]) for v in A}; slow = w is WAYS[4] and min(v[0] for v in A) < .7      # the cut is computed on the slow way
             p("- %s: %s" % (w[1], "%s(比 %s)" % (S.pop(), "、".join("%.2f" % v[0] for v in A)) if len(S) == 1 else "場所で違う: " + "、".join("%s は%s(比 %.2f)" % (v[1], f(w, v[0]), v[0]) for v in A)))
+            if slow: p("  - 注意: この描き方だけ CPU が 1 コマ 42〜49 ms かかる(模型)ので、送る速さと、描画との重なり方も変わる。「遠い座標が原因」の証明にはならない。同じ遅さで切らない描き方と比べるまで、直しを決めない。")
 def report(t, fn):
     tested, ident, legs, _ = table(fn); d = decode(t, legs, tested); p = print
     mean = lambda L: sum(L) / len(L) if L else 0
