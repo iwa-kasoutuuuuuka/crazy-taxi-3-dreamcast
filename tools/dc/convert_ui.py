@@ -193,7 +193,8 @@ def main():
     for k, (x, y, w, h, _) in enumerate(LET): ri.append((f"L{k}" if k < 14 else "CLS%d" % (k - 10), [big46[y:y+h, x:x+w]], "letter"))      # 0..9, st nd rd th, S A B C D E
     for k in range(13): ri.append((f"M{k}", [r_(47)[32*k:32*k+32]], "letter"))
     for k in range(4, 10): off[f"CLS{k}"] = (140, 322)
-    ri.append(("LINE", [r_(48)], "letter")); ri.append(fontblock(1, 511, "0123456789")); res.atlas(512, 512, [q for q in ri if q[0] in ("CLS0", "CLS1", "CLS2")], 4); res.atlas(512, 512, [q for q in ri if q[0] in ("CLS3", "CLS10", "CLSB", "OUT0", "OUT1")], 4); res.atlas(512, 256, [q for q in ri if q[2] != "tyre"], 4)
+    ln = r_(48); ln[..., 3] = 255 - ln[..., :3].max(2); ln[..., :3] = 255      # 元は白地に暗い点の不透明な絵を MIN 合成 (0x8007): 白は何も変えず、点だけが残る。濃さ = 255 - 明るさ
+    ri.append(("LINE", [ln], "letter")); ri.append(fontblock(1, 511, "0123456789")); res.atlas(512, 512, [q for q in ri if q[0] in ("CLS0", "CLS1", "CLS2")], 4); res.atlas(512, 512, [q for q in ri if q[0] in ("CLS3", "CLS10", "CLSB", "OUT0", "OUT1")], 4); res.atlas(512, 256, [q for q in ri if q[2] != "tyre"], 4)
     # ---- 目的地の写真
     for c, n in zip(("ac", "lv", "sa"), (35, 40, 35)):
         d = open(os.path.join(MED, f"landmark_{c}.bin"), "rb").read(); b = b"".join(vq(dxt1(d[10240*i:10240*i+8192], 128, 128)[::LAND_FLIP], 565) for i in range(n)); open(os.path.join(OUT, f"land_{c}.bin"), "wb").write(b); print(f"land_{c}.bin", len(b))

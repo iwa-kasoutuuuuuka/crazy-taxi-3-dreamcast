@@ -121,7 +121,7 @@ int  menu_person(const menu_t *m);                                /* 見せる�
 int  menu_sets(int screen);                                       /* その画面に必要な素材のビット (1 << UI_SET_*) */
 
 /* ---- 結果。UI_SET_MENU と UI_SET_RESULT。3つのリストすべてで呼ぶ */
-typedef struct { int total, customers, cls, ranking, driver, timed, frame, state, t, count, wait, nsnd, heard; uint32_t snd[4]; } result_t;   /* cls 0..10 (GameOut.rank)、ranking 0 = 圏外、timed = WORK FOR n MINUTES。frame から後ろは result_step() が使う */
+typedef struct { int total, customers, cls, ranking, driver, timed, frame, state, t, count, wait, stopped, nsnd, heard; uint32_t snd[4]; } result_t;   /* cls 0..10 (GameOut.rank)、ranking 0 = 圏外、timed = WORK FOR n MINUTES。frame から後ろは result_step() が使う */
 int  result_step(result_t *r, int button, int talking);           /* 1/60秒ごと。button = A か START が今押された。talking = 案内の声が続いている (音がなければいつも 0)。1 = 終わり。snd[0..nsnd-1] = この1ステップの音 */
 enum { RES_SPIN = 1, RES_STILL, RES_HUSH, RES_READY = 0x2000000 };        /* 数字の回る音の始めと終わり、声を止める、次の声を用意する (番号の上位を 2 にしたもの)。ほかは原作の番号 */
 void result_draw(const result_t *r);
