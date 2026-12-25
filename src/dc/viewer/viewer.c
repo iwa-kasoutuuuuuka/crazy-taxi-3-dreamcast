@@ -2954,21 +2954,22 @@ static void run_result(int total, int served, int rank) {
     idle_pvr(); ui_free(UI_SET_RESULT); ui_free(UI_SET_MENU);
 }
 
-static void stage_text(void) {                          /* own wording: the original's pictures for these are not converted */
+static int stage_text(void) {                           /* what the stage asks for, at the top right as in the original (0x1CB4C0: it stays until the stage is left); without stage.pak in own wording */
     char b[24];
-    if(cxg.s && cx.goal > 0 && cx.need <= 1) {
+    if(!cxg.s) return 0;
+    if(end_loaded(END_STAGE)) {
+        int by_goal = cx_rule(CXR_LEAP) || cx_rule(CXR_BAT) || cx_rule(CXR_RING);
+        const end_goal_t g = { cxg.s->stage, by_goal ? cx.value : cx.left, by_goal ? cx.goal : cx.need, cx_rule(CXR_PINS) ? cx.group >= 0 ? cx.down : -1 : -1, cx.group >= 0 && cxg.gcount[cx.group] == 10, cx.sector, cx.sector_goal };
+        return end_goal_draw(&g, &dr, UI_TR);
+    }
+    if(cx.goal > 0) {
         int r = cxg.s->rule;
         if(r == CXR_LEAP || r == CXR_BAT) snprintf(b, sizeof(b), "%d.%02d m", cx.value / 100, cx.value % 100);
         else snprintf(b, sizeof(b), "%d of %d", r == CXR_RING ? cx.value : cx.goal - cx.value, cx.goal);
         ui_text(UI_F_SMALL, 580, 60, UI_RIGHT, 1.5f, 0, 0xffffff00, 0xffa0a000, b);
-    }
-    if(cx_rule(CXR_CHECK)) for(int i = 0; i < 6; i++) if(cx.sector[i] >= 0) {
-        int t = cx_record(cx.sector[i]);
-        snprintf(b, sizeof(b), "%d  %d:%02d.%02d", i + 1, t / 10000, t / 100 % 100, t % 100); ui_text(UI_F_SMALL, 580, 84 + 18 * i, UI_RIGHT, 1, 0, 0xffffffff, 0xffc0c0c0, b);
-    }
-    if(cx.group >= 0 && cx_rule(CXR_PINS)) ui_text(UI_F_BIG, 320, 150, UI_CENTER, 1.5f, 0, 0xffffff40, 0xffbfbf00, cx.down == 1023 ? "STRIKE" : (snprintf(b, sizeof(b), "%d PINS", __builtin_popcount(cx.down)), b));
-    if(cxg.s && cx.need > 1) { snprintf(b, sizeof(b), "%d of %d", cx.need - cx.left, cx.need); ui_text(UI_F_SMALL, 580, 60, UI_RIGHT, 1.5f, 0, 0xffffff00, 0xffa0a000, b); }
-    if(!end_loaded(END_STAGE) && (cx.state == CX_CLEAR || (cx.state == CX_FAIL && cx.why != 1))) ui_text(UI_F_BIG, 320, 200, UI_CENTER, 2, 0, 0xffffff40, 0xffbfbf00, cx.state == CX_CLEAR ? "CLEAR" : "FAILED");
+    } else if(cx.need > 1) { snprintf(b, sizeof(b), "%d of %d", cx.need - cx.left, cx.need); ui_text(UI_F_SMALL, 580, 60, UI_RIGHT, 1.5f, 0, 0xffffff00, 0xffa0a000, b); }
+    if(cx.state == CX_CLEAR || (cx.state == CX_FAIL && cx.why != 1)) ui_text(UI_F_BIG, 320, 200, UI_CENTER, 2, 0, 0xffffff40, 0xffbfbf00, cx.state == CX_CLEAR ? "CLEAR" : "FAILED");
+    return 0;
 }
 
 /* Crazy X is over: 0 = again, 1 = stage list, 2 = title */
@@ -3700,7 +3701,7 @@ load_failed:
         pvr_dr_init(&dr);
         begin_list(CTPK_LIST_OP, showing); if(!(diag_var & DIAG_NO_OP)) { sent += scenery_draw(CTPK_LIST_OP, &dr, CAP_OP - sent); if(mode == 0) { draw_car(CTPK_LIST_OP); draw_cars(CTPK_LIST_OP); draw_rail(CTPK_LIST_OP); draw_people(CTPK_LIST_OP); draw_pass(CTPK_LIST_OP); } cd_draw_city(CTPK_LIST_OP, CAP_OP); if(have_game && mode == 0) { ui_begin(&dr, UI_OP); hud_solid(); sent += ui_end() / 32; } diag_draw(&dr); } pvr_list_finish();
         begin_list(CTPK_LIST_PT, showing); if(!(diag_var & DIAG_NO_PT)) { sent += scenery_draw(CTPK_LIST_PT, &dr, CAP_PT - sent); if(mode == 0) { draw_car(CTPK_LIST_PT); draw_cars(CTPK_LIST_PT); draw_rail(CTPK_LIST_PT); draw_people(CTPK_LIST_PT); draw_pass(CTPK_LIST_PT); } cd_draw_city(CTPK_LIST_PT, CAP_PT); } pvr_list_finish();
-        begin_list(CTPK_LIST_TR, showing); if(!(diag_var & DIAG_NO_TR)) { sent += scenery_draw(CTPK_LIST_TR, &dr, CAP_TR - sent); if(mode == 0) { draw_car(CTPK_LIST_TR); draw_cars(CTPK_LIST_TR); draw_rail(CTPK_LIST_TR); draw_people(CTPK_LIST_TR); draw_pass(CTPK_LIST_TR); } cd_draw_city(CTPK_LIST_TR, CAP_TR); if(mode == 0) sent += fx_draw(&dr, CAP_TR + 600 - sent); sent += li_under_draw(&dr); if(showing) sent += end_show_draw(&show, &dr, UI_TR) / 32; if(cx_now >= 0 && have_game && mode == 0 && end_loaded(END_STAGE)) sent += stage_over_draw() / 32; if(attract && !showing && mode == 0) { press_steps += steps - press_seen; press_seen = steps; sent += press_draw(press_steps, &dr) / 32; } if(rp && !showing && mode == 0) { ui_begin(&dr, UI_TR); replay_text(!attract && steps - rp_step0 < 600); ui_end(); if(tape_loaded()) sent += tape_show() / 32; } if(have_game && mode == 0) { ui_begin(&dr, UI_TR); hud_draw(&hs); if(cx_now >= 0) stage_text(); sent += ui_end() / 32; if(play.drivin) sent += tape_draw_rec(&tape, go.time, go.phase == GP_COUNTDOWN, &dr) / 32; } if(mode || (paused && !(rp && win_loaded(WIN_PAUSE))) || (attract && !win_loaded(WIN_PAUSE)) || diag_test) note_draw(); if(paused && !mode) sent += pause_draw(&pz, &dr) / 32; } pvr_list_finish();
+        begin_list(CTPK_LIST_TR, showing); if(!(diag_var & DIAG_NO_TR)) { sent += scenery_draw(CTPK_LIST_TR, &dr, CAP_TR - sent); if(mode == 0) { draw_car(CTPK_LIST_TR); draw_cars(CTPK_LIST_TR); draw_rail(CTPK_LIST_TR); draw_people(CTPK_LIST_TR); draw_pass(CTPK_LIST_TR); } cd_draw_city(CTPK_LIST_TR, CAP_TR); if(mode == 0) sent += fx_draw(&dr, CAP_TR + 600 - sent); sent += li_under_draw(&dr); if(showing) sent += end_show_draw(&show, &dr, UI_TR) / 32; if(cx_now >= 0 && have_game && mode == 0 && end_loaded(END_STAGE)) sent += stage_over_draw() / 32; if(attract && !showing && mode == 0) { press_steps += steps - press_seen; press_seen = steps; sent += press_draw(press_steps, &dr) / 32; } if(rp && !showing && mode == 0) { ui_begin(&dr, UI_TR); replay_text(!attract && steps - rp_step0 < 600); ui_end(); if(tape_loaded()) sent += tape_show() / 32; } if(have_game && mode == 0) { ui_begin(&dr, UI_TR); hud_draw(&hs); if(cx_now >= 0) sent += stage_text() / 32; sent += ui_end() / 32; if(play.drivin) sent += tape_draw_rec(&tape, go.time, go.phase == GP_COUNTDOWN, &dr) / 32; } if(mode || (paused && !(rp && win_loaded(WIN_PAUSE))) || (attract && !win_loaded(WIN_PAUSE)) || diag_test) note_draw(); if(paused && !mode) sent += pause_draw(&pz, &dr) / 32; } pvr_list_finish();
         pvr_dr_finish();
         far_dist = far_all;
         bigscreen_upload();

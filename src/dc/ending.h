@@ -35,6 +35,10 @@ void end_clear_init(end_clear_t *c, int stage, int value, int rank);        /* p
 uint32_t end_clear_voice(const end_clear_t *c);                   /* 0 コマ目に鳴らす声 */
 #define END_CLEAR_FRAMES 300                                      /* ここまで見せて次へ (0x69EC5) */
 int  end_clear_draw(const end_clear_t *c, int frame, pvr_dr_state_t *dr, int list);
+/* 走行中の右上: 何をすればよいか、あと何人・何本。stage = 元の番号 0..24。value = 1-A・1-B は 1/100 m、1-H は点、ほかは残り。total = 全部の数。
+ * sector = 3-A の時刻 (フレーム、-1 = まだ) と目標。pins = 2-F の図: -1 = 出さない、倒れたピンのビット、strike = 1 本も残らなかった */
+typedef struct { int stage, value, total, pins, strike; const int *sector, *sector_goal; } end_goal_t;
+int  end_goal_draw(const end_goal_t *g, pvr_dr_state_t *dr, int list);
 uint32_t end_fail_voice(int why);                                 /* 20 コマ目に鳴らす声。why = 0x69480 の番号 0..7 */
 #define END_FAIL_FRAMES 180                                       /* ここで Try again? を出す */
 enum { END_SAY_ASK = 0x1010098, END_SAY_YES = 0x1010099, END_SAY_NO = 0x101009A, END_SAY_OVER = 0x101006F, END_SAY_TITLE = 0x101008B, END_SAY_TITLE2 = 0x101008C };
