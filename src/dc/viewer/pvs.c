@@ -1,6 +1,7 @@
 /* pvs.c - see pvs.h.
  * File: head_t; u16 per square of the grid: number of its first level + 1, 0 = not worked out; levels: heights between which the list holds, place of the list, bit 31 = last level of the square;
- * per chunk the place of its patterns (one bit per mesh, 1 = can be seen); lists: per chunk that can be seen u8 distance to the one before (127 = go on 127 without a chunk), + 128 = all of its meshes, else u8 pattern */
+ * per chunk the place of its patterns (one bit per mesh, 1 = can be seen); lists: per chunk that can be seen u8 distance to the one before (127 = go on 127 without a chunk), + 128 = all of its meshes, else u8 pattern;
+ * a CTV2 file: pattern 255 = the number follows as u16 (a chunk with more than 254 patterns) */
 #include <stdlib.h>
 #include <string.h>
 #include "ctpack2.h"
@@ -24,7 +25,7 @@ int pvs_set(void *file, size_t size, uint32_t objects) {
     pvs_free();
     if(!file) return 0;
     pvs_head_t *h = file;
-    if(size < sizeof(*h) || memcmp(h->magic, "CTVS", 4) || h->objects != objects || h->size != size || h->nx < 1 || h->nz < 1 || h->nx > 1024 || h->nz > 1024 || h->levels > 65000 || h->bits > size || h->bytes > size ||
+    if(size < sizeof(*h) || (memcmp(h->magic, "CTVS", 4) && memcmp(h->magic, "CTV2", 4)) || h->objects != objects || h->size != size || h->nx < 1 || h->nz < 1 || h->nx > 1024 || h->nz > 1024 || h->levels > 65000 || h->bits > size || h->bytes > size ||
        size != sizeof(*h) + (((size_t)h->nx * h->nz * 2 + 3) & ~(size_t)3) + h->levels * sizeof(pvs_level_t) + (objects + 1) * 4 + h->bits + h->bytes || !(v_now = malloc(objects * 2))) { PVS_FREE(file); return 0; }
     v_grid = (const uint16_t *)(h + 1); v_level = (const pvs_level_t *)((const uint8_t *)v_grid + (((size_t)h->nx * h->nz * 2 + 3) & ~(size_t)3)); v_first = (const uint32_t *)(v_level + h->levels);
     v_bits = (const uint8_t *)(v_first + objects + 1); v_lists = v_bits + h->bits;
@@ -51,9 +52,15 @@ int pvs_at(const float eye[3]) {
     v_last = found;
     if(found < 0) { for(uint32_t i = 0; i < pf->objects; i++) v_now[i] = 1; return -1; }
     if(was == (v_level[found].list & 0x7fffffff)) return v_last;    /* neighbours that share a list */
+    const int wide = pf->magic[3] == '2';
     const uint8_t *p = v_lists + (v_level[found].list & 0x7fffffff);
     memset(v_now, 0, pf->objects * 2);
-    for(uint32_t c = 0; (c += *p & 127) < pf->objects; ) { uint32_t g = *p++; if((g & 127) != 127) v_now[c] = g & 128 ? 1 : *p++ + 1; }
+    for(uint32_t c = 0; (c += *p & 127) < pf->objects; ) {
+        uint32_t g = *p++, k = 0;
+        if((g & 127) == 127) continue;
+        if(!(g & 128) && (k = *p++) == 255 && wide) { k = p[0] | p[1] << 8; p += 2; }
+        v_now[c] = k + 1;
+    }
     return v_last;
 }
 

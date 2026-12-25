@@ -214,7 +214,7 @@ def encode(z,W,pk,zo,out,tol=1.1,plus=300,need=15000,save=1500,extra=200):
     open(out,"wb").write(f); print("bytes",n,"grid",len(g),"levels",8*len(lev),"patterns",len(bits),"most",max(map(len,pat)),"lists",len(lists))
 class PVS:
     def __init__(s,fn,pk):
-        f=open(fn,"rb").read(); m,s.n,size,nl,nb,ny,s.S,s.x0,s.z0,s.nx,s.nz=struct.unpack_from("<4s5If4i",f); assert size==len(f); o=44; s.g=np.frombuffer(f,"<u2",s.nx*s.nz,o).reshape(s.nz,s.nx); o+=(s.nx*s.nz*2+3)&~3
+        f=open(fn,"rb").read(); m,s.n,size,nl,nb,ny,s.S,s.x0,s.z0,s.nx,s.nz=struct.unpack_from("<4s5If4i",f); s.wide=m==b"CTV2"; assert size==len(f); o=44; s.g=np.frombuffer(f,"<u2",s.nx*s.nz,o).reshape(s.nz,s.nx); o+=(s.nx*s.nz*2+3)&~3
         s.lev=[struct.unpack_from("<hhI",f,o+8*i) for i in range(nl)]; o+=8*nl; s.first=struct.unpack_from("<%dI"%(s.n+1),f,o); o+=4*(s.n+1); s.b=f[o:o+nb]; s.l=f[o+nb:]; s.pk=pk; s.c={}
     def at(s,e):
         x,z=int(np.floor(e[0]/s.S))-s.x0,int(np.floor(e[2]/s.S))-s.z0
@@ -233,7 +233,9 @@ class PVS:
                 d=s.l[p]; p+=1; al=d>>7; d&=127; c+=d
                 if c>=s.n: break
                 if d==127: continue
-                q=0 if al else s.l[p]; p+=1-al; a,b=s.pk.mfirst[c],s.pk.mfirst[c+1]
+                q=0 if al else s.l[p]; p+=1-al
+                if q==255 and s.wide: q=s.l[p]|s.l[p+1]<<8; p+=2                # more than 254 patterns
+                a,b=s.pk.mfirst[c],s.pk.mfirst[c+1]
                 if q==0: m[a:b]=1
                 else: w=(b-a+7)//8; o=s.first[c]+(q-1)*w; m[a:b]=np.unpackbits(np.frombuffer(s.b[o:o+w],"u1"),bitorder="little")[:b-a]
             s.c[l]=m
