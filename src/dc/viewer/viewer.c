@@ -13,6 +13,7 @@
 static void big_free(void *p);
 #define PVS_FREE big_free
 #include "pvs.c"                                        /* which meshes can be seen from where, worked out beforehand */
+#include "cores.c"                                      /* the solid middles of the leaf cards of 2-I */
 #include "ui.h"
 #include "drive_replay.h"
 #include "replay_card.h"
@@ -217,7 +218,7 @@ static void *big(size_t n);
 static void col_drop(void) { big_free(colbuf); free(colcells); colbuf = colcells = NULL; }
 static void unload_city(void) {
     while(io_chunk >= 0 || late_go) thd_pass();
-    zones_free(); pvs_free();
+    zones_free(); pvs_free(); cores_reset();
     bigscreen_close();
     if(slot) for(uint32_t i = 0; i < hd.chunk_count; i++) free(slot[i].data);
     cd_hide = 0;
@@ -3585,6 +3586,7 @@ load_failed:
         cd_guard = diag_var & DIAG_CLIP;
         cd_begin(eye, fwd, rgt, upv, diag_var & DIAG_NEAR ? 1500.0f : far_dist);
         cd_collect(dir, hd.chunk_count, ready_chunk);
+        if(cd_hide && cx_own()) cores_frame(eye, fwd, rgt, upv, dir, hd.chunk_count, chunk_data);
         { float tp[3], tr[3][3]; if(mode == 0) { drive_pose(tp, tr); li_at(tp); } else li_at(eye); li_under(cx_own() ? 3 : ci, mode == 0 && taxi_wet ? wet_y - eye[1] : 0); if(!cx_own()) { li_mall(chunk_data); li_city(cd_picked); } }
         if(mode == 0 && play.ride) pose_ride(); else if(mode == 0 && have_man) pose_man(steps - posed);
         if(mode == 0) pass_frame(steps - posed);
