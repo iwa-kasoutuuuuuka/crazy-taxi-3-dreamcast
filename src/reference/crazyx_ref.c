@@ -31,7 +31,6 @@ void cx_game(const CxGame *g, Game *v) {
 
 /* ================= 時計 574c0 57550 [確] ================= */
 static void clocks(CxGame *g, GameOut *o) {
-    if (g->end_snd > 0 && --g->end_snd == 0) SND(o, 0x30018);
     if (g->phase == 0) { if (g->counter == 80) SND(o, 0x1010090); if (g->counter == 1) SND(o, 0x1010091); if (--g->counter <= 0) { g->time--; g->phase = 1; g->clock_mode = 1; g->drive = 1; } return; }
     if (g->clock_mode == 1 && g->time > 0) g->time--;
     if (g->clock_mode == 1 && g->time < 600) {                                       /* 51fae */
@@ -119,8 +118,8 @@ static void riding(CxGame *g, const GameIn *in, GameOut *o) {
     arrow(g, in, o, t, in_, d);
     if (!g->near_snd && (in_ || d < 1200.f)) { g->near_snd = 1; SND(o, 0x3000a); }        /* 5885c */
     if (in_ && d < t->r && fabsf(in->speed) <= 0.15f && in->yaw_rate < 0x40 && in->yaw_rate > -0x40 && fabsf(in->pos[1] - t->c[1]) < 40.0f && g->phase != 2 && in->on_ground) {
-        g->clock_mode = 2; g->drive = 0; g->carrying = 0; o->rating = g->time > 0 ? 2 : 0; g->combo = 0; g->wrong = 0; g->cstate = 4;   /* 59f54 */
-        g->anim = g->cfg.alight_frames < 60 ? 60 : g->cfg.alight_frames; SND(o, 0x30017); g->end_snd = 31; k = g->cfg.driver; SND(o, k < 12 ? 5 : k == 12 ? 0x30000 : k == 13 ? 0x30005 : S[o->rating]);
+        g->clock_mode = 2; g->drive = 0; g->carrying = 0; o->rating = g->time > 0 ? 2 : 0; g->combo = 0; g->wrong = 0; g->cstate = 4;   /* 59f54: 評価は人の身振りだけに使う。絵 53a70 と音 30017・30018 と秒の追加は出ない */
+        g->anim = g->cfg.alight_frames < 60 ? 60 : g->cfg.alight_frames; k = g->cfg.driver; SND(o, k < 12 ? 5 : k == 12 ? 0x30000 : k == 13 ? 0x30005 : S[o->rating]);
     }
 }
 

@@ -76,11 +76,12 @@ def main():
     off = {}; it = []
     for nm, i in (("HITMAKER", 1), ("SEGA", 2)): im, x, y = crop(g(i)); it.append((nm, pm(im))); off[nm] = (x, y)
     one("roll", 256, 128, it)
-    RF = FONT[5]; CX = "YOUR RECORDRANKINGRECORDCABBIE0123456789'\".,mpts COMBO?/-+:" + "Tryagin?YESNO" + "".join(text(L4(0x1bebbc + 4*i)) for i in range(25) if 0x10000 < L4(0x1bebbc + 4*i) < 0x300000)
+    RF = FONT[5]; CX = "YOUR RECORDRANKINGRECORDCABBIE0123456789'\".,mpts COMBO?/-+:" + "Tryagin?YESNO" + "target 400myour leapyour distancetarget 8ptsGet FireRing(s)remaining customer(s)Hit(s)balloon(s)UFO(s)pin(s)sector time" + "".join(text(L4(0x1bebbc + 4*i)) for i in range(25) if 0x10000 < L4(0x1bebbc + 4*i) < 0x300000)
     it = []
     for nm, i in (("CLEARED", 0), ("FAILED", 1), ("NEWREC", 2)): im, x, y = crop(mini(i)); it.append((nm, pm(im))); off[nm] = (x, y); print("  sign", nm, mini(i).shape, x, y, im.shape)
+    it += [(nm, pm(mini(i))) for i, nm in ((4, "STRIKE1"), (5, "STRIKE2"), (3, "GUEST"), (6, "PIN"))]      # 走行中の右上 (end_goal_draw): 客の印、倒したピンの図
     one("stage", 512, 256, it)
-    f5 = fontblock(5, 510, "".join(sorted(set(CX) - {" "}))); f1 = fontblock(1, 511, "0123456789'\".mptsA"); f9 = fontblock(9, 255, "".join(sorted(set("PAUSETryagin?YESNO") - {" "})))
+    f5 = fontblock(5, 510, "".join(sorted(set(CX) - {" "}))); f1 = fontblock(1, 511, "0123456789'\".mptsA/"); f9 = fontblock(9, 255, "".join(sorted(set("PAUSETryagin?YESNO") - {" "})))
     one("stage", 512, 256, [("SFONT5", pm(f5[1][0])), ("SFONT1", pm(f1[1][0])), ("SFONT9", pm(f9[1][0])), ("FR_END", pm(upright("pfont", 49))), ("FR_MID", pm(upright("pfont", 50)))]); FONT["S5"] = FONT[5]
     # ---- 表
     H.append("enum { " + ", ".join(f"E_{q[0]}" for q in SPR) + ", E_COUNT };"); ctab("e_spr_t", "ESPR[E_COUNT]", ["{%d,%d,%d,%d,%d,%d,%d}" % (q[1] - 6, *q[2:7], mode.get(q[0], 1)) for q in SPR], 8)

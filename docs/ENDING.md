@@ -83,7 +83,7 @@ python build/work_end/make_patch.py --apply    今のソースへ書き込む
 | note0〜3.pak | 270 / 201 / 212 / 309 KB(1つずつ) | - | 1.0 MB |
 | note0〜3.snd | - | 23 / 53 / 20 / 11 KB(1つずつ) | 0.1 MB |
 | roll.pak | 28 KB(エンディング中) | - | 29 KB |
-| stage.pak | 68 KB(クレイジーX中) | - | 70 KB |
+| stage.pak(看板、結果の表、走行中の右上の目標の字と絵) | 68 KB(クレイジーX中) | - | 70 KB |
 | say.vox、長い声4本 | - | 客の声と同じ場所 | 0.8 MB |
 
 - 曲 05 10 15 はすでに入っている。主RAMの追加は pak を読む間だけ(最大310KB)で、常駐はプログラムと表で約30KB

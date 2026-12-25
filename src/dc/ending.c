@@ -195,6 +195,50 @@ static void record(char *b, size_t n, int stage, int v) {         /* 0x69660 */
     else if(v >= 10000) snprintf(b, n, "%d'%02d\"%02d", v / 10000, v / 100 % 100, v % 100);
     else snprintf(b, n, "%d\"%02d", v / 100, v % 100);
 }
+/* 走行中の右上。文は書体 5 を x の中央に、数は書体 1 を右端 x に揃える。色は上と下の半分 (0x1CC4C0 黄、0x1CC4D0 赤 = 目標に届いていない、0x1CC4E0 緑 = 区間の目標より速い) */
+int end_goal_draw(const end_goal_t *g, pvr_dr_state_t *dr, int list) {
+    static const struct { uint8_t stage, y2; int16_t x, xn, yn; const char *a, *b; } T[] = {
+        { 0, 56, 500, 570, 84, "target 400m", "your leap" },                /* 0x61857 */
+        { 1, 56, 490, 570, 84, "target 450m", "your distance" },            /* 0x686D5 */
+        { 7, 56, 500, 560, 84, "target 8pts", "Get FireRing(s)" },          /* 0x62663 */
+        { 2, 0, 500, 555, 58, "remaining Hit(s)", 0 },                      /* 0x6902B */
+        { 4, 0, 480, 540, 58, "remaining balloon(s)", 0 },                  /* 0x68B03 */
+        { 6, 0, 495, 535, 58, "remaining UFO(s)", 0 },                      /* 0x68E03 */
+        { 17, 0, 490, 555, 54, "remaining pin(s)", 0 },                     /* 0x63ECD */
+        { 8, 0, 470, 0, 0, "remaining customer(s)", 0 }, { 20, 0, 470, 0, 0, "remaining customer(s)", 0 },      /* 0x61350: 人の印 */
+        { 23, 0, 470, 470, 54, "remaining customer(s)", 0 }, { 24, 0, 470, 470, 54, "remaining customer(s)", 0 },
+        { 22, 0, 520, 0, 0, "sector time", 0 } };                           /* 0x682A6 */
+    const uint32_t hi = 0xffffff00u, lo = 0xffa0a000u; char b[24]; int i, k = -1;
+    begin(dr, list, 900);
+    for(i = 0; i < N(T); i++) if(T[i].stage == g->stage) k = i;
+    if(k < 0 || !ready[END_STAGE] || list != UI_TR) return 0;
+    text(EF_5, T[k].x, g->stage == 22 ? 30 : 32, 1, 1, 0, hi, lo, T[k].a);
+    if(T[k].b) text(EF_5, T[k].x, T[k].y2, 1, 1, 0, hi, lo, T[k].b);
+    if(g->stage == 22) {
+        for(i = 0; i < 6 && g->sector; i++) {
+            int t = g->sector[i], ok = t >= 0 && t <= g->sector_goal[i];
+            if(t < 0) snprintf(b, sizeof b, "s%d: --'--\"--", i + 1); else { t = prog_pack_time(t); snprintf(b, sizeof b, "s%d: %02d'%02d\"%02d", i + 1, t / 10000, t / 100 % 100, t % 100); }
+            text(EF_5, 520, (float)(50 + 23 * i), 1, 1.1f, 0, g->sector[i] < 0 ? hi : ok ? 0xff00ff00u : 0xffff0000u, g->sector[i] < 0 ? lo : ok ? 0xff00a000u : 0xffa00000u, b);
+        }
+        return sent;
+    }
+    if(g->stage == 8 || g->stage == 20) {                                   /* 残っている人は明るく、運んだ人は暗く */
+        for(i = 0; i < g->total && i < 12; i++) { const e_spr_t *s = &ESPR[E_GUEST]; uint32_t c = i < g->value ? WHITE : 0xff404040u; box(E_GUEST, (float)((g->total > 3 ? 400 : 418) + 36 * (i & 3)), (float)(60 + 38 * (i / 4)), s->w, s->h, 0, 0, s->w, s->h, c, c); }
+        return sent;
+    }
+    int red = T[k].b && g->value < g->total;
+    if(g->stage == 0) snprintf(b, sizeof b, "%d.%02d m", g->value / 100, g->value % 100);
+    else if(g->stage == 1) snprintf(b, sizeof b, "%4d.%02d m", g->value / 100, g->value % 100);
+    else if(g->stage == 7) snprintf(b, sizeof b, "%d pts", g->value);
+    else snprintf(b, sizeof b, "%d/%d", g->value, g->total);
+    text(EF_1, (float)T[k].xn - (g->stage >= 23 ? 0 : width(&EFNT[EF_1], b, 1, 0)), T[k].yn, g->stage >= 23, 1, 0, red ? 0xffff0000u : hi, red ? 0xffa00000u : lo, b);
+    if(g->pins >= 0 && g->stage == 17) {                                    /* 0x63C37: 列の図。倒れたピンは灰色。全部なら STRIKE */
+        static const int16_t P[10][2] = { { 52, 66 }, { 38, 44 }, { 66, 44 }, { 24, 22 }, { 52, 22 }, { 80, 22 }, { 10, 0 }, { 38, 0 }, { 66, 0 }, { 94, 0 } };      /* 0x19F5A8 */
+        if(g->strike) { spr(E_STRIKE1, 425, 100, WHITE); spr(E_STRIKE2, 425, 164, WHITE); }
+        else for(i = 0; i < 10; i++) { const e_spr_t *s = &ESPR[E_PIN]; int d = g->pins >> i & 1; box(E_PIN, (float)(425 + P[i][0]), (float)(100 + P[i][1]), s->w * .7f, s->h * .7f, 0, 0, s->w, s->h, d ? 0xff909090u : 0xfff0e000u, d ? 0xff606060u : 0xff908000u); }
+    }
+    return sent;
+}
 /* 0x79DA0: 角と辺の絵で作る枠。x, y は左上の角 + 20、絵 1 枚 = w x h、横に n 枚 */
 static void frame(int x, int y, int w, int h, int n) {
     const float fw = (float)w, fh = (float)h;
