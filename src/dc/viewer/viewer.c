@@ -3460,7 +3460,7 @@ load_failed:
             else if(cx_now >= 0 && ((cx.state == CX_CLEAR && cx.frames > 180) || (cx.state == CX_FAIL && cx.retry))) {
                 int q = menus ? run_stage_result() : 0;
                 if(q) { stage_dropped = 0; open_stages = q == 1 ? cx_stage(cx_now)->stage + 1 : 0; cx_now = -1; goto new_round; }
-                if(stage_dropped) { stage_dropped = 0; note_frame("LOADING"); load_things(ci); }
+                if(stage_dropped) { stage_dropped = 0; note_frame("LOADING"); city_lend(); load_things(ci); }
                 if(menus) { ui_load_file(UI_SET_HUD, "/cd/hud.pak"); pvr_set_bg_color(0.45f, 0.60f, 0.85f); wet_bg = 1; }
                 record_stop(); start_game(seg = 0, cam); drive_song(ci); record_start(); last = timer_us_gettime64(); pad_press(&in); let_go |= 3;       /* the buttons of now, not of before the result */
             }
