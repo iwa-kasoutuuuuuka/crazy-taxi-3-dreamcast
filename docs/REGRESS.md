@@ -54,7 +54,7 @@ Git Bash でも WSL でもよい。順番は「取り込む → `run.sh` → 変
 - `runs.txt` に `waits`(待ちと連続移動)と `cards`(遊びながらカードを抜く、替える)。
 - `tools/regress/unlock.sh`: `CT3_UNLOCK_ALL=0` で、空のカードから25ステージを順にクリア。毎回プログラムを起動し直してカードを読む。途中の2か所で OPTIONS の STAGES & CABS を ALL OPEN にし、起動し直して ORIGINAL に戻す(記録と段階が変わらないこと)。約30秒。
 - `tools/regress/save_test.sh`: 保存のどの瞬間にカードが抜かれ、替わり、読めなくなっても、別のカードに書かず、良いセーブが残るか。保存の形式(版 1 から 2 へ、壊れた物、途中の電源断、満杯)も。約1分。2026-12-25 から、カードが後から見える、最初の1回だけ答えない、遅い書き込み、最初の書き込みの失敗、長く書けない、満杯の後に空くことも。
-- `tools/regress/card_bus_test.sh`(WSL): カードの1ブロックの読み書き(`card_io.c`)を、本物の KallistiOS の `maple_queue.c` `maple_irq.c` `vmu.c` とバスの模型で。前半は KallistiOS だけの時の結果。止まる物(HANGS、ASSERTION)は、後半にも書き込みの2つが残る(docs/OPTIONS.md)。約20秒。
+- `tools/regress/card_bus_test.sh`(WSL): カードの1ブロックの読み書き(`card_io.c`)を、本物の KallistiOS の `maple_queue.c` `maple_irq.c` `vmu.c` とバスの模型で。前半は KallistiOS だけの時の結果。止まる物(HANGS、ASSERTION)は前半だけ(docs/OPTIONS.md)。約20秒。
 - `host.c` の指定: `clear=値`(ステージをその記録でクリア)、`earn=セント`(街の営業をその額で終える)、`cardN=...`、`cardfile=`、`see=1`。台本の言葉: `goto N`(地図を十字キーで進む)、`state 名前`。結果を作るのは `host/steps.h` の `__wrap_cx_step2` と `__wrap_game_step` で、`src` には無い。
 - `host.c` の指定 `stepinput=ファイル`(`fps=60` と一緒に): 運転のステップごとの入力。1 行 = `ステップ ボタン スティック 左 右`。25 ステージを成功する記録と流し方は [CRAZYX2](CRAZYX2.md) 11(`tools/clear/replay.sh`)。
 

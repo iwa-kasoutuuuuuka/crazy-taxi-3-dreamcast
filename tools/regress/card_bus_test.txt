@@ -20,21 +20,20 @@ the thread loses the processor before it sleeps, writing: good, slow; afterwards
 card gone, writing: fails; afterwards reading good, writing good
 == ours
 nothing wrong, reading: good; afterwards reading good, writing good
-"again" once, reading: good (garbled commands seen); afterwards reading good, writing good
-"again" for 3 pictures, reading: good (garbled commands seen); afterwards reading good, writing good
-"again" for 9 pictures, reading: good (garbled commands seen); afterwards reading good, writing good
+"again" once, reading: good; afterwards reading good, writing good
+"again" for 3 pictures, reading: good; afterwards reading good, writing good
+"again" for 9 pictures, reading: good; afterwards reading good, writing good
 refused once, reading: good; afterwards reading good, writing good
 refused 3 times, reading: good; afterwards reading good, writing good
 one command without any answer, reading: good; afterwards reading good, writing good
 the thread loses the processor before it sleeps, reading: good; afterwards reading good, writing good
 card gone, reading: fails; afterwards reading good, writing good
 nothing wrong, writing: good; afterwards reading good, writing good
-"again" once, writing: good (garbled commands seen); afterwards reading good, writing good
-"again" for 3 pictures, writing: good (garbled commands seen); afterwards reading good, writing good
-"again" for 9 pictures, writing: 
-   ASSERTION: !frame->queued (the crash screen)
+"again" once, writing: good; afterwards reading good, writing good
+"again" for 3 pictures, writing: good; afterwards reading good, writing good
+"again" for 9 pictures, writing: good; afterwards reading good, writing good
 refused once, writing: good; afterwards reading good, writing good
 refused 3 times, writing: good; afterwards reading good, writing good
-one command without any answer, writing: HANGS
+one command without any answer, writing: good; afterwards reading good, writing good
 the thread loses the processor before it sleeps, writing: good, slow; afterwards reading good, writing good
 card gone, writing: fails; afterwards reading good, writing good
