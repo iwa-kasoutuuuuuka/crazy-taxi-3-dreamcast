@@ -157,17 +157,17 @@ static void out_of_memory(size_t n, uint32_t from) {
     int k = snprintf(s, sizeof(s), "OUT OF MEMORY: %lu bytes for %08lx\n", (unsigned long)n, (unsigned long)from);
     log_write((const uint8_t *)s, k, 1);
 }
-extern int ra_give(void) __attribute__((weak));       /* viewer/readahead.c: what was read ahead makes room for what is needed now */
+extern int ra_give(size_t need) __attribute__((weak));       /* viewer/readahead.c: what was read ahead makes room for what is needed now */
 extern int city_give(void) __attribute__((weak));     /* viewer.c: only while a round is loaded, a part of the city that is already there */
 /* what the city gives, the reading ahead may take at once: it gives it back again */
-#define AGAIN(p, call) do { while(!p && ra_give && ra_give()) p = call; while(!p && city_give && city_give()) { p = call; while(!p && ra_give && ra_give()) p = call; } } while(0)
+#define AGAIN(p, n, call) do { while(!p && ra_give && ra_give(n)) p = call; while(!p && city_give && city_give()) { p = call; while(!p && ra_give && ra_give(n)) p = call; } } while(0)
 #define FROM ((uint32_t)__builtin_return_address(0))
 void *__real_malloc(size_t n);             void *__wrap_malloc(size_t n);
 void *__real_calloc(size_t n, size_t m);   void *__wrap_calloc(size_t n, size_t m);
 void *__real_memalign(size_t a, size_t n); void *__wrap_memalign(size_t a, size_t n);
-void *__wrap_malloc(size_t n)             { void *p = __real_malloc(n);      if(n) AGAIN(p, __real_malloc(n)); if(!p && n) out_of_memory(n, FROM); return p; }
-void *__wrap_calloc(size_t n, size_t m)   { void *p = __real_calloc(n, m);   if(n && m) AGAIN(p, __real_calloc(n, m)); if(!p && n && m) out_of_memory(n * m, FROM); return p; }
-void *__wrap_memalign(size_t a, size_t n) { void *p = __real_memalign(a, n); if(n) AGAIN(p, __real_memalign(a, n)); if(!p && n) out_of_memory(n, FROM); return p; }
+void *__wrap_malloc(size_t n)             { void *p = __real_malloc(n);      if(n) AGAIN(p, n, __real_malloc(n)); if(!p && n) out_of_memory(n, FROM); return p; }
+void *__wrap_calloc(size_t n, size_t m)   { void *p = __real_calloc(n, m);   if(n && m) AGAIN(p, n * m, __real_calloc(n, m)); if(!p && n && m) out_of_memory(n * m, FROM); return p; }
+void *__wrap_memalign(size_t a, size_t n) { void *p = __real_memalign(a, n); if(n) AGAIN(p, n, __real_memalign(a, n)); if(!p && n) out_of_memory(n, FROM); return p; }
 
 /* disc: every command of the file system comes through here */
 typedef struct { uint32_t bytes, busy, max, reads; } disc_t;
