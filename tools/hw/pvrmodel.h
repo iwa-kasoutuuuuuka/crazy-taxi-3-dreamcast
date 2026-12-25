@@ -17,10 +17,12 @@ typedef struct {                /* cycles at 100 MHz, one value per case */
     double code_miss[PM_CASES]; /* VQ code book miss, 8 bytes */
     double tile[PM_CASES];      /* fixed cost per tile */
     double serial[PM_CASES];    /* 0 = ISP and TSP work on different tiles at once, 1 = one after the other */
+    double pt_pass[PM_CASES];   /* a cut-out triangle is looked at up to so many times per tile */
+    double pt_wait[PM_CASES];   /* 1 = in tiles with cut-outs the ISP waits for the TSP */
     int lines, codes;           /* texture cache: 32-byte lines, code book entries */
     int pt_ref;                 /* alpha test */
 } pm_const;
-extern pm_const pm_c; extern int pm_bypass;
+extern pm_const pm_c; extern int pm_bypass;     /* 1 (default since the 13th set) = the layers are shaded pass by pass over the tile, 0 = pixel by pixel */
 #define PM_ACCT 20000
 typedef struct { uint32_t isp, tsp, tcw; int list, tex; double tmp, isp_cy; long tt, frag, px, px0, px1, miss, code; } pm_acct;    /* middle case: ISP cycles, triangle-tile pairs, fragments, shaded pixels (of them transparent / solid), cache misses */
 extern pm_acct *pm_ac; extern int pm_nac;
@@ -43,6 +45,9 @@ typedef struct {
     long px_trilinear, px_mip;
 } pm_result;
 typedef struct { float shade[PM_H][PM_W]; uint8_t layers[PM_H][PM_W], opl[PM_H][PM_W]; float tile[PM_CASES][15][20]; float isp[15][20], tsp[15][20]; } pm_maps;
+/* what every tile gave the model, to fit the constants (tools/hw/feat.c): rows[list][r] = triangles that cover r rows in it (0 = more than 32), then facing away, passes needed, shaded pixels, visible triangles, misses */
+typedef struct { uint16_t rows[3][33]; int cull[3], pass[3], px[3], vis[3], miss[3], code[3]; } pm_tile;
+extern pm_tile *pm_tl;          /* PM_TILES of them, column by column as drawn; NULL = off */
 /* 0 = ok. maps may be NULL */
 int pm_run(const uint8_t *ta, size_t n, const uint8_t *vram, pm_result *r, pm_maps *maps);
 #endif
