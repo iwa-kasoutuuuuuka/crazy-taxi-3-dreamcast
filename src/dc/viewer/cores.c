@@ -17,7 +17,7 @@
 #endif
 #define CORE_CHUNKS 16
 #define CORE_SEEN 700                   /* cards in the picture that are looked at for hiding; more of them are simply drawn */
-typedef struct { float at[3], r; uint16_t core, full, ring, nv; uint8_t shown, state, pad[6]; } leaf_t;          /* core 0: has no middle; state 0 hidden, 1 whole, 2 middle and ring */
+typedef struct { float at[3], r; uint16_t core, full, ring, nv; uint8_t shown, state, pad[6]; } leaf_t;          /* ring 0: has no middle (the middle itself may be mesh 0); state 0 hidden, 1 whole, 2 middle and ring */
 static struct { void *data; leaf_t *l; int n, ring; uint32_t pattern; } cores[CORE_CHUNKS];
 typedef struct { float n[3], d, side[7][3], much; int sides; } shade_t;
 static shade_t shade[CORE_MOST];
@@ -33,16 +33,22 @@ static void core_list(int i, ctpk2_chunk_t *c, const ctpk_dir_t *d) {
     const ctpk2_mesh_t *m = (const ctpk2_mesh_t *)(c + 1);
     const ctpk2_cluster_t *k = (const ctpk2_cluster_t *)((const uint8_t *)c + c->cluster_offset);
     int first = 0, n = 0, all, q = 0;
-    cores[i].data = c; cores[i].pattern = 0;
-    if(cores[i].l) return;                              /* the same chunk read again */
+    cores[i].pattern = 0;
+    if(cores[i].l) { cores[i].data = c; return; }       /* the same chunk read again */
     while(first < c->op_count && !(m[first].flags & CTPK2_CORE)) first++;
     n = c->op_count - first; cores[i].n = 0;
     all = c->pt_count - n;                              /* the cut-out meshes without the rings: also those that have no middle can be hidden */
-    if(n <= 0 || !(cores[i].l = malloc(all * sizeof(leaf_t)))) return;      /* then the marks of the table hold: whole cards */
+    if(n > 0 && !(cores[i].l = malloc(all * sizeof(leaf_t)))) {     /* whole cards only, also where the table lets everything be drawn; tried again with the next picture */
+        ctpk2_mesh_t *w = (ctpk2_mesh_t *)(c + 1);
+        for(int j = 0; j < n; j++) { w[first + j].flags |= CTPK2_ZONES; w[c->op_count + all + j].flags |= CTPK2_ZONES; }
+        return;
+    }
+    cores[i].data = c;
+    if(n <= 0) return;                                  /* no leaves in here */
     cores[i].n = all; cores[i].ring = c->op_count + all;
     for(int j = 0; j < all; j++) {
         leaf_t *l = &cores[i].l[j]; const ctpk2_mesh_t *f = &m[c->op_count + j];
-        l->core = q < n && m[first + q].reserved == c->op_count + j ? first + q++ : 0; l->full = c->op_count + j; l->ring = l->core ? cores[i].ring + q - 1 : 0; l->nv = 0; l->r = f->radius * d->scale;
+        l->full = c->op_count + j; l->core = l->ring = 0; if(q < n && m[first + q].reserved == l->full) { l->core = first + q; l->ring = cores[i].ring + q++; } l->nv = 0; l->r = f->radius * d->scale;
         for(int a = 0; a < 3; a++) l->at[a] = d->origin[a] + f->center[a] * d->scale;
         for(int g = 0; g < f->cluster_count; g++) l->nv += k[f->first_cluster + g].vertex_count;
     }
@@ -141,7 +147,7 @@ static inline void core_mark(leaf_t *l, ctpk2_mesh_t *m, int s) {
     if(s == l->state) return;
     l->state = s;
     if(s == 1) m[l->full].flags &= ~CTPK2_ZONES; else m[l->full].flags |= CTPK2_ZONES;
-    if(!l->core) return;
+    if(!l->ring) return;
     if(s == 2) { m[l->core].flags &= ~CTPK2_ZONES; m[l->ring].flags &= ~CTPK2_ZONES; } else { m[l->core].flags |= CTPK2_ZONES; m[l->ring].flags |= CTPK2_ZONES; }
 }
 
@@ -162,7 +168,7 @@ void cores_frame(const float eye[3], const float fwd[3], const float rgt[3], con
         leaf_t *l = cores[i].l, *e = l + cores[i].n;
         if(cores[i].pattern != c->magic || mark->tri_ratio != 1) {          /* the table has set its marks anew, or the chunk is fresh from the disc */
             cores[i].pattern = c->magic; mark->tri_ratio = 1;
-            for(leaf_t *q = l; q < e; q++) { q->shown = pvs_drawn(i, c, q->full); q->state = 3; }
+            for(leaf_t *q = l; q < e; q++) { q->shown = pvs_drawn(i, c, q->full); q->state = 1; if(c->magic == 1) { q->state = 3; core_mark(q, m, 1); } }      /* whole cards; where everything is drawn pvs_chunk() has turned on the middles and rings too */
         }
         for(; l < e; l++) {
             __builtin_prefetch(l + 2);
@@ -170,7 +176,7 @@ void cores_frame(const float eye[3], const float fwd[3], const float rgt[3], con
             const float w[3] = { l->at[0] - eye[0], l->at[1] - eye[1], l->at[2] - eye[2] }; float z = dot3(w, fwd), r = l->r;
             if(z < -r) continue;                        /* not in the picture: citydraw.c leaves it out, whatever its marks */
             if(fabsf(dot3(w, rgt)) - z * wide > (r + 1.0f) * sx || fabsf(dot3(w, upv)) - z * high > (r + 1.0f) * sy) continue;
-            int near = l->core && dot3(w, w) < CORE_FAR * CORE_FAR;
+            int near = l->ring && dot3(w, w) < CORE_FAR * CORE_FAR;
             if(near) near = core_shade(c, &dir[i], &m[l->core], eye, fwd, rgt, upv, wide, high);
             if(k == CORE_SEEN) { core_mark(l, m, near ? 2 : 1); continue; }
             seen[k].w[0] = w[0]; seen[k].w[1] = w[1]; seen[k].w[2] = w[2]; seen[k].l = l; seen[k].i = i; seen[k++].near = near;

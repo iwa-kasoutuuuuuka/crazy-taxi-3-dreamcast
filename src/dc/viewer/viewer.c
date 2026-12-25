@@ -562,6 +562,7 @@ static int load_city(const char *name) {
         cd_hide = pvs_set(z, n, hd.chunk_count);
         printf("CT3DC: hidden meshes %s\n", cd_hide ? "ok" : "not usable");
     }
+    if(cx_own()) cd_hide = 1;                           /* also without the table: in 2-I the mark tells which of whole card, middle and ring is drawn (cores.c), no other stage of its own has it */
     if(cx_now >= 0) {                                   /* no route file: start point and direction of the stage */
         const CxStage *s = cx_stage(cx_now);
         float a = s->yaw * (6.283185f / 65536.0f);
