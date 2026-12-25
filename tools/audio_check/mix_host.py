@@ -10,6 +10,7 @@ for f in ('sound.h', 'stage_sound.h'):                      # the declarations o
     p = F + '/' + f; t = rd(p); a = t.index('#ifdef CT3_HOST'); b = t.index('#else', a); t = t[:a] + t[b + 5:].replace('#endif\n#endif', '#endif', 1); wr(p, t)
 p = F + '/sound.c'; t = rd(p); t = rep(t, 'engine = bank(fn);', 'engine = bank(fn); sim_engine = engine;'); t = rep(t, 'static file_t music', 'aud_bank *sim_engine; static file_t music'); wr(p, t)
 p = F + '/sound.c'; t = rd(p); t = rep(t, '    say_want = id;\n    return 1;', '    say_want = id; sim_want(id);\n    return 1;'); t = rep(t, 'void sound_begin(unsigned id) { if', 'void sound_begin(unsigned id) { sim_want(id); if'); t = rep(t, 'void sound_long(unsigned id) { if(on) {', 'void sound_long(unsigned id) { sim_want(id); if(on) {'); t = 'void sim_want(unsigned);\n' + t; wr(p, t)
+p = F + '/stage_sound.c'; t = rd(p); t = rep(t, '#ifndef CT3_HOST\n', '#if 1\n'); wr(p, t)
 p = F + '/drive.c'; t = rd(p); t = rep(t, '{ return groundAt(&W, V(x, y, z), 5.f, o) != -1; }', '{ extern int host_attr; return (host_attr = groundAt(&W, V(x, y, z), 5.f, o)) != -1; }'); wr(p, t)
 p = H + '/bot.h'; t = rd(p)      # put=X,Y,Z,DX,DZ: the car stands there, looking along DX DZ
 t = rep(t, '    if(!strncmp(s, "turn=", 5))', '    if(!strncmp(s, "put=", 4)) { float a[5] = { 0, 0, 0, 0, 1 }; sscanf(s + 4, "%f,%f,%f,%f,%f", a, a + 1, a + 2, a + 3, a + 4); memcpy(bot_to, a, 12); bot_ahead[0] = a[3]; bot_ahead[1] = 0; bot_ahead[2] = a[4]; bot_ask = 1; return 1; }\n    if(!strncmp(s, "turn=", 5))'); 
