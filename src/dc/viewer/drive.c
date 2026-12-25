@@ -207,7 +207,7 @@ int drive_traffic(const void *trf, size_t len, uint32_t seed) { haveRail = river
 #endif
 static void place(Vec3 p, int32_t yaw) {
 #ifdef CT3_HIT
-    if (havePeople) propsReset(&props);
+    if (havePeople) { propsReset(&props); pedsReset(&peds); }        /* 0x7FC40, 0x73D00 */
     memset(pinDown, 0, sizeof pinDown); nPin = 0; floorMode = 0; memset(floorOn, 0, sizeof floorOn);
 #endif
     int id = T.id; float y;
@@ -352,7 +352,7 @@ int drive_attr(void) { return C.w[2].attr; }
 /* one 1/60 s of a replay: the recorded car, then everybody else reacting to it */
 void drive_replay_step(const RpyCar *q, int cut) {
     drive_replay_set(q, cut); profT = timer_us_gettime64(); profN++;
-    if (cut) { hitInit(T.id); if (havePeople) propsReset(&props); memset(pinDown, 0, sizeof pinDown); nPin = 0; }
+    if (cut) { hitInit(T.id); if (havePeople) { propsReset(&props); pedsReset(&peds); } memset(pinDown, 0, sizeof pinDown); nPin = 0; }
     if (C.hitFlags & 0xc0000000u) hits++;
     others(1);
 }

@@ -1370,6 +1370,7 @@ static void hud_events(void);
 /* ---------------------------------------------------------------- customers: figures, getting in and out, voices (docs/PASSENGER.md) */
 static RpyPlay *rp;                                     /* NULL = no replay is running */
 static void *rp_file;                                   /* NULL = the last drive */
+static int rp_game;                                     /* have_game while the replay was made ready */
 static int have_replay_game, replay_state;              /* the city's customers are known although no game runs; what the customer of the replay does (Game.cstate) */
 static Pas pas;
 static Voice vo;
@@ -1445,7 +1446,7 @@ static int pass_open(void) {                            /* a new round in a city
     static size_t nm;
     static uint32_t nv;
     aud_bank *a, *b;
-    pass_wait(); have_pass = 0;
+    pass_wait(); if(have_pass) vo_stop(&vo, 31); have_pass = 0;      /* RETRY: vo_init forgets what is still being said */
     if(!map) { map = chars_map(); nm = chars_n; }
     if(!pas_ram) pas_ram = memalign(32, PAS_RAM);
     if(!pas_vram && cx_tour()) pas_vram = pvr_mem_malloc(nv = PAS_VRAM_TOUR(cx_stage(cx_now)->city));        /* S-S: over.pak (84 KB) must still fit */
@@ -1841,7 +1842,7 @@ static void mark_fires(void) {
 
 static void mark_game(uint32_t t60) {
     static float h[G_MAXNEAR][12];
-    static int who[G_MAXNEAR];
+    static struct { int who; float x, z; } had[G_MAXNEAR];              /* the place too: another stage or city has its own customer of this number */
     static struct { int who; uint32_t last; GMark m; } coin[G_MAXNEAR];     /* 97ca0 */
     if(!have_game) return;
     for(int i = 0; i < go.near_n; i++) {
@@ -1857,8 +1858,8 @@ static void mark_game(uint32_t t60) {
         const GNear *n = &go.near_[i];
         int s = n->idx % G_MAXNEAR;
         if(!n->ring) continue;
-        if(who[s] != n->idx + 1) {
-            who[s] = n->idx + 1;
+        if(had[s].who != n->idx + 1 || had[s].x != n->pos[0] || had[s].z != n->pos[2]) {
+            had[s].who = n->idx + 1; had[s].x = n->pos[0]; had[s].z = n->pos[2];
             for(int k = 0; k < 12; k++) { float a = k * 0.5235988f, y; h[s][k] = drive_ground(n->pos[0] + n->radius * fcos(a), n->pos[1], n->pos[2] + n->radius * fsin(a), &y) && fabsf(y - n->pos[1]) < 10.0f ? y : n->pos[1]; }
         }
         fx_ring(n->pos, n->radius, n->color, h[s]);
@@ -1894,7 +1895,7 @@ static int start_no(void) { return city_start(play.drivin, play.another); }
 #define FRESH 8                                        /* so many pictures after a cut or loading steps_now() goes by the picture before */
 static int fresh;
 static void start_car(int seg, float *cam) {
-    fresh = FRESH;
+    fresh = FRESH; man_t = 20.0f;                          /* 0x8D1D0, 0x8D8F0: the driver holds the wheel straight, whatever he did in the round before */
     float a[3] = { path[seg + 1][0] - path[seg][0], 0, path[seg + 1][2] - path[seg][2] };
     norm(a);
     drive_start(vehicle(), path[seg], a);
@@ -3325,7 +3326,7 @@ load_failed:
     have_replay_game = rp && have_game && (cx_now < 0 || cx_fares()); replay_state = 0;
     if(rp && tape_loaded()) tape_hud();
     if(rp && !rp_file && cx_own()) things_open();
-    if(rp) have_game = 0; else if(mode == 0 && !attract && !nscript) record_start();
+    if(rp) { rp_game = have_game; have_game = 0; } else if(mode == 0 && !attract && !nscript) record_start();
     if(rp || mode || attract || !have_game) sound_go();   /* no countdown */
     int rp_step0 = steps, press_seen = steps;
     rumble_on(!rp && !attract && prog_opt()->vibration);
@@ -3374,14 +3375,15 @@ load_failed:
             if(q == PAUSE_AGAIN && !rp) {               /* the end of CRAZY DRIVIN': the replay runs where the drive was, nothing is loaded */
                 drivin_back = 1;
                 if(!replay_open(-1)) goto new_round;
-                have_replay_game = have_game; have_game = 0; rumble_on(0); tape_begin(-1); tape_hud(); drive_song(ci); rp_step0 = steps; acc = 0; last = timer_us_gettime64();
+                have_replay_game = rp_game = have_game; have_game = 0; rumble_on(0); tape_begin(-1); tape_hud(); drive_song(ci); rp_step0 = steps; acc = 0; last = timer_us_gettime64();
             }
             if(q == PAUSE_MENU && menus) {              /* Crazy X goes back to its stages, a city to the list of modes, a replay to the list of replays */
                 if(!rp && cx_now >= 0) { open_stages = cx_stage(cx_now)->stage + 1; cx_now = -1; } else if(!rp && play.drivin) drivin_back = 1; else if(!rp) open_main = 1;
                 goto new_round;
             }
             if(q == PAUSE_RETRY) { clr_on = 0; record_stop(); start_game(seg = 0, cam); drive_song(ci); acc = 0; record_start(); last = timer_us_gettime64(); }
-            if(q == PAUSE_AGAIN && rp) { RpyCar c; rpySeek(rp, rp->first, &c); rp_first = 1; rp_chosen = 0; acc = 0; rp_step0 = steps; }
+            if(q == PAUSE_AGAIN && rp) { RpyCar c; rpySeek(rp, rp->first, &c); rp_first = 1; rp_chosen = 0; acc = 0; rp_step0 = steps;
+                have_game = rp_game; start_game(seg = 0, cam); have_replay_game = have_game && (cx_now < 0 || cx_fares()); replay_state = 0; have_game = 0; if(tape_loaded()) tape_hud(); }      /* 0x7B6D0, 0x24840: cars, people and random numbers as the first time */
             if(q == PAUSE_EXIT || q == PAUSE_MENU || q == PAUSE_RETRY || q == PAUSE_AGAIN) { paused = 0; note_text(""); }
             press &= pz.replay == 2 ? 0 : CONT_X;       /* the rest was for the menu */
         }
@@ -3445,7 +3447,7 @@ load_failed:
                 if(v >= 0) { rpyCamView(&rcam, v, 0); rp_chosen = 1; bat_off(); }
                 rpyCamKey(&rcam, (in.buttons & press & CONT_DPAD_UP ? RPK_UP : 0) | (in.buttons & press & CONT_DPAD_DOWN ? RPK_DOWN : 0) | (in.buttons & press & CONT_DPAD_LEFT ? RPK_LEFT : 0) | (in.buttons & press & CONT_DPAD_RIGHT ? RPK_RIGHT : 0));
             }
-            if(self_replay == 99 && !rp && steps >= (cx_now >= 0 ? 740 : 1200)) { record_stop(); replay_open(-1); have_replay_game = have_game && (cx_now < 0 || cx_fares()); have_game = 0; memset(&cx, 0, sizeof(cx)); rp_step0 = steps; }
+            if(self_replay == 99 && !rp && steps >= (cx_now >= 0 ? 740 : 1200)) { record_stop(); replay_open(-1); have_replay_game = have_game && (cx_now < 0 || cx_fares()); rp_game = have_game; have_game = 0; memset(&cx, 0, sizeof(cx)); rp_step0 = steps; }
             static float rfov = 60.0f, rtgt[3];
             if(!rp) rp_all = 0;
             uint64_t s0 = timer_us_gettime64();
