@@ -60,13 +60,17 @@ static int layout(movie_t *m) {
     return m->groups * 64 == (uint32_t)m->h.w * m->h.h ? 0 : -1;
 }
 
-static movie_t *fresh(const hdr *h, uint32_t len) {
+/* the caller's place helps out where the memory lies in pieces */
+static void *need(const movie_opts *o, uint32_t n) { void *p = memalign(32, n); return p || !o || !o->take ? p : o->take(n); }
+static void drop(const movie_t *m, void *p) { if(p && m->give) m->give(p); else free(p); }
+static movie_t *fresh(const hdr *h, uint32_t len, const movie_opts *o) {
     movie_t *m; int i, k;
     if(!sane(h, len) || !(m = calloc(1, sizeof(*m)))) return NULL;
     for(i = 0; i < 256; i++) for(k = cnt[i] = 0; k < 4; k++) { int c = i >> (2 * k) & 3; cnt[i] += c == 3 ? 1 : c ? 16 : 0; }
     m->h = *h; m->f = FILEHND_INVALID; m->shown = -1; m->total = (h->vl + 2047) & ~2047u;
     m->imgsize = TABLE + h->tw * h->th / 4;                     /* a multiple of 32, as pvr_mem_malloc and the transfer need */
-    m->img = memalign(32, m->imgsize);
+    if(o && o->take) m->give = o->give;
+    m->img = need(o, m->imgsize);
     m->tex[0] = pvr_mem_malloc(m->imgsize); m->tex[1] = pvr_mem_malloc(m->imgsize);
     if(!m->img || !m->tex[0] || !m->tex[1] || layout(m)) { printf("CT3DC: movie: out of memory\n"); movie_close(m); return NULL; }
     memset(m->img, 0, m->imgsize);
@@ -79,7 +83,7 @@ movie_t *movie_open_mem(const void *data, uint32_t len) {
     hdr h;
     if(!data || ((uintptr_t)data & 31) || len < 2048) return NULL;
     memcpy(&h, data, sizeof(h)); h.al = 0;
-    if(!(m = fresh(&h, len))) return NULL;
+    if(!(m = fresh(&h, len, NULL))) return NULL;
     m->ring = (uint8_t *)data + h.vo; m->size = m->wr = m->total = h.vl; m->loop = 1; m->h.pre = 0;
     return m;
 }
@@ -92,20 +96,19 @@ static movie_t *open_with(const char *path, int vol, const movie_opts *o) {
     movie_t *m = NULL;
     uint32_t n;
     if(f == FILEHND_INVALID || !sec) printf("CT3DC: movie: no %s\n", path);
-    else if(get(f, sec, 2048) || !(m = fresh((const hdr *)sec, fs_total(f)))) printf("CT3DC: movie: cannot use %s\n", path);
+    else if(get(f, sec, 2048) || !(m = fresh((const hdr *)sec, fs_total(f), o))) printf("CT3DC: movie: cannot use %s\n", path);
     free(sec);
     if(!m) { if(f != FILEHND_INVALID) fs_close(f); return NULL; }
     m->f = f; m->vol = vol; m->size = m->total < MOVIE_RING ? (m->total + CHUNK - 1) / CHUNK * CHUNK : MOVIE_RING;
     n = (m->h.maxp + 31) & ~31u;
     if(o && o->take) {                                          /* the memory lies in pieces: a shorter way ahead is better than no film */
         while(!(m->own = o->take(m->size + n)) && m->size > MOVIE_RING / 4) m->size -= m->size > MOVIE_RING / 2 ? MOVIE_RING / 4 : MOVIE_RING / 8;
-        if(m->own) m->give = o->give;
     }
     while(!m->own && !(m->own = memalign(32, m->size + n)) && m->size >= m->h.pre + 7 * CHUNK && m->size > 640 * 1024) m->size -= 4 * CHUNK;
     m->ring = m->own; m->st.ram += m->size + m->h.maxp;
     if(m->h.al) {
-        n = (m->h.al + 2047) & ~2047u; m->snd = memalign(32, n); m->st.ram += n;
-        if(!m->snd || fs_seek(f, m->h.ao, SEEK_SET) != (off_t)m->h.ao || get(f, m->snd, n)) { free(m->snd); m->snd = NULL; m->h.al = 0; }    /* silent */
+        n = (m->h.al + 2047) & ~2047u; m->snd = need(o, n); m->st.ram += n;
+        if(!m->snd || fs_seek(f, m->h.ao, SEEK_SET) != (off_t)m->h.ao || get(f, m->snd, n)) { drop(m, m->snd); m->snd = NULL; m->h.al = 0; }    /* silent */
     }
     if(!m->own || fs_total(f) < (size_t)m->h.vo + m->total || fs_seek(f, m->h.vo, SEEK_SET) != (off_t)m->h.vo) { fail(m, "cannot start"); movie_close(m); return NULL; }
     return m;
@@ -118,8 +121,7 @@ void movie_close(movie_t *m) {
     if(m->sound) aud_stream_close(STREAM);
     if(m->f != FILEHND_INVALID) fs_close(m->f);
     for(i = 0; i < 2; i++) if(m->tex[i]) pvr_mem_free(m->tex[i]);
-    if(m->give) m->give(m->own); else free(m->own);
-    free(m->snd); free(m->img); free(m->runs); free(m);
+    drop(m, m->own); drop(m, m->snd); drop(m, m->img); free(m->runs); free(m);
 }
 
 /* ---- reading */

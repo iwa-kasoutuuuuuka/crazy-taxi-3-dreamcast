@@ -18,7 +18,7 @@ $(TARGET): near.o $(filter-out $(NEAR),$(OBJS))
 viewer.o citydraw.o scenery.o light.o chars.o ride.o fx.o: KOS_CFLAGS += -Dfabsf=__builtin_fabsf -Dmemcpy=__builtin_memcpy
 viewer.o: zones.c zones.h pvs.c pvs.h cores.c cores.h
 crash.o: crash.h
-readahead.o gdrom.o viewer.o: readahead.h
+readahead.o gdrom.o viewer.o stage_sound.o: readahead.h
 disc.o viewer.o: disc.h crash.h
 pads.o viewer.o: pads.h
 diag.o viewer.o gdrom.o: diag.h crash.h

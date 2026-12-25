@@ -129,10 +129,29 @@ file_t diag_opened(const char *fn, file_t f) {
     }
     return f;
 }
+/* the last requests that failed. The streamer of the city tries again and again with parts of different size: at most 3 places for one address */
+static struct { uint32_t size, from; int n, last, sec; } mem_lost[8];
+static void mem_keep(uint32_t size, uint32_t from) {
+    int k = -1, own = -1, same = 0, old = 0, irq = irq_disable();
+    for(int i = 0; i < 8 && k < 0; i++) {
+        if(mem_lost[i].last < mem_lost[old].last) old = i;      /* an empty one has 0 */
+        if(!mem_lost[i].n || mem_lost[i].from != from) continue;
+        if(mem_lost[i].size == size) k = i;
+        if(!same++ || mem_lost[i].last < mem_lost[own].last) own = i;
+    }
+    if(k < 0) { k = same < 3 ? old : own; mem_lost[k].size = size; mem_lost[k].from = from; mem_lost[k].n = 0; }
+    mem_lost[k].n++; mem_lost[k].last = no_mem; mem_lost[k].sec = (int)(now_us() / 1000000);
+    irq_restore(irq);
+}
+/* the k-th of them, the newest first. -1 = no more */
+static int mem_nth(int k) {
+    for(int i = 0; i < 8; i++) { int newer = 0; for(int j = 0; j < 8; j++) newer += mem_lost[j].last > mem_lost[i].last; if(mem_lost[i].n && newer == k) return i; }
+    return -1;
+}
 static void out_of_memory(size_t n, uint32_t from) {
     static uint64_t said;
     char s[64];
-    no_mem++; mem_size = n; mem_from = from;
+    no_mem++; mem_size = n; mem_from = from; mem_keep(n, from);
     if(said && now_us() - said < 1000000) return;       /* the city streamer may try again every frame */
     said = now_us();
     int k = snprintf(s, sizeof(s), "OUT OF MEMORY: %lu bytes for %08lx\n", (unsigned long)n, (unsigned long)from);
@@ -140,7 +159,8 @@ static void out_of_memory(size_t n, uint32_t from) {
 }
 extern int ra_give(void) __attribute__((weak));       /* viewer/readahead.c: what was read ahead makes room for what is needed now */
 extern int city_give(void) __attribute__((weak));     /* viewer.c: only while a round is loaded, a part of the city that is already there */
-#define AGAIN(p, call) do { while(!p && ra_give && ra_give()) p = call; while(!p && city_give && city_give()) p = call; } while(0)
+/* what the city gives, the reading ahead may take at once: it gives it back again */
+#define AGAIN(p, call) do { while(!p && ra_give && ra_give()) p = call; while(!p && city_give && city_give()) { p = call; while(!p && ra_give && ra_give()) p = call; } } while(0)
 #define FROM ((uint32_t)__builtin_return_address(0))
 void *__real_malloc(size_t n);             void *__wrap_malloc(size_t n);
 void *__real_calloc(size_t n, size_t m);   void *__wrap_calloc(size_t n, size_t m);
@@ -391,6 +411,12 @@ static void page_result(void) {
     else put(14, bad_files ? RED : WHITE, "MISSING FILES %d %s", bad_files, bad_file);
     put(15, no_mem ? RED : WHITE, "OUT OF MEMORY %d (%lu FOR %08lx)", no_mem, (unsigned long)mem_size, (unsigned long)mem_from);
 }
+static void page_memory(void) {
+    put(1, GREY, "   BYTES  WANTED BY  TIMES  LAST, SECOND");
+    for(int k = 0, i; k < 8; k++) if((i = mem_nth(k)) >= 0) put(3 + k, WHITE, "%8lu  %08lx %7d %8d", (unsigned long)mem_lost[i].size, (unsigned long)mem_lost[i].from, mem_lost[i].n, mem_lost[i].sec);
+    put(12, RED, "OUT OF MEMORY %d TIMES IN %d S", no_mem, (int)(now_us() / 1000000));
+    put(13, WHITE, "FREE NOW %dK", free_ram() >> 10);
+}
 static void page_worst(int from) {
     for(int i = 0; i < 8; i++) {
         const rec_t *r = &worst[from + i];
@@ -507,6 +533,7 @@ static void qr_collect(void) {
         const rec_t *r = &worst[i];
         qr_say("%d %s %.1f %d %.1f %.1f %.1f %d %d %d %d %d %d %d %d %d", i + 1, place_name[r->s.place], (double)r->fps, r->maxframe / 1000, (double)r->cpu, (double)r->wait, (double)r->gpu, r->s.pos[0], r->s.pos[1], r->s.pos[2], r->s.verts, r->s.cars, r->s.people + r->s.things, r->s.pending, r->disc_ms, r->t);
     }
+    for(int k = 0, i; k < 8; k++) if((i = mem_nth(k)) >= 0) qr_say("NOMEM SIZE %lu FOR %08lx TIMES %d SEC %d", (unsigned long)mem_lost[i].size, (unsigned long)mem_lost[i].from, mem_lost[i].n, mem_lost[i].sec);
     for(int i = 0; i < nboot; i++) qr_say("BOOT %d %s", boot[i].ms, boot[i].name);
     int bad = 0;
     for(unsigned i = nlines; i > 0 && i + LINES > nlines && bad < 4; i--) { const char *s = line_text[(i - 1) % LINES]; if(strstr(s, "OUT OF MEM") || strstr(s, "NOT ON DISC") || strstr(s, "ERROR")) { qr_say("LOG %d %.80s", line_sec[(i - 1) % LINES], s); bad++; } }
@@ -908,6 +935,7 @@ static void close_page(void) {
 #define TOP_PAGES 5                                     /* without the codes, which come after the first page */
 static void pages(int only) {                           /* only: after the benchmark; the test images then go on turning the pages */
     int page = 0, was = -1, frames = 0;
+    const int mem = no_mem > 0;                         /* a page of its own behind the first one, only if there is something to tell */
     uint32_t old = ~0u;
     if(cur.place >= 0 && cur.name && sums[cur.place].ram) {
         int fr = free_ram(), v = pvr_mem_available();
@@ -921,18 +949,23 @@ static void pages(int only) {                           /* only: after the bench
         { int rows = 0; for(unsigned i = nlines > LINES ? nlines - LINES : 0; i < nlines; i++) rows += strlen(line_text[i % LINES]) > LOGCOLS ? 2 : 1; logs = (rows + LOGROWS - 1) / LOGROWS; if(!logs) logs = 1; }
         int all = page;                                 /* after a measuring run its page is the first one */
         if(m_state > 1) page--;
-        int count = TOP_PAGES + qr_parts + logs, p0 = page > qr_parts ? page - qr_parts : 0;      /* p0 = the page without the codes */
+        const int count0 = TOP_PAGES + mem + qr_parts + logs, no = page, at_mem = mem && page == 1;
+        int count = count0;
+        if(mem && page > 1) page--;
+        const int p0 = page > qr_parts ? page - qr_parts : 0;      /* p0 = the page without the codes */
         if(all != was) {
             page_clear(0); was = all;
             if(page < 0) m_page();
+            else if(at_mem) { put(0, YELLOW, "MEMORY %d/%d  %s", no + 1, count0, build); page_memory(); put(17, GREY, "PHOTO PLEASE.  LEFT/RIGHT: PAGE  B: BACK"); }
             else if(page && !p0) page_qr(page - 1);
             else {
-                put(0, YELLOW, "%s %d/%d  %s", p0 == 0 ? (benched ? "BENCHMARK" : "RESULT") : p0 < 4 ? "SLOWEST" : p0 == 4 ? "BOOT" : "LOG", page + 1, count, build);
+                put(0, YELLOW, "%s %d/%d  %s", p0 == 0 ? (benched ? "BENCHMARK" : "RESULT") : p0 < 4 ? "SLOWEST" : p0 == 4 ? "BOOT" : "LOG", no + 1, count, build);
                 if(p0 == 0) page_result(); else if(p0 < 4) page_worst((p0 - 1) * 8); else if(p0 == 4) page_boot(); else log_rows(1, (p0 - TOP_PAGES) * LOGROWS, LOGROWS);
                 put(17, GREY, page ? "PHOTO PLEASE.  LEFT/RIGHT: PAGE  B: BACK" : "PHOTO PLEASE.  RIGHT: QR CODES  B: BACK");
             }
         }
-        if(m_state > 1) { page = all; count++; }
+        page = all;
+        if(m_state > 1) count++;
         pause16();
         cont_state_t s = pad_now();
         uint32_t p = s.buttons & ~old;
