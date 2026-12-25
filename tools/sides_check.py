@@ -1,5 +1,5 @@
 """Left and right, forwards and backwards, seen from the original: runs its x86 code for known directions and compares with the port's functions (tools/sides_port.c, built in WSL).
-usage: sides_check.py [pan wheels ...]      exit code 1 = something points another way than in the original. Needs extracted/ next to tools/."""
+usage: sides_check.py [pan wheels ...]      exit code 1 = something points another way than in the original. Needs extracted/ next to tools/, and build/data/lv.sky (or SKY=file) for turning."""
 import sys, os, math, struct, subprocess
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import emu_ext as E
@@ -9,7 +9,7 @@ HERE = os.path.dirname(os.path.realpath(__file__)); bad = []
 def wslp(p): p = os.path.realpath(p); return "/mnt/" + p[0].lower() + p[2:].replace("\\", "/")
 def port():
     s = wslp(os.path.join(HERE, "..")); f = " ".join(f'"{s}/src/{n}.c"' for n in ["dc/carsound"] + ["reference/" + n for n in "replay_ref crazyx_cars peds_ref props_ref rail_ref boat_ref fly_ref replay_act crazyx_play crazyx_ref crazyx_obj game_ref".split()])
-    b = f'mkdir -p ~/dc/sides_check; cd ~/dc/sides_check; gcc -std=gnu11 -O1 -w -DCT3_COL2 -DCT3_HOST -o port -Wl,--unresolved-symbols=ignore-all "{s}/tools/sides_port.c" "{s}/tools/sides_fx.c" {f} ' + " ".join(f'-I"{s}/src/{d}"' for d in ("host", "dc", "dc/viewer", "reference")) + " -lm 1>&2 || exit 3; exec ./port\n"
+    b = f'mkdir -p ~/dc/sides_check; cd ~/dc/sides_check; gcc -std=gnu11 -O1 -w -DCT3_COL2 -DCT3_HOST -o port -Wl,--unresolved-symbols=ignore-all "{s}/tools/sides_port.c" "{s}/tools/sides_fx.c" "{s}/tools/sides_sky.c" {f} ' + " ".join(f'-I"{s}/src/{d}"' for d in ("host", "dc", "dc/viewer", "reference")) + " -lm 1>&2 || exit 3; exec ./port\n"
     P = subprocess.Popen(["wsl", "-d", "Ubuntu-24.04", "--", "bash", "-s"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=dict(os.environ, MSYS_NO_PATHCONV="1"))
     P.stdin.write(b.encode()); P.stdin.flush()
     def ask(*a):
@@ -82,6 +82,17 @@ def t_goal(ask):
         L.clear(); S4(0x2bb448, mode); S4(0x2bba50, roll); SF(0x2bb440, .5); SF(0x2bb444, 100.); [SF(0x2bba68 + 4*k, to[k]) for k in range(3)]; E.st.clear(); call(0x587d0, 300., 1)
         M = L[-1][:3, :3].astype(float); M /= np.linalg.norm(M, axis=1)[:, None]; p = np.array(ask("goal", *(-M[2]), roll + 0x200 if mode == 2 else 0)).reshape(3, 3); d = float(abs(M - p).max())
         say(d < .01, f"second arrow, {'turning above the goal' if mode == 2 else 'flying'}, roll {roll:#x}", f"to {to}: largest difference of an axis {d:.3f}, handedness {np.linalg.det(M):+.0f} / {np.linalg.det(p):+.0f}")
+def t_turning(ask):
+    """GLITTER OASIS: the ball, the mirror ball with its stand, the searchlight and its lamp (0x30550, 0x30860): which way they turn"""
+    clip("END_LV_0", 0); step(); drawn(); L = []; cur = [None]; n = int(ask("sky", wslp(os.environ.get("SKY", os.path.join(HERE, "..", "build", "data", "lv.sky"))))[0])
+    f = lambda a: (L.append((a(1), cur[0])), 8)[1]; E.hooks.update({0xa75e0: lambda a: (cur.__setitem__(0, top()), 4)[1], 0x2c940: lambda a: (L.append((a(1), top())), 8)[1], 0xa5640: f})
+    for t in (0, 100, 350, 777, 5000):
+        L.clear(); S4(0x2bb2fc, t); S4(HEAP + 0x840, 0); E.mem[HEAP+64:HEAP+128] = np.eye(4, dtype="<f4").tobytes()
+        for a in (0x30550, 0x30860): E.st.clear(); call(a)
+        P = [ask("place", i, t) for i in range(n)]
+        for m in (0x2000023, 0x2000021, 0x2000022, 0x2000025, 0x2000024):
+            M = [x for k, x in L if k == m][0]; d = min(float(np.abs(np.hstack([(M[:3, :3]*100).ravel(), M[3, :3]]) - np.hstack([p[:9]*100, p[9:12]])).max()) for p in P)
+            say(d < 2, f"thing {m:#x} at step {t}", f"largest difference, axes * 100: {d:.2f}")
 if __name__ == "__main__":
     T = {k[2:]: v for k, v in globals().items() if k.startswith("t_")}; ask = port()
     for k in sys.argv[1:] or T: print("--", k + ":", T[k].__doc__); T[k](ask)
