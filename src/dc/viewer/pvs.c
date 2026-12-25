@@ -53,9 +53,9 @@ int pvs_at(const float eye[3]) {
     if(found < 0) { for(uint32_t i = 0; i < pf->objects; i++) v_now[i] = 1; return -1; }
     if(was == (v_level[found].list & 0x7fffffff)) return v_last;    /* neighbours that share a list */
     const int wide = pf->magic[3] == '2';
-    const uint8_t *p = v_lists + (v_level[found].list & 0x7fffffff);
+    const uint8_t *p = v_lists + (v_level[found].list & 0x7fffffff), *const end = v_lists + pf->bytes;      /* a damaged file */
     memset(v_now, 0, pf->objects * 2);
-    for(uint32_t c = 0; (c += *p & 127) < pf->objects; ) {
+    for(uint32_t c = 0; p < end && (c += *p & 127) < pf->objects; ) {
         uint32_t g = *p++, k = 0;
         if((g & 127) == 127) continue;
         if(!(g & 128) && (k = *p++) == 255 && wide) { k = p[0] | p[1] << 8; p += 2; }
