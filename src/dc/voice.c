@@ -8,7 +8,7 @@
 #define LATE_STREET 45
 #define AHEAD 3                         /* lines of the queue that are loaded before their turn */
 enum { F_QUEUE, F_INFO, F_STREET };
-static const float SEAT_X[6] = { 0, 2.71f, -2.71f, .1f, 2.294f, -2.294f };     /* 1D24C8: where in the car a voice comes from */
+static const float SEAT_X[6] = { 0, 2.71f, -2.71f, .1f, 2.294f, -2.294f };     /* 1D24C8: where in the car a voice comes from, +x = right ear: 82A13 leaves out the listener's matrix. Not the seat's place, whose +x is the left of the car */
 
 const char *const vo_driver_file[12] = { "drv_angel.vox", "drv_bixbite.vox", "drv_venus.vox", "drv_zax.vox", "drv_slash.vox", "drv_iceman.vox", "drv_cinnamon.vox",
     "drv_hotd.vox", "drv_axel.vox", "drv_bdjoe.vox", "drv_gena.vox", "drv_gus.vox" };
@@ -65,7 +65,7 @@ static int start(Voice *v, aud_bank *b, const VoItem *q, int who) {
     else if (who == VO_WHO_INFO) base = CARSOUND_2D;
     else if (who == VO_WHO_NOISE) base = v->level;
     if (q->at) carsound_3d(q->pos, v->car, v->rot, &vol, &pan);
-    else if (q->op == PG_EV_PASS) { float x = SEAT_X[q->seat & 7], r = fabsf(x) > 1 ? fabsf(x) : 1; pan = 128 - (int)(40 * x / r); }
+    else if (q->op == PG_EV_PASS) { float x = SEAT_X[q->seat & 7], r = fabsf(x) > 1 ? fabsf(x) : 1; pan = 128 + (int)(40 * x / r); }
     if ((h = aud_play(b, q->id, vol * base / 255, pan, 256, 0)) <= 0) return 0;
     p->h = h; p->age = 0; p->who = (uint8_t)who; p->seat = q->seat & 7; p->at = q->at == q->pos ? p->pos : q->at; memcpy(p->pos, q->pos, 12); p->vol = base; v->st_played++; return 1;
 }
