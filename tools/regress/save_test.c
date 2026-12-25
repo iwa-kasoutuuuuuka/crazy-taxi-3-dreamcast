@@ -30,10 +30,11 @@ static int count(char k) {
 int __real_vmufs_read(maple_device_t *, const char *, void **, int *); int __real_vmufs_free_blocks(maple_device_t *); int __real_vmufs_write(maple_device_t *, const char *, void *, int, int);
 int __wrap_vmufs_read(maple_device_t *m, const char *f, void **o, int *l) { if(count('r')) { *o = 0; *l = 0; return -1; } return __real_vmufs_read(m, f, o, l); }
 int __wrap_vmufs_free_blocks(maple_device_t *m) { return count('f') ? -1 : __real_vmufs_free_blocks(m); }
+static int deaf;                                                  /* the file is written, then the card does not answer any more */
 static int off_at = -1;                                           /* the power goes off after so many bytes of the file */
 int __wrap_vmufs_write(maple_device_t *m, const char *f, void *b, int l, int fl) {
     if(count('W')) return -4;
-    if(off_at < 0) return __real_vmufs_write(m, f, b, l, fl);
+    if(off_at < 0) { int r = __real_vmufs_write(m, f, b, l, fl); if(deaf) { deaf = 0; C[0].rderr = 1; } return r; }
     int i = f[9] - 'A'; static card_t t; t = C[0]; int r = __real_vmufs_write(m, f, b, l, fl);
     if(off_at < l) { memcpy(C[0].d[i] + off_at, t.d[i] + off_at, sizeof t.d[i] - (size_t)off_at); C[0].plug = 0; r = -4; }
     return r;
@@ -204,6 +205,17 @@ static void late_card(void) {
         what = "no answer at the first look"; C[0] = own; C[0].rderr = 1; boot(); CHECK(prog_state() == PROG_IO, "state %d", prog_state()); CHECK(prog_notice() != NULL, "no word about it"); if(n) earn(3000); run(50); idle(); C[0].rderr = 0; run(1400); idle(); settle();
         CHECK(prog_state() == PROG_OK && !prog_dirty() && has(&C[0], 777) && (!n || has(&C[0], 3000)), "state %d", prog_state()); CHECK(prog_opt()->vol_music == 3, "settings"); }
 }
+/* what the game already knows must not be added again when the card is found later */
+static int times(const SaveData *d, int cents) { int n = 0; for(int i = 0; i < SAVE_PLACES; i++) n += d->arcade[0][SAVE_NORMAL][i].cabbie != SAVE_EMPTY && d->arcade[0][SAVE_NORMAL][i].value == cents; return n; }
+static void twice(void) {
+    static SaveData d; ProgResult r;
+    for(int two = 1; two < 3; two++) {
+        what = "saved by hand while the card is still looked for, written but reported as failed"; cards(0); fresh(0); C[0].rderr = 1; boot(); CHECK(prog_state() == PROG_IO, "state %d", prog_state());
+        for(int i = 0; i < two; i++) { earn(3000); prog_crazy(0, 5000, 0, 0, &r); } C[0].rderr = 0; deaf = 1; prog_hold(1); prog_save(0, 1); idle(); CHECK(has(&C[0], 3000) && prog_dirty(), "not the case that is meant: state %d", prog_state());
+        earn(4000); prog_hold(0); C[0].rderr = 0; run(5000); idle(); settle(); newest(&C[0], &d);
+        CHECK(prog_state() == PROG_OK && times(prog_data(), 3000) == two && times(&d, 3000) == two && times(&d, 4000) == 1, "the record is there %d times, on the card %d, of %d", times(prog_data(), 3000), times(&d, 3000), two);
+        int n = 0; for(int i = 0; i < SAVE_RANKS; i++) n += d.crazy[0][i].cabbie != SAVE_EMPTY; CHECK(n == two, "stage: %d times of %d", n, two); prog_stop(); }
+}
 static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (double)t.tv_sec * 1e3 + (double)t.tv_nsec / 1e6; }
 static void bad_writes(void) {
     what = "slow card"; cards(1); boot(); delay_us = 60000; double worst = 0; earn(3000); run(20); earn(4000);      /* the second one while the first is written */
@@ -244,6 +256,6 @@ int main(void) {
       prog_opt()->locks = 1; prog_touch(); settle(); SaveData x = *prog_data(); CHECK(prog_open_stages() == 0x3fffff && prog_dest_map() && !prog_free_rides(), "original rules with 1-A to 1-L cleared: %x", (unsigned)prog_open_stages());
       boot(); CHECK(prog_opt()->locks == 1 && !memcmp(prog_data()->arcade, x.arcade, sizeof x.arcade) && !memcmp(prog_data()->crazy, x.crazy, sizeof x.crazy), "not the same after a new start");
       prog_opt()->locks = 0; prog_touch(); settle(); boot(); CHECK(prog_open_stages() == 0x1ffffff && prog_level() == 1 && !memcmp(prog_data()->arcade, x.arcade, sizeof x.arcade) && !memcmp(prog_data()->crazy, x.crazy, sizeof x.crazy), "records after switching back"); }
-    late_card(); bad_writes(); form(); moments(); prog_stop();
+    late_card(); twice(); bad_writes(); form(); moments(); prog_stop();
     printf("%s, %d of %d\n", bad ? "NOT OK" : "OK", bad, tests); return bad != 0;
 }
