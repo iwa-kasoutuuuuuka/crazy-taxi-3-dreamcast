@@ -42,6 +42,9 @@ typedef struct {
     long px_trilinear, px_mip;
 } pm_result;
 typedef struct { float shade[PM_H][PM_W]; uint8_t layers[PM_H][PM_W], opl[PM_H][PM_W]; float tile[PM_CASES][15][20]; float isp[15][20], tsp[15][20]; } pm_maps;
+/* what every tile gave the model, to fit the constants (tools/hw/feat.c): rows[list][r] = triangles that cover r rows in it (0 = more than 32), then facing away, passes needed, shaded pixels, visible triangles, misses */
+typedef struct { uint16_t rows[3][33]; int cull[3], pass[3], px[3], vis[3], miss[3], code[3]; } pm_tile;
+extern pm_tile *pm_tl;          /* PM_TILES of them, column by column as drawn; NULL = off */
 /* 0 = ok. maps may be NULL */
 int pm_run(const uint8_t *ta, size_t n, const uint8_t *vram, pm_result *r, pm_maps *maps);
 #endif

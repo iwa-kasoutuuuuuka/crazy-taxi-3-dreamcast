@@ -19,6 +19,7 @@ pm_const pm_c = {
 typedef struct { float x, y, z, u, v; uint32_t c; } vtx;
 typedef struct { uint32_t isp, tsp, tcw; int list, tex, slen; } poly;
 int pm_bypass = 0;
+pm_tile *pm_tl;
 pm_acct *pm_ac; int pm_nac;      /* per header (see pvrmodel.h); NULL = off */
 typedef struct { int v[3], p; float x0, x1, y0, y1; double A; uint8_t cull; } tri;
 typedef struct { double x0, y0, zx, zy, z0, ux, uy, u0, vx, vy, v0; } plane;
@@ -173,15 +174,15 @@ int pm_run(const uint8_t *ta, size_t n, const uint8_t *vram, pm_result *r, pm_ma
         int id = ty * 20 + tx, X = tx * 32, Y = ty * 32;
         float z[1024]; int tag[1024]; double ispc[3] = { 0, 0, 0 }, tspc[3] = { 0, 0, 0 }, ispl[3][PM_CASES] = { { 0 } }; tstat s = { 0, 0 }; int vis[3] = { 0, 0, 0 };
         for(int i = 0; i < 1024; i++) { z[i] = 0; tag[i] = -1; }
-        int passes[3] = { 1, 1, 1 };
+        int passes[3] = { 1, 1, 1 }; pm_tile *tl = pm_tl ? &pm_tl[tx * 15 + ty] : NULL; if(tl) memset(tl, 0, sizeof(*tl));
         for(int l = 0; l < 3; l++) {
             bin *b = &B[l][id]; static int mark[1]; (void)mark;
             if(l) memset(nf, 0, sizeof(nf));
             for(int i = 0; i < b->n; i++) {
                 const tri *t = &T[b->t[i]];
-                if(t->cull) { r->cull_tile++; for(int c = 0; c < PM_CASES; c++) ispl[l][c] += pm_c.culled[c]; continue; }
-                r->tri_tile[l]++;
+                if(t->cull) { r->cull_tile++; if(tl) tl->cull[l]++; for(int c = 0; c < PM_CASES; c++) ispl[l][c] += pm_c.culled[c]; continue; }
                 int y0 = t->y0 < Y ? 0 : (int)t->y0 - Y, y1 = t->y1 >= Y + 32 ? 31 : (int)t->y1 - Y, x0 = t->x0 < X ? 0 : (int)t->x0 - X, x1 = t->x1 >= X + 32 ? 31 : (int)t->x1 - X;
+                r->tri_tile[l]++; if(tl) tl->rows[l][y1 - y0 + 1]++;
                 for(int c = 0; c < PM_CASES; c++) ispl[l][c] += y1 - y0 + 1 > pm_c.setup[c] ? y1 - y0 + 1 : pm_c.setup[c];
                 if(pm_ac && t->p < PM_ACCT) { pm_ac[t->p].tmp += y1 - y0 + 1 > pm_c.setup[PM_MID] ? y1 - y0 + 1 : pm_c.setup[PM_MID]; pm_ac[t->p].tt++; }
                 const plane *q = PLANE(b->t[i]);
@@ -221,10 +222,12 @@ int pm_run(const uint8_t *ta, size_t n, const uint8_t *vram, pm_result *r, pm_ma
                     }
                 }
                 tspc[l] += cy;
+                if(tl) { tl->miss[l] += s.miss - m0; tl->code[l] += s.code - c0; }
                 if(maps) { maps->shade[Y + (k >> 5)][X + (k & 31)] += cy + (s.miss - m0) * pm_c.miss[PM_MID] + (s.code - c0) * pm_c.code_miss[PM_MID]; if(l) { int q = maps->layers[Y + (k >> 5)][X + (k & 31)] + (int)cy; maps->layers[Y + (k >> 5)][X + (k & 31)] = q > 255 ? 255 : q; } }
             }
         }
         (void)ispc;
+        if(tl) for(int l = 0; l < 3; l++) { tl->pass[l] = passes[l]; tl->vis[l] = vis[l]; tl->px[l] = tspc[l]; }
         if(pm_ac) { for(int l = 0; l < 3; l++) { double k = l ? (passes[l] < pm_c.tr_pass[PM_MID] ? passes[l] : pm_c.tr_pass[PM_MID]) : 1; for(int i = 0; i < B[l][id].n; i++) { int p = T[B[l][id].t[i]].p; if(p < PM_ACCT) { pm_ac[p].isp_cy += pm_ac[p].tmp * k; pm_ac[p].tmp = 0; } } } }
         if(passes[1] > r->max_pt) r->max_pt = passes[1]; if(passes[2] > r->max_tr) r->max_tr = passes[2];
         r->miss += s.miss; r->code += s.code;

@@ -9,6 +9,10 @@
  *   irq    0 = without the interrupts and the turns of the disc thread that fall into the computing part of a picture
  *   gpu    every n-th frame goes through the PVR model;  dump: every n-th frame is written as .ta + .vram
  *   dumps  a list of frames to write (dumps=380,1237);  conf=1: PREFIX.conf.csv, lines that throw each other out of the operand cache
+ *   spots=N  the measuring run: every N-th picture that counts is written as PREFIX_{place}_{way}_{picture}.ta + .vram (way 0..7 = T_VAR of diag.c, 8..11 = the swapped memory), and column spot, way of .frames.csv
+ *   gpus=FILE  one number (ms) a line, picture 0 first: what the game is told about the graphics chip instead of the model's value (0 = the model's)
+ *   ticks=1  as KallistiOS does it: at the clock's tick every 10 ms another thread that can go on takes the processor from the game in the middle of a picture, until it waits again. That time
+ *          counts as time of the picture (column pre); without it the longest pictures come out too short
  *   writes PREFIX.frames.csv, .func.csv, .edge.csv (time by caller), .disc.csv, .log */
 #define _GNU_SOURCE
 #include <stdio.h>
@@ -253,8 +257,9 @@ static int can_run(thr *t, double upto) {
     if(t->state == WMUT) { int k = ko(t->wait); if(!KO[k].own) { KO[k].own = t; t->state = RUN; return 1; } return 0; }
     return 0;
 }
-static u64 sw_at;
-static void sw(thr *t) { u32 cu = 0; if(C != mainthr) io_cyc += cur - sw_at; C = t; sw_at = cur; (void)cu; cur += (u64)(400 * HK); fpfree = nextmin = cur; memset(ready, 0, sizeof(ready)); }
+static u64 sw_at, pre_cyc, tick_at; static int ticks_on, taken_off;                /* taken_off: the game did not wait, it was interrupted */
+static void set_tick(void) { tick_at = cur + (u64)((10000.0 - fmod(now(), 10000.0)) * 200.0) + 1; }
+static void sw(thr *t) { u32 cu = 0; if(C != mainthr) { io_cyc += cur - sw_at; if(taken_off) pre_cyc += cur - sw_at + 400; } if(t == mainthr) taken_off = 0; C = t; sw_at = cur; (void)cu; cur += (u64)(400 * HK); if(t == mainthr) set_tick(); fpfree = nextmin = cur; memset(ready, 0, sizeof(ready)); }
 static int main_wait;                                       /* the game thread waits for the picture: others may run until frame end */
 static void schedule(void) {                                /* C cannot go on */
     for(;;) {
@@ -283,6 +288,11 @@ static int files_open;
 static void write_dump(void) {
     char b[600]; snprintf(b, 600, "%s_%05d.ta", prefix, frame_no); FILE *f = fopen(b, "wb"); fwrite(ta, 1, tn, f); fclose(f);
     snprintf(b, 600, "%s_%05d.vram", prefix, frame_no); f = fopen(b, "wb"); fwrite(vram, 1, sizeof(vram), f); fclose(f);
+}
+static int spots_every; static float *gpus; static int ngpus;
+static void write_spot(int spot, int way) {
+    char b[600]; snprintf(b, 600, "%s_%02d_%02d_%05d.ta", prefix, spot, way, frame_no); FILE *f = fopen(b, "wb"); fwrite(ta, 1, tn, f); fclose(f);
+    snprintf(b, 600, "%s_%02d_%02d_%05d.vram", prefix, spot, way, frame_no); f = fopen(b, "wb"); fwrite(vram, 1, sizeof(vram), f); fclose(f);
 }
 static double hotms; static u64 *hx, *hp, *pcf; static int nhot;
 static void finish(const char *why) {
@@ -368,20 +378,24 @@ static void h_list(void) { cost(300); RET(0); }
 static void h_listend(void) { cost(400); RET(0); }
 static void h_drinit(void) { H32(A0) = 0; cost(60); }
 static pm_result gr;
-static void h_stats(void) { memset(H(A0), 0, 56); u64 t = (u64)(gr.ms[1] * 1e6); memcpy(H(A0 + 16), &t, 8); RET(0); cost(200); }   /* the time of the last picture that was calculated (gpu=N) */
+static void h_stats(void) { memset(H(A0), 0, 56); double ms_ = gpus && frame_no > 0 && frame_no <= ngpus && gpus[frame_no - 1] > 0 ? gpus[frame_no - 1] : gr.ms[1]; u64 t = (u64)(ms_ * 1e6); memcpy(H(A0 + 16), &t, 8); RET(0); cost(200); }   /* the time of the last picture that was calculated (gpu=N) */
 /* (see above) hot=MS: functions and instructions of the frames longer than that -> .hot.csv, .pc.csv */
 static void h_finish(void) {
     in_scene = 0; cost(1200); RET(0);
     static double game0 = -1;
-    u64 total = cur - f_cyc0 - io_cyc;                      /* io_cyc: other threads */
+    u64 total = cur - f_cyc0 - io_cyc + pre_cyc;                      /* io_cyc: other threads */
     draw_cyc = cur - draw_at;
     int g = gpu_every && frame_no >= from_frame && frame_no % gpu_every == 0;
     if(g) pm_run(ta, tn, vram, &gr, NULL);
     if(dump_every && frame_no >= from_frame && frame_no % dump_every == 0) write_dump(); for(int i = 0; i < ndumps; i++) if(dumps[i] == (u32)frame_no) write_dump();
+    static u32 a_spot, a_now, a_leg, a_at, a_bat; if(spots_every && !a_spot) { a_spot = data_of("_m_spot"); a_now = data_of("_t_now"); a_leg = data_of("_t_leg"); a_at = data_of("_t_at"); a_bat = data_of("_b_at"); if(!a_spot || !a_now || !a_leg || !a_at) die("no measuring run in this program"); }
+    int sp = -1, wy = -1; if(spots_every) { sp = (int)H32(a_spot); wy = (int)H32(a_now); if(sp < 0 && wy >= 0) sp = 100 + (int)H32(a_leg); if(frame_no < 60) sp = wy = -1; if(sp >= 0 && g && frame_no % spots_every == 0) write_spot(sp, wy < 0 ? 0 : wy); }
     u32 e = data_of("_eye"), car = data_of("_car_now");
     if(g || 1) {
         fprintf(fcsv, "%d,%.0f,%.4f,%.4f,%.4f,%.4f,%ld,%llu,%.4f,%.4f,%.4f,%.4f,%llu,%llu,%zu,%.0f,%.0f,%.0f", frame_no, now(), total / 2e5, draw_cyc / 2e5, step_cyc / 2e5, io_cyc / 2e5, nsteps, (unsigned long long)(n_ins - f_ins0), (st_i - f_i0) / 2e5, (st_d - f_d0) / 2e5, (st_dw - f_dw0) / 2e5, (st_sq - f_sq0) / 2e5, (unsigned long long)(n_im - f_im0), (unsigned long long)(n_dm - f_dm0), tn, e ? *(float *)H(e) : 0, e ? *(float *)H(e + 4) : 0, e ? *(float *)H(e + 8) : 0);
         if(g) { fprintf(fcsv, ",%.3f,%.3f,%.3f", gr.ms[0], gr.ms[1], gr.ms[2]); for(int i = 0; i < 8; i++) fprintf(fcsv, ",%.3f", gr.part[1][i]); fprintf(fcsv, ",%zu,%d,%d,%d,%d,%ld,%ld,%ld,%d,%d,%d,%d,%d", gr.param_bytes, gr.opb_max[0], gr.opb_max[1], gr.opb_max[2], gr.opb_extra, gr.px_op_layers, gr.px_pt, gr.px_tr, gr.tris, gr.tris_cull, gr.nhead, gr.max_pt, gr.max_tr); }
+        if(spots_every) fprintf(fcsv, ",%d,%d", sp, wy);
+        if(ticks_on) fprintf(fcsv, ",%.3f", pre_cyc / 2e5);
         fprintf(fcsv, "\n");
         if(hotms > 0) { if(frame_no > from_frame + warm) { int h = total / 2e5 > hotms; nhot += h; for(int i = 0; i < nsy; i++) { if(h) hx[i] += fx_ex[i] - hp[i]; } for(u32 i = 0; h && i < (text1 - text0) >> 1; i++) hx[nsy + i] += pcf[i]; } memcpy(hp, fx_ex, nsy * 8); memset(pcf, 0, ((text1 - text0) >> 1) * 8); }
     }
@@ -390,7 +404,7 @@ static void h_finish(void) {
     double per = 1e6 / hz;
     if(real) { double w = total / 2e5 > gr.ms[1] ? total / 2e5 : gr.ms[1]; per = 1e6 / hz * (w > 1e3 / hz ? ceil(w * hz / 1000) : 1); }
     frame_t += per; if(now() > frame_t + 2.5e5 || now() < frame_t - 2.5e5) frame_t = now(); while(frame_t < now()) frame_t += 1e6 / hz; base_us += frame_t - now();      /* a late picture waits for the next one of the screen: the clock never goes back (it did after every loading, and the game then owed six steps) */
-    f_cyc0 = cur; f_ins0 = n_ins; f_i0 = st_i; f_d0 = st_d; f_dw0 = st_dw; f_sq0 = st_sq; io_cyc = 0; f_im0 = n_im; f_dm0 = n_dm; nsteps = 0; step_cyc = 0;
+    f_cyc0 = cur; f_ins0 = n_ins; f_i0 = st_i; f_d0 = st_d; f_dw0 = st_dw; f_sq0 = st_sq; io_cyc = 0; pre_cyc = 0; f_im0 = n_im; f_dm0 = n_dm; nsteps = 0; step_cyc = 0; set_tick();
     (void)game0;
 }
 static void h_waitready(void) {                             /* the disc thread works while the game waits for the PVR */
@@ -401,7 +415,7 @@ static void h_sget(void) { u32 n = (A0 + 31) & ~31u, a = hget(&SH, n); cost(500)
 static void h_sput(void) { stop_ -= hput(&SH, A0 - 0x31000); cost(500); }
 static void h_sfree(void) { RET((2 << 20) - 0x31000 - stop_); }
 static void h_challoc(void) { static int n; RET(n++); }
-static void h_spu(void) { cost(1000 + A2 / 32 * 200.0); RET(0); }                               /* about 1 us per 32 bytes on the 16-bit, 25 MHz G2 bus: assumption */
+static void h_spu(void) { cost(1000 + A2 / 32 * 304.0); RET(0); }                               /* 102.3 us for 2 KB, measured (docs/CONSOLE13.md); 200 before */
 static long ncmd;
 static void h_aica(void) {
     u32 *w = (u32 *)H(A0), id = w[3], *c = w + 8, op = c[0] & 15; RET(0); cost(2000); ncmd++;    /* about 25 words written and 5 read over G2: 10 us, assumption */
@@ -481,6 +495,10 @@ static void pop(u32 to) { while(C->nc > 0) { int k = --C->nc; int f = C->cs[k].f
 
 static void run(void) {
     for(;;) {
+        if(__builtin_expect(ticks_on && C == mainthr && cur >= tick_at, 0)) {       /* the tick: whoever waits for the processor gets it */
+            double n = now(); set_tick();
+            for(int i = 1; i < nth; i++) if(can_run(&TH[i], n)) { C->state = RUN; taken_off = 1; sw(&TH[i]); break; }
+        }
         u32 pc = C->pc;
         if(pc < text0 || pc >= text1) { if((pc & 0xfffffff0u) == 0xdead0000u) { if(stop_ret) return; C->state = DEAD; if(C == mainthr) finish("main returned"); schedule(); continue; } die("pc outside the program"); }
         u32 k = (pc - text0) >> 1; u64 c0 = cur, si = st_i, sd = st_d + st_dw + st_sq; int f = fidx[k];
@@ -641,7 +659,9 @@ int main(int c, char **v) {
     elf_name = v[1]; data = v[2]; prefix = v[3]; const char *cs = "mid"; int test = 0; irq_on = 1;
     for(int i = 4; i < c; i++) { char *q = strchr(v[i], '='); if(!q) continue; *q++ = 0;
         if(!strcmp(v[i], "real")) real = atoi(q); else if(!strcmp(v[i], "irq")) irq_on = atoi(q); else if(!strcmp(v[i], "frames")) nframes = atoi(q); else if(!strcmp(v[i], "hz")) hz = atoi(q); else if(!strcmp(v[i], "start")) snprintf(start_txt, 17, "%s", q); else if(!strcmp(v[i], "gpu")) gpu_every = atoi(q); else if(!strcmp(v[i], "dump")) dump_every = atoi(q);
-        else if(!strcmp(v[i], "dumps")) { for(char *z = strtok(q, ","); z && ndumps < 64; z = strtok(NULL, ",")) dumps[ndumps++] = atoi(z); } else if(!strcmp(v[i], "case")) cs = q; else if(!strcmp(v[i], "seek")) seek_s = atof(q); else if(!strcmp(v[i], "rate")) rate_bs = atof(q); else if(!strcmp(v[i], "from")) from_frame = atoi(q); else if(!strcmp(v[i], "test")) test = 1; else if(!strcmp(v[i], "hot")) hotms = atof(q); else if(!strcmp(v[i], "conf")) conf = calloc((1 << 20) + 1, sizeof(*conf)); }
+        else if(!strcmp(v[i], "dumps")) { for(char *z = strtok(q, ","); z && ndumps < 64; z = strtok(NULL, ",")) dumps[ndumps++] = atoi(z); } else if(!strcmp(v[i], "case")) cs = q; else if(!strcmp(v[i], "seek")) seek_s = atof(q); else if(!strcmp(v[i], "rate")) rate_bs = atof(q); else if(!strcmp(v[i], "from")) from_frame = atoi(q); else if(!strcmp(v[i], "test")) test = 1; else if(!strcmp(v[i], "spots")) spots_every = atoi(q); else if(!strcmp(v[i], "ticks")) ticks_on = atoi(q);
+        else if(!strcmp(v[i], "gpus")) { FILE *f = fopen(q, "r"); if(!f) { perror(q); return 2; } gpus = malloc(200000 * sizeof(float)); while(ngpus < 200000 && fscanf(f, "%f", &gpus[ngpus]) == 1) ngpus++; fclose(f); }
+        else if(!strcmp(v[i], "hot")) hotms = atof(q); else if(!strcmp(v[i], "conf")) conf = calloc((1 << 20) + 1, sizeof(*conf)); }
     if(!strcmp(cs, "fast")) { LAT = 14; OCC = 16; WB = 10; SQB = 20; UNC = 16; HK = 0.5; } if(!strcmp(cs, "slow")) { LAT = 30; OCC = 28; WB = 24; SQB = 28; UNC = 40; HK = 2; } if(!strcmp(cs, "ideal")) perfect = 1, irq_on = 0;
     if(getenv("B")) { pm_bypass = 1; pm_c.miss[1] = 31; }       /* second reading of the model: docs/GPU.md */
     ram = calloc(1, (16 << 20) + 64); char b[600]; snprintf(b, 600, "%s.log", prefix); lg = fopen(b, "w"); snprintf(b, 600, "%s.frames.csv", prefix); fcsv = fopen(b, "w"); snprintf(b, 600, "%s.disc.csv", prefix); dcsv = fopen(b, "w"); setvbuf(lg, NULL, _IOLBF, 0);

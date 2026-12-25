@@ -135,6 +135,8 @@ static volatile int io_chunk = -1;
 #define JOIN_BYTES (128 * 1024)
 #define JOIN_GAP   (64 * 1024)
 #define JOIN_MAX   64
+#define JOIN_TURN  (32 * 1024)
+static volatile int io_gentle;                          /* a picture is being driven in: the disc thread works in small pieces */
 #define SECTORS(n) (((n) + 2047) & ~2047u)
 static uint8_t *join_buf;                               /* whole sectors, at least the largest chunk */
 static uint16_t *by_pos, *pos_of;                       /* chunks in file order, and back */
@@ -182,8 +184,9 @@ static void *io_thread(void *p) {
         if(late_go) { if(c < 0) { if(stage_sound_more(0)) stage_sound_more(1); else if(!bigscreen_more(1)) sound_voices_more(1); } late_go = 0; }
         if(c < 0) continue;
         int ok = read_at(join_from, join_buf, join_to - join_from);
-        for(int k = 0; k < join_n; k++) {
+        for(uint32_t k = 0, some = 0; k < (uint32_t)join_n; k++) {
             int i = join_list[k];
+            if((some += dir[i].size) > JOIN_TURN && k && io_gentle) { some = dir[i].size; thd_sleep(8); }      /* not all of it in one picture: KallistiOS gives this thread the processor in the middle of the drawing, and 128 KB are 1.5 ms */
             if(ok) memcpy(slot[i].data, join_buf + (dir[i].offset - join_from), dir[i].size);
             slot[i].marked = 0;
             slot[i].state = ok && cd_fix_chunk(slot[i].data, dir[i].size, tex, txaddr) ? 2 : 3;
@@ -705,7 +708,7 @@ static void preload(void) {
 static void fill(float dist, int tries) {               /* waits until everything that near to the eye is there */
     float full = far_dist;
     int still = 0;                                      /* tries in which nothing was read and nothing came or went: there is no memory for the rest */
-    far_dist = full < dist ? full : dist;
+    far_dist = full < dist ? full : dist; io_gentle = 0;
     for(int i = 0; i < tries && still < 100; i++) {
         size_t was = resident;
         if(!stream() && io_chunk < 0) break;
@@ -1443,7 +1446,7 @@ static void ready_figure(uint8_t *f, size_t n) {
         if(c->magic != CTPK_CHUNK_MAGIC || c->mesh_count > (z - sizeof(*c)) / sizeof(ctpk_mesh_t) || c->vertex_offset & 3 || c->vertex_offset > z || c->vertex_count > (z - c->vertex_offset) / sizeof(ctpk_vertex_t)) return;
         const ctpk_mesh_t *m = (const ctpk_mesh_t *)(c + 1);
         for(uint32_t k = 0; k < c->mesh_count; k++) if(m[k].first_vertex > c->vertex_count || m[k].vertex_count > c->vertex_count - m[k].first_vertex) return;
-        if((some += c->vertex_count) > 700) { some = c->vertex_count; thd_sleep(8); }      /* not all of it in one picture */
+        if((some += c->vertex_count) > 400) { some = c->vertex_count; thd_sleep(8); }      /* not all of it in one picture */
         cd_ready_chunk(c);
     }
 }
@@ -3656,6 +3659,7 @@ load_failed:
             if(far_dist > 3000.0f) far_dist -= (far_dist - 3000.0f) * (thin < 1.0f ? thin : 1.0f);
             if(thin > 1.0f && far_dist > 3000.0f - 400.0f * (thin - 1.0f)) far_dist = 3000.0f - 400.0f * (thin - 1.0f);
         }
+        io_gentle = 1;
         int pend = stream();
         if(!pend || !have_game || go.phase != GP_COUNTDOWN || go.countdown < 150) sound_song();      /* the first song: behind the streets in view, but in time for the end of the countdown */
         if(!pend && !late_go && !sound_low() && late_work()) { late_go = 1; sem_signal(&io_sem); }
