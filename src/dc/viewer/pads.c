@@ -65,18 +65,21 @@ void *__wrap_maple_dev_status(maple_device_t *d) {
     if(!d) return NULL;
     if(!(d->info.functions & MAPLE_FUNC_CONTROLLER) || d->port < 0 || d->port >= MAPLE_PORT_COUNT) return d->valid && d->status_valid ? d->status : NULL;
     __typeof__(&pad[0]) p = &pad[d->port];
-    uint64_t now = timer_ms_gettime64();
     irq_mask_t old = irq_disable();
+    uint64_t now = timer_ms_gettime64();                /* not before: an answer coming in between would be later than now, and now - t huge */
     fetch(d, now);
+    int here = now - p->t < SILENT;
     irq_restore(old);
-    if(now - p->t < SILENT) return &p->s;
+    if(here) return &p->s;
     memset(&none, 0, sizeof(none));
     return &none;
 }
 
 int pads_lost(void) {
-    if(used < 0 || timer_ms_gettime64() - pad[used].t < SILENT) return 0;
-    used = -1;
-    return 1;
+    irq_mask_t old = irq_disable();                     /* as above */
+    int lost = used >= 0 && timer_ms_gettime64() - pad[used].t >= SILENT;
+    if(lost) used = -1;
+    irq_restore(old);
+    return lost;
 }
 #endif
