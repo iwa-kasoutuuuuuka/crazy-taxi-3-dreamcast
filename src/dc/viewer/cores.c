@@ -8,7 +8,7 @@
 #include <string.h>
 #include "pvs.h"
 #include "cores.h"
-#define CORE_FAR  750.0f               /* farther away the ring saves next to nothing */
+#define CORE_FAR  1500.0f              /* farther away the ring saves next to nothing.  750 -> 1500: the bend of the course (2-I 4) 0.8 ms less for the chip, 1.1 ms more for the processor; 4000: neither better */
 #define CORE_HOLES 150.0f               /* so near a clear texel in a middle would be seen as a closed hole (more than 7 pixels): the whole card is drawn */
 #define CORE_NEAR 4.0f                  /* NEAR_W of citydraw.c: nearer parts of a face are not drawn and hide nothing */
 #define CORE_MOST 6                    /* so many middles hide others */
