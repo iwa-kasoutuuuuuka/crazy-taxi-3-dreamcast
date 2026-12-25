@@ -3660,6 +3660,8 @@ load_failed:
             float g = (float)st.rnd_last_time * 1e-6f;
             if(diag_test || !WET_MUL) wet_quad = !WET_MUL; else if(since > 60 && (wet_quad ? g > 15.0f || work_ms < 12.5f : work_ms > WET_LAYER_MS && g < 11.8f)) { wet_quad ^= 1; since = 0; if(wet_d > 0) pvr_wait_render_done(); }      /* the two ways have other fog colours, and the picture before may still be drawn with it */
         }
+        /* the recorded camera line of a demo goes down to 0.5 above the road (GLITTER OASIS, a second after the third cut): the original cuts at 0.1, with 4 the road in front was cut away. Not for the other cameras: they come close to walls, which 4 lets them see through */
+        { float y; cd_near = 4.0f; if(rp && mode == 0 && rcam.view == RPC_PATH && drive_ground(eye[0], eye[1], eye[2], &y) && eye[1] - y < 5.0f) { cd_near = 0.6f * (eye[1] - y); if(cd_near < 0.3f) cd_near = 0.3f; } }
         cd_begin(eye, fwd, rgt, upv, diag_var & DIAG_NEAR ? 1500.0f : far_dist);
         cd_collect(dir, hd.chunk_count, ready_chunk);
         if(cd_hide && cx_own()) cores_frame(eye, fwd, rgt, upv, dir, hd.chunk_count, chunk_data);

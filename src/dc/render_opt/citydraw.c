@@ -5,7 +5,7 @@
 #include "citydraw.h"
 #include "light.h"
 
-#define NEAR_W   4.0f
+#define NEAR_W   cd_hot.h.near_w
 #define FABS(x) __builtin_fabsf(x)         /* one instruction; fabsf() is a call (viewer/fastmath.c) */
 #define MAX_CHUNKS 1024
 #define DETAIL     (2u << 3 | 2u)        /* both blend factors "other colour" = 2 * layer * picture: second textures (tools/look/convert_fix.py), neutral on average, so only drawn near by */
@@ -14,7 +14,7 @@ float cd_detail_far = 900.0f;                           /* viewer.c makes it sho
 
 struct cd_hot cd_hot __attribute__((aligned(16384)));
 int cd_cull = 3, cd_hide;
-float cd_min_px = 0.5f;
+float cd_min_px = 0.5f, cd_near = 4.0f;
 
 float cd_focal = 415.692f;
 static float MARGIN_X = 524.60f;        /* |(320, FOCAL)|: sphere radius -> distance to the left/right planes in clip units */
@@ -107,7 +107,7 @@ void cd_begin(const float e[3], const float f[3], const float r[3], const float 
     for(int c = 0; c < 3; c++) { view_m[c][0] = 320.0f * f[c] + FOCAL * r[c]; view_m[c][1] = 240.0f * f[c] - FOCAL * u[c]; view_m[c][2] = 0.0f; view_m[c][3] = f[c]; }
     view_m[3][0] = view_m[3][1] = view_m[3][2] = view_m[3][3] = 0.0f;
     far_dist = dist; nvis = 0;
-    cd_hot.h.margin_x = MARGIN_X; cd_hot.h.margin_y = MARGIN_Y; cd_hot.h.focal = cd_focal; cd_hot.h.min_px = cd_min_px; cd_hot.h.detail = cd_detail_far; cd_hot.h.cull = cd_cull;
+    cd_hot.h.margin_x = MARGIN_X; cd_hot.h.margin_y = MARGIN_Y; cd_hot.h.focal = cd_focal; cd_hot.h.min_px = cd_min_px; cd_hot.h.near_w = cd_near; cd_hot.h.detail = cd_detail_far; cd_hot.h.cull = cd_cull;
     memset(&cd_stat, 0, sizeof(cd_stat));
     zone_bit = 0xFFFF;                                  /* outside of all zones: everything is drawn */
     float best = 1e18f;
