@@ -616,6 +616,24 @@ static void crash_qr(void) {
 #define M_LAST   170                                    /* s; later than this no other city is loaded */
 #define M_END    190                                    /* s; later than this no other place */
 static struct { int n, late, cpumax, gpumax, err; uint32_t cpu, gpu; } m_got[M_SPOTS];
+/* The pictures that lie furthest above the mean of their place, and what the disc thread and the game step took in them, us. KallistiOS adds up the time of a thread at every change of threads, with the clock
+ * of 80 ns; the disc thread does not run while this is read, so its sum is complete. What it took during the wait for the graphics chip is taken off, as the wait is */
+#define M_OVERS 3
+static struct { int spot, over, disc, step; } m_over[M_OVERS];         /* spot: + 1 */
+static struct { uint16_t cpu, disc, step; } ov_one[M_STEPS - M_SETTLE];
+static uint32_t disc_t0, disc_w0, disc_w; kthread_t *diag_disc_thd;
+static uint32_t disc_us(void) { if(!diag_disc_thd) return 0; irq_disable_scoped(); return (uint32_t)(diag_disc_thd->cpu_time.total / 1000); }
+void diag_test_disc(int when) { uint32_t t = disc_us(); if(!when) { disc_t0 = t; disc_w = 0; } else if(when == 1) disc_w0 = t; else disc_w = t - disc_w0; }
+static __attribute__((noinline)) void m_overs(int spot, int n) {        /* all n pictures of a place are there */
+    const int mean = (int)(m_got[spot].cpu / n);
+    for(int i = 0; i < n; i++) {
+        int v = ov_one[i].cpu - mean, k = M_OVERS;
+        while(k > 0 && v > m_over[k - 1].over) k--;     /* begins with 0: a picture below the mean is never one */
+        if(k == M_OVERS) continue;
+        for(int j = M_OVERS - 1; j > k; j--) m_over[j] = m_over[j - 1];
+        m_over[k].spot = spot + 1; m_over[k].over = v; m_over[k].disc = ov_one[i].disc; m_over[k].step = ov_one[i].step;
+    }
+}
 /* After the places of some cities (M_TESTED): the one with the most PVR errors again and again, each time drawn in another way: as always, nothing translucent, another order of the registers at the change of the
  * tile lists, nothing at all. measure.py knows the order. Up to the 13th set there were eight ways, and the two modules of the video memory changed places (no difference: docs/CONSOLE13.md) */
 #define T_STEPS  90
@@ -718,7 +736,9 @@ int diag_test_step(const float **at) {
     for(int i = 0; i < M_HOLDS; i++) if(M_HOLD[i].spot == first + k) { diag_hold = M_HOLD[i].v; diag_clock = (int)diag_hold[DIAG_H_TIME] + n; }
     return n == 0 ? 1 : n == 1 ? 2 : 0;
 }
-void diag_test_frame(uint32_t us) {
+static uint16_t u16(uint32_t v) { return v > 65535 ? 65535 : v; }
+void diag_test_frame(uint32_t us, uint32_t step) {
+    const uint32_t disc = disc_us() - disc_t0 - disc_w;
     pvr_stats_t p;
     uint64_t t = now_us();
     int d = (int)(t - m_prev);
@@ -732,10 +752,12 @@ void diag_test_frame(uint32_t us) {
     if((m_spot < 0 && t_now < 0) || diag_jump) return;
     int g = pvr_get_stats(&p) < 0 ? 0 : (int)(p.rnd_last_time / 1000);
     if(t_now >= 0) { try_t *w = &t_got[t_leg][t_now]; w->n++; w->gpu += g; w->gone += gone; for(int i = 0; i < 6; i++) w->err[i] += e[i]; return; }
+    if(m_got[m_spot].n < M_STEPS - M_SETTLE) { ov_one[m_got[m_spot].n].cpu = u16(us); ov_one[m_got[m_spot].n].disc = u16(disc); ov_one[m_got[m_spot].n].step = u16(step); }
     m_got[m_spot].err += all;
     m_got[m_spot].n++; m_got[m_spot].cpu += us; m_got[m_spot].gpu += g; m_got[m_spot].late += d > 17500;
     if((int)us > m_got[m_spot].cpumax) m_got[m_spot].cpumax = us;
     if(g > m_got[m_spot].gpumax) m_got[m_spot].gpumax = g;
+    if(m_got[m_spot].n == M_STEPS - M_SETTLE) m_overs(m_spot, M_STEPS - M_SETTLE);
 }
 static int m_mean(int from, int n, int what) {          /* over places that have numbers, 1/100 ms: 0 measured cpu, 1 the model's, 2 and 3 the same of the graphics chip */
     int64_t s = 0; int k = 0;
@@ -806,9 +828,10 @@ static __attribute__((noinline)) void m_collect(void) {
     for(int k = 0; k < M_ERRS; k++) {
         const int i = pvr_nth(k); const pvr_at_t *a = &pvr_at[i < 0 ? 0 : i]; int st = 0;
         for(int j = 1; j < (int)(sizeof(ERR_STAGE) / sizeof(*ERR_STAGE)); j++) if(a->stage && !strcmp(a->stage, ERR_STAGE[j])) st = j;
-        m_bits(i < 0 ? 0 : a->kind + 1, 3); m_bits(i < 0 ? 0 : st, 4); m_bits(i < 0 ? 0 : m_place(a->place), 5); m_bits(i < 0 ? 0 : m_float(a->n), 10); m_bits(i < 0 ? 0 : a->sec, 10);
-        m_bits(i < 0 ? 0 : (a->x >> 5) + 512, 10); m_bits(i < 0 ? 0 : (a->z >> 5) + 512, 10);
+        m_bits(i < 0 ? 0 : a->kind + 1, 3); m_bits(i < 0 ? 0 : st, 4); m_bits(i < 0 ? 0 : m_place(a->place), 5); m_bits(i < 0 ? 0 : m_float(a->n), 10); m_bits(i < 0 ? 0 : a->sec >> 2, 8);
+        m_bits(i < 0 ? 0 : (a->x >> 7) + 128, 8); m_bits(i < 0 ? 0 : (a->z >> 7) + 128, 8);
     }
+    for(int i = 0; i < M_OVERS; i++) { m_bits(m_over[i].spot, 5); m_bits((m_over[i].over + 125) / 250, 5); m_bits((m_over[i].disc + 125) / 250, 5); m_bits((m_over[i].step + 125) / 250, 5); }
     if(m_nbit) m_bits(0, 31 - m_nbit);
     for(int i = 0; i < m_len; i++) sum = (sum * 37 + m_code[i]) % 46649;
     m_put(sum, 3);
@@ -1108,7 +1131,7 @@ extern int cx_by_stage(int);
 static int m_next(int *city, int *stage) {
     if(bench == 1) {
         bench = 2; m_now = -1; m_state = 1; m_t0 = now_us(); m_ram = m_vram = m_cards = m_blocks = m_packs = 0;
-        memset(m_got, 0, sizeof(m_got)); memset(m_leg, 0, sizeof(m_leg)); memset(t_got, 0, sizeof(t_got)); memset(t_at, 0, sizeof(t_at)); m_vbuf = m_opb = 0; ov_switch(0);
+        memset(m_got, 0, sizeof(m_got)); memset(m_leg, 0, sizeof(m_leg)); memset(t_got, 0, sizeof(t_got)); memset(t_at, 0, sizeof(t_at)); m_vbuf = m_opb = 0; memset(m_over, 0, sizeof(m_over)); ov_switch(0);
         for(int p = 0; p < MAPLE_PORT_COUNT; p++) for(int u = 0; u < MAPLE_UNIT_COUNT; u++) {
             maple_device_t *d = maple_enum_dev(p, u);
             if(!d) continue;
@@ -1124,6 +1147,7 @@ static int m_next(int *city, int *stage) {
         diag_test = bench = meas = 0; m_secs = (int)((now_us() - m_t0) / 1000000);
         for(int i = 0; i < M_SPOTS; i++) if(m_got[i].n) printf("MEAS spot %d cpu %d max %d gpu %d max %d late %d of %d\n", i, (int)(m_got[i].cpu / m_got[i].n), m_got[i].cpumax, (int)(m_got[i].gpu / m_got[i].n), m_got[i].gpumax, m_got[i].late, m_got[i].n);
         for(int i = 0; i < M_TRIES; i++) for(int v = 0; v < T_COUNT; v++) { const try_t *t = &t_got[i][v]; if(t->n) printf("MEAS try %d place %d way %d: %d pictures gpu %d errors %d %d %d %d %d %d false %d\n", i, t_at[i], v, t->n, t->gpu / t->n, t->err[0], t->err[1], t->err[2], t->err[3], t->err[4], t->err[5], t->gone); }
+        for(int i = 0; i < M_OVERS; i++) printf("MEAS over spot %d by %d disc %d step %d\n", m_over[i].spot - 1, m_over[i].over, m_over[i].disc, m_over[i].step);
         printf("MEAS vertex buffer %d of %d, spare tile lists %d\n", m_vbuf, (int)(PVR_GET(PVR_TA_VERTBUF_END) - PVR_GET(PVR_TA_VERTBUF_START)), m_opb);
         m_collect();
         if(has_opt('x')) { fflush(stdout); for(int i = 0; ser_out != ser_in && i < 10000000; i++) drain(); exit(0); }      /* the model of tools/hw has what it needs */

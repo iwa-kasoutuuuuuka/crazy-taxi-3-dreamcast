@@ -42,7 +42,8 @@ enum { DIAG_NO_OP = 1, DIAG_NO_PT = 2, DIAG_NO_TR = 4, DIAG_ORDER = 8, DIAG_CLIP
 #define diag_var 0
 #endif
 #define diag_test_step(at) ((void)(at), 0)
-#define diag_test_frame(us) ((void)0)
+#define diag_test_frame(us, step) ((void)0)
+#define diag_test_disc(when) ((void)0)
 #define diag_note(s, buf, stride) 0
 static int diag_driving __attribute__((unused));
 #else
@@ -69,10 +70,12 @@ extern int diag_test;                           /* 1 = the measuring run drives:
 extern const float *diag_hold;                   /* set by diag_test_step: the car hangs still in a recorded picture (M_HOLD of measure_data.h); NULL = it drives */
 extern int diag_clock;                          /* with diag_hold: the clock of the scenery (fire, water), one step on in every picture, from the recorded moment */
 int  diag_test_step(const float **at);          /* before every step of it: 1 = put the car on at[0..2], looking along at[3], at[4]; 2 = the step after that; 0 = full throttle; -1 = wait for the start of the round */
-void diag_test_frame(uint32_t us);              /* after every picture of it: what it cost the processor, without waiting */
+void diag_test_frame(uint32_t us, uint32_t step);       /* after every picture of it: what it cost the processor, without waiting; its game step */
+void diag_test_disc(int when);                  /* 0 = a picture begins, 1 and 2 = before and after its wait for the graphics chip: what the disc thread took */
 int  diag_note(const char *s, uint16_t *buf, int stride);       /* note_text(): 1 = one of its own lines, drawn into buf */
 extern uint32_t diag_wait_us;
-static inline void diag_thread(kthread_t *t, const char *name) { if(t) thd_set_label(t, name); }        /* for the list on the crash screen */
+extern kthread_t *diag_disc_thd;
+static inline void diag_thread(kthread_t *t, const char *name) { if(t) { thd_set_label(t, name); diag_disc_thd = t; } }        /* for the list on the crash screen */
 static inline void diag_waited(uint32_t us) { diag_wait_us += us; }     /* time spent waiting for the graphics chip */
 #endif
 #endif

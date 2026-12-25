@@ -11,6 +11,7 @@ STUB = r"""
 #include <string.h>
 #define CT3_HOST
 #include "diag.h"
+#undef diag_test_disc
 #include "measure_data.h"
 #include "qr.h"
 #define DIAG_PLACES 4
@@ -35,10 +36,11 @@ int main(int c, char **v) {
     if(full) for(int i = 0; i < 6; i++) pvr_kind[i] = 2000000000;
     for(int i = 0; i < DIAG_PLACES; i++) { sums[i].frames = 3000 * i; sums[i].slow = i; }
     pvr_at[0] = (pvr_at_t){ "menu", 0, 0, 5, 12, 13, 2, 0, 0 }; pvr_at[1] = (pvr_at_t){ "drive", 'x' | '2' << 8 | 'd' << 16, 0, 18, 40, 41, 2, -3200, 6400 }; pvr_at[2] = (pvr_at_t){ "demo", 'l' | 'v' << 8, 4, 40, 1200, 1210, 9, 16000, -16000 };
+    for(int s = 0; s < 3; s++) { for(int i = 0; i < 90; i++) { ov_one[i].cpu = 12000 + s * 100; ov_one[i].disc = 100; ov_one[i].step = 2000; } if(s) { ov_one[89 * (s - 1)].cpu += 2000 * s + 90; ov_one[89 * (s - 1)].disc = 1500 * s; ov_one[89 * (s - 1)].step = 2500; } m_got[s].cpu = 90 * (12000 + s * 100); m_overs(s, 90); }
     m_collect(); fprintf(stderr, "%d letters, %d squares\n", m_len, qr_make(m_code, m_len, 13)); return 0;
 }
 """
-c = STUB + part("#define PVR_AT 12", "static int played;") + part("#define T_STEPS", "static int t_at[M_TRIES]") + "static int t_at[M_TRIES], m_vbuf, m_opb;\n" + part("static int pvr_nth(int k)", "/* ----") + part("/* Bits, packed:", "static void m_page(void)") + MAIN
+c = STUB + "typedef struct { struct { uint64_t total; } cpu_time; } kthread_t;\n#define irq_disable_scoped()\n" + part("#define PVR_AT 12", "static int played;") + part("#define T_STEPS", "static int t_at[M_TRIES]") + "static int t_at[M_TRIES], m_vbuf, m_opb;\n" + part("static int pvr_nth(int k)", "/* ----") + "#define M_STEPS 110\n#define M_SETTLE 20\n" + part("#define M_OVERS", "/* After the places of some") + part("/* Bits, packed:", "static void m_page(void)") + MAIN
 def old_table(rev):                          # a worktree made by git for Windows is known only to that one
     w = subprocess.run(["wslpath", "-w", ROOT], capture_output=True, text=True).stdout.strip()
     for g in (["git.exe", "-C", w], ["git", "-c", "safe.directory=*", "-C", ROOT]):
@@ -60,7 +62,8 @@ with tempfile.TemporaryDirectory() as d:
     tested, ident, legs, _ = M.table(); a = M.decode(out["0"], legs, tested)
     assert a["id"] == ident and [s[4] - 1 for l in a["spots"] for s in l] == [i % 4 for i in range(sum(l[1] for l in legs))]
     assert a["pvr"] == [63, 0, 0, 0, 0, 0] and a["false"] == 6016 and a["left"] == 11 and a["us"] == 7 and a["real3"] == [0, 1, 0, 77] and a["vbuf"] == 880 << 10 and a["opb"] == 43 << 10
-    assert a["at"] == [(0, 5, 0, 5, 12, 0, 0), (4, 2, 2, 40, 1023, 16000, -16000), (0, 1, 19, 18, 40, -3200, 6400)], a["at"]
+    assert a["at"] == [(0, 5, 0, 5, 12, 0, 0), (4, 2, 2, 40, 1020, 16000, -16000), (0, 1, 19, 18, 40, -3200, 6400)], a["at"]
+    assert a["over"] == [[3, 4, 3, 2.5], [2, 2, 1.5, 2.5]], a["over"]
     assert [p[1:] for p in a["play"]] == [(0, 0), (2944, 1), (5888, 2), (8960, 3)], a["play"]
     assert all(w[2][1] == 0 and .4 < w[0][1] < .5 and w[0][0] == 109 for _, _, w in a["tries"])
     names = re.findall(r'"([^"]*)"', part("static const char *const ERR_STAGE[]", ";")); assert len(names) == len(M.STAGE)

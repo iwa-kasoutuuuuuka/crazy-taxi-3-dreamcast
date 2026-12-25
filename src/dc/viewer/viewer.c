@@ -2034,7 +2034,7 @@ static void watch_pvr(void) { for(int c = ASIC_EVT_PVR_ISP_OUTOFMEM; c <= ASIC_E
 static void watch_pvr(void) { }
 #endif
 static uint32_t waited_us;                              /* the last wait_pvr() */
-static void wait_pvr(void) { uint64_t t = timer_us_gettime64(); for(int i = 0; i < 50 && pvr_wait_ready() < 0; i++) pvr_late++; diag_waited(waited_us = (uint32_t)(timer_us_gettime64() - t)); }    /* never start a scene on top of an unfinished one */
+static void wait_pvr(void) { if(diag_test) diag_test_disc(1); uint64_t t = timer_us_gettime64(); for(int i = 0; i < 50 && pvr_wait_ready() < 0; i++) pvr_late++; diag_waited(waited_us = (uint32_t)(timer_us_gettime64() - t)); if(diag_test) diag_test_disc(2); }    /* never start a scene on top of an unfinished one */
 #ifndef _arch_dreamcast
 #define pvr_wait_render_done() ((void)0)                /* PC */
 #endif
@@ -3389,7 +3389,7 @@ load_failed:
         float dt = (now - last) * 1e-6f;
         uint32_t press = 0;
         cont_state_t in = { 0 };
-        last = now;
+        last = now; if(diag_test) diag_test_disc(0);
         if(dt > 0.1f) dt = 0.1f;
         {   /* the clock is read at varying places of a picture: 14 ms, then 19 ms. Taken as they are, one picture gets no step and the next one two. Whole steps, the rest is kept: no time is lost */
             static float rest;
@@ -3709,7 +3709,7 @@ load_failed:
         cpu += timer_us_gettime64() - c0;
         {
           float b = (float)(uint32_t)(e - now - waited_us) * 0.001f;
-          if(diag_test) diag_test_frame((uint32_t)(e - now - waited_us));
+          if(diag_test) diag_test_frame((uint32_t)(e - now - waited_us), picture_step_us);
           if(picture_steps) { last_step = (float)picture_step_us * 0.001f / picture_steps; step_ms += (last_step - step_ms) * 0.2f; }
           if(picture_steps > 1) b -= (float)picture_step_us * 0.001f * (picture_steps - 1) / picture_steps;     /* a picture that makes up for a late one says nothing about the place */
           last_ms = b; if(b > 40.0f) fresh = FRESH; else if(fresh) fresh--;

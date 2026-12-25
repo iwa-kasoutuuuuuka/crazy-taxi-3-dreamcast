@@ -66,7 +66,8 @@ def old_pred():
     if not os.path.exists(DATA): return {}
     return {k: tuple(round(x * 100) for x in p[5:]) for l in table()[2] for p, k in zip(l[2], keys(l[0], l[2]))}
 ERRS = 3                                    # M_ERRS of diag.c
-def letters(L, S, T): return 8 + (324 + 31 * L + 44 * S + 95 * T + 18 + 40 + 80 + 52 * ERRS + 30) // 31 * 6       # of the code: legs, places, legs with tries. 483 fit into version 13
+OVERS = 3                                   # M_OVERS
+def letters(L, S, T): return 8 + (324 + 31 * L + 44 * S + 95 * T + 18 + 40 + 80 + 46 * ERRS + 20 * OVERS + 30) // 31 * 6       # of the code: legs, places, legs with tries. 483 fit into version 13
 def make():
     n = letters(len(LEGS), sum(len(l[4]) for l in LEGS), len(TESTED)); assert n <= 483, "%d letters: too many places for one QR code of version 13" % n; print(n, "letters in the QR code, 483 fit")
     from PIL import Image, ImageDraw, ImageFont
@@ -140,8 +141,9 @@ def decode3(t, legs, tested):
         d["false"], d["left"], d["us"] = fl(), g(8), g(8); k = [g(1) for _ in range(4)] + [g(8)]; d["real3"] = k[1:] if k[0] else None
         d["play"] = [(n, fl(), fl()) for n in ("AC", "LV", "SA", "クレイジーX")]; d["at"] = []
         for _ in range(ERRS):
-            k = [g(3), g(4), g(5), fl(), g(10), g(10), g(10)]
-            if k[0]: d["at"].append((k[0] - 1, k[1], k[2], k[3], k[4], (k[5] - 512) * 32, (k[6] - 512) * 32))
+            k = [g(3), g(4), g(5), fl(), g(8) * 4, g(8), g(8)]
+            if k[0]: d["at"].append((k[0] - 1, k[1], k[2], k[3], k[4], (k[5] - 128) * 128, (k[6] - 128) * 128))
+        d["over"] = [k for k in ([g(5), g(5) / 4, g(5) / 4, g(5) / 4] for _ in range(OVERS)) if k[0]]
         tested = []
     for i in tested:
         k, a, b = g(3), g(3), g(3); d["tries"].append((i, k, a, b, [(g(8) - 1, RATE(g(5)), RATE(g(5)), RATE(g(5))) for _ in WAYS]))
@@ -171,7 +173,7 @@ def errors6(d, legs):
     if d["real3"]: p("- **説明できない 0203**、初めの1回: %sの 4 MB、置き場を替えた%s、前の絵の表は%s、表の初めから %d KB" % ("下" if d["real3"][0] else "上", "直後" if d["real3"][1] else "直後ではない", "一杯だった" if d["real3"][2] else "一杯ではない", d["real3"][3]))
     if d["at"]:
         p("\n| 本物のエラーが出た所(初めの1回の所、続けて多い順) | 種類 | 回数 | 初めの時刻(電源から) | 位置 x、z |\n|---|---|---|---|---|")
-        for k, st, pl, n, sec, x, z in d["at"]: p("| %s%s | %s | %s | %s | %s |" % (STAGE[st] if st < len(STAGE) else "?", place(pl), PVR[k], about(n), "1023 秒以後" if sec == 1023 else "%d 秒" % sec, "%d、%d" % (x, z) if pl else "-"))
+        for k, st, pl, n, sec, x, z in d["at"]: p("| %s%s | %s | %s | %s | %s |" % (STAGE[st] if st < len(STAGE) else "?", place(pl), PVR[k], about(n), "1020 秒以後" if sec == 1020 else "約 %d 秒" % sec, "%d、%d" % (x, z) if pl else "-"))
         rest = real - sum(a[3] for a in d["at"])
         if rest > real * .05: p("\nこの表に無い所で、ほかに約 %d 回。" % rest)
     V = [("%s %d" % (l[0], i + 1), q) for l, r in zip(legs, d["rate"]) for i, q in enumerate(r) if q]
@@ -180,6 +182,10 @@ def errors6(d, legs):
     for leg, k, T in d["tries"]:
         for n, w in zip(WAYS6, T): p("| %s %d %s | " % (legs[leg][0], k + 1, n) + ("試していない ||||" if w[0] < 0 else "%.2f | %.2f | %.2f | %.1f |" % (w[1], w[2], w[3], w[0] / 10)))
     p("\n- 一番多く使った量: 頂点バッファ %d KB、タイルの表の予備 %d KB(予備は 150 KB)" % (d["vbuf"] >> 10, d["opb"] >> 10))
+    if d["over"]:
+        name = ["%s %d" % (l[0], i + 1) for l in legs for i in range(l[1])]; mean = [s[0] for l in d["spots"] for s in l]; x = lambda v: "%.2f" % v if v < 7.75 else "7.75 以上"
+        p("\n## その場所の平均から一番長く飛び出したコマ(CPU、ミリ秒、0.25 刻み)\n\n| 場所 | そのコマの CPU | 平均より長い分 | ディスクのスレッド | ゲームの計算 | ディスクで説明できない分 |\n|---|---|---|---|---|---|")
+        for s, o, di, st in d["over"]: p("| %s | %s%.2f | %s | %s | %s | %s |" % (name[s - 1], "" if o < 7.75 else "≧ ", mean[s - 1] + o, x(o), x(di), x(st), "%.2f" % max(0, o - di) if o < 7.75 and di < 7.75 else "?"))
     p("\n## 遊んだ時の遅れたコマ(電源を入れてから。計測は除く。デモも入る)\n\n| 場所 | コマ | 遅れたコマ(17.5 ms より長い) |\n|---|---|---|")
     for n, a, b in d["play"]: p("| %s | %s | %s |" % (n, about(a) if a else "-", "%s(%.2f%%)" % (about(b), 100 * b / a) if a else "-"))
 def errors(d, legs):                        # version 3: which places, which way of drawing
