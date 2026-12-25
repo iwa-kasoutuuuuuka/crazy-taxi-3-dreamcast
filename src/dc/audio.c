@@ -382,11 +382,21 @@ void aud_vox_wide(int on) {
     }
 }
 
-int aud_effects = 255, aud_voices = 255;
-static int level(const aud_bank *b, int own, int base, int vol) { return own ? clampi(vol, 0, 255) : clampi(clampi(vol, 0, 510) * (b->ram ? aud_effects : aud_voices) / 255, 0, 255) * base / 255; }
+int aud_effects = 255, aud_voices = 255, aud_drive;
+/* The balance of a drive, not the original's (docs/AUDIO.md): the song is 6 dB louder there (sound.c), so the announcer goes up with it, and what is loud and has a place goes
+   down: the loops (water, cable car) 6 dB, crashes and things run over 3 dB. Of 256, on top of the volume in the file */
+static int trim(uint32_t id) {
+    uint32_t g = id >> 16;
+    return !aud_drive ? 256 : g == 9 ? 128 : g == 2 || g == 10 ? 181 : g == 0x101 ? 512 : 256;
+}
+static int level(const aud_bank *b, int own, int base, int vol) { return own ? clampi(vol, 0, 255) : clampi(clampi(clampi(vol, 0, 510) * (b->ram ? aud_effects : aud_voices) / 255, 0, 255) * base / 255, 0, 255); }
+int aud_speaking(void) {
+    for(int i = 0; i < VOICES; i++) if(V[i].on && V[i].slot >= 0 && (V[i].group == 0x101 || (V[i].group >= 0x104 && V[i].group < 0x300))) return 1;
+    return 0;
+}
 /* The sum of all channels is limited to 16 bits. A loud sound that begins while others are loud (two customers at once, a crash while somebody speaks) begins up to 2 dB
    lower, of 256; what sounds already, the music and the engine stay as they are */
-#define FULL 300
+#define FULL (aud_drive ? 285 : 300)      /* the louder song takes its part */
 static int soft(int vol, int line) {                        /* line: a line out of a .vox. Only with one of them does the sum get so high */
     int i, sum = 0;
     for(i = 0; i < VOICES; i++) if(V[i].on && !V[i].loop && !V[i].own) { sum += V[i].vol; line |= V[i].slot >= 0; }
@@ -398,22 +408,23 @@ int aud_play(aud_bank *b, uint32_t id, int vol, int pan, int pitch, int flags) {
     voice *v = NULL, *old = NULL;
     uint32_t used = 0, i;
     aica_channel_t c = {0};
-    int s = -1, irq, quiet;
+    int s = -1, irq, quiet, base;
     if(!e) return 0;
+    base = flags & AUD_OWN ? e->vol : e->vol * trim(id) >> 8;
     for(i = 0; i < VOICES; i++) {
         if(!V[i].on) { if(!v) v = &V[i]; continue; }
         if(V[i].b == b && V[i].group == id >> 16) { used++; if(!old || V[i].serial < old->serial) old = &V[i]; }
     }
     if(used >= e->voices || !v) { if(!(flags & AUD_STEAL) || !old) return 0; vstop(old); v = old; }
-    quiet = soft(level(b, flags & AUD_OWN, e->vol, vol), !b->ram);
+    quiet = soft(level(b, flags & AUD_OWN, base, vol), !b->ram);
     irq = irq_disable();                                    /* against aud_vox_load taking the slot */
     if(!b->ram && (s = slot_of(b, id)) < 0) { irq_restore(irq); return 0; }
     v->on = 1; v->slot = s; if(s >= 0) VS[s].used = ++vuse;
     irq_restore(irq);
-    v->b = b; v->own = flags & AUD_OWN; v->gen = (v->gen + 1) & 0x3FFFFF; v->loop = e->loop; v->rate = e->rate; v->base = e->vol; v->group = id >> 16; v->serial = ++serial; v->n = e->n;
+    v->b = b; v->own = flags & AUD_OWN; v->gen = (v->gen + 1) & 0x3FFFFF; v->loop = e->loop; v->rate = e->rate; v->base = base; v->group = id >> 16; v->serial = ++serial; v->n = e->n;
     c.base = b->ram ? b->ram + e->off : vram + VS[s].at;
     c.type = AICA_SM_ADPCM; c.length = e->n; c.loop = e->loop; c.loopstart = e->loop ? e->ls : 0; c.loopend = AUD_LOOPEND(e->n, 1);
-    c.freq = (e->rate * (uint32_t)clampi(pitch, 1, 4096)) >> 8; c.vol = level(b, v->own, e->vol, vol); v->soft = e->loop || v->own ? 256 : quiet; c.vol = v->vol = c.vol * v->soft >> 8; c.pan = v->pan = clampi(pan, 0, 255);
+    c.freq = (e->rate * (uint32_t)clampi(pitch, 1, 4096)) >> 8; c.vol = level(b, v->own, base, vol); v->soft = e->loop || v->own ? 256 : quiet; c.vol = v->vol = c.vol * v->soft >> 8; c.pan = v->pan = clampi(pan, 0, 255);
     v->t = timer_ms_gettime64(); v->left = (float)e->n; vend(v, c.freq);
     chcmd(v->ch, AICA_CH_CMD_START, &c);
     room_play(v, id, &c);
