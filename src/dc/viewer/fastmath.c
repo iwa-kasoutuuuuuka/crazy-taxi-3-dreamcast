@@ -16,4 +16,13 @@ float floorf(float x) {
     float t = (float)(int)x;
     return t == x ? x : t > x ? t - 1.0f : t;
 }
+/* KallistiOS starts a thread with FPSCR = 0, only the main thread has the bit DN (numbers below 1.2e-38 count as 0). Without it the first calculation with such a number is an
+ * FPU error, which cannot be switched off: the red screen (crash.c). Emulators never raise it.  -Wl,--wrap=irq_create_context, docs/HWSAFE.md */
+#include <arch/irq.h>
+void __real_irq_create_context(irq_context_t *c, uint32_t sp, uint32_t pc, const uint32_t *args, bool user);
+void __wrap_irq_create_context(irq_context_t *c, uint32_t sp, uint32_t pc, const uint32_t *args, bool user);
+void __wrap_irq_create_context(irq_context_t *c, uint32_t sp, uint32_t pc, const uint32_t *args, bool user) {
+    __real_irq_create_context(c, sp, pc, args, user);
+    c->fpscr = 0x00040000;                                      /* DN, as startup.S sets it for main() */
+}
 #endif

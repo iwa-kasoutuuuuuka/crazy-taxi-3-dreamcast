@@ -115,3 +115,9 @@
 ## やり直し方
 `build/work_hwsafe/` の `mk.sh` (差分を作る)、`build.sh` (各段階をコンパイル)、`ta.sh` と `ta_real.c` (TA の使用量の計算)、`poison.py` (試験用の細工)。作業場所は WSL の `~/dc/hwsafe`。
 2 回目は `build/work_hwsafe2/`: `mk.sh` (`edit.py` と `new/` から差分を作り直す)、`build.sh`、`image.sh` (偽の出来事入りのイメージ)、`san.sh` (境界の検査)、`align.sh` (警告とスタックの表)。作業場所は `~/dc/hwsafe2`。
+
+## 3 回目の点検 (実機でしか出ない不具合、2026-12-25)
+
+実機では動かしていない。KallistiOS 2.2.2 のソースを読んだ結果と、PC での試験。
+
+- 修正: **スレッドの FPU の設定** (`fastmath.c`、リンカーの `--wrap=irq_create_context`)。KallistiOS はスレッドを `FPSCR = 0` で始め、`main()` だけ DN ビットを立てる。DN がないと、1.2e-38 より小さい数 (非正規化数) を計算に使った時に FPU の例外が起き、これは止められないので `crash.c` の赤い画面になる。エミュレーターでは起きない。今のスレッドの計算にそのような数が来る場所は見つかっていないので、予防。
