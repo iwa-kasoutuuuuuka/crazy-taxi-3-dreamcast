@@ -679,7 +679,7 @@ static int stream(void) {
     if(best < 0 || io_chunk >= 0) return pending;
     int holes = 0;
     while(resident + dir[best].size > RAM_BUDGET || !(slot[best].data = memalign(32, dir[best].size))) {
-        if(resident + dir[best].size <= RAM_BUDGET && !holes++ && make_hole(dir[best].size, bd)) continue;
+        if(resident + dir[best].size <= RAM_BUDGET && !holes++ && ((bd < far_dist && make_hole(dir[best].size, far_dist)) || make_hole(dir[best].size, bd))) continue;     /* first of what is not drawn */
         int v = -1;
         float vd = bd;
         for(uint32_t i = 0; i < hd.chunk_count; i++)
@@ -3449,7 +3449,7 @@ load_failed:
                 goto new_round;
             }
             if(q == PAUSE_RETRY) { clr_on = 0; record_stop(); start_game(seg = 0, cam); drive_song(ci); acc = 0; record_start(); last = timer_us_gettime64(); }
-            if(q == PAUSE_AGAIN && rp) { RpyCar c; rpySeek(rp, rp->first, &c); rp_first = 1; rp_chosen = 0; acc = 0; rp_step0 = steps;
+            if(q == PAUSE_AGAIN && rp) { RpyCar c; rpySeek(rp, rp->first, &c); if(rp_file) replay_car(c.car); rp_first = 1; rp_chosen = 0; acc = 0; rp_step0 = steps; last = timer_us_gettime64();
                 have_game = rp_game; start_game(seg = 0, cam); have_replay_game = have_game && (cx_now < 0 || cx_fares()); replay_state = 0; have_game = 0; if(tape_loaded()) tape_hud(); }      /* 0x7B6D0, 0x24840: cars, people and random numbers as the first time */
             if(q == PAUSE_EXIT || q == PAUSE_MENU || q == PAUSE_RETRY || q == PAUSE_AGAIN) { paused = 0; note_text(""); }
             press &= pz.replay == 2 ? 0 : CONT_X;       /* the rest was for the menu */
