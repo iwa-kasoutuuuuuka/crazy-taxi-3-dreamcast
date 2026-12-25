@@ -1,0 +1,14 @@
+# FILE:NAME of static variables that are meant to go on from round to round. Before the first step of a round they get the value they had in the first one, so that what is left over shows
+fx:seed          the random numbers of smoke and sparks
+fx:puff_a        turn of the next puff of smoke
+drive:spin       turn of the wheels
+viewer:wheel     the steering wheel as the player holds it
+fx:clock60       only its remainder counts: which of two steps a puff comes in
+fx:gpu_ms        time of the graphics chip in the last pictures, and what it leaves for smoke
+fx:hop_room
+fx:wake_room
+viewer:dice      the bus passengers' roll (the original's rand(), never set again either)
+citydraw:cd_focal the normal angle of view, 415.692 at first and 240 / tan(30 degrees) = the same but for its last digits afterwards
+citydraw:MARGIN_X
+citydraw:MARGIN_Y
+ui:seed          which way the coins of a paid fare fly (rand() too)

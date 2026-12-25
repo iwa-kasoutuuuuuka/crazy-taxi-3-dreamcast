@@ -31,6 +31,9 @@ static double clk, clk_max = 4000; static int frame, bad_v, over, checks, nframe
 static FILE *trace, *f_step, *f_ev;
 static double t0; static double fps_n, jitter, in_t, vb; static int in_v; static int gsteps, step_max, rnd_us, sshots[256], nsshots;      /* fps=: host_steps.h */
 static void finish(int code);
+#ifdef AGAIN
+static void ag_picture(void);
+#endif
 static void where(void) { void *p[14]; int n = backtrace(p, 14); fputs("  at", stdout); for(int i = 2; i < n - 3; i++) fprintf(stdout, " %lx", (long)p[i] - 1); fputc('\n', stdout); }
 #ifdef SOAK
 static int deaf, stall; static double lid_until, lid_s; static int lid_n;      /* lidread=N:S: the lid opens for S seconds in the N-th read from now on; deaf: the game hears no button, 1 = never, 2 = at the title after a round it refused, 3 = at the choice of the driver; stall: the n-th opening of a file from now on never comes back */
@@ -94,7 +97,7 @@ void *__wrap_malloc(size_t n) { return refuse(n) ? NULL : note(__real_malloc(n),
 void *__wrap_calloc(size_t a, size_t b) { return refuse(a * b) ? NULL : note(__real_calloc(a, b), a * b, __builtin_return_address(0)); }
 extern int city_give(void) __attribute__((weak));
 static int frag, frag_n;                                /* frag=N: a large block finds its room only after N parts of the city were given back */
-void *__wrap_memalign(size_t a, size_t n) { if(frag && n >= 100000 && city_give) for(int k = 0; k < frag && city_give(); k++) frag_n++;
+void *__wrap_memalign(size_t a, size_t n) { if(frag && n >= 64000 && city_give) for(int k = 0; k < frag && city_give(); k++) frag_n++;
     return refuse(n) ? NULL : note(__real_memalign(a, n), n, __builtin_return_address(0)); }
 void __wrap_free(void *p) { if(!p) return; unsigned i = slot_of(p), k = 0; while(B[i].p && B[i].p != p && k++ < NB) i = (i + 1) & (NB - 1); if(B[i].p == p) { live -= B[i].n + 8; nlive--; B[i].p = (void *)1; } __real_free(p); }
 void *__wrap_realloc(void *p, size_t n) { if(!p) return refuse(n) ? NULL : note(__real_malloc(n), n, __builtin_return_address(0)); unsigned i = slot_of(p), k = 0; while(B[i].p && B[i].p != p && k++ < NB) i = (i + 1) & (NB - 1); if(!n) { __wrap_free(p); return NULL; } size_t o = B[i].p == p ? B[i].n : 0; if(refuse(n)) return NULL; void *q = note(__real_malloc(n), n, __builtin_return_address(0)); if(q) { memcpy(q, p, o < n ? o : n); __wrap_free(p); } return q; }
@@ -259,6 +262,9 @@ void pvr_scene_finish(void) {
     fprintf(trace, "%d %zu %d %d %d %d %d %.2f %.2f %.2f\n", frame, tn, hdrs, verts, tris[0], tris[4], tris[2], p[0], p[1], p[2]);
     for(int i = 0; i < nshots; i++) if(shots[i] == frame) snprintf(want, sizeof want, "%05d", frame);
     if(fps_n > 0) { static int before; for(int i = 0; i < nsshots; i++) if(sshots[i] == gsteps && gsteps != before) snprintf(want, sizeof want, "s%05d", gsteps); before = gsteps; }
+#ifdef AGAIN
+    ag_picture();
+#endif
     if(*want) picture();
     /* how long loading takes must not change the sea and the lights: after the first picture that follows a load the clock jumps to a full 50 s */
     if(fps_n > 0) { if(gsteps == 1 && in_v < 2) {        /* the same time of day at every rate */
@@ -303,6 +309,9 @@ static void finish(int code) {
 #endif
     fclose(f); memory_file(); fclose(trace); if(f_step) { fclose(f_step); fclose(f_ev); } fflush(stdout); _exit(code);
 }
+#ifdef AGAIN
+static int ag_set(const char *);
+#endif
 static double kv(const char *s); static void in_read(const char *fn); static int in_steps, bot_set(const char *);
 static int set_machine(const char *s) {
     if(!strncmp(s, "seek=", 5)) seek_s = kv(s); else if(!strncmp(s, "rate=", 5)) rate = kv(s); else if(!strncmp(s, "ram=", 4)) ram_limit = (size_t)kv(s);
@@ -325,6 +334,9 @@ static int set_machine(const char *s) {
         else if(!strncmp(v, "ver", 3)) { for(int i = 0; i < 2; i++) if(c->on[i]) c->d[i][640 + 4] = (uint8_t)atoi(v + 3); }     /* number of the format */
         else return 0; }
     else if(!strncmp(s, "cardfile=", 9)) { snprintf(card_file, sizeof card_file, "%s", s + 9); FILE *f = fopen(card_file, "rb"); if(f) { if(fread(&C[0], sizeof C[0], 1, f) != 1) C[0] = (card_t){ .plug = 1, .freeb = 200 }; else if(fread(card_mem[0], sizeof card_mem[0], 1, f) != 1) memset(card_mem[0], 0, sizeof card_mem[0]); fclose(f); } }
+#ifdef AGAIN
+    else if(ag_set(s)) ;
+#endif
     else return bot_set(s);
     return 1;
 }
@@ -342,10 +354,14 @@ void host_notex(int number, int who) { static uint8_t seen[8][2048]; if(who > 7 
 int host_pads_lost(void) { int r = pad_gone; pad_gone = 0; return r; }      /* pads.c: once, when the pad used last does not answer any more */
 cont_state_t *host_pad(int p) { static cont_state_t none; if(!p) { script(); if(deaf == 1 || (deaf == 2 && back_k) || (deaf == 3 && screen_now == 3)) return &none; if(host_unlock) { prog_unlock_all(); host_unlock = 0; } } if(idle_pad && p == idle_pad) return &none; return p < npad ? &pad[p] : NULL; }
 #else
+#ifdef AGAIN
+cont_state_t *host_pad(int p) { static cont_state_t s; if(p) return NULL; script(); if(host_unlock) { prog_unlock_all(); host_unlock = 0; } if(ag_on) { s = ag_at(ag_step + 1); return &s; } return &pad[0]; }
+#else
 cont_state_t *host_pad(int p) { if(p) return NULL; if(nin) return in_now(); if(nline) script(); if(host_unlock) { prog_unlock_all(); host_unlock = 0; } return &pad[0]; }
 #endif
+#endif
 movie_stat movie_last;
-int movie_play(const char *path, const movie_opts *o) { (void)path; (void)o; return MOVIE_FAILED; }     /* tested on its own: tools/dc/movie_test.sh */
+int movie_play(const char *path, const movie_opts *o) { (void)path; if(frag && o && o->take) { void *p = o->take(318432); if(p) o->give(p); } return MOVIE_FAILED; }     /* tested on its own: tools/dc/movie_test.sh. frag: only its memory */
 
 int main(int c, char **v) {
     if(c < 4) return 2;

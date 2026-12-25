@@ -13,24 +13,25 @@ class Pvs(cp.PVS):
             yield k
             if s.lev[k][2]>>31: break
             k+=1
-def write(old,M,pk,dst):
-    """the same squares and levels, other meshes"""
-    P=[]; bits=bytearray(); first=[]
+def write(old,M,pk,dst,exact=False):
+    """the same squares and levels, other meshes.  At most 254 patterns per chunk, so some lists show more than asked; exact = exactly these: a chunk may have more than 254 patterns, then the file is a CTV2 and 255 stands before a number of two bytes (pvs.c)"""
+    P=[]; bits=bytearray(); first=[]; wide=0
     for c in range(pk.n):
         a,b=pk.mfirst[c],pk.mfirst[c+1]; first.append(len(bits)); w,inv,n=np.unique(M[:,a:b],axis=0,return_inverse=True,return_counts=True); inv=inv.ravel(); part=np.nonzero(w.any(1)&~w.all(1))[0]; f=w[part]; to=np.arange(len(part))
-        if len(part)>254: to,f=cp.fewer(w[part],n[part],pk.mv[a:b])
+        if not exact and len(part)>254: to,f=cp.fewer(w[part],n[part],pk.mv[a:b])
+        if exact: wide|=len(part)>254; o=np.argsort(-n[part],kind="stable"); f=f[o]; to[o]=np.arange(len(part)); assert len(part)<65535          # the ones used most get the short numbers
         no=np.full(len(w),-1); no[w.all(1)]=0; no[part]=to+1; P.append(no[inv])                  # -1 nothing, 0 everything, else pattern
         for x in f: bits+=np.packbits(x,bitorder="little").tobytes()
     first.append(len(bits)); P=np.array(P); lists=bytearray(); at={}; lev=bytearray()
     for k,(lo,hi,l) in enumerate(old.lev):
         b=bytearray(); was=0
         for c in np.nonzero(P[:,k]>=0)[0]:
-            c=int(c); d=c-was; b+=bytes([127])*(d//127); d%=127; p=int(P[c,k]); b+=bytes([d,p]) if p else bytes([d|128]); was=c
+            c=int(c); d=c-was; b+=bytes([127])*(d//127); d%=127; p=int(P[c,k]); b+=bytes([d|128]) if not p else bytes([d,p]) if p<255 else bytes([d,255,p&255,p>>8]); was=c
         d=pk.n-was; b+=bytes([127])*(d//127)+bytes([d%127]); b=bytes(b)
         if b not in at: at[b]=len(lists); lists+=b
         lev+=struct.pack("<2hI",lo,hi,at[b]|l&0x80000000)
     g=old.g.astype("<u2").tobytes(); g+=bytes(-len(g)%4); size=44+len(g)+len(lev)+4*len(first)+len(bits)+len(lists)
-    open(dst,"wb").write(struct.pack("<4s5If4i",b"CTVS",pk.n,size,len(old.lev),len(bits),len(lists),old.S,old.x0,old.z0,old.nx,old.nz)+g+lev+struct.pack("<%dI"%len(first),*first)+bits+lists); print("table",size,"bytes")
+    open(dst,"wb").write(struct.pack("<4s5If4i",b"CTV2" if wide else b"CTVS",pk.n,size,len(old.lev),len(bits),len(lists),old.S,old.x0,old.z0,old.nx,old.nz)+g+lev+struct.pack("<%dI"%len(first),*first)+bits+lists); print("table",size,"bytes")
     new=Pvs(dst,pk)
     for k in range(len(M)): assert not (M[k]&~new.meshes(new.lev[k][2]&0x7fffffff)).any()
 def run(city,src,dst,places=400,seed=0,edge=0,batch=100):

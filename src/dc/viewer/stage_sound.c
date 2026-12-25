@@ -6,6 +6,7 @@
 #include "sound.h"
 #include "carsound.h"
 #include "stage_sound.h"
+#include "readahead.h"
 #define ST(s) (1u << (s))
 #define BANK_STAGES (ST(1) | ST(2) | ST(3) | ST(4) | ST(6) | ST(7) | ST(10) | ST(17))
 #define CROWD_STAGES (ST(1) | ST(2) | ST(4) | ST(5) | ST(7))       /* 69F3A */
@@ -25,14 +26,16 @@ static int live;                                            /* a stage is runnin
 
 static int rd_disc(void *u, uint32_t off, void *dst, uint32_t len) { file_t f = *(file_t *)u; return !(fs_seek(f, off, SEEK_SET) == (off_t)off && fs_read(f, dst, len) == (ssize_t)len); }
 static int rd_ram(void *u, uint32_t off, void *dst, uint32_t len) { const file *f = u; if(off > f->n || len > f->n - off) return -1; memcpy(dst, f->p + off, len); return 0; }
-static void drop(file *f) { free(f->p); f->p = NULL; f->n = 0; }
+static void drop(file *f) { if(f->p && !ra_lend(f->p)) free(f->p); f->p = NULL; f->n = 0; }
 static void take(file *f, const char *fn) {
     file_t h;
     if(f->p) return;
     if((h = fs_open(fn, O_RDONLY)) != FILEHND_INVALID) {
         size_t n = fs_total(h);
-        uint8_t *p = memalign(32, n);
-        if(p && fs_read(h, p, n) == (ssize_t)n) { f->n = n; __asm__ volatile("" ::: "memory"); f->p = p; } else free(p);      /* the cheers come while the stage runs: not to be seen half read */
+        uint8_t *p = ra_spare(n, 0);
+        if(!p) p = ra_claim(n);                                 /* the place for the large files of a city: a course of its own needs little of it */
+        if(!p) p = memalign(32, n);
+        if(p && fs_read(h, p, n) == (ssize_t)n) { f->n = n; __asm__ volatile("" ::: "memory"); f->p = p; } else if(p && !ra_lend(p)) free(p);      /* the cheers come while the stage runs: not to be seen half read */
         fs_close(h);
     }
     if(!f->p) printf("CT3DC: no %s\n", fn);

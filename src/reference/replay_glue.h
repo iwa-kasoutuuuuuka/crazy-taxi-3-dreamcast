@@ -10,11 +10,22 @@ static void rgSweep(void *u, float p[3], float d[3], float radius, int bounce) {
     sweep(&w, &a, &b, radius); memcpy(p, &a, 12); memcpy(d, &b, 12);
 }
 static int rgCast(void *u, const float p[3], const float d[3], float *t) { (void)u; return cast(&W, V(p[0], p[1], p[2]), V(d[0], d[1], d[2]), 0, t) != -1; }
-static int rgPath(void *u, const float p[3], float o[3]) {   /* 元の 0x4F120 は路線の組を選ぶ。ここでは復帰地点と同じ全部の点から選ぶ */
-    int i, k = nearSpot(V(p[0], p[1], p[2])); (void)u;
-    if (k < 0) return 0;
-    for (i = 0; i < 3; i++) o[i] = spot[k*3+i];
-    return 1;
+static float nearSpot2(int first, int n, float q[3]) {       /* 2つ目の組から一番近い点を q に入れ、距離の2乗を返す */
+    float best = FMAX; int i, k = -1;
+    for (i = first; i < first + n; i++) { Vec3 e = sub(V(q[0], q[1], q[2]), V(spot2[i*3], spot2[i*3+1], spot2[i*3+2])); float d = dot(e, e); if (d < best) { best = d; k = i; } }
+    if (k >= 0) for (i = 0; i < 3; i++) q[i] = spot2[k*3+i];
+    return best;
+}
+/* 0x4F120: 街の道(復帰地点と同じ組)と2つ目の組(AC 0x1C、LV 0x1D、SA 0x1E。海の底や脇道)の近い方。同じ距離なら街の道。
+ * SA で地面の属性(0x21C6D8 = 最初に地面へ着いた車輪)が 0x11..0x15 なら 0x35 を先に見て、0x1E はその点から測る(元のとおり) */
+static int rgPath(void *u, const float p[3], float o[3]) {
+    int i, k = nearSpot(V(p[0], p[1], p[2])), a = -1; float q[3], best = FMAX; (void)u; memcpy(q, p, 12);
+    for (i = 0; i < 4 && a == -1; i++) a = C.w[i].attr;
+    if (nSpot2[0] && a >= 0x11 && a <= 0x15) best = nearSpot2(0, nSpot2[0], q);
+    if (nSpot2[1]) { float r[3], d; memcpy(r, q, 12); d = nearSpot2(nSpot2[0], nSpot2[1], r); if (d < best) { best = d; memcpy(q, r, 12); } }
+    if (k >= 0) { Vec3 e = sub(V(p[0], p[1], p[2]), V(spot[k*3], spot[k*3+1], spot[k*3+2])); if (dot(e, e) <= best) { for (i = 0; i < 3; i++) o[i] = spot[k*3+i]; return 1; } }
+    if (best == FMAX) return 0;
+    memcpy(o, q, 12); return 1;
 }
 static const RpyWorld rpyWorld = { NULL, rgGround, rgSweep, rgCast, rgPath };
 /* 今の自車を記録用の形にする。drive_step の直後に呼ぶ。aux は呼ぶ側が入れる */

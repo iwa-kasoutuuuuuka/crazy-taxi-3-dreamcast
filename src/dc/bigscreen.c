@@ -94,6 +94,8 @@ static void load(void) {
     dirty = 0;
 }
 
+void *(*bigscreen_room)(size_t n); void (*bigscreen_free)(void *p);
+static void drop(void) { if(film && bigscreen_free) bigscreen_free(film); else free(film); film = NULL; }
 int bigscreen_open(const char *path, int city, uint32_t *tcw, void *vram, uint32_t bytes) {
     hdr h;
     uint32_t n = 0;
@@ -110,9 +112,9 @@ int bigscreen_open(const char *path, int city, uint32_t *tcw, void *vram, uint32
     }
     free(sec);
     uint32_t some = (h.vo + n < BIGSCREEN_FIRST ? h.vo + n : BIGSCREEN_FIRST) - h.vo;
-    if(ok && (ok = h.vo < BIGSCREEN_FIRST && (film = memalign(32, (n + 31) & ~31u)) != NULL)) ok = fs_seek(f, h.vo, SEEK_SET) == (off_t)h.vo && fs_read(f, film, some) == (ssize_t)some && check(film, some, 1);
+    if(ok && (ok = h.vo < BIGSCREEN_FIRST && (film = bigscreen_room ? bigscreen_room((n + 31) & ~31u) : memalign(32, (n + 31) & ~31u)) != NULL)) ok = fs_seek(f, h.vo, SEEK_SET) == (off_t)h.vo && fs_read(f, film, some) == (ssize_t)some && check(film, some, 1);
     fs_close(f);
-    if(!ok) { printf("CT3DC: cannot use %s\n", path); free(film); film = NULL; return 0; }
+    if(!ok) { printf("CT3DC: cannot use %s\n", path); drop(); return 0; }
     memset(&bigscreen_st, 0, sizeof(bigscreen_st)); bigscreen_st.ram = n;
     frames = h.frames; next = at = 0; where = city; tex = vram; due = 0; rate = (float)h.fn / ((float)h.fd * 60.0f);
     decode(); load();
@@ -137,7 +139,7 @@ int bigscreen_more(int go) {
     if(have >= whole) { fs_close(film_fd); film_fd = FILEHND_INVALID; }
     return 1;
 }
-void bigscreen_close(void) { if(film_fd != FILEHND_INVALID) { fs_close(film_fd); film_fd = FILEHND_INVALID; } free(film); film = NULL; have = whole = 0; dirty = bad = 0; }
+void bigscreen_close(void) { if(film_fd != FILEHND_INVALID) { fs_close(film_fd); film_fd = FILEHND_INVALID; } drop(); have = whole = 0; dirty = bad = 0; }
 
 void bigscreen_frame(const float eye[3], const float fwd[3], int steps) {
     uint64_t t;

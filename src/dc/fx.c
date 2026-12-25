@@ -132,7 +132,9 @@ void fx_gpu(float ms) {
 }
 void fx_quality(int q) { level = q < 0 ? 0 : q > 2 ? 2 : q; }
 
+static struct { float at[3], a, w, h; int tile; } cloud[2];                 /* 99070, 98FB0, 98EC0 */
 void fx_reset(void) {
+    cloud[0].a = cloud[1].a = 0;
     npart = nspark = nskid = started = dash_t = hop_t = prev_dash = prev_hop = prev_dive = fx_live = fx_live_max = 0;
     memset(track, 0, sizeof track); memset(burst, 0, sizeof burst); memset(puff_t, 0, sizeof puff_t); memset(puff_n, 0, sizeof puff_n);
     nair = air_t = air_gap = nwake = hop_fire = under_t = 0; out_t = 12; was_y = 1e9f; wake_up = 1; memset(wake_t, 0, sizeof wake_t);
@@ -951,7 +953,6 @@ static void draw_plume(int i) {                                           /* til
     quad(fire ? H_ADD : H_ALPHA, p, fire ? FX_T_FLAME + (t >> 1) % 3 : FX_T_SMOKE + plume[i].tile, plume[i].c, plume[i].c, fire ? 1.0f : .97f - .002f * (float)i);
 }
 
-static struct { float at[3], a, w, h; int tile; } cloud[2];                 /* 99070, 98FB0, 98EC0 */
 void fx_dust(const float pos[3], const float vel[3]) {
     float p[3] = { pos[0], pos[1] - 2.0f, pos[2] };
     if(rnd() < .75f) emit(K_SMOKE, smoke_tile(), p, vel, (rnd() + 1.0f) * 1.35f, 30, 0xcc994c)->wheel = 1;

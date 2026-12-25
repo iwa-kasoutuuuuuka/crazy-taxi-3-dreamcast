@@ -28,7 +28,11 @@ int host_printf(const char *f, ...) {
 
 /* ---------------------------------------------------------------- the player */
 static int map_go(int to, uint32_t *b), bot_set(const char *); static void say_state(const char *s); extern int host_clear, host_earn, host_see;
-static cont_state_t pad[4]; static char *line[LINES]; static int nline, pc, fresh = 1; static double t0, tmo = 400; static struct { int from, left; } loop[8]; static int nloop, press_n;
+static cont_state_t pad[4];
+#ifdef AGAIN
+static void ag_arm(const char *, int, const char *), ag_open(void); static int row_go(int, uint32_t *); static int ag_on, ag_armed, ag_step, ag_steps;
+#endif
+static char *line[LINES]; static int nline, pc, fresh = 1; static double t0, tmo = 400; static struct { int from, left; } loop[8]; static int nloop, press_n;
 static uint32_t btn(const char *s) {
     static const struct { const char *n; uint32_t b; } K[] = { { "START", CONT_START }, { "UP", CONT_DPAD_UP }, { "DOWN", CONT_DPAD_DOWN }, { "LEFT", CONT_DPAD_LEFT }, { "RIGHT", CONT_DPAD_RIGHT }, { "A", CONT_A }, { "B", CONT_B }, { "X", CONT_X }, { "Y", CONT_Y } };
     uint32_t r = 0; char t[64]; snprintf(t, 64, "%s", s);
@@ -141,6 +145,11 @@ static void script(void) {
         if(!strcmp(a[0], "shot")) { if(!press_n++) { shot_name(a[1]); return; } NEXT }
         if(!strcmp(a[0], "mem")) { mem_report(rest_); NEXT }
         if(!strcmp(a[0], "base") || !strcmp(a[0], "same")) { mark(a[0][0] == 's'); NEXT }
+#ifdef AGAIN
+        if(!strcmp(a[0], "arm")) { ag_arm(a[1], atoi(a[2]), a[3]); NEXT }
+        if(!strcmp(a[0], "row")) { if(press_n++ % 6) { pad[0].buttons = 0; if(press_n % 6) return; } int e = row_go(atoi(a[1]), &pad[0].buttons); if(!e) { if(clk - t0 > 60) { printf("SCRIPT [%.2f] line %d: the cursor does not get to %s\n", clk, pc + 1, a[1]); finish(5); } return; } pad[0].buttons = 0; NEXT }
+        if(!strcmp(a[0], "played")) { if(!ag_on || ag_step < ag_steps) { if(!ag_on && !ag_armed && clk - t0 > tmo) { printf("SCRIPT [%.2f] line %d: not played\n", clk, pc + 1); finish(5); } return; } ag_on = 0; NEXT }
+#endif
         if(!strcmp(a[0], "quit")) finish(0);
         printf("SCRIPT line %d: %s?\n", pc + 1, line[pc]); finish(5);
     }

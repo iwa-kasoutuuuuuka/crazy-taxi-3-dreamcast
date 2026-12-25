@@ -32,9 +32,10 @@ Xbox版『クレイジータクシー3 ハイローラー』のデータとプ�
 
 | フォルダー | 中身 | `track03.bin` の sha256 |
 |---|---|---|
-| `build/disc/SDカードへ_12回目/02/` | 本命 | `d945dc2907e62b81c9a1fbdfbb4202e1cc0206c1b1760b12356eb81d581eb7d6` |
-| `build/disc/SDカードへ_12回目/03/` | 同じゲームで、起動だけを速くした試験版 | `fd0659387cf26bfa19e7353ea40977c1616d5b7ab2bd002a9a1ce80e76a6389e` |
+| `build/disc/SDカードへ_12回目_決定版/02/` | 本命 | `fd6f776801cb93d7354f50d16bbe565969220e769608f3c9e1de831ebb0c5552` |
+| `build/disc/SDカードへ_12回目_決定版/03/` | 同じゲームで、起動だけを速くした試験版 | `f08e18326081a96dce12a6cb127244fafcecfcfffabf6d6d3f45ec00751fd2f2` |
 
+- **決定版**: 先に作った12回目(`SDカードへ_12回目`、目印 `console-test-12`)は、街を始め直した時などに、客の姿と声が出ない回になることがあった。GLITTER OASIS の線路の車両が読めない回もあった。客用の510KBは起動時に取って返さず、街を読む間に場所が足りない時は、先に読んだ街の一部を返して場所を作り、読み直すようにした。長く遊んだ後のリプレイで車が消えることがあったのも、同じ方法で直した。題名が暗くなる瞬間の START も効くようにした
 - **クレイジーXの「Try again?」**: A で「はい」と答えると、後退ギアのまま始まっていた。前進で始まる。画面を閉じた後のギアは、押し直すまで効かない(原作と同じ。操作の配置2種類とも)
 - **クレイジーX 2-I**: 葉のまとまりの芯を、外から見えない時に描かない。落ちる途中に遅れる絵は 4.4% → 約0.35%、最大 21.5 → 21.0 ミリ秒。走行中は最大 15.5 で、遅れない予測([GPU](GPU.md))
 - **水の中**: 水の色を部品の色へ先に掛け、空を原作と同じ霧の色だけにし、霧で見えない所(残り2%)を描かない。平均の描画は WEST COAST 14.45 → 9.30、GLITTER OASIS 13.31 → 9.45 ミリ秒、計算は 12.62 → 7.79、8.13 → 7.38 の予測。湖の地平線の水色の帯も消えた
@@ -243,8 +244,8 @@ OPTIONS の「EXTRAS」で切り替えます。最初は全部オフで、オフ
 
 | 場所 | 用途 | 大きさ | 版 |
 |---|---|---|---|
-| `build/disc/SDカードへ_12回目/02/` | **GDEMU用(本命)** | 約1.2GB(間を埋める空のデータを含む) | お渡しした中で最新。実機では未確認 |
-| `build/disc/SDカードへ_12回目/03/` | GDEMU用(試験) | 約1.2GB | `02` と同じ内容で、起動を速くした版。実機では未確認 |
+| `build/disc/SDカードへ_12回目_決定版/02/` | **GDEMU用(本命)** | 約1.2GB(間を埋める空のデータを含む) | お渡しした中で最新。実機では未確認 |
+| `build/disc/SDカードへ_12回目_決定版/03/` | GDEMU用(試験) | 約1.2GB | `02` と同じ内容で、起動を速くした版。実機では未確認 |
 | `build/disc/SDカードへ/` | 1回目 | 約280MB | **実機では起動しない**([BOOT](BOOT.md)) |
 | `build/disc/gdi/ct3dc.gdi` と `track01`〜`03` | エミュレーター用 | 約290MB | 12回目の `02` と同じ内容(2026-12-25 に作成) |
 | `build/disc/ct3cd/ct3cd.cdi` | CD-R用の予備 | 約341MB | 9回目の `02` と同じ内容(作り直していない)。Flycastで起動を確認。実機とCD-Rでは未確認 |
@@ -252,7 +253,7 @@ OPTIONS の「EXTRAS」で切り替えます。最初は全部オフで、オフ
 ## 2. GDEMUで遊ぶ
 
 1. SDカードをパソコンに入れます。
-2. `build/disc/SDカードへ_12回目/02`(最新)を、**フォルダーごと**SDカードの一番上の階層へコピーします。
+2. `build/disc/SDカードへ_12回目_決定版/02`(最新)を、**フォルダーごと**SDカードの一番上の階層へコピーします。
    - `02` がすでに使われていれば、空いている次の番号に名前を変えます。
    - `01` は通常GDEMUのメニュー用なので、変えません。
    - フォルダーの中は `disc.gdi`、`track01.bin`、`track02.raw`、`track03.bin` の4つです。名前は変えないでください。
@@ -599,7 +600,7 @@ PY=<Pythonの場所> bash tools/setup/build_cd.sh build/disc/ct3cd_new/ct3cd.cdi
 | 街の `.sky` `.prp` | `dc/convert_scenery.py`、`convert_props.py` → `small_vq.py` | |
 | `.zon` | `dc/convert_zones.py` | 街の `.pak` |
 | `lv.lit` | `look/mall_light.py`(モールの明かりの有る街と無い街の差) | `lv.pak` |
-| `ac.pvs` `lv.pvs` `sa.pvs` | `dc/convert_pvs.py ac` など(どこからも見えない部品の表。1つ15〜55分。moderngl と PC のグラフィックボードが要る。無ければ全部描く)。`lv` は続けて `gpu/split_meshes.py` で `lv.pak` と `lv.lit` も分ける(GPU.md 12、`all_data.sh` の `hidden_lv`) | 街の `.pak` `.zon` `.col` |
+| `ac.pvs` `lv.pvs` `sa.pvs` | `dc/convert_pvs.py ac` など(どこからも見えない部品の表。1つ15〜55分。moderngl と PC のグラフィックボードが要る。`lv` と `sa` は続けて `pvs_more.py` と `pvs_seen.py` で3〜5時間。無ければ全部描く)。`lv` は続けて `gpu/split_meshes.py` で `lv.pak` と `lv.lit` も分ける(GPU.md 12、`all_data.sh` の `hidden_lv`) | 街の `.pak` `.zon` `.col` |
 | `x??.cl2` `.wal` | `dc/convert_crazyx.py`(先の11面)、`dc/convert_cx2.py`(後の11面) | |
 | `x??.pak` `.sky` | `look/convert_fix.py`。`x1h` `x2b` `x2h` `x2i` は続けて `dc/thin_leaves.py` と `gpu/`([GPU.md](GPU.md) 6章) | 同じ面の `.col` |
 | `x??.prp` | `dc/convert_cxobj.py`。`x1h` は続けて `gpu/to_vq.py` | |
@@ -680,12 +681,12 @@ PY=<Pythonの場所> bash tools/setup/build_cd.sh build/disc/ct3cd_new/ct3cd.cdi
 
 | 分野 | 文書 |
 |---|---|
-| 計画と課題 | [PLAN](PLAN.md)、[ISSUES](ISSUES.md) |
+| 計画と課題 | [PLAN](PLAN.md)、[ISSUES](ISSUES.md)、[KNOWHOW](KNOWHOW.md)(移植のノウハウ) |
 | 実機テスト | [TEST_GUIDE](TEST_GUIDE.md)、[CONSOLE10](CONSOLE10.md)、[BOOT](BOOT.md)、[DIAG](DIAG.md) |
 | データの形式 | [FORMATS](FORMATS.md)、[GAMEDATA](GAMEDATA.md)、[DCPACK](DCPACK.md)、[COL2](COL2.md) |
 | 運転 | [PHYSICS](PHYSICS.md)、[HIT](HIT.md)、[CAMERA](CAMERA.md)、[TRAFFIC](TRAFFIC.md)、[RAIL](RAIL.md) |
 | 絵 | [RENDER](RENDER.md)、[LOOK](LOOK.md)、[SCENERY](SCENERY.md)、[LOOK2](LOOK2.md)、[GPU](GPU.md)、[FX](FX.md)、[PVR_NOTES](PVR_NOTES.md)、[DCSPLAT](DCSPLAT.md) |
-| 速さと実機対策 | [SPEED](SPEED.md)、[LOAD](LOAD.md)、[THREADS](THREADS.md)、[HWMODEL](HWMODEL.md)、[HARDWARE](HARDWARE.md)、[HWSAFE](HWSAFE.md) |
+| 速さと実機対策 | [SPEED](SPEED.md)、[LOAD](LOAD.md)、[THREADS](THREADS.md)、[HWMODEL](HWMODEL.md)、[HARDWARE](HARDWARE.md)、[HWSAFE](HWSAFE.md)、[MEMORY](MEMORY.md) |
 | 人と物 | [CHARS](CHARS.md)、[MOTION](MOTION.md)、[PEDS](PEDS.md)、[PASSENGER](PASSENGER.md)、[DETAIL](DETAIL.md)、[CARS12](CARS12.md) |
 | 遊びの規則 | [GAME](GAME.md)、[MODES](MODES.md)、[DEST](DEST.md)、[CRAZYX](CRAZYX.md)、[CRAZYX2](CRAZYX2.md)、[ENDING](ENDING.md)、[REPLAY](REPLAY.md)、[REPLAY2](REPLAY2.md) |
 | 画面と設定 | [UI](UI.md)、[OPTIONS](OPTIONS.md)、[MISC](MISC.md)、[SMALL](SMALL.md)、[SMALL2](SMALL2.md) |

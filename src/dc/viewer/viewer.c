@@ -348,6 +348,7 @@ static float man_t = 20.0f;
 /* the large files of a place, 0.3 to 1.4 MB each: into the room that is kept for them (readahead.c) */
 static void *big(size_t n) { void *p = ra_claim(n); return p ? p : memalign(32, (n + 31) & ~(size_t)31); }
 static void big_free(void *p) { if(!ra_lend(p)) free(p); }
+static void *screen_room(size_t n) { void *p = ra_spare(n, 0); if(!p) p = ra_claim(n); return p ? p : memalign(32, n); }       /* film of the big screens, 0.5 MB for the whole round: LV and SA leave more than that of the hall */
 static void *read_whole(const char *fn, size_t *size, int large) {
     file_t f = fs_open(fn, O_RDONLY);
     void *p = NULL;
@@ -542,7 +543,7 @@ static int load_city(const char *name) {
     file_t c = fs_open(fn, O_RDONLY);
     if(c != FILEHND_INVALID) {
         npath = fs_total(c) / 12; path = memalign(32, npath * 12 + 32);      /* on 32 bytes: read in one go, not sector by sector */
-        if(fs_read(c, path, npath * 12) != npath * 12) npath = 0;
+        if(!path || fs_read(c, path, npath * 12) != npath * 12) npath = 0;
         fs_close(c);
     }
     sprintf(fn, "/cd/%s.zon", name); coming(fn, 0, 0);
@@ -597,14 +598,17 @@ static float chunk_dist(int i) {
 #endif
 static void *city_spare;                                /* the thread that loads; NULL = nothing is given */
 static int city_gave;
+static float city_keep = -1.0f;                          /* while driving: only parts farther away than this, which are not drawn */
 int city_give(void) {
     int b = -1;
     if(!city_spare || irq_inside_int() || thd_get_current() != city_spare || !slot) return 0;
-    for(uint32_t i = 0; i < hd.chunk_count; i++) if(slot[i].state == 2 && (b < 0 || slot[i].data > slot[b].data)) b = i;
+    for(uint32_t i = 0; i < hd.chunk_count; i++) if(slot[i].state == 2 && (b < 0 || slot[i].data > slot[b].data) && chunk_dist(i) > city_keep) b = i;
     if(b < 0) return 0;
     free(slot[b].data); slot[b].data = NULL; slot[b].state = 0; resident -= dir[b].size; idle_far = -1.0f; city_gave++;
     return 1;
 }
+
+static void city_lend(void) { city_gave = 0; city_spare = thd_get_current(); }      /* until city_back() or city_spare = NULL */
 
 /* chunks next to "best" in the file that are wanted too; nothing is thrown out for them */
 static void join_reads(int best) {
@@ -622,6 +626,31 @@ static void join_reads(int best) {
         }
 }
 
+/* No piece of memory is large enough although much is free (WEST COAST: 0.8 MB in 320 pieces, the largest 68 to 97 KB, for a chunk of 117 KB).
+   The farthest ones one after another make a hole only by luck, after 33 to 71 of them: here the fewest bytes that lie side by side and are all farther away */
+static int make_hole(size_t need, float near) {
+    static uint16_t list[1024];                         /* by address */
+    int n = 0, from = -1, to = -1;
+    size_t least = ~(size_t)0;
+    for(uint32_t i = 0; i < hd.chunk_count && n < 1024; i++) {
+        if(slot[i].state != 2 || chunk_dist(i) <= near) continue;
+        int k = n++;
+        for(; k > 0 && (uintptr_t)slot[list[k - 1]].data > (uintptr_t)slot[i].data; k--) list[k] = list[k - 1];
+        list[k] = i;
+    }
+    for(int a = 0; a < n; a++) {
+        uintptr_t start = (uintptr_t)slot[list[a]].data, end = start;
+        size_t sum = 0;
+        for(int b = a; b < n && (uintptr_t)slot[list[b]].data <= end + 64; b++) {      /* 64: what memalign leaves between two */
+            end = (uintptr_t)slot[list[b]].data + dir[list[b]].size; sum += dir[list[b]].size;
+            if(end - start < need + 64) continue;
+            if(sum < least) { least = sum; from = a; to = b; }
+            break;
+        }
+    }
+    for(int k = from; from >= 0 && k <= to; k++) { int v = list[k]; free(slot[v].data); slot[v].data = NULL; slot[v].state = 0; resident -= dir[v].size; }
+    return from >= 0;
+}
 static int stream(void) {
     static int pending;
     int best = -1, busy = 0;
@@ -648,7 +677,9 @@ static int stream(void) {
     }
     if(best < 0 && !busy) { idle_x = eye[0]; idle_z = eye[2]; idle_free = room - 2.0f; idle_far = far_dist; }      /* 2: rounding */
     if(best < 0 || io_chunk >= 0) return pending;
+    int holes = 0;
     while(resident + dir[best].size > RAM_BUDGET || !(slot[best].data = memalign(32, dir[best].size))) {
+        if(resident + dir[best].size <= RAM_BUDGET && !holes++ && make_hole(dir[best].size, bd)) continue;
         int v = -1;
         float vd = bd;
         for(uint32_t i = 0; i < hd.chunk_count; i++)
@@ -673,9 +704,20 @@ static void preload(void) {
 }
 static void fill(float dist, int tries) {               /* waits until everything that near to the eye is there */
     float full = far_dist;
+    int still = 0;                                      /* tries in which nothing was read and nothing came or went: there is no memory for the rest */
     far_dist = full < dist ? full : dist;
-    for(int i = 0; i < tries && (stream() || io_chunk >= 0); i++) { do_sound(NULL, 0, 0); load_tick(); thd_sleep(5); }
+    for(int i = 0; i < tries && still < 100; i++) {
+        size_t was = resident;
+        if(!stream() && io_chunk < 0) break;
+        still = io_chunk >= 0 || resident != was ? 0 : still + 1;
+        do_sound(NULL, 0, 0); load_tick(); thd_sleep(5);
+    }
+    if(still) printf("CT3DC: no memory for all of the streets\n");
     far_dist = full;
+}
+static void city_back(float dist) {                     /* reads again what city_give() gave */
+    city_spare = NULL;
+    if(city_gave) { uint64_t t = timer_us_gettime64(); fill(dist, 2000); printf("CT3DC: %d parts of the city gave room, read again in %d ms\n", city_gave, (int)((timer_us_gettime64() - t) / 1000)); }
 }
 
 /* ---------------------------------------------------------------- drawing */
@@ -1370,6 +1412,7 @@ static void hud_events(void);
 /* ---------------------------------------------------------------- customers: figures, getting in and out, voices (docs/PASSENGER.md) */
 static RpyPlay *rp;                                     /* NULL = no replay is running */
 static void *rp_file;                                   /* NULL = the last drive */
+static int rp_game;                                     /* have_game while the replay was made ready */
 static int have_replay_game, replay_state;              /* the city's customers are known although no game runs; what the customer of the replay does (Game.cstate) */
 static Pas pas;
 static Voice vo;
@@ -1445,7 +1488,7 @@ static int pass_open(void) {                            /* a new round in a city
     static size_t nm;
     static uint32_t nv;
     aud_bank *a, *b;
-    pass_wait(); have_pass = 0;
+    pass_wait(); if(have_pass) vo_stop(&vo, 31); have_pass = 0;      /* RETRY: vo_init forgets what is still being said */
     if(!map) { map = chars_map(); nm = chars_n; }
     if(!pas_ram) pas_ram = memalign(32, PAS_RAM);
     if(!pas_vram && cx_tour()) pas_vram = pvr_mem_malloc(nv = PAS_VRAM_TOUR(cx_stage(cx_now)->city));        /* S-S: over.pak (84 KB) must still fit */
@@ -1809,7 +1852,7 @@ static void hud_view(int steps) {
         hud_landmark(at, land_got, land_buf); land_has[at] = land_got;
     }
     if(go.phase != GP_OVER && go.time > 0 && go.time < 900 && go.time % 60 == 0 && !ui_loaded(UI_SET_OVER)) ra_want("over.pak", 0, 0, RA_MENU);     /* nothing to do if the menu has left it in RAM; else the last second would wait for the disc */
-    if(go.phase == GP_OVER && (cx_now < 0 || cx.why == 1) && !ui_loaded(UI_SET_OVER) && !over_asked++) { static int said; if(!ui_load_file(UI_SET_OVER, "/cd/over.pak") && !said++) printf("CT3DC: no room for over.pak, VRAM free %lu\n", (unsigned long)pvr_mem_available()); }
+    if(go.phase == GP_OVER && (cx_now < 0 || cx.why == 1) && !ui_loaded(UI_SET_OVER) && !over_asked++) { static int said; city_lend(); city_keep = far_dist + 300.0f; if(!ui_load_file(UI_SET_OVER, "/cd/over.pak") && !said++) printf("CT3DC: no room for over.pak, VRAM free %lu\n", (unsigned long)pvr_mem_available()); city_spare = NULL; city_keep = -1.0f; }
 }
 static void read_land(void) {                           /* disc thread */
     static const char *fn[3] = { "/cd/land_ac.bin", "/cd/land_lv.bin", "/cd/land_sa.bin" };
@@ -1841,7 +1884,7 @@ static void mark_fires(void) {
 
 static void mark_game(uint32_t t60) {
     static float h[G_MAXNEAR][12];
-    static int who[G_MAXNEAR];
+    static struct { int who; float x, z; } had[G_MAXNEAR];              /* the place too: another stage or city has its own customer of this number */
     static struct { int who; uint32_t last; GMark m; } coin[G_MAXNEAR];     /* 97ca0 */
     if(!have_game) return;
     for(int i = 0; i < go.near_n; i++) {
@@ -1857,8 +1900,8 @@ static void mark_game(uint32_t t60) {
         const GNear *n = &go.near_[i];
         int s = n->idx % G_MAXNEAR;
         if(!n->ring) continue;
-        if(who[s] != n->idx + 1) {
-            who[s] = n->idx + 1;
+        if(had[s].who != n->idx + 1 || had[s].x != n->pos[0] || had[s].z != n->pos[2]) {
+            had[s].who = n->idx + 1; had[s].x = n->pos[0]; had[s].z = n->pos[2];
             for(int k = 0; k < 12; k++) { float a = k * 0.5235988f, y; h[s][k] = drive_ground(n->pos[0] + n->radius * fcos(a), n->pos[1], n->pos[2] + n->radius * fsin(a), &y) && fabsf(y - n->pos[1]) < 10.0f ? y : n->pos[1]; }
         }
         fx_ring(n->pos, n->radius, n->color, h[s]);
@@ -1894,7 +1937,7 @@ static int start_no(void) { return city_start(play.drivin, play.another); }
 #define FRESH 8                                        /* so many pictures after a cut or loading steps_now() goes by the picture before */
 static int fresh;
 static void start_car(int seg, float *cam) {
-    fresh = FRESH;
+    fresh = FRESH; man_t = 20.0f;                          /* 0x8D1D0, 0x8D8F0: the driver holds the wheel straight, whatever he did in the round before */
     float a[3] = { path[seg + 1][0] - path[seg][0], 0, path[seg + 1][2] - path[seg][2] };
     norm(a);
     drive_start(vehicle(), path[seg], a);
@@ -2280,7 +2323,8 @@ static void film_step(int cut) {                        /* every step of a demon
     if(cut) { const RpyBlock *b = rpyScene(rp); film_t = b && b->cam == RPC_PATH && film_n < 3 ? 0 : -1; if(!film_t) film_n++; }
     else if(film_t >= 0 && ++film_t == film_at[rp->city % 3][film_n - 1]) { film_now = film_n; film_t = -1; }
 }
-static void *film_ring(size_t n) { void *p = ra_spare(n, 1024 * 1024); if(!p) p = ra_claim(n); return p ? p : ra_spare(n, 0); }        /* 1.1 MB in one piece is seldom there in the middle of a drive, and malloc would first throw away all that was read ahead for the next scenes */
+#define FILM_LEAST (336 * 1024)                         /* the shortest way ahead movie.c asks for, 256 KB, and its largest picture */
+static void *film_ring(size_t n) { void *p = ra_spare(n, 1024 * 1024); if(!p) p = ra_claim(n); if(!p) p = ra_spare(n, 0); while(!p && n <= FILM_LEAST && city_give()) p = ra_spare(n, 0); return p; }        /* 1.1 MB in one piece is seldom there in the middle of a drive, and malloc would first throw away all that was read ahead for the next scenes */
 static int film_show(void) {
     static const char *const fn[3][3] = { { "ac1", "ac2", "ac3" }, { "lv1", "lv2", "lv3" }, { "sa3", "sa1", "sa2" } };
     static const uint8_t end[3][3] = { { 99, 95, 95 }, { 118, 110, 114 }, { 98, 100, 72 } };
@@ -2291,11 +2335,14 @@ static int film_show(void) {
     while(io_chunk >= 0 || land_ask >= 0) thd_pass();
     idle_pvr(); film_room(0);
     film_last = 0;
+    city_lend();                                        /* nobody sees the city now: after hours a film found no 0.3 MB in one piece and was left out */
     int r = movie_play(f, &o);                          /* its first 256 KB are there */
+    city_spare = NULL;
     press_steps += film_last;
     ra_eager(0); ra_hold(0); film_room(1);
     printf("FILM %s result %d shown %lu late %lu, VRAM free %lu\n", f, r, (unsigned long)movie_last.shown, (unsigned long)movie_last.late, (unsigned long)pvr_mem_available());
     sound_volume(prog_volume(PROG_VOL_MUSIC), prog_volume(PROG_VOL_SE), prog_volume(PROG_VOL_VOICE));
+    if(r != MOVIE_SKIPPED) city_back(far_dist);         /* the last picture stays meanwhile */
     pad_press(NULL);                                    /* as show_movie: else the title takes the five buttons that ended the film for its own and leaves the program */
     return r == MOVIE_SKIPPED;
 }
@@ -3172,11 +3219,9 @@ static int steps_now(int due, float work_ms, float step_ms) {
 }
 
 /* ---------------------------------------------------------------- main */
-static void load_things(int ci) {
-    city_gave = 0; city_spare = thd_get_current();
+static void load_things(int ci) {                       /* after city_lend() */
     load_tick(); load_traffic(ci); load_tick(); load_people(ci); load_rail(ci);
-    city_spare = NULL;
-    if(city_gave) { printf("CT3DC: %d parts of the city gave room\n", city_gave); fill(cx_own() ? far_dist : 2500.0f, 2000); }
+    city_back(cx_own() ? far_dist : 2500.0f);
 }
 int main(void) {
     pas_ram = memalign(32, PAS_RAM);
@@ -3202,7 +3247,7 @@ int main(void) {
     crash_init(); diag_boot("THREADS");
     watch_pvr();
     ra_init();                                          /* the slow start: here, after the file system, as ever */
-    ui_room = big; ui_room_free = big_free;
+    ui_room = big; ui_room_free = big_free; bigscreen_room = screen_room; bigscreen_free = big_free;
     pvr_set_zclip(1e-9f);                               /* the sea reaches past w = 10000 */
     note_tex = pvr_mem_malloc(512 * 32 * 2);
     note_text("LOADING");
@@ -3311,6 +3356,7 @@ bench:
     for(int k = 0; k < 2 && !have_col; k++) { have_city = load_city(place); have_col = have_city && load_collision(place); if(!have_col) printf("CT3DC: load failed\n"); }
     if(menus && (!have_col || !have_car)) {
 load_failed:
+        city_spare = NULL;
         printf("CT3DC: round not loaded: %s\n", !have_car ? "car" : !have_col ? "city" : "rules");
         ahead_end();
         load_close(); if(showing) { replay_close(); showing = 0; open_main = 1; }      /* not the same ending again and again */
@@ -3323,9 +3369,9 @@ load_failed:
     if(!rp && cx_now < 0 && have_city && start_no()) start_path(start_no());
     if(!rp || showing) preload();
     crash_stage("game data");
-    load_game(ci); if(!have_game && !nscript) load_game(ci);
+    city_lend(); load_game(ci); if(!have_game && !nscript) load_game(ci);
     if(menus && !have_game) goto load_failed;           /* without the rules the round would never end */
-    load_things(ci);
+    load_things(ci); city_lend();                       /* once more for the small ones: words of a stage, staff roll, recording */
     if(rp && rp_file) {
         film_n = 0; film_t = -1; head_song = attract || rp_number < 0 ? -1 : ci * 5 + (rp_number > 2 ? 5 : 2); ahead_scenes(); head_song = -1;     /* behind a film the song goes on */
         while(ra_busy() && !due_ok()) { load_tick(); do_sound(NULL, 0, 0); thd_sleep(10); }      /* the first cuts come within seconds */
@@ -3346,7 +3392,8 @@ load_failed:
     have_replay_game = rp && have_game && (cx_now < 0 || cx_fares()); replay_state = 0;
     if(rp && tape_loaded()) tape_hud();
     if(rp && !rp_file && cx_own()) things_open();
-    if(rp) have_game = 0; else if(mode == 0 && !attract && !nscript) record_start();
+    if(rp) { rp_game = have_game; have_game = 0; } else if(mode == 0 && !attract && !nscript) record_start();
+    city_back(cx_own() ? far_dist : 2500.0f);
     if(rp || mode || attract || !have_game) sound_go();   /* no countdown */
     int rp_step0 = steps, press_seen = steps;
     rumble_on(!rp && !attract && prog_opt()->vibration);
@@ -3395,14 +3442,15 @@ load_failed:
             if(q == PAUSE_AGAIN && !rp) {               /* the end of CRAZY DRIVIN': the replay runs where the drive was, nothing is loaded */
                 drivin_back = 1;
                 if(!replay_open(-1)) goto new_round;
-                have_replay_game = have_game; have_game = 0; rumble_on(0); tape_begin(-1); tape_hud(); drive_song(ci); rp_step0 = steps; acc = 0; last = timer_us_gettime64();
+                have_replay_game = rp_game = have_game; have_game = 0; rumble_on(0); tape_begin(-1); tape_hud(); drive_song(ci); rp_step0 = steps; acc = 0; last = timer_us_gettime64();
             }
             if(q == PAUSE_MENU && menus) {              /* Crazy X goes back to its stages, a city to the list of modes, a replay to the list of replays */
                 if(!rp && cx_now >= 0) { open_stages = cx_stage(cx_now)->stage + 1; cx_now = -1; } else if(!rp && play.drivin) drivin_back = 1; else if(!rp) open_main = 1;
                 goto new_round;
             }
             if(q == PAUSE_RETRY) { clr_on = 0; record_stop(); start_game(seg = 0, cam); drive_song(ci); acc = 0; record_start(); last = timer_us_gettime64(); }
-            if(q == PAUSE_AGAIN && rp) { RpyCar c; rpySeek(rp, rp->first, &c); rp_first = 1; rp_chosen = 0; acc = 0; rp_step0 = steps; }
+            if(q == PAUSE_AGAIN && rp) { RpyCar c; rpySeek(rp, rp->first, &c); rp_first = 1; rp_chosen = 0; acc = 0; rp_step0 = steps;
+                have_game = rp_game; start_game(seg = 0, cam); have_replay_game = have_game && (cx_now < 0 || cx_fares()); replay_state = 0; have_game = 0; if(tape_loaded()) tape_hud(); }      /* 0x7B6D0, 0x24840: cars, people and random numbers as the first time */
             if(q == PAUSE_EXIT || q == PAUSE_MENU || q == PAUSE_RETRY || q == PAUSE_AGAIN) { paused = 0; note_text(""); }
             press &= pz.replay == 2 ? 0 : CONT_X;       /* the rest was for the menu */
         }
@@ -3466,7 +3514,7 @@ load_failed:
                 if(v >= 0) { rpyCamView(&rcam, v, 0); rp_chosen = 1; bat_off(); }
                 rpyCamKey(&rcam, (in.buttons & press & CONT_DPAD_UP ? RPK_UP : 0) | (in.buttons & press & CONT_DPAD_DOWN ? RPK_DOWN : 0) | (in.buttons & press & CONT_DPAD_LEFT ? RPK_LEFT : 0) | (in.buttons & press & CONT_DPAD_RIGHT ? RPK_RIGHT : 0));
             }
-            if(self_replay == 99 && !rp && steps >= (cx_now >= 0 ? 740 : 1200)) { record_stop(); replay_open(-1); have_replay_game = have_game && (cx_now < 0 || cx_fares()); have_game = 0; memset(&cx, 0, sizeof(cx)); rp_step0 = steps; }
+            if(self_replay == 99 && !rp && steps >= (cx_now >= 0 ? 740 : 1200)) { record_stop(); replay_open(-1); have_replay_game = have_game && (cx_now < 0 || cx_fares()); rp_game = have_game; have_game = 0; memset(&cx, 0, sizeof(cx)); rp_step0 = steps; }
             static float rfov = 60.0f, rtgt[3];
             if(!rp) rp_all = 0;
             uint64_t s0 = timer_us_gettime64();
@@ -3654,6 +3702,8 @@ load_failed:
             float g = (float)st.rnd_last_time * 1e-6f;
             if(diag_test || !WET_MUL) wet_quad = !WET_MUL; else if(since > 60 && (wet_quad ? g > 15.0f || work_ms < 12.5f : work_ms > WET_LAYER_MS && g < 11.8f)) { wet_quad ^= 1; since = 0; if(wet_d > 0) pvr_wait_render_done(); }      /* the two ways have other fog colours, and the picture before may still be drawn with it */
         }
+        /* the recorded camera line of a demo goes down to 0.5 above the road (GLITTER OASIS, a second after the third cut): the original cuts at 0.1, with 4 the road in front was cut away. Not for the other cameras: they come close to walls, which 4 lets them see through */
+        { float y; cd_near = 4.0f; if(rp && mode == 0 && rcam.view == RPC_PATH && drive_ground(eye[0], eye[1], eye[2], &y) && eye[1] - y < 5.0f) { cd_near = 0.6f * (eye[1] - y); if(cd_near < 0.3f) cd_near = 0.3f; } }
         cd_begin(eye, fwd, rgt, upv, diag_var & DIAG_NEAR ? 1500.0f : far_dist);
         cd_collect(dir, hd.chunk_count, ready_chunk);
         if(cd_hide && cx_own()) cores_frame(eye, fwd, rgt, upv, dir, hd.chunk_count, chunk_data);

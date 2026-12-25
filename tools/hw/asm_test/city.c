@@ -18,7 +18,7 @@ static double dm[4][4];                                 /* the matrix in double,
 
 static void push(void) {
     uint8_t *h = at(HOT); memset(h, 0, HOT_SIZE); memcpy(h, &cd_stat, 40); W32(HOT + H_DR) = rn() & 32; memcpy(h + H_EYE, eye, 48); memcpy(h + H_FAR, &far_dist, 4); memcpy(h + H_HDR, last_hdr, 16);
-    int32_t q[3] = { lit, odd, sum }; memcpy(h + H_LIT, q, 12); memcpy(h + H_MX, &cd_hot.h.margin_x, 20); int32_t c = cd_hot.h.cull; memcpy(h + 0x90, &c, 4); memcpy(h + 0x94, &cd_hot.h.zone, 4); memcpy(h + H_VIEW, view_m, 64);
+    int32_t q[3] = { lit, odd, sum }; memcpy(h + H_LIT, q, 12); memcpy(h + H_MX, &cd_hot.h.margin_x, 20); int32_t c = cd_hot.h.cull; memcpy(h + 0x90, &c, 4); memcpy(h + 0x94, &cd_hot.h.zone, 4); memcpy(h + 0x98, &cd_hot.h.near_w, 4); memcpy(h + H_VIEW, view_m, 64);
     writes(HOT, HOT_SIZE);
 }
 static void mat(void) { memcpy(xf_in, hm, 64); for(int i = 0; i < 16; i++) dm[i / 4][i % 4] = hm[i / 4][i % 4]; }
@@ -31,7 +31,7 @@ static const float ONE[3][3] = { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } };
 static float g_e[3], g_s;                               /* eye in chunk units, scale */
 /* any placement; exact: whole numbers, so that points can lie exactly on the near plane */
 static void place(int exact) {
-    float e[3], p[3], m[3][3]; static const float SC[4] = { 1, .5f, .25f, .125f }; host_m = hm; cd_cull = 3; cd_min_px = rn() % 4 ? .5f : 0; cd_detail_far = rn() % 4 ? 900.0f : -1.0f; cd_view_angle(rn() % 3 ? 60.0f : rf(10, 110));
+    float e[3], p[3], m[3][3]; static const float SC[4] = { 1, .5f, .25f, .125f }; host_m = hm; cd_cull = 3; cd_min_px = rn() % 4 ? .5f : 0; cd_detail_far = rn() % 4 ? 900.0f : -1.0f; cd_near = exact || rn() % 2 ? 4.0f : rf(.3f, 4); cd_view_angle(rn() % 3 ? 60.0f : rf(10, 110));
     for(int i = 0; i < 3; i++) { e[i] = exact ? ri(-200, 200) : rf(-9000, 9000); p[i] = exact ? ri(-200, 200) : e[i] + rf(-2500, 2500); }
     if(rn() % 16 == 0) e[ri(0, 2)] = -0.0f; if(rn() % 16 == 0) { fi_t d; d.i = 0x80000001u + rn() % 0x7fffff; e[ri(0, 2)] = d.f; }
     g_s = exact ? SC[rn() & 3] : rf(.01f, 1.0f); memcpy(m, ONE, 36);

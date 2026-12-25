@@ -21,7 +21,7 @@ def readers():
             def mp(im):
                 try: t = mu.fz_decode_barcode_from_pixmap2(pymupdf.Pixmap(pymupdf.csGRAY, im.shape[1], im.shape[0], np.ascontiguousarray(im).tobytes(), 0).this, 0)[0]
                 except Exception: return []
-                return [t] if t else []
+                return [t.replace("<LF>", "\n")] if t else []       # newer versions write the ends of the lines out
             r.append(mp)
         except (ImportError, AttributeError): pass
     return r
