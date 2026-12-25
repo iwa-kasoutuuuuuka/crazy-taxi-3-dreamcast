@@ -1777,7 +1777,7 @@ static void hud_events(void) {
     static int phase, dest, leave;
     hs.hard = play.hard; hs.time = go.time; hs.clock_mode = play.minutes != 0; hs.clock_run = (cx_now >= 0 ? cxg.clock_mode : game.clock_mode) == 1; hs.total = go.total; hs.fare = go.fare;
     hs.money = go.money_state; hs.money_count = go.money_count; hs.money_t = go.money_timer; hs.fare_on = go.money_state == 2 || go.money_state == 3 || go.money_state >= 6;
-    hs.tip = go.tip_now; hs.combo = go.tip_combo; hs.tip_kind = go.tip_now > 0 ? go.tip_kind : -1; hs.tip_level = go.tip_level; hs.tip_count = cx_now >= 0 ? 0 : go.aboard; hs.rating = (go.rating == HUD_RATE_BAD && go.time <= 0) || (cx_now < 0 && go.rating >= 0 && game.left > 0) ? HUD_RATE_NONE : go.rating;      /* 0x5A14D; of a group only the last one is rated on the screen (0x59FC7, 0x57B61) */
+    hs.tip = go.tip_now; hs.combo = go.tip_combo; hs.tip_kind = go.tip_now > 0 ? go.tip_kind : -1; hs.tip_level = go.tip_level; hs.tip_count = cx_now >= 0 ? 0 : go.aboard; hs.rating = cx_now >= 0 /* 0x59F54: no time is added and no word shown in Crazy X */ || (go.rating == HUD_RATE_BAD && go.time <= 0) || (go.rating >= 0 && game.left > 0) ? HUD_RATE_NONE : go.rating;      /* 0x5A14D; of a group only the last one is rated on the screen (0x59FC7, 0x57B61) */
     if(play.drivin) { hs.total = -1; hs.fare_on = 0; }                  /* 0x1CB4C4: no boards with money while it is recorded */
     hs.cust_on = go.phase == GP_CARRY; hs.cust_time = go.ride; hs.cust_fast = game.fast; hs.cust_slow = game.slow;
     hs.arrow_on = go.arrow_mode == GA_ARROW; hs.arrow_scale = go.arrow_scale; memcpy(hs.arrow_rgb, go.arrow_rgb, sizeof(hs.arrow_rgb));
