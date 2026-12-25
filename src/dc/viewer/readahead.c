@@ -8,6 +8,9 @@
 #include <unistd.h>
 #include "readahead.h"
 #include "unlz.h"
+#if defined(_arch_dreamcast)
+#pragma GCC optimize("Os")                              /* only the unpacking has to be fast; 5 KB of RAM */
+#endif
 
 #define SEC    2048
 #define BLOCK  64                                       /* sectors: one command, 128 KB. Longer ones would keep music and voices waiting */
@@ -18,7 +21,7 @@
 
 #define ONCE   (RA_CITY | RA_COMMON | RA_DRIVER | RA_OLD)
 enum { FREE, QUEUED, LOADING, READY };
-typedef struct { uint32_t sec, seq; uint64_t left; uint8_t *mem; uint8_t n, state, tag, k, zip; int16_t ent; uint32_t from; } block_t;     /* k sectors at from: where it lies on the disc, zip = packed; ent: in start.lz. left: sectors nobody has read yet; tag 0 while LOADING = dropped */
+typedef struct { uint32_t sec, seq; uint64_t left; uint8_t *mem; uint8_t n, state, tag, k, zip, easy : 1, grp : 7; int16_t ent; uint32_t from; } block_t;     /* easy: RA_EASY; grp: number in G, 0 = the memory is its own. k sectors at from: where it lies on the disc, zip = packed; ent: in start.lz. left: sectors nobody has read yet; tag 0 while LOADING = dropped */
 typedef struct { char name[24]; uint32_t sec, size; } entry_t;
 /* start.lz (tools/load/pack.c): blocks of the files that are read ahead, packed, those of one place one after the other; a block may be there several times. Without it everything comes from the files */
 typedef struct { uint16_t file; uint8_t unit, n; uint32_t at; } ent_t;       /* file: number in cat; at: sector << 8 | sectors */
@@ -28,6 +31,12 @@ static uint32_t lz_sec, head;                           /* where the drive stand
 static uint8_t *flat; static uint32_t flat_sec; static int flat_busy;      /* the last block of the menus that was read in parts, unpacked */
 
 static block_t B[BLOCKS];
+/* In a hurry one command reads several blocks that lie one behind the other on the disc: each command costs 1.8 ms and more, and in start.lz a block is 75 KB on the average. They share one
+ * piece of memory, which goes when the last one of them goes */
+#define RUN    112                                      /* sectors of such a command. The main thread waits for all of it */
+#define RUNS   16                                       /* and blocks */
+#define GROUPS 48
+static struct { uint8_t *mem; uint16_t refs, k; } G[GROUPS + 1];                  /* 0 = none */
 static entry_t *cat;
 static int ncat, hurry, hold, eager, stuck, alive, bad, lost, want;       /* want: others at the drive now */
 #define LATE 0x40000000u                                /* in seq */
@@ -72,8 +81,12 @@ static uint8_t *hall_find(size_t n, int blocks) {       /* first fit; blocks = 0
     }
     return NULL;
 }
-static void put(uint8_t *p) { if(!in_hall(p)) free(p); }
-static void clear(block_t *b) { put(b->mem); b->mem = NULL; b->state = FREE; stuck = 0; }
+static void put(block_t *b) {                           /* its memory */
+    if(b->grp) { if(!--G[b->grp].refs) { free(G[b->grp].mem); G[b->grp].mem = NULL; } }
+    else if(!in_hall(b->mem)) free(b->mem);
+    b->mem = NULL; b->grp = 0;
+}
+static void clear(block_t *b) { put(b); b->state = FREE; stuck = 0; }
 static block_t *at(uint32_t sec) { for(int i = 0; i < BLOCKS; i++) if(B[i].state && sec - B[i].sec < B[i].n) return &B[i]; return NULL; }
 /* sectors from sec on that belong to no block, at most n */
 static uint32_t gap(uint32_t sec, uint32_t n) { for(int i = 0; i < BLOCKS; i++) if(B[i].state && B[i].sec > sec && B[i].sec - sec < n) n = B[i].sec - sec; return n; }
@@ -129,7 +142,7 @@ int __wrap_cdrom_read_sectors_ex(void *buf, int sector, int count, int mode) {
             if(b->zip && m == b->n && !((uintptr_t)o & 3)) { if(!unpack(b, o)) continue; from = NULL; }        /* all of it: straight to its place */
             else if(b->zip) {
                 uint8_t *raw = b->tag & ONCE ? __real_memalign(32, b->n * SEC) : NULL;
-                if(raw) { if(unpack(b, raw)) { put(b->mem); b->mem = raw; b->zip = 0; b->k = b->n; } else free(raw); continue; }
+                if(raw) { if(unpack(b, raw)) { put(b); b->mem = raw; b->zip = 0; b->k = b->n; } else free(raw); continue; }
                 if(flat_sec != b->sec) {
                     if(flat_busy) { cond_wait(&change, &lock); continue; }
                     uint32_t s = b->sec;
@@ -173,33 +186,64 @@ int __wrap_cdrom_read_sectors_ex(void *buf, int sector, int count, int mode) {
 static void rush(int on) { if(on != first) { first = on; thd_set_prio(me, on ? PRIO_DEFAULT - 1 : PRIO_DEFAULT); } }
 void ra_slow(void) { if(first && thd_get_current() == me) rush(0); }
 
+static block_t *next(const uint8_t *not) {              /* the queued one whose turn it is */
+    block_t *b = NULL;
+    for(int i = 0; i < BLOCKS; i++) if(B[i].state == QUEUED && !(not && not[i]) && (!b || (B[i].tag == RA_DRIVER) > (b->tag == RA_DRIVER) || ((B[i].tag == RA_DRIVER) == (b->tag == RA_DRIVER) && B[i].seq < b->seq))) b = &B[i];
+    return b;
+}
+/* b, which has its place, and what comes after it if that is the next on the disc too: with one piece of memory for all of them. How many; 1 = only b, without memory */
+__attribute__((cold)) static int run_of(block_t *b, block_t **l) {
+    uint8_t in[BLOCKS] = { 0 };
+    uint32_t k = b->k, was = head;
+    int n = 1, g = 0;
+    l[0] = b; in[b - B] = 1;
+    for(block_t *q; n < RUNS && (q = next(in)); n++) {
+        head = b->from + k; locate(q);
+        if(q->from != b->from + k || k + q->k > RUN) break;
+        k += q->k; in[q - B] = 1; l[n] = q;
+    }
+    head = was;
+    if(n < 2) return 1;
+    uint8_t *m = b->tag & (RA_CITY | RA_COMMON | RA_DRIVER | RA_SCENE) ? hall_find(k * SEC, 1) : NULL;
+    if(!m) {
+        for(g = 1; g <= GROUPS && G[g].mem; ) g++;
+        if(g > GROUPS || room() < ROOM + (size_t)k * SEC || !(m = __real_memalign(32, k * SEC))) return 1;
+        G[g].mem = m; G[g].refs = (uint16_t)n; G[g].k = (uint16_t)k;
+    }
+    for(int i = 0; i < n; i++) { l[i]->mem = m; l[i]->grp = g & 127; m += l[i]->k * SEC; }
+    return n;
+}
+
 static void *work(void *p) {
     (void)p;
+    static block_t *l[RUNS];
     me = thd_get_current();
     mutex_lock(&lock);
     for(;;) {
-        block_t *b = NULL;
-        for(int i = 0; i < BLOCKS; i++) if(B[i].state == QUEUED && (!b || (B[i].tag == RA_DRIVER) > (b->tag == RA_DRIVER) || ((B[i].tag == RA_DRIVER) == (b->tag == RA_DRIVER) && B[i].seq < b->seq))) b = &B[i];
+        block_t *b = next(NULL);
+        int n = 1; uint32_t k = 0;
         if(!b || want) { cond_wait(&change, &lock); continue; }
         int wait = hold || (!hurry && !eager && b->tag != RA_SCENE && timer_ms_gettime64() - last_other < QUIET);
         if(!wait) locate(b);
-        if(!wait && b->tag & (RA_CITY | RA_COMMON | RA_DRIVER | RA_SCENE)) b->mem = hall_find(b->k * SEC, 1);
+        l[0] = b; if(!wait && hurry) n = run_of(b, l);
+        if(!wait && !b->mem && b->tag & (RA_CITY | RA_COMMON | RA_DRIVER | RA_SCENE)) b->mem = hall_find(b->k * SEC, 1);
         if(!wait && !b->mem && (room() < (b->tag & (RA_DRIVER | RA_SCENE) ? ROOM * 2 / 3 : ROOM) + (size_t)b->k * SEC || !(b->mem = __real_memalign(32, b->k * SEC)))) {       /* go on when something has been given back */
             if(!stuck) { stuck = 1; cond_broadcast(&change); }
             wait = 1;
         }
         if(wait) { mutex_unlock(&lock); thd_sleep(20); mutex_lock(&lock); continue; }
-        stuck = 0; b->state = LOADING; head = b->from + b->k;
+        for(int i = 0; i < n; i++) { l[i]->state = LOADING; k += l[i]->k; }
+        stuck = 0; head = b->from + k;
         rush(hurry);
         mutex_unlock(&lock);
         uint64_t t = timer_us_gettime64();
-        int r = ra_drive(b->mem, (int)b->from, b->k, CDROM_READ_DMA);
+        int r = ra_drive(b->mem, (int)b->from, (int)k, CDROM_READ_DMA);
         t = timer_us_gettime64() - t;
         rush(0);
         mutex_lock(&lock);
-        t_sec += b->k; t_us += (uint32_t)t; if(t_sec > 1024) { t_sec /= 2; t_us /= 2; }
+        t_sec += k; t_us += (uint32_t)t; if(t_sec > 1024) { t_sec /= 2; t_us /= 2; }
         bad = r == ERR_OK ? 0 : bad + 1;
-        if(r != ERR_OK || !b->tag) clear(b); else b->state = READY;     /* after an error whoever needs it tries for himself */
+        for(int i = 0; i < n; i++) if(r != ERR_OK || !l[i]->tag) clear(l[i]); else l[i]->state = READY;     /* after an error whoever needs it tries for himself */
         if(bad > 1) lost = 1;
         if(bad > 1) for(int i = 0; i < BLOCKS; i++) if(B[i].state == QUEUED) clear(&B[i]);      /* the disc is gone: nobody shall wait for all of them, one after the other */
         cond_broadcast(&change);
@@ -214,7 +258,7 @@ static void open_lz(void) {
     while(c < ncat && strcmp(cat[c].name, "start.lz")) c++;
     if(c == ncat || !(h = memalign(32, 16 * SEC))) return;
     /* the table is 9 sectors long */
-    if(ra_drive(h, (int)cat[c].sec, 16, CDROM_READ_DMA) != ERR_OK || h[0] != 0x315a5443 || (k = h[3]) > 16 || (nf = h[1]) > 1024 || (ne = h[2]) > 4096 || 16 + nf * 28 + ne * 8 > k * SEC || !(ents = malloc((ne + 1) * sizeof(*ents)))) { free(h); return; }
+    if(ra_drive(h, (int)cat[c].sec, 16, CDROM_READ_DMA) != ERR_OK || h[0] != 0x325a5443 || (k = h[3]) > 16 || (nf = h[1]) > 1024 || (ne = h[2]) > 4096 || 16 + nf * 28 + ne * 8 > k * SEC || !(ents = malloc((ne + 1) * sizeof(*ents)))) { free(h); return; }
     const uint8_t *f = (const uint8_t *)(h + 4), *e = f + nf * 28;
     for(uint32_t i = 0; i < ne; i++, e += 8) {
         ent_t *q = &ents[nent];
@@ -290,7 +334,7 @@ static int span(const char *name, uint32_t off, uint32_t len, uint32_t *first, u
 }
 int ra_want(const char *name, uint32_t off, uint32_t len, int tag) {
     uint32_t s, e, start, late = tag & RA_LATE ? LATE : 0;
-    int c, x, pack = tag & RA_PACKED || tag != RA_SCENE;
+    int c, x, easy = !!(tag & RA_EASY), pack = tag & RA_PACKED || tag != RA_SCENE;
     tag &= 127;
     if(!alive || !(c = span(name, off, len, &s, &e, &start))) return 0;
     mutex_lock(&lock);
@@ -305,7 +349,7 @@ int ra_want(const char *name, uint32_t off, uint32_t len, int tag) {
         }
         for(b = B; b < B + BLOCKS && b->state; b++) ;
         if(b == B + BLOCKS) break;                      /* too much: the rest is read the usual way */
-        *b = (block_t){ .sec = s, .seq = seq++ | late, .left = bits(0, n), .n = (uint8_t)n, .k = (uint8_t)n, .state = QUEUED, .tag = (uint8_t)tag, .ent = (int16_t)x };
+        *b = (block_t){ .sec = s, .seq = seq++ | late, .left = bits(0, n), .n = (uint8_t)n, .k = (uint8_t)n, .state = QUEUED, .tag = (uint8_t)tag, .easy = easy & 1, .ent = (int16_t)x };
         s += n;
     }
     cond_broadcast(&change);
@@ -342,18 +386,71 @@ void ra_drop(int tags) {
     cond_broadcast(&change);
     mutex_unlock(&lock);
 }
-/* the program itself has no memory left: gives one block back, the last one in memory first so that one large piece comes free. 0 = there is nothing to give */
-int ra_give(void) {
-    block_t *b = NULL;
+/* The program itself has no memory left for need bytes: gives back what lies side by side and is worth least, so that one piece as large as that comes free (WEST COAST after another city: one
+ * after the other from the end it took 40 blocks until 0.3 MB lay in one piece, and the city was read a second time). If there is no such place, one block. 0 = there is nothing to give */
+#ifdef _arch_dreamcast
+/* free memory in front of (dir < 0) and behind a piece from malloc: its size stands in front of it, bit 0 = the one before is in use; a free one has its size at its end, too. A guess: another thread may be at work there */
+static size_t beside(const uint8_t *mem, int dir) {
+    const uint32_t *c = (const uint32_t *)(const void *)(mem - 8), top = (uint32_t)sbrk(0);
+    if(dir < 0) return c[1] & 1 || c[0] > 16u << 20 ? 0 : c[0];
+    uint32_t q = (uint32_t)c + (c[1] & ~3u);
+    if(q & 7 || q + 16 > top || q < (uint32_t)c) return 0;
+    uint32_t z = *(const uint32_t *)(q + 4) & ~3u;
+    if(z < 16 || z > top - q) return 0;
+    if(q + z >= top) return z + (_arch_mem_top - 128 * 1024 - top);
+    return q + z + 8 > top || *(const uint32_t *)(q + z + 4) & 1 ? 0 : z;
+}
+#else
+#define beside(mem, dir) ((size_t)0)
+#endif
+static uint32_t worth(const block_t *b) { return b->k * (b->easy ? 2u : b->tag & (RA_KEEP | RA_MENU) ? 6u : hurry ? 4u : 1u); }
+/* the piece from malloc a block lies in */
+static uint8_t *piece(const block_t *b) { return b->grp ? G[b->grp].mem : b->mem; }
+static uint8_t *piece_end(const block_t *b) { return piece(b) + (b->grp ? G[b->grp].k : b->k) * SEC; }
+static uint32_t piece_worth(const block_t *b) {         /* ~0 = the drive is still writing to it */
+    uint32_t w = 0;
+    if(!b->grp) return b->state == READY ? worth(b) : ~0u;
+    for(int i = 0; i < BLOCKS; i++) if(B[i].state && B[i].grp == b->grp) { if(B[i].state != READY) return ~0u; w += worth(&B[i]); }
+    return w;
+}
+__attribute__((cold)) int ra_give(size_t need) {
+    static uint8_t u[BLOCKS];                           /* one block of each piece, by address */
+    uint32_t least = ~0u;
+    int n = 0, from = -1, to = -1;
     if(!alive || irq_inside_int()) return 0;
     mutex_lock(&lock);
-    for(int i = 0; i < BLOCKS; i++) if(B[i].state == READY && !in_hall(B[i].mem)) {
-        int k = !(B[i].tag & (RA_KEEP | RA_MENU)), o = b && !(b->tag & (RA_KEEP | RA_MENU));
-        if(!b || k > o || (k == o && B[i].mem > b->mem)) b = &B[i];
+    for(int i = 0; i < BLOCKS; i++) {
+        const block_t *b = &B[i];
+        if(b->state < LOADING || !b->mem || in_hall(b->mem)) continue;
+        const uint8_t *m = piece(b); int k = n;
+        while(k > 0 && piece(&B[u[k - 1]]) > m) k--;
+        if(k > 0 && piece(&B[u[k - 1]]) == m) continue;
+        memmove(u + k + 1, u + k, (size_t)(n++ - k)); u[k] = (uint8_t)i;
     }
-    if(b) { clear(b); cond_broadcast(&change); }
+    for(int a = 0; a < n; a++) {
+        const uint8_t *m = piece(&B[u[a]]); const size_t front = beside(m, -1);
+        uint32_t w = 0;
+        for(int c = a; c < n; c++) {
+            const uint32_t x = piece_worth(&B[u[c]]);
+            const uint8_t *e = piece_end(&B[u[c]]);
+            if(x == ~0u || (w += x) >= least) break;
+            const size_t gap = beside(piece(&B[u[c]]), 1);
+            if((size_t)(e - m) + front + gap >= need + 128) { least = w; from = a; to = c; break; }
+            if(c + 1 < n && piece(&B[u[c + 1]]) > e + gap + 128) break;
+        }
+    }
+    if(from < 0) {                                      /* the last one in memory, the menus after everything else */
+        int menu = 1;
+        for(int k = 0; k < n; k++) { const block_t *b = &B[u[k]]; const int q = !!(b->tag & (RA_KEEP | RA_MENU)); if(q <= menu && piece_worth(b) != ~0u) { from = to = k; menu = q; } }
+    }
+    for(int k = from; from >= 0 && k <= to; k++) {
+        const int g = B[u[k]].grp;
+        if(!g) clear(&B[u[k]]);
+        else for(int i = 0; i < BLOCKS; i++) if(B[i].state && B[i].grp == g) clear(&B[i]);
+    }
+    if(from >= 0) cond_broadcast(&change);
     mutex_unlock(&lock);
-    return b != NULL;
+    return from >= 0;
 }
 void *ra_claim(size_t n) {
     int c = 0;
