@@ -1899,6 +1899,8 @@ static void step_view(int steps) {
 static void hud_view(int steps) {
     float h = atan2f(fwd[0], fwd[2]) * (65536.0f / 6.2831853f);
     hs.arrow_yaw = (go.arrow_yaw - (int)h) & 0xffff;
+    static const float day[2][2][3] = { { { .75f, .75f, .75f }, { .9f, .9f, .9f } }, { { .7f, .7f, .8f }, { .3f, .3f, .36f } } }, sun[3] = { .5f, .70711f, .5f };        /* 0x5C510: the light on the coins, by the city */
+    memcpy(hs.sun_amb, day[play.city != 0][0], sizeof(hs.sun_amb)); memcpy(hs.sun_dif, day[play.city != 0][1], sizeof(hs.sun_dif)); hs.sun[0] = dot(sun, rgt); hs.sun[1] = dot(sun, upv); hs.sun[2] = -dot(sun, fwd);
     hud_cust(steps); memcpy(head_car, car_now.pos, sizeof(head_car));
     static int idle;
     idle = pas_ask || io_chunk >= 0 || go.phase == GP_ALIGHT ? 0 : idle + 1;     /* the other photos of a group never go before the people and the city */
@@ -1961,17 +1963,17 @@ static void mark_game(uint32_t t60) {
         if(!n->ring) continue;
         if(had[s].who != n->idx + 1 || had[s].x != n->pos[0] || had[s].z != n->pos[2]) {
             had[s].who = n->idx + 1; had[s].x = n->pos[0]; had[s].z = n->pos[2];
-            for(int k = 0; k < 12; k++) { float a = k * 0.5235988f, y; h[s][k] = drive_ground(n->pos[0] + n->radius * fcos(a), n->pos[1], n->pos[2] + n->radius * fsin(a), &y) && fabsf(y - n->pos[1]) < 10.0f ? y : n->pos[1]; }
+            for(int k = 0; k < 12; k++) { float a = k * 0.5235988f, y; h[s][k] = drive_ground(n->pos[0] + n->radius * fcos(a), n->pos[1] + 20.0f, n->pos[2] + n->radius * fsin(a), &y) && fabsf(y - n->pos[1]) <= 30.0f ? y : n->pos[1]; }
         }
         fx_ring(n->pos, n->radius, n->color, h[s]);
     }
     goal_draw();
     if(play.hard & 2) return;                               /* 0x58250 */
     if(cx_now < 0) {
-        if(go.phase == GP_CARRY) for(int k = 0; k < game.party; k++) if(game.alive[k]) {       /* 59730..5988f: the outline of every place of the group nearer than 2000 */
+        if(go.phase == GP_CARRY) for(int k = 0; k < game.party; k++) if(game.alive[k]) {       /* 59730..5988f: the outline of every place of the group nearer than 2000; the distance of the present one counts 3/4, except for 5 s after a change */
             const GDest *t = game.d.dest + game.cdest[k];
             float x = t->c[0] - car_now.pos[0], z = t->c[2] - car_now.pos[2];
-            if(x * x + z * z < 4e6f) fx_dest(game.d.vert + t->vfirst, t->nv, t60);
+            if(x * x + z * z < (k == game.cur && game.hold < 0 ? 7.1111e6f : 4e6f)) fx_dest(game.d.vert + t->vfirst, t->nv, t60);
         }
     }
     else if(go.dest_poly && ((go.phase >= GP_BOARDING && go.phase <= GP_ALIGHT) || (cx_now >= 0 && cx.state == CX_RUN && cx_stage(cx_now)->rule >= CXR_CHECK))) fx_dest(go.dest_poly, go.dest_verts, t60);

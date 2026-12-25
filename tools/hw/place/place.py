@@ -29,17 +29,18 @@ def save(out,units,blocks,refs,W,names):
 def result(p):
     for l,c in zip(open(p+".units"),open(p+".col")): yield [tuple(x.split(" ",3)) for x in l.rstrip("\n").split("|")],list(map(int,c.split()))
 def text(m,out,files):
-    u=sections(m); st=[x[0] for x in u]; idx={}; ul=[]; ui={}; refs=array.array('I'); W=bytearray()
+    u=sections(m); st=[x[0] for x in u]; idx={}; ul=[]; ui={}; refs=array.array('I'); W=bytearray(); gap=0
     for w,a in pictures(files):
         for l in a:
             b=idx.get(l)
             if b is None:
                 p=(l&0x7ffff)<<5; i=bisect.bisect_right(st,p+31)-1
                 while i>0 and u[i][0]>p and u[i-1][0]+u[i-1][1]>p: i-=1
-                if u[i][0]+u[i][1]<=p: raise SystemExit("nobody's code at %x"%(p+BASE))
+                if u[i][0]+u[i][1]<=p: gap+=1; continue         # the space after a function: sh4sim takes a function of the interrupts as long as the way to the next symbol
                 if i not in ui: ui[i]=len(ul); ul.append(i)
                 b=idx[l]=ui[i]<<10|(p>>5)-(u[i][0]>>5)
             refs.append(b); W.append(w)
+    if gap: print(gap,"entries in the space between functions, left out")
     un=[]; t=0
     for i in ul: a,n=u[i][:2]; k=((a+n+31)>>5)-(a>>5); un.append((a>>5&255,int(first(u[i][3])),k,t)); t+=k
     save(out,un,t,array.array('I',[un[x>>10][3]+(x&1023) for x in refs]),W,["%x %d %s %s"%u[i] for i in ul])
