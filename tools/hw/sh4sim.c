@@ -381,7 +381,7 @@ static void h_finish(void) {
     u32 e = data_of("_eye"), car = data_of("_car_now");
     if(g || 1) {
         fprintf(fcsv, "%d,%.0f,%.4f,%.4f,%.4f,%.4f,%ld,%llu,%.4f,%.4f,%.4f,%.4f,%llu,%llu,%zu,%.0f,%.0f,%.0f", frame_no, now(), total / 2e5, draw_cyc / 2e5, step_cyc / 2e5, io_cyc / 2e5, nsteps, (unsigned long long)(n_ins - f_ins0), (st_i - f_i0) / 2e5, (st_d - f_d0) / 2e5, (st_dw - f_dw0) / 2e5, (st_sq - f_sq0) / 2e5, (unsigned long long)(n_im - f_im0), (unsigned long long)(n_dm - f_dm0), tn, e ? *(float *)H(e) : 0, e ? *(float *)H(e + 4) : 0, e ? *(float *)H(e + 8) : 0);
-        if(g) { fprintf(fcsv, ",%.3f,%.3f,%.3f", gr.ms[0], gr.ms[1], gr.ms[2]); for(int i = 0; i < 8; i++) fprintf(fcsv, ",%.3f", gr.part[1][i]); fprintf(fcsv, ",%zu,%d,%d,%d,%d,%ld,%ld,%ld,%d,%d,%d,%d,%d", gr.param_bytes, gr.opb_max[0], gr.opb_max[1], gr.opb_max[2], gr.opb_extra, gr.px_op_layers, gr.px_pt, gr.px_tr, gr.tris, gr.tris_cull, gr.nhead, gr.max_pt, gr.max_tr); }
+        if(g) { fprintf(fcsv, ",%.3f,%.3f,%.3f", gr.ms[0], gr.ms[1], gr.ms[2]); for(int i = 0; i < 8; i++) fprintf(fcsv, ",%.3f", gr.part[1][i]); fprintf(fcsv, ",%zu,%d,%d,%d,%d,%ld,%ld,%ld,%d,%d,%d,%d,%d,%d", gr.param_bytes, gr.opb_max[0], gr.opb_max[1], gr.opb_max[2], gr.opb_extra, gr.px_op_layers, gr.px_pt, gr.px_tr, gr.tris, gr.tris_cull, gr.nhead, gr.max_pt, gr.max_tr, gr.tr_tile_max); }
         fprintf(fcsv, "\n");
         if(hotms > 0) { if(frame_no > from_frame + warm) { int h = total / 2e5 > hotms; nhot += h; for(int i = 0; i < nsy; i++) { if(h) hx[i] += fx_ex[i] - hp[i]; } for(u32 i = 0; h && i < (text1 - text0) >> 1; i++) hx[nsy + i] += pcf[i]; } memcpy(hp, fx_ex, nsy * 8); memset(pcf, 0, ((text1 - text0) >> 1) * 8); }
     }
@@ -460,7 +460,7 @@ static int irq_on; static u32 q_a[6][40], q_e[6][40]; static int q_n[6], q_i; st
 #define Q_IN "_irq_save_regs _irq_handle_exception _irq_force_return "
 static const char *Q[6] = {
     Q_IN "_timer_ms_handler _thd_timer_hnd _thd_schedule _thd_schedule_next _genwait_check_timeouts _timer_primary_wakeup _timer_ms_gettime64 ___wrap_timer_ms_gettime64 _irq_set_context",
-    Q_IN "_handler_irq9 _pvr_int_handler _pvr_sync_stats _pvr_sync_reg_buffer _genwait_wake_all _genwait_wake_cnt _genwait_wake_thd _timer_ns_gettime64 ___wrap_timer_ns_gettime64",
+    Q_IN "_handler_irq9 _pvr_int_handler _pvr_sync_stats _pvr_sync_reg_buffer ___wrap_pvr_sync_reg_buffer _genwait_wake_all _genwait_wake_cnt _genwait_wake_thd _timer_ns_gettime64 ___wrap_timer_ns_gettime64",
     Q_IN "_handler_irq9 _vblank_handler _pvr_vblank_handler _pvr_sync_stats _pvr_sync_view _genwait_wake_all _genwait_wake_cnt _maple_vbl_irq_hnd _maple_frame_lock _maple_frame_init _maple_queue_frame _maple_driver_foreach _cont_periodic _cont_poll _maple_queue_flush _maple_dma_start _cdrom_vblank _cdrom_get_status ___wrap_cdrom_get_status _mutex_lock_irqsafe _mutex_unlock _on_vblank",
     Q_IN "_handler_irq9 ___wrap_maple_dma_irq_hnd _maple_dma_irq_hnd _maple_queue_remove _cont_reply _maple_frame_unlock _vbl_autodet_callback _maple_enum_dev _pads_taps _maple_frame_lock _maple_frame_init _maple_queue_frame",
     Q_IN "_handler_irq9 _g1_dma_irq_hnd _g1_dma_done _sem_signal _genwait_wake_cnt _genwait_wake_thd _thd_schedule _thd_schedule_next _irq_set_context",
@@ -645,7 +645,7 @@ int main(int c, char **v) {
     if(!strcmp(cs, "fast")) { LAT = 14; OCC = 16; WB = 10; SQB = 20; UNC = 16; HK = 0.5; } if(!strcmp(cs, "slow")) { LAT = 30; OCC = 28; WB = 24; SQB = 28; UNC = 40; HK = 2; } if(!strcmp(cs, "ideal")) perfect = 1, irq_on = 0;
     if(getenv("B")) { pm_bypass = 1; pm_c.miss[1] = 31; }       /* second reading of the model: docs/GPU.md */
     ram = calloc(1, (16 << 20) + 64); char b[600]; snprintf(b, 600, "%s.log", prefix); lg = fopen(b, "w"); snprintf(b, 600, "%s.frames.csv", prefix); fcsv = fopen(b, "w"); snprintf(b, 600, "%s.disc.csv", prefix); dcsv = fopen(b, "w"); setvbuf(lg, NULL, _IOLBF, 0);
-    fprintf(fcsv, "frame,us,cpu,draw,step,io,steps,ins,st_i,st_d,st_dw,st_sq,imiss,dmiss,ta,ex,ey,ez,glow,gmid,ghigh,g0,g1,g2,g3,g4,g5,g6,g7,param,opb_op,opb_pt,opb_tr,opb_extra,layers,px_pt,px_tr,tris,culled,heads,max_pt,max_tr\n"); fprintf(dcsv, "us,thread,what,file,offset,bytes\n");
+    fprintf(fcsv, "frame,us,cpu,draw,step,io,steps,ins,st_i,st_d,st_dw,st_sq,imiss,dmiss,ta,ex,ey,ez,glow,gmid,ghigh,g0,g1,g2,g3,g4,g5,g6,g7,param,opb_op,opb_pt,opb_tr,opb_extra,layers,px_pt,px_tr,tris,culled,heads,max_pt,max_tr,tr_tile\n"); fprintf(dcsv, "us,thread,what,file,offset,bytes\n");
     _mm_setcsr(_mm_getcsr() | 0x8040);                      /* FPSCR.DN is set on the console: numbers below 2^-126 count as 0 */
     mktab(); memset(itag, 255, sizeof(itag)); memset(dtag, 255, sizeof(dtag)); load(v[1]); if(hotms > 0) { hx = calloc(nsy + ((text1 - text0) >> 1), 8); hp = calloc(nsy, 8); pcf = calloc((text1 - text0) >> 1, 8); }
     sbrk_now = (end_sym + 31) & ~31u; u32 sb = data_of("_sbrk_base"); if(sb) H32(sb) = sbrk_now;

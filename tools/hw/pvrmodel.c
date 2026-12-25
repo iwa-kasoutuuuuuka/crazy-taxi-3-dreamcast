@@ -161,7 +161,7 @@ int pm_run(const uint8_t *ta, size_t n, const uint8_t *vram, pm_result *r, pm_ma
         }
     }
     for(int l = 0; l < 3; l++) for(int i = 0; i < PM_TILES; i++) {
-        int c = ptr[l][i]; if(c > r->opb_max[l]) r->opb_max[l] = c;
+        int c = ptr[l][i]; if(c > r->opb_max[l]) r->opb_max[l] = c; if(l == 2 && B[l][i].n > r->tr_tile_max) r->tr_tile_max = B[l][i].n;
         int blocks = (c + 1 + OPB[l] - 2) / (OPB[l] - 1);        /* each block ends with a link or the end mark */
         if(blocks > 1) { r->opb_tiles[l]++; r->opb_extra += (blocks - 1) * OPB[l] * 4; }
     }

@@ -36,6 +36,7 @@ typedef struct {
     long tr_full;                                       /* pixels with 4 or more translucent layers */
     size_t ta_bytes, param_bytes;                       /* sent; written to the vertex buffer (strips are cut to Strip_Len triangles) */
     int opb_max[3], opb_extra;                          /* most object pointers in one tile; bytes of overflow blocks needed */
+    int tr_tile_max;                                    /* most translucent triangles in one tile: what the chip has to sort there */
     int opb_tiles[3];                                   /* tiles that need an overflow block */
     double min_pix[4];                                  /* textured pixels by minification without mipmaps: <1, <2, <4, more texels per pixel (one axis) */
     long px_fmt[4];                                     /* VQ, 16 bit twiddled, 16 bit in rows, no texture */
