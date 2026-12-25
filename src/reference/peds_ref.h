@@ -44,6 +44,7 @@ typedef struct {
 } PedDraw;
 
 int  pedsInit(Peds *p, const void *table, size_t len, PrpGround ground, void *user);    /* 1 = 成功 */
+void pedsReset(Peds *p);                                        /* 全員消して最初から */
 void pedsStep(Peds *p, const PedInput *in);                     /* 1フレーム(1/60秒)。0x2E6F0 の車の分 + 0x749F0 */
 int  pedsVisible(const Peds *p, const PedInput *in, PedDraw *out, int max);     /* 描く物の数。近い順ではない */
 void pedShadow(const PedDraw *d, float hipX, float hipZ, float m[4][3]);        /* 影の行列。hip = 動きの CH 0, 2 */

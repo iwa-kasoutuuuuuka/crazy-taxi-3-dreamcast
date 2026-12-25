@@ -37,9 +37,9 @@ static V3 slopeOf(V3 n) {           /* 0x8A9E0 */
 int propsInit(Props *p, const void *table, size_t len, PrpGround ground, void *user, PropWalls walls, void *wallUser) {
     memset(p, 0, sizeof *p); if (!prp_ok(table, len) || !ground) return 0;
     p->h = (const PrpHead *)table; p->ground = ground; p->user = user; p->walls = walls; p->wallUser = wallUser;
-    p->make2 = 3240000.f; p->drop = 2000.f; p->draw = 1000.f; p->rng = 1; p->perFrame = 1; propsReset(p); return 1;
+    p->make2 = 3240000.f; p->drop = 2000.f; p->draw = 1000.f; p->perFrame = 1; propsReset(p); return 1;
 }
-void propsReset(Props *p) { int i; p->nact = p->nEvent = p->alive = p->frags = 0; p->lastN = vv(0, 1.f, 0); for (i = 0; i < PROP_MAX; i++) p->prop[i].state = -1; }
+void propsReset(Props *p) { int i; p->rng = 1; p->nact = p->nEvent = p->alive = p->frags = 0; p->lastN = vv(0, 1.f, 0); for (i = 0; i < PROP_MAX; i++) p->prop[i].state = -1; }
 
 /* 0x7EC50 */
 static void make(Props *p, Prop *q, uint32_t item, int group) {

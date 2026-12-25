@@ -10,7 +10,6 @@ static void cxl_start(uint32_t seed) {                  /* once per round; the c
     cxl.seed = seed; cxl.t = 0; cxl.n = cxl_rnd() % 15 + 15;
     for(int i = 0; i < 3; i++) cxl.amb[i] = (float)cxl_rnd() * (1.0f / 32768.0f) * ar[i] + a[i];
     for(int i = 0; i < 3; i++) cxl.dif[i] = (float)cxl_rnd() * (1.0f / 32768.0f) * vary[i] + d[i];
-    memset(cxl.last, 0, sizeof(cxl.last));
 }
 
 /* once per drawn frame, before the course is drawn; steps = game steps since the last call */

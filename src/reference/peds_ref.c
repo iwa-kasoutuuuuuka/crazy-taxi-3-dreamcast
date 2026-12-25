@@ -25,11 +25,14 @@ static PrpVec slopeOf(PrpVec n) {
 }
 
 int pedsInit(Peds *p, const void *table, size_t len, PrpGround ground, void *user) {
-    int i; memset(p, 0, sizeof *p); if (!prp_ok(table, len) || !ground) return 0;
-    p->h = (const PrpHead *)table; p->ground = ground; p->user = user; p->region = -1; p->load = -1; p->rng = 1; p->max = PED_MAX; p->full2 = 90000.f; p->drop2 = 2250000.f;
+    memset(p, 0, sizeof *p); if (!prp_ok(table, len) || !ground) return 0;
+    p->h = (const PrpHead *)table; p->ground = ground; p->user = user; p->region = -1; p->load = -1; p->rng = 1; p->max = PED_MAX; p->full2 = 90000.f; p->drop2 = 2250000.f; pedsReset(p); return 1;
+}
+/* 0x73D00: 0x240C0 と 0x24840(走行の始め、RETRY、リプレイの場面の切り替え)から。乱数は出現のたびに種を入れるので、戻さなくても同じ */
+void pedsReset(Peds *p) {
+    int i; p->region = -1; p->load = -1; p->nvis = p->cursor = p->phase = p->voice = p->target = p->count = p->peak = 0; p->sound = 0;
     for (i = 0; i < PED_SPAWNERS; i++) p->sp[i].region = -1;
     for (i = 0; i < PED_MAX; i++) p->ped[i].type = -1;
-    return 1;
 }
 /* 0x2E2E0, 0x2DC70: 車の居る地区と、そこから見える地区 */
 int pedsRegionAt(const Peds *p, const PrpVec *c) {
