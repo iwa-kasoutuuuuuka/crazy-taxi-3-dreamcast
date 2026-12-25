@@ -1356,7 +1356,7 @@ static int have_replay_game, replay_state;              /* the city's customers 
 static Pas pas;
 static Voice vo;
 static int have_pass;
-static uint8_t *pas_ram;
+static uint8_t *pas_ram;                                /* PAS_RAM, 510 KB: claimed when the program starts and kept. After a city was loaded there may be 3.8 MB free but no piece that large: a round without customers */
 static pvr_ptr_t pas_vram;
 static char pas_file[20];                               /* one file for the disc thread */
 static void *pas_dst;
@@ -1412,7 +1412,6 @@ static void pass_wait(void) {                           /* until the disc thread
 }
 static void pass_close(void) {
     pass_wait(); vo_stop(&vo, 31); have_pass = 0;
-    free(pas_ram); pas_ram = NULL;
     if(pas_vram) pvr_mem_free(pas_vram);
     pas_vram = NULL;
 }
@@ -2857,7 +2856,9 @@ static int run_menu(void) {
                 last = timer_us_gettime64(); idle = 0; p = 0; break;
             }
             if(ev == MENU_EV_OPTIONS || ev == MENU_EV_RECORDS) { run_options(ev == MENU_EV_OPTIONS ? OPT_OPTIONS : OPT_RECORDS); last = timer_us_gettime64(); idle = 0; p = 0; break; }
-            if(m.screen == MENU_TITLE && ++idle > 300) { static int c; for(m.leaving = 1; m.leaving <= 17; m.leaving++, press_steps++) ui_frame(&m, NULL); pad_press(NULL);      /* 0x5E380: it goes black before the demonstration */
+            if(m.screen == MENU_TITLE && ++idle > 300) { static int c; uint32_t b = 0;
+                for(m.leaving = 1; m.leaving <= 17 && !b; m.leaving++, press_steps++) { ui_frame(&m, NULL); b = ui_buttons(pad_press(NULL)) & UI_BTN_START; }      /* 0x5E380: it goes black before the demonstration */
+                if(b) { m.leaving = 0; idle = 0; p = b; last = timer_us_gettime64(); break; }      /* START while it goes black: the menu, not a lost press */
                 play.another = 0; cx_now = -1; play.city = c; c = (c + 1) % 3; play.driver = number[play.city == 0 ? 0 : play.city == 1 ? 8 : 4]; play.ride = play.minutes = play.drivin = play.hard = 0; return 0; }
         }
         if(m.screen == MENU_DEST) menu_land(&m);
@@ -3152,6 +3153,7 @@ static int steps_now(int due, float work_ms, float step_ms) {
 
 /* ---------------------------------------------------------------- main */
 int main(void) {
+    pas_ram = memalign(32, PAS_RAM);
     static const char *city[3] = { "ac", "lv", "sa" };
     int more_lines = 0;
     cd_more = more_room;
@@ -3624,7 +3626,7 @@ load_failed:
             static int since; pvr_stats_t st;
             pvr_get_stats(&st); since += pic_steps;
             float g = (float)st.rnd_last_time * 1e-6f;
-            if(diag_test || !WET_MUL) wet_quad = !WET_MUL; else if(since > 60 && (wet_quad ? g > 15.0f || work_ms < 12.5f : work_ms > WET_LAYER_MS && g < 11.8f)) { wet_quad ^= 1; since = 0; }
+            if(diag_test || !WET_MUL) wet_quad = !WET_MUL; else if(since > 60 && (wet_quad ? g > 15.0f || work_ms < 12.5f : work_ms > WET_LAYER_MS && g < 11.8f)) { wet_quad ^= 1; since = 0; if(wet_d > 0) pvr_wait_render_done(); }      /* the two ways have other fog colours, and the picture before may still be drawn with it */
         }
         cd_begin(eye, fwd, rgt, upv, diag_var & DIAG_NEAR ? 1500.0f : far_dist);
         cd_collect(dir, hd.chunk_count, ready_chunk);
