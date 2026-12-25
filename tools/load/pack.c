@@ -87,6 +87,7 @@ static void *work(void *p) {
         int k = lz_best(s, q->n * SEC, (uint8_t *)o);
         if(k && unlz(t, sizeof(t), o, (uint32_t)k) != (uint32_t)q->n * SEC) { printf("wrong: %s\n", F[f].name); exit(1); }
         if(k && memcmp(t, s, (size_t)q->n * SEC)) { printf("wrong data: %s\n", F[f].name); exit(1); }
+        if(k) memset((uint8_t *)o + k, 0, (size_t)(-k & (SEC - 1)));      /* or what is behind it depends on which thread was how fast */
         k = k ? (k + SEC - 1) / SEC : q->n;
         if(k * 100 > q->n * 97) k = q->n;                                   /* not worth the work */
         q->k = k; q->z = calloc((size_t)k, SEC); memcpy(q->z, k < q->n ? (const void *)o : s, (size_t)k * SEC);
