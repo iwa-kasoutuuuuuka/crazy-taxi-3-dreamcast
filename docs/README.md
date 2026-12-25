@@ -681,7 +681,7 @@ PY=<Pythonの場所> bash tools/setup/build_cd.sh build/disc/ct3cd_new/ct3cd.cdi
 
 | 分野 | 文書 |
 |---|---|
-| 計画と課題 | [PLAN](PLAN.md)、[ISSUES](ISSUES.md) |
+| 計画と課題 | [PLAN](PLAN.md)、[ISSUES](ISSUES.md)、[KNOWHOW](KNOWHOW.md)(移植のノウハウ) |
 | 実機テスト | [TEST_GUIDE](TEST_GUIDE.md)、[CONSOLE10](CONSOLE10.md)、[BOOT](BOOT.md)、[DIAG](DIAG.md) |
 | データの形式 | [FORMATS](FORMATS.md)、[GAMEDATA](GAMEDATA.md)、[DCPACK](DCPACK.md)、[COL2](COL2.md) |
 | 運転 | [PHYSICS](PHYSICS.md)、[HIT](HIT.md)、[CAMERA](CAMERA.md)、[TRAFFIC](TRAFFIC.md)、[RAIL](RAIL.md) |
