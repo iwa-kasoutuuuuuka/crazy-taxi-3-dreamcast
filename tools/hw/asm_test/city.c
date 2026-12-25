@@ -5,7 +5,7 @@
 uint8_t host_sq[32]; float (*host_m)[4]; static float hm[4][4];
 static uint32_t tw[1 << 19]; static int ntw;
 void pvr_dr_commit(void *p) { memcpy(tw + ntw * 8, p, 32); ntw++; }
-#define HOT_SIZE 0xb00
+#define HOT_SIZE 0xf20
 static uint32_t HOT;                                    /* cd_hot of the console: 32-bit pointers, so field by field */
 enum { H_SENT = 0, H_DR = 0x28, H_EYE = 0x2c, H_FAR = 0x5c, H_HDR = 0x60, H_LIT = 0x70, H_MX = 0x7c, H_VIEW = 0xa0, H_SEEN = 0xe0, H_NV = 0x2e0, H_NEARS = 0x2e4, H_RUN = 0x2e8 };
 #define KA (FREE + 0x1000)
@@ -215,7 +215,7 @@ static void t_slow(int n) {
                 double t = where == 0 ? rf(5, 500) : where == 1 ? rf(-500, 3) : where == 2 && exact ? NEAR_W : rf(-100, 100), z = (t - w) / dm[a][3]; if(fabs(z) < 32700) x[a] = (int16_t)lrint(z); p->cmd = q == l - 1 ? 0xF000 : 0xE000; }
             c += l; }
         int border = 0; for(int k = 0; k < c; k++) { double w = dm[3][3], S = fabs(w); int16_t *x = &V2[k].x; for(int j = 0; j < 3; j++) { w += x[j] * dm[j][3]; S = fmax(S, fabs(x[j] * dm[j][3])); } double g = rel(w, NEAR_W, S); if(g < TOL && (g > 0 || noise > 0)) border = 1; }
-        memcpy(at(VA + off), V2, c * 16); float us = 1 / 256.f, vs = 1 / 512.f, zk = 1; int cap = i % 5 ? 1 << 20 : ri(10, 200); lit = i % 7 == 1; odd = i % 7 == 2 ? 2 : 0; sum = i % 7 == 2 ? 1 + i % 2 : 0; li_on = 0;
+        memcpy(at(VA + off), V2, c * 16); float us = 1 / 256.f, vs = 1 / 512.f, zk = 1; int cap = i % 5 ? 1 << 20 : ri(10, 200); li_wet = wet = 0; lit = i % 7 == 1; odd = i % 7 == 2 ? 2 : 0; sum = i % 7 == 2 ? 1 + i % 2 : 0; li_on = 0;
         if(lit) for(int k = 0; k < c; k++) { float f = rf(0, 1); memcpy(&V2[k].argb, &f, 4); } memcpy(at(VA + off), V2, c * 16);
         cd_stat.sent = 0; push(); reads(VA + off, c * 16); slow_table(); r_in[4] = VA + off; r_in[5] = c; r_in[6] = cap; farg(0, us); farg(1, vs); farg(2, zk);
         if(!go("slow", f_[SLOW], 0, 1)) { lit = odd = sum = 0; continue; }
@@ -240,7 +240,7 @@ static void one_chunk(int id, const float m[3][3], const float p[3], const float
     cd_matrix(m, p, d->scale); mat(); g_s = d->scale; soft_here = 0;
     { int w = 0; for(int l = 0; l < 3; l++) { int nm = l == 0 ? c->op_count : l == 1 ? c->pt_count : c->tr_count; for(int i = 0; i < nm; i += 64) one_pick(me + w + i, nm - i > 64 ? 64 : nm - i, g_s, 0); w += nm; }
         for(int i = 0; i < c->mesh_count; i++) for(int k = 0; k < me[i].cluster_count; k += MAX_RUNS) { int nc = me[i].cluster_count - k; if(nc > MAX_RUNS) nc = MAX_RUNS; one_scan("scan (city)", cl + me[i].first_cluster + k, nc, e_, g_s, 0, 0); one_scan("scan_edge (city)", cl + me[i].first_cluster + k, nc, e_, g_s, 1, 0); } n_mesh += c->mesh_count; }
-    memcpy(at(CA), cbuf, d->size); W32(symb("_li_on", NULL)) = li_on; memcpy(at(symb("_li_tint", NULL)), li_tint, 12); W32(symb("_cd_cull", NULL)) = cd_cull;
+    memcpy(at(CA), cbuf, d->size); W32(symb("_li_on", NULL)) = li_on; li_wet = rn() % 2 ? rn() & 0xffffff | 1 : 0; W32(symb("_li_wet", NULL)) = li_wet; memcpy(at(symb("_li_tint", NULL)), li_tint, 12); W32(symb("_cd_cull", NULL)) = cd_cull;
     for(int l = 0; l < 3; l++) {
         if(!(l == 0 ? c->op_count : l == 1 ? c->pt_count : c->tr_count)) continue; int cap = rn() % 6 ? 1 << 20 : ri(50, 900); cd_stat.sent = 0; memset(&cd_stat, 0, sizeof(cd_stat)); push(); memcpy(at(RA), m, 36); memcpy(at(EA), p, 12); reads(RA, 36); reads(EA, 12); reads(CA, d->size); slow_table();
         r_in[4] = CA; r_in[5] = l; r_in[6] = RA; r_in[7] = EA; stk_in[0] = cap; farg(0, d->scale); for(int j = 0; j < 4; j++) W32(HOT + H_HDR + j * 4) = c->mesh_count ? ((const uint32_t *)&W32(CA + 32))[j] : 1; if(!go("cd_draw_chunk", f_[DRAW], 0, 0)) continue; if(W32(HOT + H_HDR)) bad("cd_draw_chunk", "last_hdr is not cleared");

@@ -260,7 +260,8 @@ CD_NEAR static void header(const ctpk_mesh_t *m, int back) {
     h[0] = 0x808C0000u | lists[m->list] << 24 | (t ? 8 : 0) | 2;
     /* the opaque dome ignores the depth: KOS's background plane lies at 1/w = 0.0001, in front of everything beyond 10000 units */
     h[1] = (back && m->list == CTPK_LIST_OP ? 7u : 6u) << 29 | ((m->flags & CTPK_MESH_TWO_SIDED) ? 0u : 3u) << 27 | (t ? 1u << 25 : 0) | 1u << 23;
-    h[2] = back ? tsp : li_tsp(tsp); h[3] = h3;
+    h[2] = back && !li_sky ? tsp : li_tsp(tsp);       /* the original leaves the fog on for the sky of the cities (0x13140 is called for Crazy X only): under water it is all fog */
+    h[3] = h3;
     h[4] = h[5] = h[6] = h[7] = 0;
     pvr_dr_commit(h);
     sent++;
@@ -396,6 +397,7 @@ CD_NEAR static __attribute__((noinline)) int transform(const ctpk_vertex_t *vb, 
     return all | any << 8;
 }
 
+extern ctpk_vertex_t tinted[];           /* viewer.c: room for a mesh with other colours */
 CD_NEAR static void mesh(const ctpk_chunk_t *c, const ctpk_mesh_t *m, int back, float u0, float v0) {
     const ctpk_vertex_t *vb = (const ctpk_vertex_t *)((const uint8_t *)c + c->vertex_offset) + m->first_vertex;
     const uint16_t *ix = (const uint16_t *)((const uint8_t *)c + c->index_offset) + m->first_index, *end = ix + m->index_count, *e, *from = ix;
@@ -406,6 +408,15 @@ CD_NEAR static void mesh(const ctpk_chunk_t *c, const ctpk_mesh_t *m, int back, 
     if((codes & ONE_SIDE) || ix == end) return;
     header(m, back);
     scenery_tris += m->triangle_count;
+    if(li_wet && m->src_blend != 2 && !(back && li_sky)) {                   /* under water: a copy with the colours times li_wet */
+        uint32_t was = argb(vb), now = li_wetc(was);
+        for(int i = 0; i < m->vertex_count; i++) {
+            const ctpk_argb_t *q = (const ctpk_argb_t *)&vb[i]; ctpk_argb_t *o = (ctpk_argb_t *)&tinted[i];
+            if(argb(&vb[i]) != was) { was = argb(&vb[i]); now = li_wetc(was); }
+            o[0] = q[0]; o[1] = q[1]; o[2] = q[2]; CTPK_ARGB(&tinted[i]) = now;
+        }
+        vb = tinted;
+    }
     #define SEND(to) if((to) > from) { sent += (to) - from; cd_indexed(vb, from, (to) - from, us, vs, zk, u0, v0); }
     if(!(codes >> 8)) { SEND(end); return; }            /* all of it on the screen */
     for(; ix < end; ix = e) {                           /* strip by strip: outside on one side - nothing; no clipping needed - as it is, with its neighbours; else triangle by triangle */

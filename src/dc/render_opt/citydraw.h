@@ -27,9 +27,11 @@ typedef struct {
 #define CD_RUNS 256
 typedef struct { cd_stats_t stat; pvr_dr_state_t dr; float eye[3], fwd[3], rgt[3], upv[3], far; uint32_t last_hdr[4]; int lit, odd, sum;
     float margin_x, margin_y, focal, min_px, detail; int cull; uint32_t zone;              /* copies for this picture, made by cd_begin() */
+    int wet;                                                                                /* the colours of this mesh are multiplied by li_wet, slow() */
     float view[4][4] __attribute__((aligned(32)));                                          /* point relative to the eye -> clip space */
     struct { const ctpk2_mesh_t *m; int in; } seen[CD_SEEN];                                /* meshes and pieces of a mesh that are to be drawn, see draw_chunk() */
-    int nverts, nears; struct cd_run { const ctpk2_vertex_t *v; int n; } run[CD_RUNS + 2]; } cd_hot_t;
+    int nverts, nears; struct cd_run { const ctpk2_vertex_t *v; int n; } run[CD_RUNS + 2];
+    uint32_t wet_pad[7] __attribute__((aligned(32))), wet_k, wet_tab[128][2]; } cd_hot_t;   /* fast_wet(): colours made last, as in the pack and multiplied by wet_k */
 extern struct cd_hot { cd_hot_t h; } cd_hot;
 #define cd_stat cd_hot.h.stat
 #define cd_dr   cd_hot.h.dr

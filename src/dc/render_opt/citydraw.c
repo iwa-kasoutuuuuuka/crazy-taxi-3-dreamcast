@@ -38,6 +38,7 @@ void cd_view_angle(float deg) {
 static struct { const ctpk2_chunk_t *c; const ctpk_dir_t *d; } vis[MAX_CHUNKS];
 static int nvis;
 #define sum      cd_hot.h.sum
+#define wet      cd_hot.h.wet
                                                         /* the colour of the vertices is added to the picture (1) or a + b - a * b (2) */                     /* the vertices of this mesh have a brightness instead of a colour; or many hues: the light is multiplied into every vertex */
 
 #ifdef __sh__
@@ -421,6 +422,191 @@ CD_NEAR static __attribute__((noinline)) void fast(const run_t *r, int total, fl
 #endif
 }
 
+/* fast() for a camera under water: the colours times li_wet.  Not with a brightness, li_face() does that.  4 of 10 vertices have another colour than the one before (3 cities, up to
+ * 45 %), but 9 of 10 one that was made not long ago: a table of 128, place = (c ^ c >> 9) & 127.  Multiplied anew: 1 to 11 % */
+static __attribute__((noinline)) void fast_wet(const run_t *r, int total, float us, float vs, float zk) {
+#ifdef __sh__
+    if(cd_hot.h.wet_k != li_wet) { cd_hot.h.wet_k = li_wet; memset(cd_hot.h.wet_tab, 0, sizeof(cd_hot.h.wet_tab)); }
+    uint32_t o = (uint32_t)pvr_dr_target(cd_dr);
+    const ctpk2_vertex_t *p = r->v;
+    int n = r->n - 1;
+    uint32_t c0 = li_wetc(p->argb);
+    const uint8_t *pp = (const uint8_t *)p + 64;        /* prefetch: two lines ahead */
+    if(!(total & 1)) cd_dr ^= 32;                       /* cd_dr = queue of the last vertex */
+    r++;
+    register float f_us __asm__("fr8") = us, f_vs __asm__("fr9") = vs, f_zk __asm__("fr10") = zk;
+    register uint32_t col __asm__("r6") = c0, kk __asm__("r0") = (uint32_t)cd_hot.h.wet_tab;
+    __asm__ __volatile__(
+        "   lds    r0,mach\n"                          /* mulu.w leaves MACH alone */
+        "   mov.w  @%[p]+,r7\n"
+        "   mov    #8,r0\n"
+        "   mov.w  @%[p]+,r1\n"
+        "   mov.w  @%[p]+,r2\n"
+        "   mov.w  @%[p]+,r3\n"
+        "   lds    r2,fpul\n"
+        "   mov.w  @%[p]+,r4\n"
+        "   float  fpul,fr2\n"
+        "   mov.w  @%[p]+,r5\n"
+        "   shll16 r3\n"
+        "   mov.l  @%[p]+,r14\n"                       /* the colour as it is in the pack; r6 = multiplied */
+        "   lds    r1,fpul\n"
+        "   float  fpul,fr1\n"
+        "   lds    r5,fpul\n"
+        "   float  fpul,fr5\n"
+        "   lds    r7,fpul\n"
+        "   float  fpul,fr0\n"
+        "   fldi1  fr3\n"
+        "   ftrv   xmtrx,fv0\n"
+        "   bra    1f\n"
+        "   pref   @%[pp]\n"
+        ".align 2\n"
+        "2: mov.l  @(4,%[r]),%[n]\n"                    /* the next piece */
+        "   mov.l  @%[r],%[p]\n"
+        "   tst    %[n],%[n]\n"
+        "   bt/s   3f\n"
+        "   mov.l  @(8,%[r]),%[pp]\n"                   /* and the start of the one after it */
+        "   add    #8,%[r]\n"
+        "   pref   @%[pp]\n"
+        "   mov    %[p],%[pp]\n"
+        "   add    #48,%[pp]\n"
+        ".align 2\n"
+        "1: mov.w  @%[p]+,r7\n"
+        "   lds    r4,fpul\n"
+        "   add    #16,%[pp]\n"
+        "   float  fpul,fr4\n"
+        "   mov.w  @%[p]+,r1\n"
+        "   fmul   fr9,fr5\n"
+        "   mov.l  r6,@(24,%[o])\n"
+        "   fmul   fr3,fr3\n"
+        "   mov.w  @%[p]+,r2\n"
+        "   mov.l  r3,@%[o]\n"
+        "   add    #24,%[o]\n"
+        "   fmul   fr8,fr4\n"
+        "   mov.w  @%[p]+,r3\n"
+        "   fsrra  fr3\n"
+        "   lds    r2,fpul\n"
+        "   float  fpul,fr2\n"
+        "   mov.w  @%[p]+,r4\n"
+        "   fmov.s fr5,@-%[o]\n"
+        "   mov.w  @%[p]+,r5\n"
+        "   shll16 r3\n"
+        "   fmul   fr3,fr1\n"
+        "   fmov.s fr4,@-%[o]\n"
+        "   fmul   fr3,fr0\n"
+        "   lds    r1,fpul\n"
+        "   add    #-4,%[o]\n"
+        "   fmov.s fr1,@-%[o]\n"
+        "   float  fpul,fr1\n"
+        "   mov.l  @%[p]+,r2\n"
+        "   fmul   fr10,fr3\n"
+        "   lds    r5,fpul\n"
+        "   float  fpul,fr5\n"
+        "   cmp/eq r2,r14\n"
+        "   lds    r7,fpul\n"
+        "   fmov.s fr0,@-%[o]\n"
+        "   bf     4f\n"                               /* another colour than the vertex before: 4 of 10 at most */
+        "5: float  fpul,fr0\n"
+        "   fmov.s fr3,@(r0,%[o])\n"
+        "   add    #-4,%[o]\n"
+        "   dt     %[n]\n"
+        "   pref   @%[o]\n"
+        "   xor    %[k],%[o]\n"
+        "   fldi1  fr3\n"
+        "   ftrv   xmtrx,fv0\n"
+        "   bf/s   1b\n"
+        "   pref   @%[pp]\n"
+        "   bra    2b\n"
+        "   nop\n"
+        "3: lds    r4,fpul\n"
+        "   float  fpul,fr4\n"
+        "   mov.l  r6,@(24,%[o])\n"
+        "   fmul   fr3,fr3\n"
+        "   mov.l  r3,@%[o]\n"
+        "   fmul   fr9,fr5\n"
+        "   add    #24,%[o]\n"
+        "   fmul   fr8,fr4\n"
+        "   fsrra  fr3\n"
+        "   fmov.s fr5,@-%[o]\n"
+        "   fmov.s fr4,@-%[o]\n"
+        "   fmul   fr3,fr1\n"
+        "   fmul   fr3,fr0\n"
+        "   add    #-4,%[o]\n"
+        "   fmul   fr10,fr3\n"
+        "   fmov.s fr1,@-%[o]\n"
+        "   fmov.s fr0,@-%[o]\n"
+        "   fmov.s fr3,@(r0,%[o])\n"
+        "   add    #-4,%[o]\n"
+        "   pref   @%[o]\n"
+        "   bra    6f\n"
+        "   nop\n"
+        ".align 2\n"
+        "4: mov    r2,r14\n"
+        "   mov    r2,r0\n"
+        "   shlr8  r0\n"
+        "   sts    mach,r5\n"
+        "   shlr   r0\n"
+        "   xor    r2,r0\n"
+        "   and    #127,r0\n"
+        "   shll2  r0\n"
+        "   add    r0,r0\n"
+        "   add    r5,r0\n"
+        "   mov.l  @r0,r1\n"
+        "   cmp/eq r1,r2\n"
+        "   bf/s   7f\n"
+        "   mov.l  @(4,r0),r6\n"
+        "   bra    5b\n"
+        "   mov    #8,r0\n"
+        "7: mov.l  r2,@r0\n"
+        "   add    #-4,r5\n"
+        "   mov.l  r0,@-r15\n"
+        "   mov.l  @r5,r0\n"
+        "   extu.b r2,r1\n"
+        "   extu.b r0,r5\n"
+        "   mulu.w r1,r5\n"
+        "   shlr8  r2\n"
+        "   shlr8  r0\n"
+        "   extu.b r2,r1\n"
+        "   extu.b r0,r5\n"
+        "   sts    macl,r6\n"
+        "   mulu.w r1,r5\n"
+        "   shlr8  r2\n"
+        "   shlr8  r0\n"
+        "   extu.b r2,r1\n"
+        "   shlr8  r6\n"
+        "   sts    macl,r5\n"
+        "   mulu.w r1,r0\n"
+        "   shlr8  r2\n"
+        "   shlr8  r5\n"
+        "   shll8  r2\n"
+        "   shll8  r5\n"
+        "   or     r5,r6\n"
+        "   sts    macl,r1\n"
+        "   shlr8  r1\n"
+        "   or     r1,r2\n"
+        "   mov.l  @r15+,r1\n"
+        "   shll16 r2\n"
+        "   or     r2,r6\n"
+        "   mov    #8,r0\n"
+        "   bra    5b\n"
+        "   mov.l  r6,@(4,r1)\n"
+        "6:\n"
+        : [p] "+r"(p), [n] "+r"(n), [o] "+r"(o), [pp] "+r"(pp), [r] "+r"(r), "+r"(col), "+r"(kk)
+        : [k] "r"(32), "f"(f_us), "f"(f_vs), "f"(f_zk)
+        : "r1", "r2", "r3", "r4", "r5", "r7", "r14", "mach", "macl", "fr0", "fr1", "fr2", "fr3", "fr4", "fr5", "fpul", "t", "memory");
+#else
+    (void)total;
+    for(; r->n; r++) for(int n = r->n; n; n--) {
+        const ctpk2_vertex_t *p = r->v + (r->n - n);
+        float x = p->x, y = p->y, z = p->z, w = 1.0f;
+        mat_trans_nodiv(x, y, z, w);
+        float q = frsqrt(w * w);
+        pvr_vertex_t *o = (pvr_vertex_t *)pvr_dr_target(cd_dr);
+        o->flags = (uint32_t)p->cmd << 16; o->x = x * q; o->y = y * q; o->z = q * zk; o->u = p->u * us; o->v = p->v * vs; o->argb = li_wetc(p->argb); o->oargb = 0;
+        pvr_dr_commit(o);
+    }
+#endif
+}
+
 /* ---------------------------------------------------------------- version 1 */
 void cd_ready_chunk(ctpk_chunk_t *c) {
     ctpk_vertex_t *v = (ctpk_vertex_t *)((uint8_t *)c + c->vertex_offset);
@@ -586,6 +772,7 @@ static uint32_t mixc(uint32_t a, uint32_t b, float t) {
 }
 
 static inline void put_cv(uint32_t cmd, const cv_t *p, float zk) { float q = frsqrt(p->w * p->w); 
+    if(sum && wet) { put(cmd, p->X * q, p->Y * q, q * zk, p->u, p->v, li_wetc(sum > 1 ? p->c ^ 0xFFFFFF : p->c | 0xFFFFFF), li_wetc(p->c & 0xFFFFFF)); return; }
     if(sum) put(cmd, p->X * q, p->Y * q, q * zk, p->u, p->v, sum > 1 ? p->c ^ 0xFFFFFF : p->c | 0xFFFFFF, p->c & 0xFFFFFF);
     else put(cmd, p->X * q, p->Y * q, q * zk, p->u, p->v, p->c, 0);
 }
@@ -665,7 +852,7 @@ static inline __attribute__((always_inline)) void piece(const cv_t *t, int n, ui
 /* many of the strips are wholly beside the picture: texture place and colour are worked out for the others only */
 static inline void dress(cv_t *t, const ctpk2_vertex_t *p, int n, float us, float vs) {
     const int tint = odd == 1;
-    for(; n; n--, p++, t++) { t->u = p->u * us; t->v = p->v * vs; t->c = tint ? li_mul(p->argb) : p->argb; }
+    for(; n; n--, p++, t++) { t->u = p->u * us; t->v = p->v * vs; t->c = tint ? li_mul(p->argb) : wet && !sum ? li_wetc(p->argb) : p->argb; }
 }
 static inline __attribute__((always_inline)) void strips(const ctpk2_vertex_t *p, int n, float us, float vs, float zk, int cap, const int guard) {
     const uint32_t cut = guard ? BEHIND | WIDE : BEHIND;
@@ -817,11 +1004,11 @@ CD_NEAR static __attribute__((noinline)) void slow(const ctpk2_vertex_t *p, int 
                 : "r0", "r1", "r2", "r3", "fr0", "fr1", "fr2", "fr3", "fpul", "t", "memory");
             int k = q - s;
             if(front == k) continue;                    /* the piece in front grows */
-            if(s - from >= 2 && (cd_stat.sent + (s - from) + 8 <= cap || !over(s - from + 8, cap))) { r[0].v = from; r[0].n = s - from; r[1].v = from; r[1].n = 0; cd_stat.sent += s - from; fast(r, s - from, us, vs, zk); }
+            if(s - from >= 2 && (cd_stat.sent + (s - from) + 8 <= cap || !over(s - from + 8, cap))) { r[0].v = from; r[0].n = s - from; r[1].v = from; r[1].n = 0; cd_stat.sent += s - from; (wet ? fast_wet : fast)(r, s - from, us, vs, zk); }
             from = q;
             if(front) slow_strips(s, k, us, vs, zk, cap);
         }
-        if(end - from >= 2 && (cd_stat.sent + (end - from) + 8 <= cap || !over(end - from + 8, cap))) { r[0].v = from; r[0].n = end - from; r[1].v = from; r[1].n = 0; cd_stat.sent += end - from; fast(r, end - from, us, vs, zk); }
+        if(end - from >= 2 && (cd_stat.sent + (end - from) + 8 <= cap || !over(end - from + 8, cap))) { r[0].v = from; r[0].n = end - from; r[1].v = from; r[1].n = 0; cd_stat.sent += end - from; (wet ? fast_wet : fast)(r, end - from, us, vs, zk); }
         return;
     }
 #endif
@@ -1273,13 +1460,13 @@ static __attribute__((noinline)) void mesh_careful(const job_t *j, const ctpk2_m
             int n = 0, one = r->n < 0 ? -r->n : r->n;
             z = r + 1;
             if(tight && cd_stat.sent + one + 8 > j->cap && over(one + 8, j->cap)) { cd_stat.dropped++; continue; }
-            if(first) { header(j->list, q); start = cd_stat.sent; first = 0; }
+            if(first) { header(j->list, q); start = cd_stat.sent; first = 0; wet = li_wet && !lit && LI_WETS(q->tsp); }
             if(cd_guard) { slow_strips_guard(r->v, one, us, vs, zk, j->cap); continue; }
             if(r->n < 0 || odd) { slow(r->v, one, us, vs, zk, j->cap); continue; }
             if(tight) n = one; else for(z = r; z->n > 0; z++) n += z->n;
             if(cd_stat.sent + n + 8 > j->cap && over(n + 8, j->cap)) { cd_stat.dropped++; continue; }      /* slow() makes up to 4 vertices of a cut triangle: more than nverts said */
             run_t keep = *z;
-            z->n = 0; fast(r, n, us, vs, zk); *z = keep; cd_stat.sent += n;
+            z->n = 0; (wet ? fast_wet : fast)(r, n, us, vs, zk); *z = keep; cd_stat.sent += n;
         }
         if(part < nc) for(int i = 0; i < part; i++) v += k[i].vertex_count;
     }
@@ -1303,7 +1490,7 @@ CD_NEAR static void draw_chunk(const ctpk2_chunk_t *c, int list, const float e[3
     int left = list == 0 ? c->op_count : list == 1 ? c->pt_count : c->tr_count;
     const uint32_t special = CTPK2_HUE | CTPK2_SUM | CTPK2_SWAP | (li_on ? CTPK2_LIT : 0);        /* flags of the meshes that go through header() */
     const uint32_t pcw = 0x808C0002u + (uint32_t)(list ? 6 - 2 * list : 0) * 0x1000000u, isp1 = (6u << 29 | 1u << 23) + ((uint32_t)cd_cull << 27);
-    const int own = own_tcw != NULL;
+    const int own = own_tcw != NULL, under = li_wet != 0;
     m += list == 0 ? 0 : list == 1 ? c->op_count : c->op_count + c->pt_count;
     cd_stat.meshes += left;
     while(left) {
@@ -1333,14 +1520,14 @@ CD_NEAR static void draw_chunk(const ctpk2_chunk_t *c, int list, const float e[3
                         }
                         end->v = v; end->n = 0;
                         cd_stat.sent += nv; cd_stat.tris += (int)(((uint32_t)nv * q->tri_ratio) >> 16);
-                        fast(runs, nv, pow2f(q->u_exp), pow2f(q->v_exp), q->z_bias ? 1.0f + (int)q->z_bias * 0.0004f : 1.0f);
+                        (under && LI_WETS(q->tsp) ? fast_wet : fast)(runs, nv, pow2f(q->u_exp), pow2f(q->v_exp), q->z_bias ? 1.0f + (int)q->z_bias * 0.0004f : 1.0f);
                         continue;
                     }
                     header(list, q);
                     if(__builtin_expect(!odd, 1)) {
                         end->v = v; end->n = 0;
                         cd_stat.sent += nv; cd_stat.tris += (int)(((uint32_t)nv * (lit ? 0xa000u : q->tri_ratio)) >> 16);
-                        fast(runs, nv, pow2f(q->u_exp), pow2f(q->v_exp), q->z_bias ? 1.0f + (int)q->z_bias * 0.0004f : 1.0f);
+                        (under && !lit && LI_WETS(q->tsp) ? fast_wet : fast)(runs, nv, pow2f(q->u_exp), pow2f(q->v_exp), q->z_bias ? 1.0f + (int)q->z_bias * 0.0004f : 1.0f);
                         continue;
                     }
                 }

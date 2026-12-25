@@ -1,6 +1,7 @@
 /* fx.c - effects around the player car, see docs/FX.md for the address behind each number.
  * Values marked [P] are placeholders: not taken from the original. */
 #include "fx.h"
+#include "light.h"
 #include <math.h>
 #include <string.h>
 #include "fx_hop.h"
@@ -521,6 +522,7 @@ static void header(uint32_t which) {
 }
 
 static inline void put(uint32_t flags, float x, float y, float z, float u, float v, uint32_t c) {
+    if(li_wet) c = li_wetc(c);
     pvr_vertex_t *o = pvr_dr_target(*dr);
     o->flags = flags; o->x = x; o->y = y; o->z = z; o->u = u; o->v = v; o->argb = c; o->oargb = 0;
     pvr_dr_commit(o);

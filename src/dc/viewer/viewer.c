@@ -114,7 +114,7 @@ static int cx_rule(int r) { return cx_now >= 0 && cx_stage(cx_now)->rule == r; }
 static int cx_falls(void) { return cx_now >= 0 && cx_stage(cx_now)->stage == 3; }      /* 1-D: cars fall from the sky */
 static float (*path)[3];
 static int npath; static float path_jump;                /* 1 / the longest way in x between a point of path[] and the fourth after it */
-static ctpk_vertex_t tinted[MAX_VERTS] __attribute__((aligned(32)));      /* the vertices of a mesh with the colours of this place, draw_mesh() */
+ctpk_vertex_t tinted[MAX_VERTS] __attribute__((aligned(32)));      /* the vertices of a mesh with the colours of this place, draw_mesh() */
 static size_t resident;
 static int failed_reads;
 static float eye[3], fwd[3], rgt[3], upv[3], far_dist;
@@ -698,10 +698,10 @@ static void begin_scenery(uint32_t t60) {
 static inline uint32_t argb(const ctpk_vertex_t *v) { return CTPK_ARGB((ctpk_vertex_t *)v); }     /* after cd_ready_chunk() */
 
 static float mul_c[4]; static int mul_on;               /* colour of the thing being drawn (Crazy X), r g b a */
-static int lit, odd;                                    /* this mesh has a brightness instead of a colour, or many hues: light.h */
+static int lit, odd, wet;                                    /* this mesh has a brightness instead of a colour, or many hues: light.h */
 CD_NEAR static uint32_t argbx(const ctpk_vertex_t *v) {
     uint32_t c = argb(v);
-    if(odd) c = li_mul(c);
+    if(odd) c = li_mul(c); else if(wet) c = li_wetc(c);
     if(!mul_on || lit) return c;
     return (uint32_t)((float)(c >> 24) * mul_c[3]) << 24 | (uint32_t)((float)(c >> 16 & 255) * mul_c[0]) << 16 | (uint32_t)((float)(c >> 8 & 255) * mul_c[1]) << 8 | (uint32_t)((float)(c & 255) * mul_c[2]);
 }
@@ -846,14 +846,15 @@ CD_NEAR static void draw_mesh(const ctpk_chunk_t *c, const ctpk_mesh_t *m) {
     if(c->magic != CTPK_READY_MAGIC) cd_ready_chunk((ctpk_chunk_t *)c);
     if(unseen(m)) return;
     odd = li_on && (m->flags & CTPK_MESH_LIT) && !m->reserved;
-    if((!mul_on || m->reserved) && !odd && draw_direct(c, m)) return;
+    wet = li_wet && !odd && !m->reserved && m->src_blend != 2;
+    if((!mul_on || m->reserved) && !odd && !wet && draw_direct(c, m)) return;
     const ctpk_vertex_t *vb = (const ctpk_vertex_t *)((const uint8_t *)c + c->vertex_offset) + m->first_vertex;
     const uint16_t *ix = (const uint16_t *)((const uint8_t *)c + c->index_offset) + m->first_index, *end = ix + m->index_count;
     int n = m->vertex_count;
     float us = m->u_scale, vs = m->v_scale, zk = 1.0f + m->z_bias * 0.0004f;
     if(n > MAX_VERTS) { dropped++; return; }
     if(!m->index_count) return;
-    if((mul_on && !m->reserved) || odd) {               /* first the colours, then like all the others */
+    if((mul_on && !m->reserved) || odd || wet) {               /* first the colours, then like all the others */
         uint32_t was = argb(vb), now;
         lit = m->reserved != 0; now = argbx(vb);
         for(int i = 0; i < n; i++) {
@@ -936,6 +937,7 @@ static int lamps_off;                                   /* switched off by hand,
 static void *trfbuf, *tcar, *tcar_mem;  /* xx.trf: lanes; trafcar.pak without its textures: all car models (tcar = NULL: not read), and their memory, which stays */
 static size_t trflen;
 static int car_layer;                                   /* SMALL APPLE: 0 = streets, 1 and 2 = below (0x223590) */
+static int wet_quad;                    /* li_under() */
 static int taxi_wet; static float wet_y;                 /* the taxi is under the surface of water; its height */
 static ctpk_texture_t *ttex;
 static pvr_ptr_t *ttx;
@@ -1072,7 +1074,7 @@ static void draw_flares(void) {
         float q = 1.0f / w, x = 320.0f + FOCAL * dot(d, rgt) * q, y = 240.0f - FOCAL * dot(d, upv) * q; r *= FOCAL * q;
         if(x < -r || x > 640.0f + r || y < -r || y > 480.0f + r) continue;
         if(first) { pvr_vertex_t *o = pvr_dr_target(dr); memcpy(o, hdr, 32); pvr_dr_commit(o); sent++; first = 0; }
-        for(int k = 0; k < 6; k++) put(k == 5 ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX, x + r * c[k][0], y + r * c[k][1], q, 0, 0, 0xffffffff);
+        for(int k = 0; k < 6; k++) put(k == 5 ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX, x + r * c[k][0], y + r * c[k][1], q, 0, 0, li_wet ? li_wetc(0xffffffff) : 0xffffffff);
     }
 }
 
@@ -3593,10 +3595,20 @@ load_failed:
         pvs_at(mode || rp_all || (zone_now < 0 && !cx_own()) ? NULL : eye);     /* the table of 2-I was made for the camera of the drive; outside every zone of a city everything is drawn: the lists know only what the zones around allow */
         if(cxl_on && cx_now >= 0) cxl_frame(steps - posed);
         cd_guard = diag_var & DIAG_CLIP;
+        const int wet_at = cx_own() ? 3 : ci; const float wet_d = mode == 0 && taxi_wet ? wet_y - eye[1] : 0;
+        const float far_all = far_dist, far_wet = li_under_far(wet_at, wet_d);
+        if(far_dist > far_wet) far_dist = far_wet;      /* for drawing only: what is loaded stays */
+        {                                               /* the colour of the water: on the processor, unless it is short of time and the graphics chip is not.  Nobody sees the change */
+            static int since; pvr_stats_t st;
+            pvr_get_stats(&st); since += pic_steps;
+            float g = (float)st.rnd_last_time * 1e-6f;
+            if(diag_test || !WET_MUL) wet_quad = !WET_MUL; else if(since > 60 && (wet_quad ? g > 15.0f || work_ms < 12.5f : work_ms > WET_LAYER_MS && g < 11.8f)) { wet_quad ^= 1; since = 0; }
+        }
         cd_begin(eye, fwd, rgt, upv, diag_var & DIAG_NEAR ? 1500.0f : far_dist);
         cd_collect(dir, hd.chunk_count, ready_chunk);
         if(cd_hide && cx_own()) cores_frame(eye, fwd, rgt, upv, dir, hd.chunk_count, chunk_data);
-        { float tp[3], tr[3][3]; if(mode == 0) { drive_pose(tp, tr); li_at(tp); } else li_at(eye); li_under(cx_own() ? 3 : ci, mode == 0 && taxi_wet ? wet_y - eye[1] : 0); if(!cx_own()) { li_mall(chunk_data); li_city(cd_picked); } }
+        { float tp[3], tr[3][3]; if(mode == 0) { drive_pose(tp, tr); li_at(tp); } else li_at(eye); li_under(wet_at, wet_d, wet_quad); if(!cx_own()) { li_mall(chunk_data); li_city(cd_picked); } }
+        { static uint32_t was = 1; uint32_t c = wet_d > 0 ? li_sky ? li_fog_rgb : li_wet ? li_wetc(0x7399d9) : 0 : 0; if(c != was) { was = c; if(c) pvr_set_bg_color((c >> 16) / 255.0f, (c >> 8 & 255) / 255.0f, (c & 255) / 255.0f); else pvr_set_bg_color(0.45f, 0.60f, 0.85f); } }     /* behind everything, where neither sky nor ground is: under water the colour of the fog */
         if(mode == 0 && play.ride) pose_ride(); else if(mode == 0 && have_man) pose_man(steps - posed);
         if(mode == 0) pass_frame(steps - posed);
         posed = steps;
@@ -3611,6 +3623,7 @@ load_failed:
         begin_list(CTPK_LIST_PT, showing); if(!(diag_var & DIAG_NO_PT)) { sent += scenery_draw(CTPK_LIST_PT, &dr, CAP_PT - sent); if(mode == 0) { draw_car(CTPK_LIST_PT); draw_cars(CTPK_LIST_PT); draw_rail(CTPK_LIST_PT); draw_people(CTPK_LIST_PT); draw_pass(CTPK_LIST_PT); } cd_draw_city(CTPK_LIST_PT, CAP_PT); } pvr_list_finish();
         begin_list(CTPK_LIST_TR, showing); if(!(diag_var & DIAG_NO_TR)) { sent += scenery_draw(CTPK_LIST_TR, &dr, CAP_TR - sent); if(mode == 0) { draw_car(CTPK_LIST_TR); draw_cars(CTPK_LIST_TR); draw_rail(CTPK_LIST_TR); draw_people(CTPK_LIST_TR); draw_pass(CTPK_LIST_TR); } cd_draw_city(CTPK_LIST_TR, CAP_TR); if(mode == 0) sent += fx_draw(&dr, CAP_TR + 600 - sent); sent += li_under_draw(&dr); if(showing) sent += end_show_draw(&show, &dr, UI_TR) / 32; if(cx_now >= 0 && have_game && mode == 0 && end_loaded(END_STAGE)) sent += stage_over_draw() / 32; if(attract && !showing && mode == 0) { press_steps += steps - press_seen; press_seen = steps; sent += press_draw(press_steps, &dr) / 32; } if(rp && !showing && mode == 0) { ui_begin(&dr, UI_TR); replay_text(!attract && steps - rp_step0 < 600); ui_end(); if(tape_loaded()) sent += tape_show() / 32; } if(have_game && mode == 0) { ui_begin(&dr, UI_TR); hud_draw(&hs); if(cx_now >= 0) stage_text(); sent += ui_end() / 32; if(play.drivin) sent += tape_draw_rec(&tape, go.time, go.phase == GP_COUNTDOWN, &dr) / 32; } if(mode || (paused && !(rp && win_loaded(WIN_PAUSE))) || (attract && !win_loaded(WIN_PAUSE)) || diag_test) note_draw(); if(paused && !mode) sent += pause_draw(&pz, &dr) / 32; } pvr_list_finish();
         pvr_dr_finish();
+        far_dist = far_all;
         bigscreen_upload();
         uint64_t e = timer_us_gettime64();
         pvr_scene_finish();
