@@ -182,6 +182,6 @@ REPLAY は先に小さなメニュー(`MENU_REPLAY`)、CRAZY DRIVIN' の設定�
 | リプレイ、CRAZY DRIVIN' | 操作の案内 |
 | 下の1行 | 読み込み中、デモンストレーション、視点の確認 |
 
-英語のまま: 一時停止の窓の絵が読めない時だけ出る `PAUSE  START:RETURN ...`、クレイジーXの数字の表示(PINS、STRIKE、n of m)と結果の理由(TIME UP など)、診断の画面。
+英語のまま: 一時停止の窓の絵が読めない時だけ出る `PAUSE  START:RETURN ...`、クレイジーXの右上の目標(元も英語の文)と結果の理由(TIME UP など)、診断の画面。
 `ja_*.pak` と `src/dc/ja_data.h` は組。片方だけ新しいと番号(`JA_DATA_ID`)が合わず、英語で出る。`ja_load.pak` は `start.lz` の中にも入っているので、ディスクは `tools/setup/build_disc.sh` で作り直す(古い `start.lz` のままだと、読み込み中の助言が出ない)。
 元が日本語版でも英語の物: 一時停止の窓と確認 (0x738E0 に言語の分岐が無い)、Try again?、目的地の名前、規則と項目の行。
