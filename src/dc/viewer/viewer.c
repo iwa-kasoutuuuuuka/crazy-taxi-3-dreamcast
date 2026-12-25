@@ -1886,6 +1886,14 @@ static void start_car(int seg, float *cam) {
 
 static const CxWorld cx_world = { NULL, drive_ground_n, drive_sweep };
 
+/* 0x85843, 0x85A23, 0x85A9B: while a menu is open the gears are forgotten, whatever buttons they are on, and count again with a new press. Gas, brake and wheel go on at once */
+static uint32_t gears_anew(ProgPad *p, uint32_t let_go) {
+    let_go &= (uint32_t)(p->gear_d != 0) | (uint32_t)(p->gear_r != 0) << 1;
+    if(let_go & 1) p->gear_d = 0;
+    if(let_go & 2) p->gear_r = 0;
+    return let_go;
+}
+
 /* car at a route point and a new round of the rules */
 /* 0x240F5, 0x24866: every round and every RETRY begins with the same random numbers (0x50110(0x3039), 0x71BF0(0x3039), customers 0x965C0(0xD431)), so the same cars at the start.
  * Crazy X the same each time too, but with the numbers the recorded drives of tools/clear were made with */
@@ -3134,7 +3142,7 @@ int main(void) {
     float work_ms = 10, step_ms = 2, thin = 0;                       /* what a picture with one step costs the processor, one step of it; how much is left out because of that, 0..1 */
     float t = 0, yaw = 0, roll = 0;
     int menus = 1, attract = 0, paused = 0;
-    uint32_t let_go = 0;                                /* buttons still held from the pause menu: not for the car */
+    uint32_t let_go = 0;                                /* 1 = D, 2 = R: not for the car until pressed anew (gears_anew) */
     pause_t pz = { 0 };
 
     choose_50hz();
@@ -3202,7 +3210,7 @@ bench:
     by_menu = menus;
     if(diag_bench_on()) showing = 0;                    /* it may start in the middle of the ending */
     if(showing) { attract = demo = 0; ci = play.city; }
-    else if(menus && !diag_bench_on()) { sound_quiet(); drop_city(); sound_voices_drop(); note_frame("LOADING"); sound_scene(-1); ahead_always(); attract = !run_menu(); demo = attract || auto_menu; ci = play.city; crash_watchdog(60); }
+    else if(menus && !diag_bench_on()) { sound_quiet(); drop_city(); sound_voices_drop(); note_frame("LOADING"); sound_scene(-1); ahead_always(); let_go = 0; attract = !run_menu(); demo = attract || auto_menu; ci = play.city; crash_watchdog(60); }      /* 0x85A2C: a button of the menus before the round, still held, counts in the original too */
     if(diag_bench_on()) {                               /* diag.c says what is next; the round goes as with start.txt "ac", "lv", "sa", "x0" */
         int c, x;
         replay_close(); drop_city(); sound_quiet(); note_frame("BENCHMARK");
@@ -3322,6 +3330,7 @@ load_failed:
         if(attract && (press & CONT_START)) goto new_round;     /* 0x857B0 */
         if(showing && ((press & CONT_START) || (auto_menu && show.frame > 900))) end_show_step(&show, 1);
         if(showing && show.state != END_SHOW_ROLL) { ending_close(); goto new_round; }
+        if(paused || mode || asking()) let_go |= 3;     /* 0x85843; "Try again?" counts as a pause (0x69421) */
         int had = paused && !mode && win_loaded(WIN_PAUSE);      /* the pause menu (0x738E0) was open before this picture */
         if(press & CONT_START && !showing && !asking() && !clr_on && !had && (rp || cx_now < 0 || cx.state != CX_CLEAR)) { if(mode) { mode = colbuf ? 0 : 1; paused = 0; cull_mode = 3; far_dist = hd.draw_distance; }      /* Y and B of the view */ else { paused = !paused; pause_init(&pz, rp != NULL, menus && rec_ok && rp_number == -1, prog_opt()->vibration); if(paused) rumble_stop(); } }
         if(had) {
@@ -3342,12 +3351,10 @@ load_failed:
             }
             if(q == PAUSE_RETRY) { clr_on = 0; record_stop(); start_game(seg = 0, cam); drive_song(ci); acc = 0; record_start(); last = timer_us_gettime64(); }
             if(q == PAUSE_AGAIN && rp) { RpyCar c; rpySeek(rp, rp->first, &c); rp_first = 1; rp_chosen = 0; acc = 0; rp_step0 = steps; }
-            if(q == PAUSE_EXIT || q == PAUSE_MENU || q == PAUSE_RETRY || q == PAUSE_AGAIN) { paused = 0; note_text(""); let_go = prog_opt()->pad_layout == 1 ? 0 : in.buttons & (CONT_A | CONT_B); }     /* 0x85843: only the gears must be pressed anew; gas, brake and wheel go on */
+            if(q == PAUSE_EXIT || q == PAUSE_MENU || q == PAUSE_RETRY || q == PAUSE_AGAIN) { paused = 0; note_text(""); }
             press &= pz.replay == 2 ? 0 : CONT_X;       /* the rest was for the menu */
         }
         else if(paused && !mode && !win_loaded(WIN_PAUSE) && (press & CONT_B) && menus) { open_main = 1; goto new_round; }
-        uint32_t held = let_go;                         /* for the states between two pictures, below */
-        let_go &= in.buttons; in.buttons &= ~let_go;
         if(press & CONT_X && !rp && (mode || paused)) { if(!mode && cx_now < 0) { seg = view_seg(); t = 0; } mode = mode == 1 ? 2 : 1; yaw = atan2f(fwd[0], fwd[2]); }      /* view along the route, free view */
         if(press & CONT_X && !hs.ndest && night && have_game && mode == 0 && !paused && !rp && !attract && !showing && !asking()) lamps_off ^= 1;
         if(press & (CONT_START | CONT_X) && !showing && !asking()) note_text(mode ? "" : paused && win_loaded(WIN_PAUSE) ? (rp ? "" : "X: VIEW CHECK") : paused && rp ? "PAUSE  START:RETURN B:MENU" : paused ? "PAUSE  START:RETURN B:TITLE X:VIEW" : "");
@@ -3366,20 +3373,18 @@ load_failed:
 
         if(mode == 0) {
             float p[3], r[3][3];
-            int again = 0;
             if(cx_now >= 0 && !rp && end_loaded(END_STAGE)) {
                 int q = stage_over(press, dt > 0 ? (int)(dt * 60.0f + 0.5f) : 0);
                 if(q == 2 && menus) { int a = clr_on ? clr_from : 0, b = clr_on ? clr_to : 0; open_stages = cx_stage(cx_now)->stage + 1; drop_city(); run_notices(a, b); cx_now = -1; goto new_round; }
-                if(q) { clr_on = 0; record_stop(); start_game(seg = 0, cam); drive_song(ci); record_start(); last = timer_us_gettime64(); again = 1; }
+                if(q) { clr_on = 0; record_stop(); start_game(seg = 0, cam); drive_song(ci); record_start(); last = timer_us_gettime64(); }
             }
             else if(cx_now >= 0 && ((cx.state == CX_CLEAR && cx.frames > 180) || (cx.state == CX_FAIL && cx.retry))) {
                 int q = menus ? run_stage_result() : 0;
                 if(q) { stage_dropped = 0; open_stages = q == 1 ? cx_stage(cx_now)->stage + 1 : 0; cx_now = -1; goto new_round; }
                 if(stage_dropped) { stage_dropped = 0; note_frame("LOADING"); load_traffic(ci); load_people(ci); load_rail(ci); }
                 if(menus) { ui_load_file(UI_SET_HUD, "/cd/hud.pak"); pvr_set_bg_color(0.45f, 0.60f, 0.85f); }
-                record_stop(); start_game(seg = 0, cam); drive_song(ci); record_start(); last = timer_us_gettime64(); again = 1;
+                record_stop(); start_game(seg = 0, cam); drive_song(ci); record_start(); last = timer_us_gettime64(); pad_press(&in); let_go |= 3;       /* the buttons of now, not of before the result */
             }
-            if(again && prog_opt()->pad_layout != 1) { held = let_go = CONT_A | CONT_B; in.buttons &= ~let_go; }      /* 0x69421, 0x85843: "Try again?" counts as a pause too. The A of YES is the R gear: without this the car began in reverse */
             if(card_test && rec_on && rec.tick >= (uint32_t)card_test) goto new_round;
             if(have_game && go.phase == GP_RESULT && play.drivin) {     /* 0x576F0, 0x73AF0: no result, a window with what to do with the recording */
                 if(rec_on) record_stop();
@@ -3394,7 +3399,8 @@ load_failed:
             prog_pad(in.rtrig, in.ltrig, !!(in.buttons & CONT_A), !!(in.buttons & CONT_B), !!(in.buttons & CONT_Y), &pad);     /* layout A or B of the settings */
             static int wheel = 128;                     /* as the original keeps it: 0..255, moves by quarters */
             int st = wheel, ac = pad.accel, br = pad.brake;
-            if(ac > 30 || br > 30 || in.joyx > 40 || in.joyx < -40 || (in.buttons & (CONT_A | CONT_B | CONT_Y | CONT_DPAD_LEFT | CONT_DPAD_RIGHT))) demo = attract;
+            gears_anew(&pad, let_go);
+            if(ac > 30 || br > 30 || pad.gear_d || pad.gear_r || pad.hop || in.joyx > 40 || in.joyx < -40 || (in.buttons & (CONT_DPAD_LEFT | CONT_DPAD_RIGHT))) demo = attract;
             crash_stage("drive");
             static int trig;
             int cut = 0, tr = (in.ltrig > 128) | (in.rtrig > 128) << 1, tp = tr & ~trig;
@@ -3450,9 +3456,9 @@ load_failed:
             if(nstep) got = pads_take(each, nstep); else if(rp || paused) pads_drop();
             for(; !rp && istep < nstep; acc -= 1.0f, istep++) {
                 const cont_state_t *q0 = istep < got ? &each[istep] : &in;
-                uint32_t b = q0->buttons;
-                if(istep < got) { held &= b; b &= ~held; }
+                const uint32_t b = q0->buttons;
                 prog_pad(q0->rtrig, q0->ltrig, !!(b & CONT_A), !!(b & CONT_B), !!(b & CONT_Y), &pad);
+                let_go = gears_anew(&pad, let_go);
                 st = wheel = pad_wheel(wheel, q0->joyx, !!(b & CONT_DPAD_LEFT), !!(b & CONT_DPAD_RIGHT)); ac = pad.accel; br = pad.brake; hs.dest_key = !!(b & CONT_X);
                 { static int down; const int y = (b & CONT_DPAD_UP) && !(q0->ltrig > 128 && q0->rtrig > 128); arrow_key = y && !down; down = y; }      /* the original's White, which is no button here; both triggers with it are diag.c's */
                 drive_pose(p, r);
