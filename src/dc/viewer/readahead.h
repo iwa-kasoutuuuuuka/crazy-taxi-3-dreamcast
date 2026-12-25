@@ -4,7 +4,7 @@
 #define CT3_READAHEAD_H
 #include <stdint.h>
 /* CITY and DRIVER are given back piece by piece as they are read; KEEP, MENU and SCENE stay until ra_drop. SCENE does not wait for a quiet drive */
-enum { RA_KEEP = 1, RA_CITY = 2, RA_DRIVER = 4, RA_MENU = 8, RA_SCENE = 16, RA_OLD = 32, RA_COMMON = 64, RA_LATE = 128, RA_PACKED = 256 };      /* COMMON: as CITY, but the same for all cities. With one of them: LATE = behind everything that is not; PACKED = a SCENE that may come out of start.lz (it is unpacked when it is used, 5 ms for 128 KB) */
+enum { RA_KEEP = 1, RA_CITY = 2, RA_DRIVER = 4, RA_MENU = 8, RA_SCENE = 16, RA_OLD = 32, RA_COMMON = 64, RA_LATE = 128, RA_PACKED = 256, RA_EASY = 512 };      /* COMMON: as CITY, but the same for all cities. With one of them: LATE = behind everything that is not; PACKED = a SCENE that may come out of start.lz (it is unpacked when it is used, 5 ms for 128 KB); EASY = the first to go when memory is short: nobody waits for it when it is read again */
 #ifndef CT3_HOST
 /* The fast start (gdrom.c): the drive works from diag_start() on, beside the video and the sound being set up. Whatever goes wrong there ends it, and the same start goes on in the old order */
 void boot_begin(void);                                        /* ra_init(), the first time. X held: not fast at all */
@@ -23,7 +23,7 @@ int  ra_ready(const char *name, uint32_t off, uint32_t len);  /* 1 = all of it i
 int  ra_coming(const char *name, uint32_t off, uint32_t len); /* 1 = some of it was asked for and is not in RAM yet */
 int  ra_busy(void);                                           /* 1 = files are still to come and there is room for them */
 void ra_drop(int tags);
-int  ra_give(void);                                             /* diag.c, when malloc fails: 1 = a block was given back, try again */
+int  ra_give(size_t need);                                      /* diag.c, when malloc of so many bytes fails: 1 = something was given back, try again */
 int  ra_lost(void);                                             /* 1 = since the last call the list was given up after two errors in a row (lid open, bad disc) */
 void *ra_claim(size_t n);                                       /* a piece on 32 bytes of the place for the large files of a city; what was read ahead into it moves away. NULL: too large, or everything as without this file */
 int  ra_lend(void *p);                                          /* gives it back for reading ahead, 1 = p was one. Not free() */
@@ -51,6 +51,7 @@ static inline int ra_want(const char *n, uint32_t o, uint32_t l, int t) { (void)
 #define ra_drop(t) ((void)(t))
 #define ra_age() ((void)0)
 #define ra_lost() 0
+#define ra_give(n) 0
 #define ra_hurry(o) ((void)(o))
 #define ra_hold(o) ((void)(o))
 #define ra_eager(o) ((void)(o))

@@ -136,7 +136,7 @@ static void gauge(float x, float y, int v, const char *lo, const char *hi, float
 static const uint8_t ROWS[5] = { 9, 7, 2, 5, 4 };
 static int card_mask(void) { int m = 0; for(int i = 0; i < PROG_SLOTS; i++) m |= prog_card(i) << i; return m; }
 static void go(options_t *o, int screen, int cursor) {
-    o->screen = screen; o->cursor = cursor; o->frame = 0; o->undo = *prog_opt(); o->ask = 0;
+    o->screen = screen; o->cursor = cursor; o->frame = 0; o->undo = *prog_opt(); o->loads = prog_diag()->loads; o->ask = 0;
     if(screen == OPT_SAVE) {
         o->cards = card_mask(); o->slot = prog_slot();
         if(o->slot < 0 || !(o->cards >> o->slot & 1)) o->slot = o->cards ? __builtin_ctz((unsigned)o->cards) : 0;
@@ -190,6 +190,7 @@ static int do_save(options_t *o, uint32_t p, int ok) {
 }
 int opt_step(options_t *o, uint32_t p) {
     SaveOpt *s = prog_opt(); int n = ROWS[o->screen], c0 = o->cursor, ok = (p & (UI_BTN_A | UI_BTN_START)) != 0, ch = 0;
+    if(o->loads != prog_diag()->loads) { o->loads = prog_diag()->loads; o->undo = *s; o->changed = 0; }
     o->sound = MENU_SND_NONE; if(++o->frame >= 1200000) o->frame = 0;
     if(!o->ask) {
         if(p & UI_BTN_UP) o->cursor = (o->cursor + n - 1) % n;
@@ -369,6 +370,7 @@ static void draw_save(const options_t *o) {
         if(on) snprintf(b, sizeof b, "AUTOSAVE: %s", prog_slot_name(prog_slot())); else strcpy(b, "AUTOSAVE: OFF");
         if(on && ja_text(b, 340, y - 2, UI_RIGHT, WHITE, ja_put)) text2(OF_4, 352, y, UI_LEFT, .8f, .9f, 0, BLACK, prog_slot_name(prog_slot()));
         else if(on || !ja_text(b, 320, y - 2, UI_CENTER, WHITE, ja_put)) text2(OF_4, 320, y, UI_CENTER, .8f, .9f, 0, BLACK, b);
+        if(!prog_notice()) text2(OF_4, 320, 331, UI_CENTER, .6f, .7f, 0, BLACK, prog_diag_text());      /* 独自: 写真1枚で様子が分かるように (docs/OPTIONS.md) */
     }
     s = prog_notice();
     if(s) { for(int i = 0; i < 17; i++) spr(O_HELP_MID, 10.0f + 30.0f * (float)i, 346, WHITE); spr(O_HELP_END, 522, 345, WHITE); if(!ja_text(s, 110, 350, UI_LEFT, WHITE, ja_put)) text(OF_15, 110, 350, UI_LEFT, WHITE, s); }

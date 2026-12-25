@@ -7,18 +7,18 @@ import os,sys; HERE=os.path.dirname(os.path.abspath(__file__)); sys.path[:0]=[HE
 import leaf_cells as LC
 from leaf_cells import *
 LAMBDA=.1                                                # fewer leaves drawn in vain than with the .35 of leaf_cells.py, for more meshes
-BEND=(2000,2400,800,1600); FINE=100; BAND=8; PIECE=500.; WEIGHT=8; RUNS=320; ROWS=4; NEAR=lambda P: np.hypot(P[:,0].mean()-(BEND[0]+BEND[1])/2,P[:,2].mean()-(BEND[2]+BEND[3])/2)<1500
-FEW=1000; FARX=0; NX=(BEND[1]-BEND[0])//FINE; NZ=(BEND[3]-BEND[2])//FINE
+BEND=(2000,2400,800,1600); FINE=100; BAND=8; PIECE=500.; WEIGHT=8; RUNS=960; ROWS=4; HIGH=(30,55,90); NEAR=lambda P: np.hypot(P[:,0].mean()-(BEND[0]+BEND[1])/2,P[:,2].mean()-(BEND[2]+BEND[3])/2)<1500
+FEW=1000; FARX=0; NX=(BEND[1]-BEND[0])//FINE; NZ=(BEND[3]-BEND[2])//FINE; NY=len(HIGH)+1; NXZ=NX*NZ; NF=NXZ*NY      # HIGH: the squares of BEND have a level for every height of the eye between these
 def eyeset(road,seed,n):
     """eyes above the squares of BEND: 5 to 350 above the course or its edge, down to -60 beside it; the camera turned and tilted any way"""
     R=np.random.default_rng(seed); m=road[:,:,[0,2]].mean(1); near=road[(abs(m[:,0]-(BEND[0]+BEND[1])/2)<1500)&(abs(m[:,1]-(BEND[2]+BEND[3])/2)<1500)]; ar=np.linalg.norm(np.cross(near[:,1]-near[:,0],near[:,2]-near[:,0]),axis=1); out=[]; t=0
     while t<n:
         k=R.choice(len(near),20000,p=ar/ar.sum()); w=R.dirichlet([1,1,1],20000); p=(near[k]*w[:,:,None]).sum(1); p[:,1]=np.maximum(-59,p[:,1]+np.where(R.uniform(size=20000)<.7,R.uniform(5,90,20000),R.uniform(-60,350,20000))); p[:,[0,2]]+=R.normal(0,60,(20000,2)); g=(p[:,0]>=BEND[0])&(p[:,0]<BEND[1])&(p[:,2]>=BEND[2])&(p[:,2]<BEND[3]); out.append(p[g]); t+=g.sum()
     p=np.concatenate(out)[:n]; return np.c_[p,R.uniform(0,2*np.pi,n),np.where(R.uniform(size=n)<.6,R.normal(-.1,.2,n),R.uniform(-1.4,.6,n))].astype("f4").copy()
-def where(E): return (np.clip((E[:,0]-BEND[0])//FINE,0,NX-1)+NX*np.clip((E[:,2]-BEND[2])//FINE,0,NZ-1)).astype("i4").copy()
+def where(E): return (np.clip((E[:,0]-BEND[0])//FINE,0,NX-1)+NX*np.clip((E[:,2]-BEND[2])//FINE,0,NZ-1)+NXZ*np.searchsorted(HIGH,E[:,1],side="right")).astype("i4").copy()
 def job(a):
-    dll,tri,road,nu,al,seed,n=a; E=eyeset(road,seed,n); L=ctypes.CDLL(dll); q=lambda x:x.ctypes.data_as(ctypes.c_void_p); zo=where(E); z=np.zeros((nu,NX*NZ),"i4"); h=np.zeros((n,3),"i4")
-    L.views(q(tri),len(tri),q(al),al.shape[0],q(E),n,nu,q(zo),NX*NZ,q(z),None,q(h)); return z,np.bincount(zo,minlength=NX*NZ)
+    dll,tri,road,nu,al,seed,n=a; E=eyeset(road,seed,n); L=ctypes.CDLL(dll); q=lambda x:x.ctypes.data_as(ctypes.c_void_p); zo=where(E); z=np.zeros((nu,NF),"i4"); h=np.zeros((n,3),"i4")
+    L.views(q(tri),len(tri),q(al),al.shape[0],q(E),n,nu,q(zo),NF,q(z),None,q(h)); return z,np.bincount(zo,minlength=NF)
 def solids(p):
     """walls -> pieces of about PIECE that face the same way.  A blended triangle that lies on a wall belongs to the piece of that wall.  -> triangles, {(chunk, mesh): [piece of every triangle, -1 = always drawn]}, number of pieces"""
     tri=[]; of={}; no={}; twin={}
@@ -96,9 +96,7 @@ def squares(road):
         if n>=25: cells[(0,)+c]=len(cells)
     for x in range(int(-EXT[0]//FLOOR_CELL),int(EXT[0]//FLOOR_CELL)+1):
         for z in range(int(-EXT[1]//FLOOR_CELL),int(EXT[1]//FLOOR_CELL)+1): cells[(1,x,z)]=len(cells)
-    D,_=drop_eyes(road,3,200000)
-    for c,n in collections.Counter(sq(D,ROAD_CELL)).items():
-        if n>=200: cells[(2,)+c]=len(cells)
+    for c in drops(road): cells[c]=len(cells)
     return cells
 def join(vis,mid,w,rad=700.):
     """as in leaf_cells.py, with a weight for every square"""
@@ -113,7 +111,7 @@ def join(vis,mid,w,rad=700.):
     return [(sorted(G[i],key=lambda j:mid[j][0]+mid[j][2]),A[i]) for i in range(n) if live[i]]
 def shown(p,C,cells,pak,table):
     """what the finished table of leaf_cells.py really draws in every square (joined patterns draw more than its counts ask for; that must not get lost): leaf cards, and all meshes of every chunk"""
-    P=Pack(pak); b=open(table,"rb").read(); m,no,size,nl,nb,ny,cell,x0,z0,nx,nz=struct.unpack_from("<4s5If4i",b); assert m==b"CTVS" and no==P.nc==p.nc and size==len(b); o=44; grid=np.frombuffer(b,"<u2",nx*nz,o).reshape(nz,nx); o+=(nx*nz*2+3)&~3; lev=[struct.unpack_from("<2hI",b,o+8*i) for i in range(nl)]; o+=8*nl
+    P=Pack(pak); b=open(table,"rb").read(); m,no,size,nl,nb,ny,cell,x0,z0,nx,nz=struct.unpack_from("<4s5If4i",b); assert m==b"CTV2" and no==P.nc==p.nc and size==len(b); o=44; grid=np.frombuffer(b,"<u2",nx*nz,o).reshape(nz,nx); o+=(nx*nz*2+3)&~3; lev=[struct.unpack_from("<2hI",b,o+8*i) for i in range(nl)]; o+=8*nl
     first=struct.unpack_from("<%dI"%(no+1),b,o); o+=4*(no+1); bits=b[o:o+nb]; ls=b[o+nb:]; at={}; where_=[]
     for i in range(p.nc):
         M,K,V,n=P.chunk(i)
@@ -121,7 +119,7 @@ def shown(p,C,cells,pak,table):
             v=V[int(M[k]["fv"]):][:int(K["nv"][M[k]["fc"]:M[k]["fc"]+M[k]["nc"]].sum())]
             for s,e in strips(v["cmd"]): at.setdefault((i,v[s:e].tobytes()),[]).append(k)
     for c in C: k=at[c[0],p.chunk(c[0])[2][c[2]:c[3]].tobytes()]; where_.append((c[0],k.pop(0) if len(k)>1 else k[0],len(P.chunk(c[0])[0])))
-    out=np.zeros((len(C),len(cells)),bool); mesh=[np.zeros((len(P.chunk(i)[0]),len(cells)),bool) for i in range(no)]; lohi={0:(-60,900),1:(-2100,-1000),2:DROP}
+    out=np.zeros((len(C),len(cells)),bool); mesh=[np.zeros((len(P.chunk(i)[0]),len(cells)),bool) for i in range(no)]; lohi={0:(-60,900),1:(-2100,-1000),**{2+q:d for q,d in enumerate(DROPS)}}
     for (l,a,c),z in cells.items():
         s=FLOOR_CELL if l==1 else ROAD_CELL; mid=lambda q,e:float(np.clip((q+.5)*s,-e,e)); x,y=int(mid(a,EXT[0])//cell)-x0,int(mid(c,EXT[1])//cell)-z0; k=int(grid[y,x])-1; found=None      # the outer squares reach over the edge of the grid
         while k>=0:
@@ -136,6 +134,7 @@ def shown(p,C,cells,pak,table):
             t=ls[g]; g+=1
             if t&127!=127:
                 if t&128: now[q]=-1
+                elif ls[g]==255: now[q]=ls[g+1]|ls[g+2]<<8; g+=3
                 else: now[q]=ls[g]; g+=1
         for i,t in now.items(): n=len(mesh[i]); mesh[i][:,z]=1 if t<0 else np.unpackbits(np.frombuffer(bits,"u1",(n+7)>>3,first[i]+(t-1)*((n+7)>>3)),bitorder="little")[:n]
         for j,(i,k,n) in enumerate(where_): out[j,z]=mesh[i][k,z]
@@ -144,7 +143,7 @@ def run(src,done,dst,table,jobs=int(os.environ.get("JOBS",4))):
     t0=time.time(); p=Pack(src); leaf,tri,road,C=scene(p); al=(p.tex[leaf].levels()[0][...,3]>.5).astype("u1").copy(); cells=squares(road); draw=np.load(done+".npz")["draw"]; assert draw.shape==(len(C),len(cells)),(draw.shape,len(C),len(cells))
     real,mesh,P=shown(p,C,cells,done,done[:-4]+".pvs"); assert not (draw&~real).any(); print("cards drawn before without being asked for",int((real&~draw).sum())); ask=draw; draw=draw|real
     dll=os.path.join(tempfile.mkdtemp(prefix="ct3gpu_"),"leafzone.dll" if os.name=="nt" else "leafzone.so"); subprocess.check_call(["gcc","-O3","-march=native","-ffast-math","-shared"]+([] if os.name=="nt" else ["-fPIC"])+["-o",dll,os.path.join(os.path.dirname(LC.__file__),"leafzone.c"),"-lm"])
-    nf=NX*NZ; at=lambda j:(BEND[0]+(j%NX+.5)*FINE,BEND[2]+(j//NX+.5)*FINE); home=[cells[(0,int(at(j)[0]//ROAD_CELL),int(at(j)[1]//ROAD_CELL))] for j in range(nf)]; old=ask[:,home]     # what is drawn from there without this step
+    nf=NF; at=lambda j:(BEND[0]+(j%NX+.5)*FINE,BEND[2]+(j%NXZ//NX+.5)*FINE); home=[cells[(0,int(at(j)[0]//ROAD_CELL),int(at(j)[1]//ROAD_CELL))] for j in range(nf)]; old=ask[:,home]     # what is drawn from there without this step
     # bands: two triangles each; the vertices 0-3, 2-5, 4-7 of the strip
     unit=np.full(len(tri),-1); own=[]; last=-1
     for i in np.nonzero(tri["card"]>=0)[0]:
@@ -161,7 +160,8 @@ def run(src,done,dst,table,jobs=int(os.environ.get("JOBS",4))):
     for j in range(nf):
         for a in (-1,0,1):
             for b in (-1,0,1):
-                if 0<=j%NX+a<NX and 0<=j//NX+b<NZ: wall[:,j]|=see[:,j+a+NX*b]
+                for e in (-1,0,1):
+                    if 0<=j%NX+a<NX and 0<=j%NXZ//NX+b<NZ and 0<=j//NXZ+e<NY: wall[:,j]|=see[:,j+a+NX*b+NXZ*e]
     wall[:,few]=True
     print("views in a square",seen.tolist()); print("%.0f s, squares %d of %d, bands drawn there"%(time.time()-t0,nf,FINE),want.sum(0).tolist(),"before",old[own[:,0]].sum(0).tolist(),"| wall pieces",wall.sum(0).tolist(),"of",ns,flush=True)
     build(p,leaf,C,cells,draw,own,want,of,wall,P,mesh,home,dst,table)
@@ -211,12 +211,7 @@ def build(p,leaf,C,cells,draw,own,want,of,wall,P,mesh,home,dst,table):
         if k==leaf or not t.vq and t.fmt==1 and t.w>=64: L=t.levels(); p.tex[k],back=retex(t,L,t.fmt,True)
     save(p,dst,out)
     first=[]; bits=bytearray(); num=[]
-    for v in vis:                                       # as in leaf_cells.py; the patterns of the bend are joined last
-        first.append(len(bits)); pack=lambda z:bytes(np.packbits(v[:,z],bitorder="little")); keep={pack(z) for z in range(nz-nf,nz)}; pat=sorted(x for x in {pack(z) for z in range(nz)} if any(x)); U=np.array([np.unpackbits(np.frombuffer(x,"u1"),bitorder="little") for x in pat]).astype(bool); own_={x:j for j,x in enumerate(pat)}; live=list(range(len(pat))); fix=np.array([x in keep for x in pat])
-        while len(live)>255:
-            A=U[live].astype(int); D=(A@(1-A.T)); D=D+D.T+np.eye(len(live),dtype=int)*10**6; f=fix[live]; D[f]+=10**4; D[:,f]+=10**4; a,b=np.unravel_index(D.argmin(),D.shape); a,b=live[a],live[b]; U[a]|=U[b]; live.remove(b); own_={x:(a if j==b else j) for x,j in own_.items()}
-        no={j:q+1 for q,j in enumerate(live)}; num.append({x:no[j] for x,j in own_.items()})
-        for j in live: bits+=np.packbits(U[j],bitorder="little").tobytes()
+    for v in vis: first.append(len(bits)); b,no=patterns(v,nz,range(nz-nf,nz)); bits+=b; num.append(no)      # the patterns of the bend are joined last
     first.append(len(bits)); lists=bytearray(); at_={}
     def lst(z):
         b=bytearray(); was=0
@@ -224,7 +219,7 @@ def build(p,leaf,C,cells,draw,own,want,of,wall,P,mesh,home,dst,table):
             x=bytes(np.packbits(v[:,z],bitorder="little"))
             if not any(x): continue
             if v[:,z].all(): b.append(128|(i-was))
-            else: b+=bytes([i-was,num[i][x]])
+            else: b+=bytes([i-was])+number(num[i][x])
             was=i
         b.append(127); b=bytes(b)
         if b not in at_: at_[b]=len(lists); lists.extend(b)
@@ -232,17 +227,19 @@ def build(p,leaf,C,cells,draw,own,want,of,wall,P,mesh,home,dst,table):
     x0,z0=int(-EXT[0]//FINE),int(-EXT[1]//FINE); nx,nzz=int(EXT[0]//FINE)+1-x0,int(EXT[1]//FINE)+1-z0; grid=np.zeros((nzz,nx),"<u2"); lev=bytearray(); nl=0; done={}
     for z in range(nzz):
         for x in range(nx):
-            c=((x+x0+.5)*FINE,(z+z0+.5)*FINE); g=lambda s:(int(c[0]//s),int(c[1]//s)); L=[(-2100,-1000,cells[(1,)+g(FLOOR_CELL)])]; r=cells.get((0,)+g(ROAD_CELL)); f=cells.get((2,)+g(ROAD_CELL))
-            if BEND[0]<=c[0]<BEND[1] and BEND[2]<=c[1]<BEND[3]: r=len(cells)+int((c[0]-BEND[0])//FINE)+NX*int((c[1]-BEND[2])//FINE)
-            if f is not None: L.append((*DROP,f))
-            if r is not None: L.append((-60,900,r))
+            c=((x+x0+.5)*FINE,(z+z0+.5)*FINE); g=lambda s:(int(c[0]//s),int(c[1]//s)); L=[(-2100,-1000,cells[(1,)+g(FLOOR_CELL)])]; r=cells.get((0,)+g(ROAD_CELL)); R=[(-60,900,r)] if r is not None else []
+            if BEND[0]<=c[0]<BEND[1] and BEND[2]<=c[1]<BEND[3]: r=len(cells)+int((c[0]-BEND[0])//FINE)+NX*int((c[1]-BEND[2])//FINE); R=[(lo,hi,r+NXZ*q) for q,(lo,hi) in enumerate(zip((-60,)+HIGH,HIGH+(900,)))]
+            for q,(lo,hi) in enumerate(DROPS):
+                f=cells.get((2+q,)+g(ROAD_CELL))
+                if f is not None: L.append((lo,hi,f))
+            L+=R
             key=tuple(L)
             if key not in done:                          # squares with the same levels share them
                 done[key]=nl+1
                 for q,(lo,hi,k) in enumerate(L): lev+=struct.pack("<2hI",lo,hi,lst(k)|(q==len(L)-1)<<31); nl+=1
             grid[z,x]=done[key]
     g=grid.tobytes(); g+=bytes(-len(g)%4); size=44+len(g)+len(lev)+4*len(first)+len(bits)+len(lists)
-    b=struct.pack("<4s5If4i",b"CTVS",p.nc,size,nl,len(bits),len(lists),float(FINE),x0,z0,nx,nzz); b+=g+lev+struct.pack("<%dI"%len(first),*first)+bits+lists; open(table,"wb").write(b)
+    b=struct.pack("<4s5If4i",b"CTV2",p.nc,size,nl,len(bits),len(lists),float(FINE),x0,z0,nx,nzz); b+=g+lev+struct.pack("<%dI"%len(first),*first)+bits+lists; open(table,"wb").write(b)
     with open(table+".md5","w",newline="\n") as f:       # the two belong together: tools/setup/build_disc.sh looks
         for n in (dst,table): f.write("%s  %s\n"%(hashlib.md5(open(n,"rb").read()).hexdigest(),os.path.basename(n)))
     print("table",len(b),"bytes, patterns",[len(set(n.values())) for n in num])

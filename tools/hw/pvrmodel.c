@@ -6,19 +6,22 @@
 #include "pvrmodel.h"
 
 pm_const pm_c = {
-    .setup   = { 10, 17.5, 20 },    /* 17.5: fitted to the 25 places measured on the console (docs/GPU.md 13); 7 million triangles/s peak = 14.3 cycles (maker's figure) */
+    .setup   = { 10, 16.75, 20 },   /* 16.75: fitted to the 30 places and 14 variants of the 13th set (docs/HWMODEL.md 3); 7 million triangles/s peak = 14.3 cycles (maker's figure) */
     .culled  = { 0, 7, 14 },        /* assumption */
     .tsp_tri = { 0, 4, 14 },        /* assumption */
     .tr_pass = { 1, 4, 1e9 },       /* 4: fitted to "256 translucent on one tile = 6.4 ms" (PVR_NOTES.md) */
-    .miss    = { 8, 16, 32 },       /* fitted to "1024 texture shrunk to 1/16 = 23.5 ms" */
-    .code_miss = { 1, 9, 14 },      /* 9: fitted to the same places */
+    .miss    = { 8, 15.1, 32 },     /* fitted to "1024 texture shrunk to 1/16 = 23.5 ms" */
+    .code_miss = { 1, 7.9, 14 },    /* 7.9: fitted to the same places */
     .tile    = { 20, 27, 40 },      /* 27: fitted to "empty picture = 3.15 ms" */
-    .serial  = { 0, 0.5, 1 },
+    .serial  = { 0, 0, 1 },         /* 0.5 until the 13th set: it stood for the waiting that only the tiles with cut-outs have */
+    .pt_pass = { 4, 1e9, 1e9 },     /* every pass goes over all the cut-out triangles of the tile again; 4 until the 13th set */
+    .pt_wait = { 0, 1, 1 },         /* fitted: "no cut-outs" saved 2.5 and 2.8 ms on the console, 0.5 and 0.4 in the model without it */
     .lines = 32, .codes = 64, .pt_ref = 128 };
 
 typedef struct { float x, y, z, u, v; uint32_t c; } vtx;
 typedef struct { uint32_t isp, tsp, tcw; int list, tex, slen; } poly;
-int pm_bypass = 0;
+int pm_bypass = 1;
+pm_tile *pm_tl;
 pm_acct *pm_ac; int pm_nac;      /* per header (see pvrmodel.h); NULL = off */
 typedef struct { int v[3], p; float x0, x1, y0, y1; double A; uint8_t cull; } tri;
 typedef struct { double x0, y0, zx, zy, z0, ux, uy, u0, vx, vy, v0; } plane;
@@ -161,27 +164,27 @@ int pm_run(const uint8_t *ta, size_t n, const uint8_t *vram, pm_result *r, pm_ma
         }
     }
     for(int l = 0; l < 3; l++) for(int i = 0; i < PM_TILES; i++) {
-        int c = ptr[l][i]; if(c > r->opb_max[l]) r->opb_max[l] = c;
+        int c = ptr[l][i]; if(c > r->opb_max[l]) r->opb_max[l] = c; if(l == 2 && B[l][i].n > r->tr_tile_max) r->tr_tile_max = B[l][i].n;
         int blocks = (c + 1 + OPB[l] - 2) / (OPB[l] - 1);        /* each block ends with a link or the end mark */
         if(blocks > 1) { r->opb_tiles[l]++; r->opb_extra += (blocks - 1) * OPB[l] * 4; }
     }
     static plane *PLN; static int cPL; static uint8_t *hasp; if(nT >= cPL) { cPL = nT + 4096; PLN = realloc(PLN, cPL * sizeof(plane)); hasp = realloc(hasp, cPL); } memset(hasp, 0, nT + 1);
 #define PLANE(t) (hasp[t] ? &PLN[t] : (mkplane(&T[t], &PLN[t]), hasp[t] = 1, &PLN[t]))
     static frag F[1024][MAXF]; static int nf[1024];
-    double prev_tsp[PM_CASES] = { 0 }, tot[PM_CASES] = { 0 };
+    double prev_tsp[PM_CASES] = { 0 }, tot[PM_CASES] = { 0 }, busy_i[PM_CASES] = { 0 }, busy_t[PM_CASES] = { 0 };   /* busy: when the ISP / the TSP is ready with the tiles so far */
     for(int tx = 0; tx < 20; tx++) for(int ty = 0; ty < 15; ty++) {         /* KallistiOS orders the tiles by columns */
         int id = ty * 20 + tx, X = tx * 32, Y = ty * 32;
         float z[1024]; int tag[1024]; double ispc[3] = { 0, 0, 0 }, tspc[3] = { 0, 0, 0 }, ispl[3][PM_CASES] = { { 0 } }; tstat s = { 0, 0 }; int vis[3] = { 0, 0, 0 };
         for(int i = 0; i < 1024; i++) { z[i] = 0; tag[i] = -1; }
-        int passes[3] = { 1, 1, 1 };
+        int passes[3] = { 1, 1, 1 }; pm_tile *tl = pm_tl ? &pm_tl[tx * 15 + ty] : NULL; if(tl) memset(tl, 0, sizeof(*tl));
         for(int l = 0; l < 3; l++) {
             bin *b = &B[l][id]; static int mark[1]; (void)mark;
             if(l) memset(nf, 0, sizeof(nf));
             for(int i = 0; i < b->n; i++) {
                 const tri *t = &T[b->t[i]];
-                if(t->cull) { r->cull_tile++; for(int c = 0; c < PM_CASES; c++) ispl[l][c] += pm_c.culled[c]; continue; }
-                r->tri_tile[l]++;
+                if(t->cull) { r->cull_tile++; if(tl) tl->cull[l]++; for(int c = 0; c < PM_CASES; c++) ispl[l][c] += pm_c.culled[c]; continue; }
                 int y0 = t->y0 < Y ? 0 : (int)t->y0 - Y, y1 = t->y1 >= Y + 32 ? 31 : (int)t->y1 - Y, x0 = t->x0 < X ? 0 : (int)t->x0 - X, x1 = t->x1 >= X + 32 ? 31 : (int)t->x1 - X;
+                r->tri_tile[l]++; if(tl) tl->rows[l][y1 - y0 + 1]++;
                 for(int c = 0; c < PM_CASES; c++) ispl[l][c] += y1 - y0 + 1 > pm_c.setup[c] ? y1 - y0 + 1 : pm_c.setup[c];
                 if(pm_ac && t->p < PM_ACCT) { pm_ac[t->p].tmp += y1 - y0 + 1 > pm_c.setup[PM_MID] ? y1 - y0 + 1 : pm_c.setup[PM_MID]; pm_ac[t->p].tt++; }
                 const plane *q = PLANE(b->t[i]);
@@ -221,23 +224,29 @@ int pm_run(const uint8_t *ta, size_t n, const uint8_t *vram, pm_result *r, pm_ma
                     }
                 }
                 tspc[l] += cy;
+                if(tl) { tl->miss[l] += s.miss - m0; tl->code[l] += s.code - c0; }
                 if(maps) { maps->shade[Y + (k >> 5)][X + (k & 31)] += cy + (s.miss - m0) * pm_c.miss[PM_MID] + (s.code - c0) * pm_c.code_miss[PM_MID]; if(l) { int q = maps->layers[Y + (k >> 5)][X + (k & 31)] + (int)cy; maps->layers[Y + (k >> 5)][X + (k & 31)] = q > 255 ? 255 : q; } }
             }
         }
         (void)ispc;
-        if(pm_ac) { for(int l = 0; l < 3; l++) { double k = l ? (passes[l] < pm_c.tr_pass[PM_MID] ? passes[l] : pm_c.tr_pass[PM_MID]) : 1; for(int i = 0; i < B[l][id].n; i++) { int p = T[B[l][id].t[i]].p; if(p < PM_ACCT) { pm_ac[p].isp_cy += pm_ac[p].tmp * k; pm_ac[p].tmp = 0; } } } }
+        if(tl) for(int l = 0; l < 3; l++) { tl->pass[l] = passes[l]; tl->vis[l] = vis[l]; tl->px[l] = tspc[l]; }
+        if(pm_ac) { for(int l = 0; l < 3; l++) { double k = !l ? 1 : l == 1 ? (passes[1] < pm_c.pt_pass[PM_MID] ? passes[1] : pm_c.pt_pass[PM_MID]) : passes[l] < pm_c.tr_pass[PM_MID] ? passes[l] : pm_c.tr_pass[PM_MID]; for(int i = 0; i < B[l][id].n; i++) { int p = T[B[l][id].t[i]].p; if(p < PM_ACCT) { pm_ac[p].isp_cy += pm_ac[p].tmp * k; pm_ac[p].tmp = 0; } } } }
         if(passes[1] > r->max_pt) r->max_pt = passes[1]; if(passes[2] > r->max_tr) r->max_tr = passes[2];
         r->miss += s.miss; r->code += s.code;
         for(int c = 0; c < PM_CASES; c++) {
-            double k1 = passes[1] < pm_c.tr_pass[c] ? passes[1] : pm_c.tr_pass[c], k2 = passes[2] < pm_c.tr_pass[c] ? passes[2] : pm_c.tr_pass[c];
+            double k1 = passes[1] < pm_c.pt_pass[c] ? passes[1] : pm_c.pt_pass[c], k2 = passes[2] < pm_c.tr_pass[c] ? passes[2] : pm_c.tr_pass[c];
             double isp = ispl[0][c] + ispl[1][c] * k1 + ispl[2][c] * k2, te = s.miss * pm_c.miss[c] + s.code * pm_c.code_miss[c];
             double t0 = tspc[0] + vis[0] * pm_c.tsp_tri[c], t1 = tspc[1] + vis[1] * pm_c.tsp_tri[c], t2 = tspc[2] + vis[2] * pm_c.tsp_tri[c], tsp = t0 + t1 + t2 + te;
-            double par = isp > prev_tsp[c] ? isp : prev_tsp[c], ser = isp + prev_tsp[c], k = pm_c.serial[c];     /* this tile's ISP beside the last tile's TSP */
-            tot[c] += par * (1 - k) + ser * k + pm_c.tile[c]; prev_tsp[c] = tsp;
+            /* The ISP works one tile ahead of the TSP.  With cut-outs in the list it cannot: it must know which texels are clear, so it waits for the solid faces to be shaded, then goes pass by pass with the TSP */
+            const double k = pm_c.serial[c], a = busy_i[c] + pm_c.tile[c] + ispl[0][c]; int cut = 0;
+            for(int i = 0; i < B[1][id].n && !cut; i++) cut = !T[B[1][id].t[i]].cull;
+            if(cut && pm_c.pt_wait[c]) { busy_i[c] = (a > busy_t[c] ? a : busy_t[c]) + t0 + te + ispl[1][c] * k1 + t1 + ispl[2][c] * k2; busy_t[c] = busy_i[c] + t2; }
+            else { double i_ = a + ispl[1][c] * k1 + ispl[2][c] * k2; busy_i[c] = i_ > busy_t[c] ? i_ : busy_t[c]; busy_t[c] = busy_i[c] + tsp; }
+            tot[c] += isp + tsp + pm_c.tile[c]; prev_tsp[c] = tsp;
             double *pp = r->part[c]; pp[0] += pm_c.tile[c]; pp[1] += ispl[0][c]; pp[2] += ispl[1][c] * k1; pp[3] += ispl[2][c] * k2; pp[4] += t0; pp[5] += t1; pp[6] += t2; pp[7] += te;
             if(maps) { maps->tile[c][ty][tx] = isp * k + (isp > tsp ? isp : tsp) * (1 - k) + tsp * k; if(c == PM_MID) { maps->isp[ty][tx] = isp; maps->tsp[ty][tx] = tsp; } }
         }
     }
-    for(int c = 0; c < PM_CASES; c++) { r->ms[c] = (tot[c] + prev_tsp[c]) / 1e5; for(int i = 0; i < 8; i++) r->part[c][i] /= 1e5; }
+    for(int c = 0; c < PM_CASES; c++) { r->ms[c] = (busy_t[c] * (1 - pm_c.serial[c]) + tot[c] * pm_c.serial[c]) / 1e5; for(int i = 0; i < 8; i++) r->part[c][i] /= 1e5; }
     return 0;
 }

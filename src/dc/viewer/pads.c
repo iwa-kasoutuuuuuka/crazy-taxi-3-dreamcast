@@ -26,11 +26,13 @@ static int fetch(maple_device_t *d, uint64_t now) {
     return 1;
 }
 /* the answers of the controllers are here, about once per vertical blank and no matter how long a picture takes */
+void card_io_irq(maple_state_t *s);             /* card_io.c */
 void __real_maple_dma_irq_hnd(uint32_t code, void *data); void __wrap_maple_dma_irq_hnd(uint32_t code, void *data);
 void __wrap_maple_dma_irq_hnd(uint32_t code, void *data) {
     uint64_t now = timer_ms_gettime64();
     cont_state_t s = { 0 };
     int n = 0;
+    card_io_irq(data);
     __real_maple_dma_irq_hnd(code, data);
     for(int i = 0; i < MAPLE_PORT_COUNT; i++) {
         maple_device_t *d = maple_enum_dev(i, 0);
@@ -65,18 +67,21 @@ void *__wrap_maple_dev_status(maple_device_t *d) {
     if(!d) return NULL;
     if(!(d->info.functions & MAPLE_FUNC_CONTROLLER) || d->port < 0 || d->port >= MAPLE_PORT_COUNT) return d->valid && d->status_valid ? d->status : NULL;
     __typeof__(&pad[0]) p = &pad[d->port];
-    uint64_t now = timer_ms_gettime64();
     irq_mask_t old = irq_disable();
+    uint64_t now = timer_ms_gettime64();                /* not before: an answer coming in between would be later than now, and now - t huge */
     fetch(d, now);
+    int here = now - p->t < SILENT;
     irq_restore(old);
-    if(now - p->t < SILENT) return &p->s;
+    if(here) return &p->s;
     memset(&none, 0, sizeof(none));
     return &none;
 }
 
 int pads_lost(void) {
-    if(used < 0 || timer_ms_gettime64() - pad[used].t < SILENT) return 0;
-    used = -1;
-    return 1;
+    irq_mask_t old = irq_disable();                     /* as above */
+    int lost = used >= 0 && timer_ms_gettime64() - pad[used].t >= SILENT;
+    if(lost) used = -1;
+    irq_restore(old);
+    return lost;
 }
 #endif

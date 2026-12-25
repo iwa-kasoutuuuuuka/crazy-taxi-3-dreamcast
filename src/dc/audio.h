@@ -35,6 +35,8 @@ void aud_bank_free(aud_bank *b);
 /* id = original id (bank<<24 | group<<16 | number). vol 0..255 (up to 510 where a setting below 255 leaves room), pan 0 left..128..255 right, pitch 256 = normal.
    Returns a handle > 0, or 0. Old handles are harmless: they stop matching when the channel is reused. */
 extern int aud_effects, aud_voices;     /* settings of the player, 0..255, on top of every volume of aud_play and aud_volume: banks (.snd), voices (.vox) */
+extern int aud_drive;           /* 1 = the balance of a drive: the song is louder than in the original, sounds that begin now make room for it */
+int  aud_speaking(void);        /* 1 = the announcer, the driver or a customer is heard */
 int  aud_play(aud_bank *b, uint32_t id, int vol, int pan, int pitch, int flags);
 void aud_stop(int h);
 void aud_volume(int h, int vol);

@@ -18,7 +18,7 @@ typedef struct {
 } diag_calls_t;
 
 enum { DIAG_H_POS, DIAG_H_ROT = 3, DIAG_H_SUS = 6, DIAG_H_GROUND = 10, DIAG_H_EYE, DIAG_H_AT = 14, DIAG_H_ROLL = 17, DIAG_H_TIME, DIAG_H_N };      /* what is in it; TIME = the clock of the scenery, 1/60 s */
-enum { DIAG_NO_OP = 1, DIAG_NO_PT = 2, DIAG_NO_TR = 4, DIAG_PRESORT = 8, DIAG_CLIP = 16, DIAG_NEAR = 32 };     /* diag_var */
+enum { DIAG_NO_OP = 1, DIAG_NO_PT = 2, DIAG_NO_TR = 4, DIAG_ORDER = 8, DIAG_CLIP = 16, DIAG_NEAR = 32 };     /* diag_var */
 
 #ifdef CT3_HOST
 #define diag_start() ((void)0)
@@ -42,7 +42,8 @@ enum { DIAG_NO_OP = 1, DIAG_NO_PT = 2, DIAG_NO_TR = 4, DIAG_PRESORT = 8, DIAG_CL
 #define diag_var 0
 #endif
 #define diag_test_step(at) ((void)(at), 0)
-#define diag_test_frame(us) ((void)0)
+#define diag_test_frame(us, step) ((void)0)
+#define diag_test_disc(when) ((void)0)
 #define diag_note(s, buf, stride) 0
 static int diag_driving __attribute__((unused));
 #else
@@ -63,15 +64,18 @@ file_t diag_opened(const char *fn, file_t f);   /* gdrom.c: every file opened; r
 void diag_disc(int sector, int cnt, uint32_t us, int err);      /* gdrom.c: every command to the drive */
 extern int diag_jump;                           /* 1 = leave the drive or the menu now, the benchmark goes on */
 extern int diag_var;                            /* how the pictures of the measuring run differ from the normal ones, to find what raises the PVR errors; 0 outside of it */
-extern volatile uint32_t pvr_kind[6];           /* viewer.c: error interrupts of the PVR by kind */
+extern volatile uint32_t pvr_kind[6];           /* viewer.c: error interrupts of the PVR by kind, the real ones */
+int  diag_pvr_err(int kind);                    /* in the error interrupt, 0..5: 1 = a real one, its place is noted; 0 = the false alarm of a change of the tile lists */
 extern int diag_test;                           /* 1 = the measuring run drives: one step in every picture, nothing adapts itself to the load */
 extern const float *diag_hold;                   /* set by diag_test_step: the car hangs still in a recorded picture (M_HOLD of measure_data.h); NULL = it drives */
 extern int diag_clock;                          /* with diag_hold: the clock of the scenery (fire, water), one step on in every picture, from the recorded moment */
 int  diag_test_step(const float **at);          /* before every step of it: 1 = put the car on at[0..2], looking along at[3], at[4]; 2 = the step after that; 0 = full throttle; -1 = wait for the start of the round */
-void diag_test_frame(uint32_t us);              /* after every picture of it: what it cost the processor, without waiting */
+void diag_test_frame(uint32_t us, uint32_t step);       /* after every picture of it: what it cost the processor, without waiting; its game step */
+void diag_test_disc(int when);                  /* 0 = a picture begins, 1 and 2 = before and after its wait for the graphics chip: what the disc thread took */
 int  diag_note(const char *s, uint16_t *buf, int stride);       /* note_text(): 1 = one of its own lines, drawn into buf */
 extern uint32_t diag_wait_us;
-static inline void diag_thread(kthread_t *t, const char *name) { if(t) thd_set_label(t, name); }        /* for the list on the crash screen */
+extern kthread_t *diag_disc_thd;
+static inline void diag_thread(kthread_t *t, const char *name) { if(t) { thd_set_label(t, name); diag_disc_thd = t; } }        /* for the list on the crash screen */
 static inline void diag_waited(uint32_t us) { diag_wait_us += us; }     /* time spent waiting for the graphics chip */
 #endif
 #endif

@@ -481,7 +481,7 @@ API void wheelForces(Car *c, const Tune *t) {       /* 0x1DF20 */
         if (w->gripMax == 0) { w->over = 1.f; br = w->side = w->traction = 0; }
         else {
             w->over = F == w->gripMax ? 1.f : (F - w->gripMax) / w->gripMax;
-            if (F > w->gripMax) {
+            if (F > w->gripMax && F > 0) {      /* F = 0: 0/0 */
                 k = w->gripMax / F;
                 if (c->dash == 2) { w->traction *= k*1.95f; w->side *= k*.06f; br *= k*1.95f; }
                 else { w->traction *= k; w->side *= k; br *= k; }

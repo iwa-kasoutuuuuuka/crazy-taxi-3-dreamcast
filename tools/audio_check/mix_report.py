@@ -1,8 +1,12 @@
 """mix_report.py NAME [NAME2 ...] [--wsl DIR]   loudness of what mix.sh rendered (docs/AUDIOCHECK.md): per group in dBFS after the K filter of ITU-R BS.1770, and against the rules of the original.
-Reads OUT/NAME/<scene>.ev and the stems in the work folder of mix.sh. Needs numpy and scipy. env: OUT (build/audiocheck/mix), STEMS (folder that holds NAME/run/<scene>/stemNN.raw)"""
+Reads OUT/NAME/<scene>.ev and the stems in the work folder of mix.sh. Needs numpy (scipy if it is there). env: OUT (build/audiocheck/mix), STEMS (folder that holds NAME/run/<scene>/stemNN.raw)"""
 import sys, os, re, glob, json, collections
 import numpy as np
-from scipy.signal import lfilter
+try: from scipy.signal import lfilter
+except ImportError:                                         # numpy alone: the same filter through its frequency response, padded so that nothing wraps round
+    def lfilter(b, a, x, axis=0):
+        n = 1 << int(np.ceil(np.log2(len(x) + 65536))); z = np.exp(-2j * np.pi * np.arange(n // 2 + 1) / n); h = np.polyval(b[::-1], z) / np.polyval(a[::-1], z)
+        return np.fft.irfft(np.fft.rfft(x, n, axis=0) * h[:, None], n, axis=0)[:len(x)]
 FS = 44100; ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))); OUT = os.environ.get("OUT", ROOT + "/build/audiocheck/mix"); STEMS = os.environ.get("STEMS", os.path.expanduser("~/dc/mix"))
 CN = ["music", "engine", "tyre/road", "gear/brake/hop", "crash", "hud", "props", "announcer", "customers", "driver", "stage", "stream 1", "stream 2", "room", "drift", "street", "horn/pass", "water/loops"]
 GROUP = {"music": "music", "engine": "engine", "announcer": "announcer", "stream 1": "long/crowd", "customers": "customers", "driver": "driver", "street": "street", "horn/pass": "horn/pass", "crash": "crash", "props": "props", "hud": "hud", "drift": "drift"}

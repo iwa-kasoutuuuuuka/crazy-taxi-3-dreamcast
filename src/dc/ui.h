@@ -34,7 +34,7 @@ extern int ui_missing;                                            /* 素材が�
 /* ---- HUD。半透明リストだけを使う */
 enum { HUD_WARN_NONE, HUD_WARN_PICKUP, HUD_WARN_WRONGWAY, HUD_WARN_EXIT, HUD_WARN_BRAKE };          /* 1,2 は GameOut.hint と同じ */
 enum { HUD_RATE_NONE = -1, HUD_RATE_BAD = -2, HUD_RATE_SLOW = 0, HUD_RATE_NORMAL, HUD_RATE_SPEEDY };  /* GameOut.rating と同じ */
-enum { HUD_MSG_NONE, HUD_MSG_HERE, HUD_MSG_WE, HUD_MSG_READY, HUD_MSG_GO, HUD_MSG_TIMEUP, HUD_MSG_GAMEOVER, HUD_MSG_CLASS };                  /* TIMEUP 以降は UI_SET_OVER が要る */
+enum { HUD_MSG_NONE, HUD_MSG_HERE, HUD_MSG_WE, HUD_MSG_READY, HUD_MSG_GO, HUD_MSG_TIMEUP, HUD_MSG_GAMEOVER, HUD_MSG_CLASS };                  /* CLASS は UI_SET_OVER が要る。ほかは HUD か OVER のどちらか */
 typedef struct {
     int   time;                     /* 残りフレーム。999秒で頭打ち、負は0 */
     int   clock_mode;               /* 0 = 秒 (通常)、1 = 分:秒"1/100 (3/5/10分営業) */
@@ -62,6 +62,7 @@ typedef struct {
     int   dest_key;                 /* 目的地の写真をもう一度出すボタンを押している (0x5b180、元は X) */
     int   gear;                     /* 1 = D、0 = R、-1 = 出さない */
     int   speed;                    /* km/h。0以上で右下に数字を出す。元のアーケードHUDには無いので普段は -1 */
+    float sun[3], sun_amb[3], sun_dif[3];     /* コインの光 (0x5c380): 光へ向かう向き (カメラの空間) と強さ */
     int   warn, msg, cls;           /* HUD_WARN_*、HUD_MSG_*、cls = GameOut.rank (0..10) */
 } hud_state_t;
 void hud_reset(void);                                             /* 営業開始の時 */

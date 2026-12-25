@@ -4,7 +4,7 @@
 #undef PVR_SET
 #include <fcntl.h>
 uint8_t host_sq[32] __attribute__((aligned(32))); static float mtx_[4][4]; float (*host_m)[4] = mtx_;
-uint8_t vram[8 << 20]; uint32_t pal[1024], palcfg; static size_t vtop; static uint8_t ta[4 << 20]; size_t tn; int bad, live;
+uint8_t vram[8 << 20]; uint32_t pal[1024], palcfg; static size_t vtop; static uint8_t ta[4 << 20]; size_t tn; int bad, live; void *host_ta(void) { return ta; }
 void host_set(uint32_t r, uint32_t v) { if(r >= 0x1000 && r < 0x2000) pal[(r - 0x1000) / 4] = v; else if(r == 0x108) palcfg = v; }
 file_t fs_open(const char *n, int f) { return open(n, f); } void fs_close(file_t f) { close(f); } off_t fs_seek(file_t f, off_t o, int w) { return lseek(f, o, w); } ssize_t fs_read(file_t f, void *b, size_t n) { return read(f, b, n); }
 size_t fs_total(file_t f) { off_t e = lseek(f, 0, 2); lseek(f, 0, 0); return e; }

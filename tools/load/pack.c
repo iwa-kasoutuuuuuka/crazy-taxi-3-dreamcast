@@ -1,7 +1,7 @@
 /* pack.c - makes start.lz: everything the game reads ahead (viewer.c ahead_always, ahead_round), packed, in the order in which it is wanted, once for every
  * place: one sweep over the disc without a jump. readahead.c takes from it what it finds there; everything else comes from the files as before.
  * gcc -O2 -o pack pack.c -lpthread; pack DIR_OF_THE_DISC_FILES OUT [JOBS]
- *   sector 0..: "CTZ1", files, entries, sectors of this table; per file: name[24], size; per entry: u16 file, u8 block (of 128 KB) of the file, u8 its sectors,
+ *   sector 0..: "CTZ2", files, entries, sectors of this table; per file: name[24], size; per entry: u16 file, u8 block (of 128 KB) of the file, u8 its sectors,
  *   u32 sector in start.lz << 8 | sectors there (the same number: not packed).  Entries in the order of their places
  *   then "SUM1", number; per part: name[20], from, bytes, sum; the sum of all before: what the fast start reads (readahead.c) */
 #include <stdio.h>
@@ -66,6 +66,7 @@ static void place(const char *c, int town, const float *at, const float (*other)
     for(int i = 0; i < 3; i++) want(first[i], 0, 0);
     if(town) { want("traf.snd", 0, 0); snprintf(fn, sizeof(fn), "rail%s.snd", c); want(fn, 0, 0); } else for(int i = 0; i < 3; i++) if(i < 2 || !strcmp(c, "x1d")) want(stage[i], 0, 0);
     if(!town && c[1] == '1' && c[2] < 'i' && 0xB6 >> (c[2] - 'a') & 1) for(int i = 0; i < 6; i++) { snprintf(fn, sizeof(fn), i < 5 ? "x0304000%d.str" : "x03020000.str", i); want(fn, 0, 0); }      /* the crowd */
+    want("hud.pak", 0, 0); want("ja_hud.pak", 0, 0);
     for(int i = 0; i < 7; i++) { snprintf(fn, sizeof(fn), a[i], c); want(fn, 0, i == 2 ? LZ_MAX : 0); }
     snprintf(fn, sizeof(fn), "%s.pak", c); if(town) chunks(fn, at); else want(fn, 0, 0);
     snprintf(fn, sizeof(fn), "scr_%s.ctm", c); want(fn, 0, LZ_MAX);
@@ -89,6 +90,7 @@ static void *work(void *p) {
         int k = lz_best(s, q->n * SEC, (uint8_t *)o);
         if(k && unlz(t, sizeof(t), o, (uint32_t)k) != (uint32_t)q->n * SEC) { printf("wrong: %s\n", F[f].name); exit(1); }
         if(k && memcmp(t, s, (size_t)q->n * SEC)) { printf("wrong data: %s\n", F[f].name); exit(1); }
+        if(k) memset((uint8_t *)o + k, 0, (size_t)(-k & (SEC - 1)));      /* or what is behind it depends on which thread was how fast */
         k = k ? (k + SEC - 1) / SEC : q->n;
         if(k * 100 > q->n * 97) k = q->n;                                   /* not worth the work */
         q->k = k; q->z = calloc((size_t)k, SEC); memcpy(q->z, k < q->n ? (const void *)o : s, (size_t)k * SEC);
@@ -102,7 +104,7 @@ int main(int c, char **v) {
     static const float begin[3][3] = { { 705, 1504, 1837 }, { 257, 4.6f, -2136 }, { 1390, 3.5f, -4190 } };       /* drivin.h, the ordinary round */
     float extra[3][3][3] = { { { 598, 1504.5f, 1548 }, { 705, 1504, 1837 } }, { { 327.8f, 2.6f, -12833 }, { 253, 4.6f, -2045 } }, { { -3308, 14.65f, -4048 }, { 1390, 3.5f, -4600 } } };       /* ANOTHER DAY (drivin.h); 3-A 3-B S-S, crazyx_tab.h; the route of the test images. A place not in the list is only read the slower way */
     for(int i = 0; i < 13; i++) want(menu[i], 0, 0);
-    for(int i = 0; i < 15; i++) { snprintf(fn, sizeof(fn), "car%02d.pak", i); want(fn, 0, 0); snprintf(fn, sizeof(fn), "d%02d.pak", i); want(fn, 0, 0); snprintf(fn, sizeof(fn), "eng_%s.snd", eng[i]); want(fn, 0, 0); snprintf(fn, sizeof(fn), "drv_%s.vox", eng[i]); want(fn, 0, 4096); }
+    for(int i = 0; i < 15; i++) { snprintf(fn, sizeof(fn), "car%02d.pak", i); want(fn, 0, 0); snprintf(fn, sizeof(fn), "d%02d.pak", i); want(fn, 0, 0); snprintf(fn, sizeof(fn), "eng_%s.snd", eng[i]); want(fn, 0, 0); snprintf(fn, sizeof(fn), "drv_%s.vox", eng[i]); want(fn, 0, 4096); if(i > 11) want("ride.mot", 0, 0); }
     for(int i = 0; i < 3; i++) { snprintf(fn, sizeof(fn), "%s.cam", town[i]); int f = pick(fn); if(f >= 0) memcpy(extra[i][2], F[f].mem, 12); else memcpy(extra[i][2], begin[i], 12); place(town[i], 1, begin[i], extra[i]); }
     for(int s = 1; s < 3; s++) for(char q = 'a'; q <= 'z'; q++) {           /* own courses: the start is in crazyx_tab.h; they are small, all of the pak */
         char p[8]; snprintf(p, sizeof(p), "x%d%c", s, q); snprintf(fn, sizeof(fn), "%s.pak", p);
@@ -136,7 +138,7 @@ int main(int c, char **v) {
     }
     memcpy(tail + 4, &ns, 4);
     int used = 16 + nf * 28 + ne * 8, head = (used + 12 + (int)ns * 32 + SEC - 1) / SEC;
-    uint8_t *h = calloc((size_t)head, SEC), *p = h + 16; uint32_t at = (uint32_t)head, x[4] = { 0x315a5443, (uint32_t)nf, (uint32_t)ne, (uint32_t)head };
+    uint8_t *h = calloc((size_t)head, SEC), *p = h + 16; uint32_t at = (uint32_t)head, x[4] = { 0x325a5443, (uint32_t)nf, (uint32_t)ne, (uint32_t)head };
     memcpy(h, x, 16);
     for(int i = 0; i < nf; i++, p += 28) { memcpy(p, F[i].name, 24); memcpy(p + 24, &F[i].size, 4); }
     FILE *o = fopen(v[2], "wb"); if(!o) return 1;

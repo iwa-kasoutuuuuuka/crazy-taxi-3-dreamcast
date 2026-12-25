@@ -3,12 +3,12 @@
 GD     GD-ROM: 1.2 MB/s inside to 1.8 MB/s outside (CAV), 0.2 s + 0.2 s * sqrt(distance / full stroke) per jump, up to 128 sectors are read over
 GDEMU  1.5 MB/s, 10 ms for a command somewhere else, 1 ms for the next one in a row
 These two are ASSUMPTIONS; the second now stands for a slower card.
-CARD   3447 KB/s, 5.5 ms and 0.9 ms: measured on the console with a GDEMU, docs/CONSOLE10.md. The time of the CPU is what the emulator took between the commands. -f: list per file"""
+CARD   3459 KB/s, 4.4 ms and 1.8 ms: measured on the console with a GDEMU, docs/CONSOLE13.md. The time of the CPU is what the emulator took between the commands. -f: list per file"""
 import sys, re, struct
 FIRST = 45150
 def rate(s): return 1.2e6 * max(1.0, 1 + 1.25 * (s - FIRST) / 504150.0) ** .5
 def cost(drive, head, s, n):
-    if drive == 'CARD': return (.0009 if head == s else .0055) + n * 2048 / (3447 * 1024.0)
+    if drive == 'CARD': return (.0018 if head == s else .0044) + n * 2048 / (3459 * 1024.0)
     if drive == 'GDEMU': return (.001 if head == s else .010) + n * 2048 / 1.5e6
     r = rate(s)
     if head is None: t = .4

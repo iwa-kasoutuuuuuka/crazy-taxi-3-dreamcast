@@ -103,7 +103,7 @@ int main(int c, char **v) {
         int f = rand() % 8; uint32_t o = rand() % 4 ? 0 : (uint32_t)rand() % (L[f] * 2048), n = rand() % 3 ? 0 : 1 + (uint32_t)rand() % 700000;
         ra_want(F[f], o, n, rand() % 9 ? 1 << rand() % 5 : RA_COMMON);
         if(rand() % 4 == 0) ra_drop(1 << rand() % 7);
-        if(rand() % 7 == 0) for(int i = rand() % 6; i; i--) ra_give();
+        if(rand() % 7 == 0) for(int i = rand() % 6; i; i--) ra_give((size_t)rand() % 400000);
         if(rand() % 6 == 0) ra_age();
         if(rand() % 5 == 0) ra_hurry(rand() % 2);
         if(rand() % 9 == 0) ra_hold(rand() % 3 == 0);

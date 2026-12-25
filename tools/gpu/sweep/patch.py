@@ -27,4 +27,4 @@ edit(h,[("static long long sum_v, sum_t;",'static long long sum_v, sum_t;\n#incl
 edit(st,[("return (uint64_t)rnd_us * 1000;","return gs_time();")])
 import os; d=os.path.dirname(v) or "."
 with open(d+"/fx.c","a",encoding="utf-8") as f: f.write("void fx_test_wet(void) { out_t = 0; }\nint fx_test_water(void) { return car.water && car.pos[1] < car.water_y ? is_water(car.w[2].attr) ? 2 : 1 : 0; }\n")
-with open(d+"/drive.c","a",encoding="utf-8") as f: f.write("void drive_test_vel(float v) { float s = sinf((float)(C.rot[1] & 0xffff) * 6.2831853f / 65536.0f), c = cosf((float)(C.rot[1] & 0xffff) * 6.2831853f / 65536.0f); C.vel.x = s * v; C.vel.y = 0; C.vel.z = c * v; C.speed = v; C.heading = C.rot[1]; C.speedRpm = toRpm(&C, v); }\n")
+with open(d+"/drive.c","a",encoding="utf-8") as f: f.write("void drive_test_vel(float v) { float s = sinf((float)(C.rot[1] & 0xffff) * 6.2831853f / 65536.0f), c = cosf((float)(C.rot[1] & 0xffff) * 6.2831853f / 65536.0f); C.vel.x = s * v; C.vel.y = 0; C.vel.z = c * v; C.prevVel = C.vel; C.speed = v; C.heading = C.rot[1]; C.speedRpm = C.axleF = C.axleR = toRpm(&C, v); }\n")

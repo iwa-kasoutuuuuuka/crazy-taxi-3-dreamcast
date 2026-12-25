@@ -8,6 +8,7 @@
 ```
 wsl -d Ubuntu-24.04 -- bash tools/audio_check/mix.sh NAME [ソースのフォルダー]     # build/audiocheck/mix/NAME/<場面>.wav .ev .log
 STEMS=//wsl.localhost/Ubuntu-24.04/home/<名前>/dc/mix python tools/audio_check/mix_report.py NAME [NAME2]   # 組ごとの大きさ、欠けた音、元の規則との差
+python tools/audio_check/mix_mask.py NAME ac,sa,lv ['[{}, {"music": 6}]']     # 曲が何に隠れるか、声がどれだけ浮き出るか。3つ目は組ごとの音量(dB)を変えた時の試算
 python tools/audio_check/mix_cut.py 出力先     # 試聴用の20秒のWAV
 ```
 

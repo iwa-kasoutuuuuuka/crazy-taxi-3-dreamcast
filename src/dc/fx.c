@@ -379,9 +379,9 @@ void fx_step(const fx_car_t *c) {
         dash_t++;
     }
 
-    /* drift: flames at the wheels, light smoke from the outer wheels (48c40, 44530) */
+    /* drift: flames at the wheels, light smoke from two wheels: the right ones (1, 3) while the car moves to the left of where it looks (48c40; 44530 takes yaw - heading) */
     if(drift && clock60 % (2 * L->every) == 0) for(int i = 0; i < 4; i++) if(car.w[i].attr >= 0 && (L->front || i > 1)) wheel_flame(i, 0);
-    if(ad > 0x1000 && v2 > .01f && clock60 % 3 && (L->every == 1 || clock60 % 2 == 0)) for(int i = diff < 0x8000 ? 0 : 1; i < 4; i += 2) {
+    if(ad > 0x1000 && v2 > .01f && clock60 % 3 && (L->every == 1 || clock60 % 2 == 0)) for(int i = diff < 0x8000 ? 1 : 0; i < 4; i += 2) {
         if(car.w[i].attr < 0 || (!L->front && i < 2)) continue;
         float p[3] = { car.w[i].pos[0], car.w[i].pos[1] + 5.0f, car.w[i].pos[2] };
         emit(K_DRIFT, smoke_tile(), p, car.vel, 5.0f, 24, 0xf0f0ff);
@@ -494,12 +494,9 @@ void fx_dest(const float (*p)[3], int n, uint32_t frame) {
 }
 
 void fx_arrow(const float (*tri)[4][3], int n, const float pos[3], const float d[3], float roll, float scale, const float rgb[3]) {
-    float u[3] = { d[1], 0, 0 }, v[3], l, c = fcos(roll), s = fsin(roll);         /* the model points along -z */
-    u[0] = d[2]; u[2] = -d[0];
-    l = fsqrt(u[0] * u[0] + u[2] * u[2]);
-    if(l < .001f) { u[0] = l = 1; u[2] = 0; }
-    u[0] /= l; u[2] /= l;
-    v[0] = d[1] * u[2]; v[1] = d[2] * u[0] - d[0] * u[2]; v[2] = -d[1] * u[0];
+    /* a9fb0: the shortest turn that brings the tip, -z, to d; then 14ed0: roll about the arrow itself */
+    float c = fcos(roll), s = fsin(roll), k = 1.0f - d[2], u[3] = { 1, 0, d[0] }, v[3] = { 0, -1, d[1] };
+    if(k > .0001f) { k = 1.0f / k; u[0] = 1.0f - d[0] * d[0] * k; u[1] = v[0] = -d[0] * d[1] * k; v[1] = 1.0f - d[1] * d[1] * k; }
     for(int i = 0; i < 3; i++) { arrow.m[0][i] = u[i] * c + v[i] * s; arrow.m[1][i] = v[i] * c - u[i] * s; arrow.m[2][i] = -d[i]; }
     memcpy(arrow.pos, pos, 12); memcpy(arrow.rgb, rgb, 12); arrow.tri = tri; arrow.n = n; arrow.scale = scale;
 }
@@ -867,6 +864,11 @@ static void draw_arrow(void) {
 }
 
 /* 97ca0: nearer than 450 the ring is solid, three rows of eight faces (bank00 2D), beyond it flat (32).  The light of 5c3e0 comes over the left shoulder of the camera: .8 + .9 * light */
+/* 0xA4480 (colour for the surface and the shadow, whose own grey is .498) with the light of the camera (0x5C3E0: .8 and .9); every channel stops at full by itself */
+static uint32_t coin_rgb(uint32_t c, float b) {
+    const uint32_t g = (uint32_t)(b * 256.0f); uint32_t r = (c >> 16 & 255) * g >> 8, e = (c >> 8 & 255) * g >> 8, u = (c & 255) * g >> 8;
+    return 0xff000000u | (r > 255 ? 255 : r) << 16 | (e > 255 ? 255 : e) << 8 | (u > 255 ? 255 : u);
+}
 static void draw_coin(int i) {
     static const float C8[9] = { 1, .70711f, 0, -.70711f, -1, -.70711f, 0, .70711f, 1 };
     const float *o = coins[i].pos, z = coins[i].scale, d[3] = { eye[0] - o[0], eye[1] - o[1], eye[2] - o[2] }, l = sq(d);
@@ -885,24 +887,30 @@ static void draw_coin(int i) {
         loop[r][k].w = 1.0f / loop[r][k].w; loop[r][k].X *= loop[r][k].w; loop[r][k].Y *= loop[r][k].w; loop[r][k].u = loop[r][k].v = 0;
     }
     for(int r = 0; r < (flat ? 2 : 3); r++) loop[r][8] = loop[r][0];
+    float fl = 0, xl = 0; uint32_t shade[3][9];
+    for(int j = 0; j < 3; j++) { fl += f[j] * li[j]; xl += x[j] * li[j]; }
+    for(int m = 0; m < (flat ? 1 : 3); m++) for(int k = 0; k < 9; k++) {      /* the light at the corners: normals of objects 45 and 50 */
+        const float r = C8[k] * xl + C8[(k + 6) & 7] * li[1], b = flat ? r : m == 2 ? -r : .635f * r + (m ? -.77f : .77f) * fl;
+        shade[m][k] = coin_rgb(rgb, b > 0 ? .398f + .9f * b : .398f);
+    }
     for(int m = 0; m < (flat ? 1 : 3); m++) for(int k = 0; k < 8; k++) {      /* front slope, back slope, inside */
         const float cu = (C8[k] + C8[k + 1]) * .5412f, cv = (C8[(k + 6) & 7] + C8[(k + 7) & 7]) * .5412f;       /* middle of the face, length 1 */
-        const float nr = flat ? 0 : m == 2 ? -1.0f : .64f, nz = flat ? 1.0f : m == 2 ? 0 : m ? -.77f : .77f, mr = (m == 2 ? 10.6f : 12.7f) * z, mz = m == 2 ? 0 : m ? -1.85f * z : 1.85f * z;
-        float n[3], w = 0, b = 0;
-        for(int j = 0; j < 3; j++) { n[j] = nr * (x[j] * cu + (j == 1 ? cv : 0)) + nz * f[j]; w += (d[j] - x[j] * cu * mr - (j == 1 ? cv * mr : 0) - f[j] * mz) * n[j]; b += n[j] * li[j]; }
-        if(flat) b = fabsf(b); else if(w <= 0) continue;
-        b = b > 0 ? .8f + .9f * b : .8f; if(b > 1) b = 1;
-        const int g = (int)(b * 256.0f), A = m == 2 ? 1 : 0, B = m == 1 || m == 2 ? 2 : 1;
+        const float nr = m == 2 ? -1.0f : .64f, nz = m == 2 ? 0 : m ? -.77f : .77f, mr = (m == 2 ? 10.6f : 12.7f) * z, mz = m == 2 ? 0 : m ? -1.85f * z : 1.85f * z;
+        float w = 0;
+        for(int j = 0; j < 3; j++) { const float n = nr * (x[j] * cu + (j == 1 ? cv : 0)) + nz * f[j]; w += (d[j] - x[j] * cu * mr - (j == 1 ? cv * mr : 0) - f[j] * mz) * n; }
+        if(!flat && w <= 0) continue;
+        const int A = m == 2 ? 1 : 0, B = m == 1 || m == 2 ? 2 : 1;
         q[0] = loop[A][k]; q[1] = loop[A][k + 1]; q[2] = loop[B][k + 1]; q[3] = loop[B][k];
-        for(int j = 0; j < 4; j++) q[j].c = 0xff000000u | ((rgb & 0xff00ff) * (unsigned)g >> 8 & 0xff00ff) | ((rgb & 0xff00) * (unsigned)g >> 8 & 0xff00);
+        q[0].c = q[3].c = shade[m][k]; q[1].c = q[2].c = shade[m][k + 1];
         polygon(H_FLAT, q, 4, 1);
     }
+    const uint32_t sign = coin_rgb(rgb, .8f);                   /* the surface of objects 46..49 is black, only .8 of the colour is left */
     for(int t = SIGN_AT[coins[i].n]; t < SIGN_AT[coins[i].n + 1]; t++) {
         for(int j = 0; j < 3; j++) {
             const float u = (float)SIGN_P[SIGN_T[t][j]][0] * .125f * z, v = (float)SIGN_P[SIGN_T[t][j]][1] * .125f * z;
             for(int k = 0; k < 3; k++) p[k] = o[k] + rgt[k] * u + upv[k] * v;
             project(p, &q[j]); if(q[j].w < NEAR_W) return;
-            q[j].w = 1.0f / q[j].w; q[j].X *= q[j].w; q[j].Y *= q[j].w; q[j].u = q[j].v = 0; q[j].c = 0xff000000u | rgb;
+            q[j].w = 1.0f / q[j].w; q[j].X *= q[j].w; q[j].Y *= q[j].w; q[j].u = q[j].v = 0; q[j].c = sign;
         }
         polygon(H_FLAT, q, 3, 1);
     }

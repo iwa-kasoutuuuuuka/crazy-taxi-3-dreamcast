@@ -1,5 +1,5 @@
 /* save_test.c - the memory card goes wrong in every way at every moment (save_test.sh). The game's own progress.c, save.c, save_ref.c on the fake card of src/host/fakevmu.c.
- * Not here, because the fake card has no such thing: the FAT and the directory while vmufs_write is at work, the time a real card takes, contacts that bounce. */
+ * Not here, because the fake card has no such thing: the FAT and the directory while vmufs_write is at work (card_test.sh), the commands on the wire (card_bus_test.sh). */
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
@@ -30,10 +30,11 @@ static int count(char k) {
 int __real_vmufs_read(maple_device_t *, const char *, void **, int *); int __real_vmufs_free_blocks(maple_device_t *); int __real_vmufs_write(maple_device_t *, const char *, void *, int, int);
 int __wrap_vmufs_read(maple_device_t *m, const char *f, void **o, int *l) { if(count('r')) { *o = 0; *l = 0; return -1; } return __real_vmufs_read(m, f, o, l); }
 int __wrap_vmufs_free_blocks(maple_device_t *m) { return count('f') ? -1 : __real_vmufs_free_blocks(m); }
+static int deaf;                                                  /* the file is written, then the card does not answer any more */
 static int off_at = -1;                                           /* the power goes off after so many bytes of the file */
 int __wrap_vmufs_write(maple_device_t *m, const char *f, void *b, int l, int fl) {
     if(count('W')) return -4;
-    if(off_at < 0) return __real_vmufs_write(m, f, b, l, fl);
+    if(off_at < 0) { int r = __real_vmufs_write(m, f, b, l, fl); if(deaf) { deaf = 0; C[0].rderr = 1; } return r; }
     int i = f[9] - 'A'; static card_t t; t = C[0]; int r = __real_vmufs_write(m, f, b, l, fl);
     if(off_at < l) { memcpy(C[0].d[i] + off_at, t.d[i] + off_at, sizeof t.d[i] - (size_t)off_at); C[0].plug = 0; r = -4; }
     return r;
@@ -186,13 +187,53 @@ static void form(void) {
     CHECK(prog_state() == PROG_FULL && prog_notice() && strstr(prog_notice(), "10 blocks"), "state %d, %s", prog_state(), prog_notice() ? prog_notice() : "-"); CHECK(newest(&C[0], &e) >= 0 && data_same(&e, &z) && C[0].freeb == 0, "not the last good save"); prog_stop();
     save_vmu_check = NULL;
 }
+/* ---- the card is not there, or does not answer, at the first look; slow and failing writes. What a real card may do and the emulator never does */
+static void opts(card_t *c, int vol) { cards(0); boot(); prog_opt()->vol_music = (uint8_t)vol; prog_touch(); earn(777); settle(); prog_stop(); *c = C[0]; }
+static void late_card(void) {
+    card_t own; SaveData d; opts(&own, 3);
+    for(int at = 0; at < 100; at += 7) for(int rec = 0; rec < 2; rec++) {
+        what = "the card is seen a moment after the start"; C[0] = own; C[0].plug = 0; prog_stop(); prog_start(); run(at); if(rec) earn(3000 + at); C[0].plug = 1; run(400); idle(); settle();
+        CHECK(prog_state() == PROG_OK && prog_slot() == 0 && !prog_dirty(), "after %d steps: state %d", at, prog_state()); CHECK(has(&C[0], 777) && (!rec || has(&C[0], 3000 + at)), "a record is missing");
+        CHECK(prog_opt()->vol_music == 3 && newest(&C[0], &d) >= 0 && d.opt.vol_music == 3, "the settings of the card are gone"); if(!rec) CHECK(same(&own, &C[0]), "written without need");
+        earn(5000); CHECK(settle() && has(&C[0], 5000), "the next record"); }
+    what = "an empty card, seen late"; cards(0); fresh(0); C[0].plug = 0; boot(); earn(3000); run(100); C[0].plug = 1; run(400); idle(); settle(); CHECK(!prog_dirty() && has(&C[0], 3000), "state %d", prog_state());
+    what = "contacts that bounce"; C[0] = own; C[0].plug = 0; boot(); earn(3000); for(int i = 0; i < 20; i++) { C[0].plug = 1; run(10); C[0].plug = 0; run(3); } CHECK(same(&own, &C[0]) && prog_state() == PROG_NOCARD, "touched");
+    C[0].plug = 1; run(400); idle(); settle(); CHECK(has(&C[0], 3000) && has(&C[0], 777), "and then it stays: state %d", prog_state());
+    for(int b = 0; b < 2; b++) { what = b ? "a card of a newer version, seen late" : "a damaged card, seen late"; C[0] = own; for(int i = 0; i < 2; i++) if(b) C[0].d[i][644] = 9; else memset(C[0].d[i] + 680, 0x5a, 64);
+        card_t was = C[0]; C[0].plug = 0; boot(); earn(3000); C[0].plug = 1; run(3000); idle(); was.plug = 1; CHECK(same(&was, &C[0]) && prog_state() == (b ? PROG_NEWER : PROG_BROKEN), "state %d", prog_state()); }
+    for(int n = 0; n < 2; n++) {
+        what = "no answer at the first look"; C[0] = own; C[0].rderr = 1; boot(); CHECK(prog_state() == PROG_IO, "state %d", prog_state()); CHECK(prog_notice() != NULL, "no word about it"); if(n) earn(3000); run(50); idle(); C[0].rderr = 0; run(1400); idle(); settle();
+        CHECK(prog_state() == PROG_OK && !prog_dirty() && has(&C[0], 777) && (!n || has(&C[0], 3000)), "state %d", prog_state()); CHECK(prog_opt()->vol_music == 3, "settings"); }
+}
+/* what the game already knows must not be added again when the card is found later */
+static int times(const SaveData *d, int cents) { int n = 0; for(int i = 0; i < SAVE_PLACES; i++) n += d->arcade[0][SAVE_NORMAL][i].cabbie != SAVE_EMPTY && d->arcade[0][SAVE_NORMAL][i].value == cents; return n; }
+static void twice(void) {
+    static SaveData d; ProgResult r;
+    for(int two = 1; two < 3; two++) {
+        what = "saved by hand while the card is still looked for, written but reported as failed"; cards(0); fresh(0); C[0].rderr = 1; boot(); CHECK(prog_state() == PROG_IO, "state %d", prog_state());
+        for(int i = 0; i < two; i++) { earn(3000); prog_crazy(0, 5000, 0, 0, &r); } C[0].rderr = 0; deaf = 1; prog_hold(1); prog_save(0, 1); idle(); CHECK(has(&C[0], 3000) && prog_dirty(), "not the case that is meant: state %d", prog_state());
+        earn(4000); prog_hold(0); C[0].rderr = 0; run(5000); idle(); settle(); newest(&C[0], &d);
+        CHECK(prog_state() == PROG_OK && times(prog_data(), 3000) == two && times(&d, 3000) == two && times(&d, 4000) == 1, "the record is there %d times, on the card %d, of %d", times(prog_data(), 3000), times(&d, 3000), two);
+        int n = 0; for(int i = 0; i < SAVE_RANKS; i++) n += d.crazy[0][i].cabbie != SAVE_EMPTY; CHECK(n == two, "stage: %d times of %d", n, two); prog_stop(); }
+}
+static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (double)t.tv_sec * 1e3 + (double)t.tv_nsec / 1e6; }
+static void bad_writes(void) {
+    what = "slow card"; cards(1); boot(); delay_us = 60000; double worst = 0; earn(3000); run(20); earn(4000);      /* the second one while the first is written */
+    for(int i = 0; i < 100000 && (prog_dirty() || prog_busy()); i++) { double t = now(); prog_step(); t = now() - t; if(t > worst) worst = t; usleep(1000); }
+    delay_us = 0; CHECK(has(&C[0], 3000) && has(&C[0], 4000), "state %d", prog_state()); CHECK(worst < 8, "a step took %.1f ms", worst);
+    what = "slow card, the end of the game right after a record"; cards(1); boot(); delay_us = 30000; earn(3000); prog_stop(); delay_us = 0; CHECK(has(&C[0], 3000), "lost");
+    what = "the very first write fails"; cards(0); fresh(0); boot(); C[0].wrerr = 1; earn(3000); run(400); idle(); settle(); CHECK(!prog_dirty() && has(&C[0], 3000), "state %d", prog_state());
+    what = "nothing can be written for a long time"; cards(2); boot(); C[0].wrerr = 1000000; earn(3000); run(3000); CHECK(prog_state() == PROG_IO && prog_dirty() && newest(&C[0], &(SaveData){ 0 }) >= 0, "state %d", prog_state());
+    C[0].wrerr = 0; run(4000); idle(); settle(); CHECK(prog_state() == PROG_OK && !prog_dirty() && has(&C[0], 3000), "and then the card is well: state %d", prog_state()); CHECK(prog_diag()->fails >= 4 && prog_diag()->saves == 1, "%s", prog_diag_text());
+    what = "the same, and a new record"; cards(2); boot(); C[0].wrerr = 1000000; earn(3000); run(3000); idle(); C[0].wrerr = 0; earn(4000); run(100); idle(); CHECK(!prog_dirty() && has(&C[0], 4000), "it waited: state %d", prog_state());
+    what = "full, then there is room"; cards(1); C[0].freeb = 0; boot(); earn(3000); settle(); CHECK(prog_state() == PROG_FULL, "state %d", prog_state()); int n = nwrite; run(5000); idle(); CHECK(nwrite == n, "tried again and again"); C[0].freeb = 50; earn(4000); run(100); idle(); CHECK(prog_state() == PROG_OK && has(&C[0], 3000) && has(&C[0], 4000), "state %d", prog_state());
+    what = "a notice nobody saw"; cards(2); boot(); C[0].plug = 0; earn(3000); run(2000); { const char *t = prog_notice(); CHECK(t && strstr(t, "removed"), "%s", t ? t : "-"); } for(int i = 0; i < 400; i++) { prog_notice(); run(1); } CHECK(!prog_notice(), "it stays for ever");
+    prog_stop();
+}
 int main(void) {
     SaveData d; card_t was;
     what = "no card"; cards(0); fresh(0); C[0].plug = 0; boot(); CHECK(prog_state() == PROG_NOCARD, "state %d", prog_state()); earn(3000); run(200); CHECK(prog_dirty() && prog_data()->arcade[0][0][0].value == 3000, "the record is not kept in the game");
-    C[0] = other; C[0].plug = 1; run(200); idle(); CHECK(same(&C[0], &other), "a card put in later was written to unasked");
-    prog_save(0, 0); idle(); CHECK(same(&C[0], &other) && prog_dirty(), "saving by hand without the question overwrote it");
-    prog_save(0, 1); idle(); CHECK(!prog_dirty() && has(&C[0], 3000), "after the question: state %d", prog_state());
-
+    C[0] = other; C[0].plug = 1; run(400); idle(); settle(); CHECK(prog_state() == PROG_OK && !prog_dirty() && has(&C[0], 3000) && has(&C[0], 777) && has(&C[0], 778), "a card put in later: state %d", prog_state());
     for(int fr = 0; fr < 8; fr++) { static char w[40]; what = w; snprintf(w, sizeof w, "empty card, %d blocks free", fr); cards(0); C[0].freeb = fr; boot(); earn(3000); run(200); idle(); CHECK(prog_state() == PROG_FULL && !C[0].on[0] && !C[0].on[1] && C[0].freeb == fr, "state %d", prog_state()); CHECK(prog_data()->arcade[0][0][0].value == 3000, "the record is gone"); }
     what = "one file, no room for the second"; cards(1); C[0].freeb = 3; was = C[0]; boot(); CHECK(prog_state() == PROG_OK, "state %d", prog_state()); earn(3000); settle(); CHECK(prog_state() == PROG_FULL && same(&was, &C[0]), "state %d", prog_state()); C[0].freeb = 4; prog_save(0, 0); idle(); CHECK(has(&C[0], 3000), "room again: state %d", prog_state());
     what = "two files, card full"; cards(2); C[0].freeb = 0; boot(); earn(3000); CHECK(settle() && has(&C[0], 3000), "state %d", prog_state());
@@ -215,6 +256,6 @@ int main(void) {
       prog_opt()->locks = 1; prog_touch(); settle(); SaveData x = *prog_data(); CHECK(prog_open_stages() == 0x3fffff && prog_dest_map() && !prog_free_rides(), "original rules with 1-A to 1-L cleared: %x", (unsigned)prog_open_stages());
       boot(); CHECK(prog_opt()->locks == 1 && !memcmp(prog_data()->arcade, x.arcade, sizeof x.arcade) && !memcmp(prog_data()->crazy, x.crazy, sizeof x.crazy), "not the same after a new start");
       prog_opt()->locks = 0; prog_touch(); settle(); boot(); CHECK(prog_open_stages() == 0x1ffffff && prog_level() == 1 && !memcmp(prog_data()->arcade, x.arcade, sizeof x.arcade) && !memcmp(prog_data()->crazy, x.crazy, sizeof x.crazy), "records after switching back"); }
-    form(); moments(); prog_stop();
+    late_card(); twice(); bad_writes(); form(); moments(); prog_stop();
     printf("%s, %d of %d\n", bad ? "NOT OK" : "OK", bad, tests); return bad != 0;
 }

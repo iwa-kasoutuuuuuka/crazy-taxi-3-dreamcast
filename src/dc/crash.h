@@ -9,6 +9,7 @@
 void crash_init(void);
 void crash_stage(const char *name);             /* name must stay valid (string constant) */
 extern const char *crash_hint;          /* second line of the screen after a hang */
+const char *crash_now(void);                    /* the last one */
 void crash_watchdog(int seconds);               /* show the crash screen unless called again in time; 0 = off */
 void crash_patience(int seconds);                /* not before these seconds are over, if it is on */
 

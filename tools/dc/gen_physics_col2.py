@@ -12,7 +12,9 @@ NORMAL = [("API int groundAt(const World *w, Vec3 p, float tol, float *yOut) {",
           ("int idx = (int)floorf(p.x / w->size) - w->x0 + w->nx * ((int)floorf(p.z / w->size) - w->z0), i,", "int idx = floorInt(p.x / w->size) - w->x0 + w->nx * (floorInt(p.z / w->size) - w->z0), i,"),
           ("    if (!n) return -1;\n    if (yb < lo) cur = best;", "    if (groundNote) groundKeep(n, ys, at, gi, fc);\n    if (!n) return -1;\n    if (n == 1) { *yOut = ys[0]; groundN = fc[gi[0]].n; return at[0]; }     /* the usual case: nothing above it to step up to */\n    if (yb < lo) cur = best;"),
           ("ys[n] = y; at[n++] = f->attr;", "ys[n] = y; gi[n] = i; at[n++] = f->attr;"), ("*yOut = ys[cur]; return at[cur];", "*yOut = ys[cur]; groundN = fc[gi[cur]].n; return at[cur];")]
-HOOK = [("int respawn = recover(c, t, w);", "int respawn = recover(c, t, w);\n    if (respawn) afterFall(c);"),
+# a lifted wheel (negative load) without any force on it: -x / 0 * 0 is not a number, and car and camera with it. Every other case stays as it is
+HOOK = [("            if (F > w->gripMax) {\n", "            if (F > w->gripMax && F > 0) {      /* F = 0: 0/0 */\n"),
+        ("int respawn = recover(c, t, w);", "int respawn = recover(c, t, w);\n    if (respawn) afterFall(c);"),
         ("    /* 0x22A10: 他車・物との衝突結果(hitFlags, colPos, disp)の反映。未移植 */", "    hitApply(c, &hitStuck);     /* 0x22A10 */"),
         ("API int carFrame(", "static int32_t hitStuck;\nstatic void hitApply(Car *c, int32_t *stuck);\nstatic void afterFall(Car *c);\nAPI int carFrame(")]
 # LV's river and the moving floors (docs/RAIL.md): drive_rail.h and drive_floor() of drive.c
