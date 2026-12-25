@@ -7,9 +7,9 @@
 1 full 1 read of the other file fails once: boot state 1, after state 1 dirty 0 notice "Saving to memory card A1. Do not remove it or turn the power off."
    next record, card reads well again: state 1 dirty 0
 1 full 0 read of the other file fails always: boot state 1, after state 8 dirty 1 notice "Unable to use the memory card A1."
-   next record, card reads well again: state 8 dirty 1
+   next record, card reads well again: state 1 dirty 0
 1 full 1 read of the other file fails always: boot state 1, after state 8 dirty 1 notice "Unable to use the memory card A1."
-   next record, card reads well again: state 8 dirty 1
+   next record, card reads well again: state 1 dirty 0
 2 case 0 done, 5 writes
 2 case 1 done, 5 writes
 2 case 2 done, 5 writes
