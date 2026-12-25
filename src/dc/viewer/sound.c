@@ -128,7 +128,8 @@ void sound_city(int city, int songs) {
         return;
     }
     mutex_lock(&lock);
-    aud_drive = 1; duck = 0; song_ms = fade_at = 0; frozen = 0;
+    aud_drive = songs != SOUND_ENDING; duck = 0;       /* the ending is no drive: its long speech is a stream, which duck does not know, and keeps the original's distance to the song */
+    song_ms = fade_at = 0; frozen = 0;
     if(songs == SOUND_DEMO || songs == SOUND_ENDING) {      /* 0x833F8, 0x834DF: samples of 48 kHz; 352800 and 480000 of them */
         static const uint32_t demo[3] = { 69127, 65599, 76999 }, ending[3] = { 113950, 114681, 116000 };
         fade_at = (songs == SOUND_DEMO ? demo : ending)[city % 3]; fade_ms = songs == SOUND_DEMO ? 7350 : 10000;

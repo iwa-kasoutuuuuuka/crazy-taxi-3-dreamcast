@@ -5,6 +5,8 @@
  * sh4sim ELF DATA_DIR OUT_PREFIX [frames=1200] [hz=60] [start=ac] [gpu=20] [dump=0] [case=mid|fast|slow|ideal] [seek=0.15] [rate=1e6] [from=0] [irq=1] [call=NAME ...]
  *   real=1 the clock runs as on a console that waits for the screen: a picture whose processor (with 1.5 ms for what is not modelled) or graphics time is over 1/hz takes two or more
  *          turns of the screen (column us), and the game sees that.  Together with gpu=1
+ *   legs   the measuring run (start=--!mx-): only its leg N (0..8), the run ends when the places of that leg are done;  hash=1: PREFIX.hash, picture, place and a sum over all that it sent to the TA
+ *   trace  FILE: FILE.LEG.i and .d, what the caches were asked for in the 26th and 71st picture of every place, for place/ (needs legs=)
  *   hz     pictures a second of the screen (50 = PAL; hz=30: two physics steps per frame). A picture lasts 1/hz s; one whose work or whose loading took longer lasts to the next full 1/hz
  *   irq    0 = without the interrupts and the turns of the disc thread that fall into the computing part of a picture
  *   gpu    every n-th frame goes through the PVR model;  dump: every n-th frame is written as .ta + .vram
@@ -149,6 +151,8 @@ static double base_us;          /* time = base_us + cycles / 200 */
 static double now(void) { return base_us + cur / 200.0; }
 static inline u32 pa(u32 a) { return a & 0xffffff; }
 static int bad_io;
+static FILE *tr_i, *tr_d; static int tr_on; static u32 tr_li, tr_ld, tr_end;       /* trace=: one entry until the line changes (variables of the program: until the word changes), 0 = start of a picture */
+static void tr_data(u32 a) { a &= 0xfffffc; u32 l = a < tr_end ? a >> 2 : a >> 5 | 1u << 28; if(l != tr_ld) { tr_ld = l; fwrite(&a, 4, 1, tr_d); } }
 static inline void stall(u64 to, u64 *cnt) { if(to > cur) { *cnt += to - cur; cur = to; slot2 = 1; if(nextmin < cur) nextmin = cur; } }
 /* conflicts: which line threw out the line that is missed now (same place in the direct-mapped cache, fetched again within 20000 cycles) -> OUT.conf.csv */
 typedef struct { u32 a, b; u32 n; } conf_t; static conf_t *conf; static u32 evby[512][4], evwh[512][4]; static u64 evat[512][4]; static u8 evi[512];
@@ -158,6 +162,7 @@ static void conflict(u32 s, u32 t) {                        /* before the new li
     if(dtag[s] != ~0u) { int i = evi[s]++ & 3; evwh[s][i] = dtag[s]; evby[s][i] = t; evat[s][i] = cur; }
 }
 static inline void touch(u32 a, int wr) {
+    if(__builtin_expect(tr_on, 0)) tr_data(a);
     if(perfect) return;
     u32 s = a >> 5 & 511, t = a >> 5 & 0xffffff;
     if(dtag[s] == t) { if(dready[s] > cur) stall(dready[s], &st_d); if(wr) ddirty[s] = 1; return; }
@@ -168,6 +173,7 @@ static inline void touch(u32 a, int wr) {
     stall(b + LAT, wr ? &st_dw : &st_d);
 }
 static inline void prefetch(u32 a) {
+    if(__builtin_expect(tr_on, 0)) tr_data(a);
     if(perfect) return;
     u32 s = a >> 5 & 511, t = a >> 5 & 0xffffff; n_pref++;
     if(dtag[s] == t) return;
@@ -179,6 +185,7 @@ static inline void prefetch(u32 a) {
 }
 static inline void fetch(u32 pc) {
     u32 s = pc >> 5 & 255, t = pc >> 5 & 0xffffff;
+    if(__builtin_expect(tr_on, 0) && t != tr_li) { tr_li = t; fwrite(&t, 4, 1, tr_i); }
     if(itag[s] == t) return;
     itag[s] = t; if(perfect) return;
     u64 b = cur > busfree ? cur : busfree; busfree = b + OCC; n_im++; stall(b + LAT, &st_i);
@@ -370,6 +377,13 @@ static void h_drinit(void) { H32(A0) = 0; cost(60); }
 static pm_result gr;
 static void h_stats(void) { memset(H(A0), 0, 56); u64 t = (u64)(gr.ms[1] * 1e6); memcpy(H(A0 + 16), &t, 8); RET(0); cost(200); }   /* the time of the last picture that was calculated (gpu=N) */
 /* (see above) hot=MS: functions and instructions of the frames longer than that -> .hot.csv, .pc.csv */
+static int leg = -1, want_hash; static u32 m_spot;
+static void leg_frame(void) {                       /* legs=, trace=, hash=: at the end of a picture */
+    int k = m_spot && frame_no > 100 ? (int)H32(m_spot) : -1; static int seen[64];
+    if(want_hash) { static FILE *f; if(!f) { char b[600]; snprintf(b, 600, "%s.hash", prefix); f = fopen(b, "w"); } u64 h = 1469598103934665603ull; for(size_t i = 0; i < tn; i += 4) h = (h ^ *(u32 *)(ta + i)) * 1099511628211ull; fprintf(f, "%d %d %016llx %zu\n", frame_no, k, (unsigned long long)h, tn); }
+    if(tr_i) { u32 z = 0; tr_on = k >= 0 && k < 64 && (seen[k]++ == 25 || seen[k] == 71); if(tr_on) { fwrite(&z, 4, 1, tr_i); fwrite(&z, 4, 1, tr_d); tr_li = tr_ld = 0; tr_end = end_sym & 0xffffff; } }
+    if(leg >= 0 && frame_no > 200 && ((s32)H32(data_of("_t_now")) >= 0 || H32(data_of("_m_now")) != (u32)leg)) finish("leg");
+}
 static void h_finish(void) {
     in_scene = 0; cost(1200); RET(0);
     static double game0 = -1;
@@ -385,6 +399,7 @@ static void h_finish(void) {
         fprintf(fcsv, "\n");
         if(hotms > 0) { if(frame_no > from_frame + warm) { int h = total / 2e5 > hotms; nhot += h; for(int i = 0; i < nsy; i++) { if(h) hx[i] += fx_ex[i] - hp[i]; } for(u32 i = 0; h && i < (text1 - text0) >> 1; i++) hx[nsy + i] += pcf[i]; } memcpy(hp, fx_ex, nsy * 8); memset(pcf, 0, ((text1 - text0) >> 1) * 8); }
     }
+    leg_frame();
     if(++frame_no >= nframes) finish("done");
     if(frame_no == from_frame + warm) { if(hp) memset(hp, 0, nsy * 8); memset(fx_ex, 0, nsy * 8); memset(fx_in, 0, nsy * 8); memset(fx_calls, 0, nsy * 8); memset(fx_i, 0, nsy * 8); memset(fx_d, 0, nsy * 8); memset(fx_n, 0, nsy * 8); memset(ED, 0, sizeof(ED)); }
     double per = 1e6 / hz;
@@ -412,6 +427,7 @@ static void h_aica(void) {
 }
 static void h_pos(void) { u32 c = A0 & 63; cost(300); if(!CH[c].on || !CH[c].end) { RET(0); return; } double p = (now() - CH[c].t0) * 1e-6 * CH[c].freq; RET((u32)fmod(p, CH[c].end)); }
 static void h_note(void) { cost(100); }
+static void h_dog(void) { cost(100); if(leg > 0 && H32(data_of("_m_state")) == 1 && H32(data_of("_m_now")) == ~0u) H32(data_of("_m_now")) = leg - 1; }      /* legs=: the run begins with the leg before */
 static u32 fake_reent[8];
 static struct { const char *n; hookf f; } HOOK[] = {
     { "_ra_init", h_note }, { "_cond_broadcast", h_zero }, { "_exit", h_abort }, { "_abort", h_abort }, { "_arch_exit", h_abort }, { "_arch_panic", h_abort }, { "___assert", h_abort }, { "_arch_abort", h_abort },
@@ -423,7 +439,7 @@ static struct { const char *n; hookf f; } HOOK[] = {
     { "_pvr_scene_begin", h_scene }, { "_pvr_list_begin", h_list }, { "_pvr_list_finish", h_listend }, { "_pvr_dr_init", h_drinit }, { "_pvr_dr_finish", h_note }, { "_pvr_scene_finish", h_finish }, { "_pvr_wait_ready", h_waitready }, { "_pvr_get_stats", h_stats },
     { "_snd_init", h_zero }, { "_snd_sfx_chn_alloc", h_challoc }, { "_snd_sfx_chn_free", h_note }, { "_snd_mem_malloc", h_sget }, { "_snd_mem_free", h_sput }, { "_snd_mem_available", h_sfree }, { "_spu_memload_sq", h_spu }, { "_spu_memload", h_spu },
     { "_snd_sh4_to_aica", h_aica }, { "_snd_sh4_to_aica_start", h_note }, { "_snd_sh4_to_aica_stop", h_note }, { "_snd_get_pos", h_pos },
-    { "_bfont_draw_str_ex", h_zero }, { "_maple_enum_type", h_zero }, { "_maple_enum_dev", h_zero }, { "_maple_dev_status", h_zero }, { "_disc_init", h_note }, { "_flashrom_get_syscfg", h_minus }, { "_flashrom_get_block", h_minus }, { "_flashrom_get_region", h_minus }, { "_flashrom_info", h_minus }, { "_flashrom_read", h_minus }, { "___wrap_maple_dev_status", h_zero }, { "_crash_init", h_note }, { "_crash_watchdog", h_note }, { "_crash_stage", h_note },
+    { "_bfont_draw_str_ex", h_zero }, { "_maple_enum_type", h_zero }, { "_maple_enum_dev", h_zero }, { "_maple_dev_status", h_zero }, { "_disc_init", h_note }, { "_flashrom_get_syscfg", h_minus }, { "_flashrom_get_block", h_minus }, { "_flashrom_get_region", h_minus }, { "_flashrom_info", h_minus }, { "_flashrom_read", h_minus }, { "___wrap_maple_dev_status", h_zero }, { "_crash_init", h_note }, { "_crash_watchdog", h_dog }, { "_crash_stage", h_note },
     { "_asic_evt_set_handler", h_zero }, { "_asic_evt_enable", h_note }, { "_vid_waitvbl", h_note }, { "_movie_play", h_zero }, { "___newlib_lock_acquire_recursive", h_zero }, { "___newlib_lock_release_recursive", h_zero }, { "___newlib_lock_acquire", h_zero }, { "___newlib_lock_release", h_zero } };
 #define NHOOK (int)(sizeof(HOOK) / sizeof(HOOK[0]))
 
@@ -638,6 +654,8 @@ static const char *elf_name;
 #include "sh4test.h"
 int main(int c, char **v) {
     if(c < 4) { printf("usage: see the top of sh4sim.c\n"); return 2; }
+    for(int i = 4; i < c; i++) if(!strncmp(v[i], "legs=", 5)) leg = atoi(v[i] + 5); else if(!strncmp(v[i], "hash=", 5)) want_hash = atoi(v[i] + 5);
+    for(int i = 4; i < c; i++) if(!strncmp(v[i], "trace=", 6)) { char b[600]; snprintf(b, 600, "%s.%d.i", v[i] + 6, leg); tr_i = fopen(b, "wb"); b[strlen(b) - 1] = 'd'; tr_d = fopen(b, "wb"); }
     elf_name = v[1]; data = v[2]; prefix = v[3]; const char *cs = "mid"; int test = 0; irq_on = 1;
     for(int i = 4; i < c; i++) { char *q = strchr(v[i], '='); if(!q) continue; *q++ = 0;
         if(!strcmp(v[i], "real")) real = atoi(q); else if(!strcmp(v[i], "irq")) irq_on = atoi(q); else if(!strcmp(v[i], "frames")) nframes = atoi(q); else if(!strcmp(v[i], "hz")) hz = atoi(q); else if(!strcmp(v[i], "start")) snprintf(start_txt, 17, "%s", q); else if(!strcmp(v[i], "gpu")) gpu_every = atoi(q); else if(!strcmp(v[i], "dump")) dump_every = atoi(q);
@@ -648,6 +666,7 @@ int main(int c, char **v) {
     fprintf(fcsv, "frame,us,cpu,draw,step,io,steps,ins,st_i,st_d,st_dw,st_sq,imiss,dmiss,ta,ex,ey,ez,glow,gmid,ghigh,g0,g1,g2,g3,g4,g5,g6,g7,param,opb_op,opb_pt,opb_tr,opb_extra,layers,px_pt,px_tr,tris,culled,heads,max_pt,max_tr,tr_tile\n"); fprintf(dcsv, "us,thread,what,file,offset,bytes\n");
     _mm_setcsr(_mm_getcsr() | 0x8040);                      /* FPSCR.DN is set on the console: numbers below 2^-126 count as 0 */
     mktab(); memset(itag, 255, sizeof(itag)); memset(dtag, 255, sizeof(dtag)); load(v[1]); if(hotms > 0) { hx = calloc(nsy + ((text1 - text0) >> 1), 8); hp = calloc(nsy, 8); pcf = calloc((text1 - text0) >> 1, 8); }
+    if(leg >= 0 || want_hash || tr_i) m_spot = data_of("_m_spot");
     sbrk_now = (end_sym + 31) & ~31u; u32 sb = data_of("_sbrk_base"); if(sb) H32(sb) = sbrk_now;
     SH.n = 1; SH.b[0].n = (2 << 20) - 0x31000;
     mainthr = C = newthr(a_main, 0x8d000000u - 64, 65536);

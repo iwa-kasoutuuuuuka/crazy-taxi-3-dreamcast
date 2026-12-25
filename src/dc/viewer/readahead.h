@@ -39,6 +39,7 @@ static inline int ra_want(const char *n, uint32_t o, uint32_t l, int t) { (void)
 #define ra_drop(t) ((void)(t))
 #define ra_age() ((void)0)
 #define ra_lost() 0
+#define ra_give() 0
 #define ra_hurry(o) ((void)(o))
 #define ra_hold(o) ((void)(o))
 #define ra_eager(o) ((void)(o))

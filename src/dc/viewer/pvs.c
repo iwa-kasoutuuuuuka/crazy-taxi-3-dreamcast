@@ -64,6 +64,8 @@ int pvs_at(const float eye[3]) {
     return v_last;
 }
 
+int pvs_shown(int object) { return !pf || v_now[object]; }
+
 int pvs_drawn(int object, const void *chunk, int mesh) {
     const ctpk2_chunk_t *c = chunk;
     if(!pf || c->magic == CTPK2_CHUNK_MAGIC || c->magic < 2) return 1;

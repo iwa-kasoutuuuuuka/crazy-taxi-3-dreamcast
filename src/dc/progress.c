@@ -178,10 +178,14 @@ void prog_stop(void) {
 }
 
 static int32_t key(int stage, int32_t v) { return save_lower_better(stage) ? prog_pack_time(v) : v; }
-/* 読込を待つ間に出た記録を、読んだデータへ足す */
+/* 読込を待つ間に出た記録を、読んだデータへ足す。手で保存して「失敗」と出たのに実は書けていたカードには、もう入っている: 同じ記録は、同じ回数より多くは足さない */
+static int same_recs(const SaveRec *t, int n, const SaveRec *r) { int k = 0; while(n-- > 0) k += t[n].cabbie == r->cabbie && t[n].vehicle == r->vehicle && t[n].value == r->value && t[n].date == r->date; return k; }
+static void merge_table(SaveRec *to, const SaveRec *from, int n, int lower) {
+    for(int r = 0; r < n; r++) if(from[r].cabbie != SAVE_EMPTY && same_recs(to, n, &from[r]) < same_recs(from, r + 1, &from[r])) save_insert(to, n, &from[r], lower);
+}
 static void merge(SaveData *to, const SaveData *from) {
-    for(int c = 0; c < SAVE_CITIES; c++) for(int m = 0; m < SAVE_RULES; m++) for(int r = 0; r < SAVE_PLACES; r++) if(from->arcade[c][m][r].cabbie != SAVE_EMPTY) save_insert(to->arcade[c][m], SAVE_PLACES, &from->arcade[c][m][r], 0);
-    for(int s = 0; s < SAVE_STAGES; s++) for(int r = 0; r < SAVE_RANKS; r++) if(from->crazy[s][r].cabbie != SAVE_EMPTY) save_insert(to->crazy[s], SAVE_RANKS, &from->crazy[s][r], save_lower_better(s));
+    for(int c = 0; c < SAVE_CITIES; c++) for(int m = 0; m < SAVE_RULES; m++) merge_table(to->arcade[c][m], from->arcade[c][m], SAVE_PLACES, 0);
+    for(int s = 0; s < SAVE_STAGES; s++) merge_table(to->crazy[s], from->crazy[s], SAVE_RANKS, save_lower_better(s));
 }
 static ProgState from_vmu(SaveVmu s) {
     switch(s) { case SV_OK: case SV_NONE: return PROG_OK; case SV_NOCARD: return PROG_NOCARD; case SV_BROKEN: return PROG_BROKEN; case SV_NEWER: return PROG_NEWER; case SV_FULL: return PROG_FULL; default: return PROG_IO; }

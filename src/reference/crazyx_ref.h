@@ -53,7 +53,7 @@ typedef struct {
     int phase, counter, clock_mode, time, drive;                /* 2bb310 2bb314 2bb320 2bb32c 21c878 */
     int state, elapsed, why, frames, falling;                   /* 2c28a4 2c2878 2c2a68 2c2a5c */
     int count, carrying, ride, combo;                           /* 2bf138 2bb324 2bb364 2bb160 */
-    int near_snd, end_snd;
+    int near_snd;
     uint8_t slot[8]; int parity, boarding, cust, cstate, anim;  /* 2bf140 2c16d4 2c1224 */
     int nidx, wrong, straight; uint16_t arrow; float pulse;
     int air_cnt, air_lv, air_bad, drift_cnt, drift_lv;

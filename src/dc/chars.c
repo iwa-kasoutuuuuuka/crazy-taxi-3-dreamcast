@@ -157,9 +157,6 @@ int ct_char_parts(const ct_char *c, const ct_mtx node[CT_NODES], const uint8_t s
     }
     return n;
 }
-#ifdef __sh__
-__attribute__((section(".text.hot.draw")))      /* CD_NEAR of citydraw.h */
-#endif
 void ct_part_matrix(const ct_part *p, ct_mtx out) {
     const float (*N)[3] = C_(*p->node); float s = p->dir->scale, t[3]; int i, j;
     point(p->dir->origin, N, t);
