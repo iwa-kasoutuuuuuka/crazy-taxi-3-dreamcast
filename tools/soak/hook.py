@@ -23,5 +23,5 @@ ANCHOR = 'static int tex_slot; ' if 'static int tex_slot; ' in s else 'static in
 if kind == 'host': r(ANCHOR, 'void host_notex(int, int);\nstatic ctpk_texture_t *ttex; static pvr_ptr_t *ttx; typedef struct { uint8_t *mem; const ctpk_header_t *h; const ctpk_dir_t *dir; const ctpk_texture_t *tex; pvr_ptr_t *addr; size_t size; uint32_t moved; } pack_t; static pack_t prp, pedpak;\n' + ANCHOR); r('typedef struct { uint8_t *mem; const ctpk_header_t *h; const ctpk_dir_t *dir; const ctpk_texture_t *tex; pvr_ptr_t *addr; size_t size; uint32_t moved; } pack_t;\nstatic void drop_pack', 'static void drop_pack')
 open(f, 'w', encoding='utf8', newline='\n').write(s)
 if kind == 'dc':                                        # the game switches the serial port off without start.txt; the log of the script goes there
-    s = open(f, encoding='utf8').read(); q = "if(!c[0] || c[0] == '-') { fflush(stdout); dbgio_disable(); }"
-    if 'dbgio_disable' in s: r(q, ';'); open(f, 'w', encoding='utf8', newline='\n').write(s)
+    s = open(f, encoding='utf8').read(); q = "if(!c[0] || c[0] == '-') { fflush(stdout); diag_quiet(); }"
+    if 'diag_quiet' in s: r(q, ';'); open(f, 'w', encoding='utf8', newline='\n').write(s)
