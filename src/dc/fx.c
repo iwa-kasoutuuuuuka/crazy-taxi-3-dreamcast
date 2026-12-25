@@ -379,9 +379,9 @@ void fx_step(const fx_car_t *c) {
         dash_t++;
     }
 
-    /* drift: flames at the wheels, light smoke from the outer wheels (48c40, 44530) */
+    /* drift: flames at the wheels, light smoke from two wheels: the right ones (1, 3) while the car moves to the left of where it looks (48c40; 44530 takes yaw - heading) */
     if(drift && clock60 % (2 * L->every) == 0) for(int i = 0; i < 4; i++) if(car.w[i].attr >= 0 && (L->front || i > 1)) wheel_flame(i, 0);
-    if(ad > 0x1000 && v2 > .01f && clock60 % 3 && (L->every == 1 || clock60 % 2 == 0)) for(int i = diff < 0x8000 ? 0 : 1; i < 4; i += 2) {
+    if(ad > 0x1000 && v2 > .01f && clock60 % 3 && (L->every == 1 || clock60 % 2 == 0)) for(int i = diff < 0x8000 ? 1 : 0; i < 4; i += 2) {
         if(car.w[i].attr < 0 || (!L->front && i < 2)) continue;
         float p[3] = { car.w[i].pos[0], car.w[i].pos[1] + 5.0f, car.w[i].pos[2] };
         emit(K_DRIFT, smoke_tile(), p, car.vel, 5.0f, 24, 0xf0f0ff);

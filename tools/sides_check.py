@@ -9,7 +9,7 @@ HERE = os.path.dirname(os.path.realpath(__file__)); bad = []
 def wslp(p): p = os.path.realpath(p); return "/mnt/" + p[0].lower() + p[2:].replace("\\", "/")
 def port():
     s = wslp(os.path.join(HERE, "..")); f = " ".join(f'"{s}/src/{n}.c"' for n in ["dc/carsound"] + ["reference/" + n for n in "replay_ref crazyx_cars peds_ref props_ref rail_ref boat_ref fly_ref replay_act crazyx_play crazyx_ref crazyx_obj game_ref".split()])
-    b = f'mkdir -p ~/dc/sides_check; cd ~/dc/sides_check; gcc -std=gnu11 -O1 -w -DCT3_COL2 -DCT3_HOST -o port "{s}/tools/sides_port.c" {f} ' + " ".join(f'-I"{s}/src/{d}"' for d in ("host", "dc", "dc/viewer", "reference")) + " -lm 1>&2 || exit 3; exec ./port\n"
+    b = f'mkdir -p ~/dc/sides_check; cd ~/dc/sides_check; gcc -std=gnu11 -O1 -w -DCT3_COL2 -DCT3_HOST -o port -Wl,--unresolved-symbols=ignore-all "{s}/tools/sides_port.c" "{s}/tools/sides_fx.c" {f} ' + " ".join(f'-I"{s}/src/{d}"' for d in ("host", "dc", "dc/viewer", "reference")) + " -lm 1>&2 || exit 3; exec ./port\n"
     P = subprocess.Popen(["wsl", "-d", "Ubuntu-24.04", "--", "bash", "-s"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=dict(os.environ, MSYS_NO_PATHCONV="1"))
     P.stdin.write(b.encode()); P.stdin.flush()
     def ask(*a):
@@ -65,6 +65,14 @@ def t_wheels(ask):
             for i in range(-1, 4):
                 v = ask("pose") if i < 0 else ask("wheel", i); worst = max(worst, min(abs(np.vstack([M[:3, :3] * 10, M[3:, :3]]) - np.vstack([v[3:].reshape(3, 3) * 10, v[None, :3]])).max() for q, M in L))
             say(worst < .5, f"car {car} {what}", "speed", round(cf(0x180), 2), "steer", sx(L2(CAR + 0x138), 16), "largest difference of a matrix", round(worst, 3))
+def t_drift(ask):
+    """the white smoke of a drift: from which wheels (0x44530); 0 and 2 are the left ones"""
+    clip("END_AC_0", 0); step(); W = E.hooks.get(0x44380)
+    for yaw, h in ((0, 0x2000), (0, -0x2000), (0x7000, 0x9800), (0x9000, 0x6800)):
+        got = set(); E.hooks[0x44380] = lambda a: got.add(E.r[3]) or 0; S4(CAR + 0x94, yaw); S4(CAR + 0x110, h)
+        for i in range(6): S4(0x2b8a90, i); [S4(CAR + 0x1c4 + 0x84*k, 0) for k in range(4)]; E.st.clear(); call(0x44530)
+        o = ask("drift", h, yaw); p = {i for i in range(4) if o[i]}
+        say(got == p and len(got) == 2, f"drift smoke, moves {'left' if h > yaw else 'right'} of where it looks", "wheels, original", sorted(got), "port", sorted(p))
 if __name__ == "__main__":
     T = {k[2:]: v for k, v in globals().items() if k.startswith("t_")}; ask = port()
     for k in sys.argv[1:] or T: print("--", k + ":", T[k].__doc__); T[k](ask)
