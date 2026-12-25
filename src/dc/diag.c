@@ -435,8 +435,9 @@ static int benched;
 static const char *cable(void) {
     switch(vid_check_cable()) { case CT_VGA: return "VGA"; case CT_RGB: return "RGB"; case CT_COMPOSITE: return "COMPOSITE"; default: return "NONE?"; }
 }
+static int flash_region;                                /* read once in diag_start(): the flash ROM shares the bus with the disc drive, and its calls take no lock against a transfer of the disc thread */
 static const char *region(void) {
-    switch(flashrom_get_region()) { case FLASHROM_REGION_JAPAN: return "JAPAN"; case FLASHROM_REGION_US: return "US"; case FLASHROM_REGION_EUROPE: return "EUROPE"; default: return "UNKNOWN"; }
+    switch(flash_region) { case FLASHROM_REGION_JAPAN: return "JAPAN"; case FLASHROM_REGION_US: return "US"; case FLASHROM_REGION_EUROPE: return "EUROPE"; default: return "UNKNOWN"; }
 }
 static void page_result(void) {
     put(1, GREY, "PLACE  FPS  LOW SLOW%%  CPU WAIT  GPU GMAX  LOAD");
@@ -802,7 +803,7 @@ static __attribute__((noinline)) void m_collect(void) {
     disc_fit(&k, &n, &j);
     m_len = 0; memcpy(m_code, "CT3M" M_VERSION, 5); m_len = 5; m_nbit = 0; m_acc = 0;
     m_bits(atoi(build + 7) - 2020, 5); m_bits((int)(strstr(mon, m) - mon) / 3 + 1, 4); m_bits(atoi(build + 4), 5); m_bits(atoi(build + 12) * 3600 + atoi(build + 15) * 60 + atoi(build + 18), 17);
-    m_bits(M_ID, 21); m_bits(m_state, 2); m_bits(vid_check_cable(), 2); m_bits(flashrom_get_region(), 2); m_bits(ja_on(), 1); m_bits(m_cards, 4); m_bits(m_blocks, 8); m_bits(m_packs, 3);
+    m_bits(M_ID, 21); m_bits(m_state, 2); m_bits(vid_check_cable(), 2); m_bits(flash_region, 2); m_bits(ja_on(), 1); m_bits(m_cards, 4); m_bits(m_blocks, 8); m_bits(m_packs, 3);
     m_bits(m_secs, 9); m_bits(boots / 100, 10); m_bits(seq_speed, 13); m_bits(seek_ms, 12); m_bits(seek_max, 14); m_bits(k, 13); m_bits(n, 10); m_bits(j, 12); m_bits(m_ram >> 10, 14); m_bits(m_vram >> 10, 13);
     m_bits(m_burst[0], 10); m_bits(m_burst[1], 10); m_bits(m_sound, 10); m_bits(m_jump, 5);
     for(int i = 0; i < 6; i++) m_bits(m_float((int)pvr_kind[i]), 10);
@@ -953,6 +954,7 @@ void diag_boot(const char *step) {
 }
 void diag_start(void) {
     crash_init(); crash_more = crash_pages;
+    flash_region = flashrom_get_region(); ja_on();       /* before there is a disc thread; ja_on() keeps the language */
     vblank_handler_add(on_vblank, NULL);
     diag_boot("DISC");                                  /* the first file of the disc */
     char b[17] = "";

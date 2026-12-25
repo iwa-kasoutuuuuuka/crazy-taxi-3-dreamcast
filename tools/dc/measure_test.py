@@ -22,7 +22,7 @@ static struct { int load, kb, longest; } m_leg[M_LEGS];
 static struct { int n, late, cpumax, gpumax, err; uint32_t cpu, gpu; } m_got[M_SPOTS];
 static int m_state = 3, m_cards = 1, m_blocks = 123, m_packs, m_secs = 130, m_burst[2] = { 203, 257 }, m_sound = 1023, m_jump, disc_errors, bad_files, no_mem;
 volatile uint32_t pvr_kind[6]; static const char build[] = "Dec 25 2026 18:58:15";
-static int vid_check_cable(void) { return 0; } static int flashrom_get_region(void) { return 1; } static int ja_on(void) { return 1; } static void disc_fit(int *a, int *b, int *c) { *a = 3459; *b = 18; *c = 44; }
+static int vid_check_cable(void) { return 0; } static int flash_region = 1; static int ja_on(void) { return 1; } static void disc_fit(int *a, int *b, int *c) { *a = 3459; *b = 18; *c = 44; }
 static int pvr_low, pvr_false, pvr_us; static struct { int n, low, soon, full, kb; } pvr_real;
 """
 MAIN = r"""
