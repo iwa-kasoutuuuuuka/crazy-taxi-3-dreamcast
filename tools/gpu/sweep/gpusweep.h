@@ -8,7 +8,7 @@ int gs_first(void) { return gs_from; }
 int gs_end(void) { return gs_to < gs_n ? gs_to : gs_n; }
 static uint64_t gs_time(void) { return (uint64_t)(gs_last * 1e6); }
 static void gs_model(int strict, pm_result *r) {
-    pm_bypass = strict; pm_c.miss[1] = strict ? 31 : 16; pm_run(ta, tn < sizeof ta ? tn : sizeof ta, vram, r, NULL);
+    pm_c.miss[1] = strict ? 31 : 15.1; pm_run(ta, tn < sizeof ta ? tn : sizeof ta, vram, r, NULL);
 }
 static void gs_picture(void) {
     static pm_result a, b; float p[3], r[3][3]; int go = 0; extern void gs_done(void); static int was = -1;

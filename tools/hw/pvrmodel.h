@@ -17,10 +17,12 @@ typedef struct {                /* cycles at 100 MHz, one value per case */
     double code_miss[PM_CASES]; /* VQ code book miss, 8 bytes */
     double tile[PM_CASES];      /* fixed cost per tile */
     double serial[PM_CASES];    /* 0 = ISP and TSP work on different tiles at once, 1 = one after the other */
+    double pt_pass[PM_CASES];   /* a cut-out triangle is looked at up to so many times per tile */
+    double pt_wait[PM_CASES];   /* 1 = in tiles with cut-outs the ISP waits for the TSP */
     int lines, codes;           /* texture cache: 32-byte lines, code book entries */
     int pt_ref;                 /* alpha test */
 } pm_const;
-extern pm_const pm_c; extern int pm_bypass;
+extern pm_const pm_c; extern int pm_bypass;     /* 1 (default since the 13th set) = the layers are shaded pass by pass over the tile, 0 = pixel by pixel */
 #define PM_ACCT 20000
 typedef struct { uint32_t isp, tsp, tcw; int list, tex; double tmp, isp_cy; long tt, frag, px, px0, px1, miss, code; } pm_acct;    /* middle case: ISP cycles, triangle-tile pairs, fragments, shaded pixels (of them transparent / solid), cache misses */
 extern pm_acct *pm_ac; extern int pm_nac;
