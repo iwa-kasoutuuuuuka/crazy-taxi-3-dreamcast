@@ -211,7 +211,7 @@ void scenery_turn(const float at[3], int angle) {
     for(int i = 0; i < nitem; i++) if(fabsf(item[i].pos[0] - at[0]) < 1.0f && fabsf(item[i].pos[1] - at[1]) < 1.0f && fabsf(item[i].pos[2] - at[2]) < 1.0f) item[i].angle = angle;
 }
 
-static int visible(const float *c, float r, int back) {
+CD_NEAR static int visible(const float *c, float r, int back) {
     for(int i = 0; i < 5; i++) if(plane[i][0] * c[0] + plane[i][1] * c[1] + plane[i][2] * c[2] + plane[i][3] < -r) return 0;
     return back || plane[4][0] * c[0] + plane[4][1] * c[1] + plane[4][2] * c[2] + plane[4][3] - r <= far_dist;
 }
@@ -246,7 +246,7 @@ static inline void put(uint32_t flags, float x, float y, float z, float u, float
     sent++;
 }
 
-static void header(const ctpk_mesh_t *m, int back) {
+CD_NEAR static void header(const ctpk_mesh_t *m, int back) {
     static const uint32_t lists[3] = { 0, 4, 2 };       /* OP, PT, TR */
     uint32_t *h = (uint32_t *)pvr_dr_target(*drp), h3 = 0;
     int t = m->texture != CTPK_NO_TEXTURE;
@@ -266,7 +266,7 @@ static void header(const ctpk_mesh_t *m, int back) {
     sent++;
 }
 
-static void clip_tri(const cv_t *tri, float zk) {
+static __attribute__((noinline)) void clip_tri(const cv_t *tri, float zk) {
     cv_t buf[2][9], *b = buf[0];
     const cv_t *a = tri;
     int n = 3;
@@ -311,7 +311,7 @@ static void clip_tri(const cv_t *tri, float zk) {
 
 enum { LEFT = 1, RIGHT = 2, ABOVE = 4, BELOW = 8, BEHIND = 16, CLIP = 32, ONE_SIDE = 31 };     /* CLIP: in front, but outside the guard band. That is no side: a large triangle can have all its corners there and cover the picture */
 /* n vertices -> tv[]; returns the codes all of them have | the codes any of them has << 8 */
-static __attribute__((noinline)) int transform(const ctpk_vertex_t *vb, int n) {
+CD_NEAR static __attribute__((noinline)) int transform(const ctpk_vertex_t *vb, int n) {
     int all = 63, any = 0;
 #ifdef __sh__
     tv_t *t = tv + 1;
@@ -396,7 +396,7 @@ static __attribute__((noinline)) int transform(const ctpk_vertex_t *vb, int n) {
     return all | any << 8;
 }
 
-static void mesh(const ctpk_chunk_t *c, const ctpk_mesh_t *m, int back, float u0, float v0) {
+CD_NEAR static void mesh(const ctpk_chunk_t *c, const ctpk_mesh_t *m, int back, float u0, float v0) {
     const ctpk_vertex_t *vb = (const ctpk_vertex_t *)((const uint8_t *)c + c->vertex_offset) + m->first_vertex;
     const uint16_t *ix = (const uint16_t *)((const uint8_t *)c + c->index_offset) + m->first_index, *end = ix + m->index_count, *e, *from = ix;
     float us = m->u_scale, vs = m->v_scale, zk = back ? BACK_Z : 1.0f + m->z_bias * 0.0004f;

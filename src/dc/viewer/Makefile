@@ -8,7 +8,7 @@ all: $(TARGET)
 include $(KOS_BASE)/Makefile.rules
 # The linker script of KallistiOS takes the sections file by file, so the functions marked CD_NEAR (citydraw.h) would lie in three places and push each other out of the
 # instruction cache whenever a file before them grows (up to 0.3 ms in the model). Joined first, they are one piece: those of the city, then those of the models
-NEAR = citydraw.o viewer.o chars.o
+NEAR = citydraw.o viewer.o chars.o scenery.o
 near.o: $(NEAR)
 	echo 'SECTIONS { .text.hot.draw : { *(.text.hot.draw) } }' > near.ld
 	$(KOS_LD) -m shlelf -r -T near.ld -o $@ $(NEAR)

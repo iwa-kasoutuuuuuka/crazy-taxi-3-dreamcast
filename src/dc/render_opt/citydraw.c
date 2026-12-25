@@ -674,6 +674,68 @@ static inline __attribute__((always_inline)) void strips(const ctpk2_vertex_t *p
     cv_t *q = t;
     uint32_t all = ~WIDE, any = 0;
     cd_stat.slow += n;
+#ifdef __sh__
+    if(!guard) while(n) {                               /* the same in assembler up to the end of a strip or of t[]: about 45 cycles per vertex instead of 65 */
+        int left = t + MAX_STRIP - q, had, last;
+        if(left > n) left = n;
+        had = left;
+        register float a __asm__("fr8") = 640.0f, b __asm__("fr9") = 480.0f, c __asm__("fr10") = NEAR_W, d __asm__("fr11") = 0.0f;
+        __asm__ __volatile__(
+            ".align 2\n"
+            "1: mov.w  @%[p]+,r0\n"
+            "   mov.w  @%[p]+,r1\n"
+            "   lds    r0,fpul\n"
+            "   mov.w  @%[p]+,r2\n"
+            "   float  fpul,fr0\n"
+            "   lds    r1,fpul\n"
+            "   mov.w  @%[p]+,%[last]\n"
+            "   float  fpul,fr1\n"
+            "   lds    r2,fpul\n"
+            "   fldi1  fr3\n"
+            "   float  fpul,fr2\n"
+            "   add    #8,%[p]\n"
+            "   ftrv   xmtrx,fv0\n"
+            "   and    %[eol],%[last]\n"
+            "   add    #12,%[q]\n"
+            "   dt     %[left]\n"
+            "   movt   r3\n"                           /* the last one that is allowed */
+            "   fmov   fr3,fr4\n"
+            "   or     %[last],r3\n"
+            "   fmul   fr8,fr4\n"
+            "   fmov   fr3,fr5\n"
+            "   fcmp/gt fr10,fr3\n"
+            "   fmul   fr9,fr5\n"
+            "   movt   r0\n"
+            "   fmov.s fr3,@-%[q]\n"
+            "   xor    #1,r0\n"                        /* 16: BEHIND */
+            "   fcmp/gt fr5,fr1\n"
+            "   fmov.s fr1,@-%[q]\n"
+            "   rotcl  r0\n"                           /* 8 */
+            "   fcmp/gt fr1,fr11\n"
+            "   fmov.s fr0,@-%[q]\n"
+            "   rotcl  r0\n"                           /* 4 */
+            "   fcmp/gt fr4,fr0\n"
+            "   rotcl  r0\n"                           /* 2 */
+            "   fcmp/gt fr0,fr11\n"
+            "   rotcl  r0\n"                           /* 1 */
+            "   tst    r3,r3\n"
+            "   mov.l  r0,@(24,%[q])\n"
+            "   and    r0,%[all]\n"
+            "   or     r0,%[any]\n"
+            "   bt/s   1b\n"
+            "   add    #28,%[q]\n"
+            : [p] "+&r"(p), [q] "+&r"(q), [left] "+&r"(left), [all] "+&r"(all), [any] "+&r"(any), [last] "=&r"(last)
+            : [eol] "r"(0x1000), "f"(a), "f"(b), "f"(c), "f"(d)
+            : "r0", "r1", "r2", "r3", "fr0", "fr1", "fr2", "fr3", "fr4", "fr5", "fpul", "t", "memory");
+        n -= had - left;
+        if(last) { if(!BESIDE(all, any)) { dress(t, from, q - t, us, vs); piece(t, q - t, any, zk, cap, cut); } q = t; from = p; all = ~WIDE; any = 0; }
+        else if(q == t + MAX_STRIP) {
+            if(!BESIDE(all, any)) { dress(t, from, MAX_STRIP, us, vs); piece(t, MAX_STRIP, any, zk, cap, cut); }
+            t[0] = q[-2]; t[1] = q[-1]; q = t + 2; from = p - 2; all = t[0].out & t[1].out & ~WIDE; any = t[0].out | t[1].out;
+        }
+    }
+    else
+#endif
     for(; n; n--) {
         float x = p->x, y = p->y, z = p->z, w = 1.0f;
         const int last = p->cmd & 0x1000;

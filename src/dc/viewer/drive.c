@@ -77,14 +77,33 @@ static int propGround(void *u, const PrpVec *p, float tol, float *y, PrpVec *n) 
     if (e->a != -1) { *y = e->y; n->x = e->n.x; n->y = e->n.y; n->z = e->n.z; }
     return e->a;
 }
-/* props ask only while they move, hardly ever twice for the same place */
-static int moveGround(void *u, const PrpVec *p, float tol, float *y, PrpVec *n) { askN++; return trafGround(u, (const TfVec *)p, tol, y, (TfVec *)n); }
+/* Props ask while they move, but most of them lie on the ground and tremble: in 19 of 20 questions x and z are those of the step before, to the last bit, and only the height is new (3-B: some 200
+ * questions per step).  The faces under a place do not depend on the height, so they are kept; which of them it is, is decided as in groundAt() */
+#define NOTED 512
+static GroundNote noted[NOTED] __attribute__((aligned(32)));
+static int moveGround(void *u, const PrpVec *p, float tol, float *y, PrpVec *n) {
+    union { float f; uint32_t b; } x = { p->x }, z = { p->z }; int cur = 0, a;
+    GroundNote *g = &noted[(x.b * 2654435761u ^ z.b * 2246822519u) >> 23];
+    if (!g->full || g->at.b[0] != x.b || g->at.b[1] != z.b) {
+        askN++; g->at.b[0] = x.b; g->at.b[1] = z.b; g->full = 0;
+        groundNote = g; a = trafGround(u, (const TfVec *)p, tol, y, (TfVec *)n); groundNote = NULL; return a;
+    }
+    if (!g->n) return -1;
+    if (g->n == 2) {                                        /* the highest one that is not above p, else the lowest; then up to one that is at most tol higher */
+        float y0 = g->y[0], y1 = g->y[1], lo; int b0 = y0 <= p->y, b1 = y1 <= p->y && !(b0 && y1 <= y0);
+        if (b1) cur = 1; else if (!b0) cur = y1 < y0;
+        lo = b0 || b1 ? p->y : g->y[cur];
+        if (y1 > lo && lo + tol >= y1) { lo = y1; cur = 1; }
+        if (y0 > lo && lo + tol >= y0) { lo = y0; cur = 0; if (y1 > lo && lo + tol >= y1) cur = 1; }
+    }
+    *y = g->y[cur]; n->x = g->nor[cur].x; n->y = g->nor[cur].y; n->z = g->nor[cur].z; return g->attr[cur];
+}
 static void pedIn(void) {
     float x = cam.target.x - cam.eye.x, z = cam.target.z - cam.eye.z, k = 1.f / sqrtf(x * x + z * z + 1e-6f);
     memcpy(&pin.car, &C.pos, 12); pin.yaw = C.rot[1]; pin.heading = C.heading; pin.speed = C.speed; pin.rYaw = C.rYaw; pin.rRoll = C.rRoll; memcpy(&pin.cam, &cam.eye, 12); pin.camFwdX = x * k; pin.camFwdZ = z * k;
 }
 int drive_people(const void *table, size_t len, void *wal) {
-    havePeople = 0; nSay = 0; memset(asked, 0, sizeof asked);
+    havePeople = 0; nSay = 0; memset(asked, 0, sizeof asked); memset(noted, 0, sizeof noted);
     if (!table || !propsInit(&props, table, len, moveGround, &W, wal ? propsWalls : NULL, wal) || !pedsInit(&peds, table, len, propGround, &W)) return 0;
     peds.full2 = 180.f * 180.f;                             /* original 300: whole figures are expensive here */
     return havePeople = 1;
