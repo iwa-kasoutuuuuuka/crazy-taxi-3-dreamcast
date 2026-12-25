@@ -14,3 +14,8 @@ void s_drift(int heading, int yaw, float o[4]) {
         }
     }
 }
+/* the arrow above the destination: d = where it points, roll in 65536ths; o = its axes */
+void s_goal(const float *d, float roll, float o[9]) {
+    static const float none[1][4][3]; const float at[3] = { 0, 0, 0 }, white[3] = { 1, 1, 1 };
+    fx_arrow(none, 1, at, d, roll * TURN, 1, white); memcpy(o, arrow.m, 36);
+}

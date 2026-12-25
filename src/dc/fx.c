@@ -494,12 +494,9 @@ void fx_dest(const float (*p)[3], int n, uint32_t frame) {
 }
 
 void fx_arrow(const float (*tri)[4][3], int n, const float pos[3], const float d[3], float roll, float scale, const float rgb[3]) {
-    float u[3] = { d[1], 0, 0 }, v[3], l, c = fcos(roll), s = fsin(roll);         /* the model points along -z */
-    u[0] = d[2]; u[2] = -d[0];
-    l = fsqrt(u[0] * u[0] + u[2] * u[2]);
-    if(l < .001f) { u[0] = l = 1; u[2] = 0; }
-    u[0] /= l; u[2] /= l;
-    v[0] = d[1] * u[2]; v[1] = d[2] * u[0] - d[0] * u[2]; v[2] = -d[1] * u[0];
+    /* a9fb0: the shortest turn that brings the tip, -z, to d; then 14ed0: roll about the arrow itself */
+    float c = fcos(roll), s = fsin(roll), k = 1.0f - d[2], u[3] = { 1, 0, d[0] }, v[3] = { 0, -1, d[1] };
+    if(k > .0001f) { k = 1.0f / k; u[0] = 1.0f - d[0] * d[0] * k; u[1] = v[0] = -d[0] * d[1] * k; v[1] = 1.0f - d[1] * d[1] * k; }
     for(int i = 0; i < 3; i++) { arrow.m[0][i] = u[i] * c + v[i] * s; arrow.m[1][i] = v[i] * c - u[i] * s; arrow.m[2][i] = -d[i]; }
     memcpy(arrow.pos, pos, 12); memcpy(arrow.rgb, rgb, 12); arrow.tri = tri; arrow.n = n; arrow.scale = scale;
 }

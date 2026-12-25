@@ -73,6 +73,15 @@ def t_drift(ask):
         for i in range(6): S4(0x2b8a90, i); [S4(CAR + 0x1c4 + 0x84*k, 0) for k in range(4)]; E.st.clear(); call(0x44530)
         o = ask("drift", h, yaw); p = {i for i in range(4) if o[i]}
         say(got == p and len(got) == 2, f"drift smoke, moves {'left' if h > yaw else 'right'} of where it looks", "wheels, original", sorted(got), "port", sorted(p))
+def t_goal(ask):
+    """the second arrow, which flies to the destination and turns above it (0x587D0): its three axes"""
+    clip("END_AC_0", 0); step(); drawn(); I = np.eye(4, dtype="<f4").tobytes(); R = L4(0x2bb290); L = []
+    for a in (R + 0x105590, 0x20cad0, HEAP + 64): E.mem[a:a + 64] = I
+    E.hooks.update({0xa79a0: nul(4), 0x11090: nul(8), 0xa5640: lambda a: (L.append(top()), 8)[1]}); S4(HEAP + 0x840, 0)
+    for mode, roll, to in ((1, 0, (1000, -50, -900)), (1, 0, (-900, -50, -900)), (1, 0, (10, 0, 900)), (1, 0, (300, 200, -2000)), (2, 0, (100, 0, 0)), (2, 0x1000, (100, 0, 0)), (2, 0x3000, (0, 0, -300))):
+        L.clear(); S4(0x2bb448, mode); S4(0x2bba50, roll); SF(0x2bb440, .5); SF(0x2bb444, 100.); [SF(0x2bba68 + 4*k, to[k]) for k in range(3)]; E.st.clear(); call(0x587d0, 300., 1)
+        M = L[-1][:3, :3].astype(float); M /= np.linalg.norm(M, axis=1)[:, None]; p = np.array(ask("goal", *(-M[2]), roll + 0x200 if mode == 2 else 0)).reshape(3, 3); d = float(abs(M - p).max())
+        say(d < .01, f"second arrow, {'turning above the goal' if mode == 2 else 'flying'}, roll {roll:#x}", f"to {to}: largest difference of an axis {d:.3f}, handedness {np.linalg.det(M):+.0f} / {np.linalg.det(p):+.0f}")
 if __name__ == "__main__":
     T = {k[2:]: v for k, v in globals().items() if k.startswith("t_")}; ask = port()
     for k in sys.argv[1:] or T: print("--", k + ":", T[k].__doc__); T[k](ask)

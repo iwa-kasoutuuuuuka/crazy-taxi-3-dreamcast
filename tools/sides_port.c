@@ -14,6 +14,7 @@ int aud_vox_load(aud_bank *b, uint32_t id) { return 0; } int aud_vox_there(const
 #include "voice.c"
 static float F[64]; static int nF;
 static void tell(const float *v, int n) { for (int i = 0; i < n; i++) printf("%.9g ", v[i]); printf("\n"); fflush(stdout); }
+void s_goal(const float *d, float roll, float o[9]);
 void s_drift(int heading, int yaw, float o[4]);
 /* one command per line: a word, then numbers */
 int main(void) {
@@ -31,6 +32,7 @@ int main(void) {
         else if (!strcmp(w, "wheel")) { wheelAt((int)F[0], o, (float(*)[3])(o + 3)); tell(o, 12); }
         else if (!strcmp(w, "pose")) { drive_pose(o, (float(*)[3])(o + 3)); tell(o, 12); }
         else if (!strcmp(w, "drift")) { s_drift((int)F[0], (int)F[1], o); tell(o, 4); }                      /* heading, yaw */
+        else if (!strcmp(w, "goal")) { s_goal(F, F[3], o); tell(o, 9); }                                          /* direction, roll */
         else { printf("?\n"); fflush(stdout); }
     }
     return 0;
