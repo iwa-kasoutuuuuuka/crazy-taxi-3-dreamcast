@@ -1356,7 +1356,7 @@ static int have_replay_game, replay_state;              /* the city's customers 
 static Pas pas;
 static Voice vo;
 static int have_pass;
-static uint8_t *pas_ram;
+static uint8_t *pas_ram;                                /* PAS_RAM, 510 KB: claimed when the program starts and kept. After a city was loaded there may be 3.8 MB free but no piece that large: a round without customers */
 static pvr_ptr_t pas_vram;
 static char pas_file[20];                               /* one file for the disc thread */
 static void *pas_dst;
@@ -1412,7 +1412,6 @@ static void pass_wait(void) {                           /* until the disc thread
 }
 static void pass_close(void) {
     pass_wait(); vo_stop(&vo, 31); have_pass = 0;
-    free(pas_ram); pas_ram = NULL;
     if(pas_vram) pvr_mem_free(pas_vram);
     pas_vram = NULL;
 }
@@ -3137,6 +3136,7 @@ static int steps_now(int due, float work_ms, float step_ms) {
 
 /* ---------------------------------------------------------------- main */
 int main(void) {
+    pas_ram = memalign(32, PAS_RAM);
     static const char *city[3] = { "ac", "lv", "sa" };
     int more_lines = 0;
     cd_more = more_room;
