@@ -2608,6 +2608,7 @@ static void replay_car(int n) {                         /* the demonstrations ch
     if(n < 0 || n > 14 || (n == vehicle() && play.driver == scene_driver(n))) return;      /* an ending begins with the player's own driver on the bike; the scenes have the rider of the table (0x7B773) */
     while(io_chunk >= 0) thd_sleep(1);                  /* both read through fd */
     file_t city = fd;
+    city_spare = thd_get_current();                     /* after hours a scene ran without its car; what is given back here the fill() after the cut reads again */
     idle_pvr(); replay_who(n);
     { char fn[16]; snprintf(fn, sizeof(fn), "car%02d.pak", n); ahead_wait(fn); snprintf(fn, sizeof(fn), "d%02d.pak", ct_person(play.driver & 15)); ahead_wait(fn); }
     load_ride(n);
@@ -2615,6 +2616,7 @@ static void replay_car(int n) {                         /* the demonstrations ch
     if(!have_man) printf("REPLAY no car %d\n", n);
     fd = city;
     sound_scene(n);                                     /* the engine of that car; the music goes on */
+    city_spare = NULL;
     if(have_pass) for(int i = 0; i < 6; i++) { ct_mtx m; ct_passenger_seat(n, i, m); memcpy(pas.w.seat[i], m[3], 12); }
 }
 /* after a cut: the vehicles, drivers and road of the next scenes are read while this one is running. Their places are in the file */
