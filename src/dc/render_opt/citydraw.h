@@ -4,12 +4,8 @@
 #include "ctpack2.h"
 
 extern float cd_focal;                  /* 240 / tan(half the vertical angle); 415.692 = 60 degrees, as the original (docs/CAMERA.md). Replay cameras change it */
-/* drawing functions that call each other for every mesh: the Makefile joins them into one piece (near.o), so that those of the city and those of the models do not push each other out of the instruction cache of 8 KB */
-#ifdef __sh__
-#define CD_NEAR __attribute__((section(".text.hot.draw")))
-#else
+/* runs for every mesh: the place of these and of all other functions that a picture needs is in viewer/places.ld */
 #define CD_NEAR
-#endif
 #define FOCAL cd_focal                  /* for everything that is drawn */
 void cd_matrix(const float rot[3][3], const float pos[3], float scale);         /* loads model -> screen: world = v * scale * rot + pos (row vectors), seen as given to cd_begin() */
 void cd_view_angle(float degrees);      /* vertical, before cd_begin() */
