@@ -18,7 +18,7 @@ typedef struct {
 } diag_calls_t;
 
 enum { DIAG_H_POS, DIAG_H_ROT = 3, DIAG_H_SUS = 6, DIAG_H_GROUND = 10, DIAG_H_EYE, DIAG_H_AT = 14, DIAG_H_ROLL = 17, DIAG_H_TIME, DIAG_H_N };      /* what is in it; TIME = the clock of the scenery, 1/60 s */
-enum { DIAG_NO_OP = 1, DIAG_NO_PT = 2, DIAG_NO_TR = 4, DIAG_PRESORT = 8, DIAG_CLIP = 16, DIAG_NEAR = 32 };     /* diag_var */
+enum { DIAG_NO_OP = 1, DIAG_NO_PT = 2, DIAG_NO_TR = 4, DIAG_ORDER = 8, DIAG_CLIP = 16, DIAG_NEAR = 32 };     /* diag_var */
 
 #ifdef CT3_HOST
 #define diag_start() ((void)0)
@@ -63,7 +63,8 @@ file_t diag_opened(const char *fn, file_t f);   /* gdrom.c: every file opened; r
 void diag_disc(int sector, int cnt, uint32_t us, int err);      /* gdrom.c: every command to the drive */
 extern int diag_jump;                           /* 1 = leave the drive or the menu now, the benchmark goes on */
 extern int diag_var;                            /* how the pictures of the measuring run differ from the normal ones, to find what raises the PVR errors; 0 outside of it */
-extern volatile uint32_t pvr_kind[6];           /* viewer.c: error interrupts of the PVR by kind */
+extern volatile uint32_t pvr_kind[6];           /* viewer.c: error interrupts of the PVR by kind, the real ones */
+int  diag_pvr_err(int kind);                    /* in the error interrupt, 0..5: 1 = a real one, its place is noted; 0 = the false alarm of a change of the tile lists */
 extern int diag_test;                           /* 1 = the measuring run drives: one step in every picture, nothing adapts itself to the load */
 extern const float *diag_hold;                   /* set by diag_test_step: the car hangs still in a recorded picture (M_HOLD of measure_data.h); NULL = it drives */
 extern int diag_clock;                          /* with diag_hold: the clock of the scenery (fire, water), one step on in every picture, from the recorded moment */

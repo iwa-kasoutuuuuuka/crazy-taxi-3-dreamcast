@@ -2025,10 +2025,10 @@ static void note_draw(void) {
 
 /* PVR trouble: error interrupts (ISP memory, strip halt, vertex buffer full, OPB full, input error, input overflow) and render timeouts */
 static volatile uint32_t pvr_err;
-volatile uint32_t pvr_kind[6];          /* all, and each kind */
+volatile uint32_t pvr_kind[6];          /* all, and each kind. Without the false alarms that diag_pvr_err() (diag.c) knows */
 static uint32_t pvr_late;
 #ifndef CT3_HOST
-static void pvr_err_count(uint32_t code, void *data) { (void)data; pvr_err++; code -= ASIC_EVT_PVR_ISP_OUTOFMEM; if(code < 6) pvr_kind[code]++; }
+static void pvr_err_count(uint32_t code, void *data) { (void)data; code -= ASIC_EVT_PVR_ISP_OUTOFMEM; if(code < 6 && diag_pvr_err((int)code)) { pvr_err++; pvr_kind[code]++; } }
 static void watch_pvr(void) { for(int c = ASIC_EVT_PVR_ISP_OUTOFMEM; c <= ASIC_EVT_PVR_TA_INPUT_OVERFLOW; c++) { asic_evt_set_handler(c, pvr_err_count, NULL); asic_evt_enable(c, ASIC_IRQ_DEFAULT); } }
 #else
 static void watch_pvr(void) { }

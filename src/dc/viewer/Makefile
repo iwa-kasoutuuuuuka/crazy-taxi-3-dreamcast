@@ -2,7 +2,7 @@ TARGET = viewer.elf
 OBJS = viewer.o fastmath.o water.o ui.o ja.o crash.o diag.o qr.o citydraw.o light.o drive.o chars.o ride.o scenery.o audio.o carsound.o sound.o stage_sound.o bigscreen.o rumble.o fx.o game_ref.o crazyx_cars.o crazyx_ref.o crazyx_obj.o crazyx_play.o replay_ref.o replay_act.o passenger.o voice.o driver_ref.o pass_cam.o passenger_ref.o passenger_voice.o prp_ground.o gdrom.o disc.o pads.o peds_ref.o props_ref.o movie.o options.o ending.o window.o tape.o dest.o figure.o progress.o replay_card.o replay_menu.o save.o save_ref.o rail_ref.o fly_ref.o boat_ref.o sky_play.o
 KOS_CFLAGS += -O3 -ffast-math -Wall -Wextra -std=gnu11 -DCT3_COL2
 # src/dc/diag.c looks over the shoulder of these
-DIAG_WRAP = $(foreach f,fs_iso9660_init vmu_fs_init maple_wait_scan malloc calloc memalign arch_panic arch_abort arch_exit_handler,-Wl,--wrap=$(f))
+DIAG_WRAP = $(foreach f,fs_iso9660_init vmu_fs_init maple_wait_scan malloc calloc memalign arch_panic arch_abort arch_exit_handler pvr_sync_reg_buffer,-Wl,--wrap=$(f))
 OBJS += readahead.o evenclock.o
 all: $(TARGET)
 include $(KOS_BASE)/Makefile.rules
