@@ -690,7 +690,7 @@ static void fill(float dist, int tries) {               /* waits until everythin
 }
 static void city_back(float dist) {                     /* reads again what city_give() gave */
     city_spare = NULL;
-    if(city_gave) { printf("CT3DC: %d parts of the city gave room\n", city_gave); fill(dist, 2000); }
+    if(city_gave) { uint64_t t = timer_us_gettime64(); fill(dist, 2000); printf("CT3DC: %d parts of the city gave room, read again in %d ms\n", city_gave, (int)((timer_us_gettime64() - t) / 1000)); }
 }
 
 /* ---------------------------------------------------------------- drawing */
