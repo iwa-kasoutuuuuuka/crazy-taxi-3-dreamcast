@@ -280,7 +280,7 @@ static void load_close(void) {
 }
 
 /* room for a chunk. What was read ahead goes for it, as with memalign(), but it is no fault if there is none: another chunk makes room then, or a smaller piece does */
-static void *chunk_room(uint32_t n) { void *p = ra_spare(n, 0); while(!p && ra_give()) p = ra_spare(n, 0); return p; }
+static void *chunk_room(uint32_t n) { void *p = ra_spare(n, 0); while(!p && ra_give(n)) p = ra_spare(n, 0); return p; }
 static const char *tex_file;                            /* the pack fd belongs to */
 static uint32_t tex_mask;               /* only textures with this city bit (trafcar.pak), 0 = all */
 static int load_textures(const ctpk_header_t *h, const ctpk_texture_t *tx, pvr_ptr_t *ad) {
