@@ -91,7 +91,7 @@ def flush():
 # ---- 絵にする(PCの確認用。3Dは三角形を1枚ずつ塗る)
 def factor(k, s, a, d):                 # 0x40344/0x40348 の値。s, d = 色、a = 絵の濃さ
     return {0: 0.0, 1: 1.0, 0x300: s, 0x301: 1 - s, 0x302: a, 0x303: 1 - a, 0x306: d, 0x307: 1 - d}[k]
-def tri(fb, zb, P, U, tex, C, A, spec=None, blend=(0x8006, 0x302, 0x303), over=None):      # blend = (式 0x40350, 元の係数, 先の係数)
+def tri(fb, zb, P, U, tex, C, A, spec=None, blend=(0x8006, 0x302, 0x303), over=None, near=False):      # blend = (式 0x40350, 元の係数, 先の係数)
     """P: 画面xyと1/z(3,3), U: uv(3,2) か None, C: rgb(3,3) 0..1, A: alpha"""
     x0, y0 = np.floor(P[:, :2].min(0)).astype(int); x1, y1 = np.ceil(P[:, :2].max(0)).astype(int); H, W = zb.shape
     x0, y0, x1, y1 = max(x0, 0), max(y0, 0), min(x1, W - 1), min(y1, H - 1)
@@ -104,7 +104,9 @@ def tri(fb, zb, P, U, tex, C, A, spec=None, blend=(0x8006, 0x302, 0x303), over=N
     if not ok.any(): return
     w = np.stack([a * P[0, 2], b * P[1, 2], c * P[2, 2]], -1) / iz[..., None]; rgb = w @ C; al = np.full(iz.shape, A, float)
     if U is not None and tex is not None:
-        uv = w @ U; h, ww = tex.shape[:2]; tu, tv = uv[..., 0] * ww - .5, uv[..., 1] * h - .5; iu, iv = np.floor(tu).astype(int), np.floor(tv).astype(int); fu, fv = (tu - iu)[..., None], (tv - iv)[..., None]; g = lambda y, x: tex[y % h, x % ww].astype(float)
+        uv = w @ U; h, ww = tex.shape[:2]; tu, tv = uv[..., 0] * ww - .5, uv[..., 1] * h - .5; iu, iv = np.floor(tu).astype(int), np.floor(tv).astype(int); fu, fv = (tu - iu)[..., None], (tv - iv)[..., None];
+        if near: iu, iv = np.floor(uv[..., 0] * ww).astype(int), np.floor(uv[..., 1] * h).astype(int); fu = fv = 0.0
+        g = lambda y, x: tex[y % h, x % ww].astype(float)
         t = ((g(iv, iu) * (1 - fu) + g(iv, iu + 1) * fu) * (1 - fv) + (g(iv + 1, iu) * (1 - fu) + g(iv + 1, iu + 1) * fu) * fv) / 255.0; rgb = rgb * t[..., :3]; al = al * t[..., 3]
     ok &= al > 0.02; f = fb[y0:y1+1, x0:x1+1]; aa = np.where(ok, al, 0)[..., None]
     if over is not None: q = w @ over[0]; g2 = over[1]; h, ww = g2.shape[:2]; o2 = g2[np.floor(q[..., 1] * h).astype(int) % h, np.floor(q[..., 0] * ww).astype(int) % ww] / 255.0; rgb = o2[..., :3] + rgb * (1 - o2[..., 3:])      # 2枚目の絵: 0x20 -> D3DTOP 0x10 (0xaabd9) = 前乗算の絵の濃さで重ねる
@@ -136,13 +138,13 @@ def draw3d(fb, zb, o, bk="00", S=1):  # 射影行列(0xa9e60)は [3][3]=1 のま
         else: col = np.ones((len(p), 3))
         z = np.maximum(1 - p[:, 2], .01); P = np.stack([320 * S + f * p[:, 0] / z, 240 * S - f * p[:, 1] / z, 1 / z], 1)
         for t in gxmd.tris(m): tri(fb, zb, P[t], uv[t] if uv is not None else None, tex, np.clip(col[t], 0, 1), o["alpha"] / 255, None if spec is None else spec[t], over=(gxmd.field(v, "uv1").astype(float)[t], tx[m["tex"][1]]) if len(m["tex"]) > 1 and m["stages"][7] & 0xfff == 0x20 else None)
-HALF = 0                                # .5 = as on the Xbox, where sprites lie half a pixel off (0x100d80). 0 = the picture itself, for the converters
+HALF = 0                                # .5 = as on the Xbox, where sprites lie half a pixel off (0x100d80). 0 = the nearest texel, for the converters
 def draw2d(fb, s, tex=None, S=1):
     a = tex if tex is not None else art(s["art"])[s["i"]]
     t = s["ang"] * math.pi / 32768; c, n = math.cos(t), math.sin(t); w, h = s["w"], s["h"]
     P = np.array([[0, 0], [w * c, w * n], [-h * n, h * c], [w * c - h * n, w * n + h * c]]) + [s["x"] + HALF, s["y"] + HALF]; u0, v0, u1, v1 = s["uv"]
     U = np.array([[u0, v0], [u1, v0], [u0, v1], [u1, v1]]); C = np.array([[(q >> k & 255) / 255 for k in (16, 8, 0)] for q in s["col"]]); A = [(q >> 24) / 255 for q in s["col"]]; z = np.zeros(fb.shape[:2]); bl = s["blend"][1:4] if s["blend"][0] else (0x8006, 1, 0)
-    for q in ((0, 1, 2), (1, 3, 2)): q = list(q); tri(fb, z, np.c_[P[q] * S, np.ones(3)], U[q], a, C[q], np.mean(A), None, bl); z[:] = 0
+    for q in ((0, 1, 2), (1, 3, 2)): q = list(q); tri(fb, z, np.c_[P[q] * S, np.ones(3)], U[q], a, C[q], np.mean(A), None, bl, near=not HALF); z[:] = 0
 def show(fb): return Image.fromarray((np.clip(fb[..., :3], 0, 1) * 255).astype(np.uint8))
 def hud_state(time=45*60, fare=0, total=0, tip=0, rank=99, gear=1, mode=0, cust=0, state=4):
     S4(0x2ba38c, mode); S4(0x2ba384, 0); S4(0x2ba370, 1); S4(0x2ba388, 0); S4(0x2bb32c, time); S4(0x2bb340, total); S4(0x2bb344, fare); S4(0x2bb350, tip); S4(0x1cb4d0, rank); S4(0x21c964, gear); S4(0x2bb364, cust); S4(0x21c8b4, 0)

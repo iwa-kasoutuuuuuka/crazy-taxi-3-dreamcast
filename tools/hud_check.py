@@ -44,8 +44,9 @@ def soft(a):                                  # the original's sprites lie half 
     p = np.pad(a, ((1, 1), (1, 1), (0, 0)), 'edge'); return sum(p[y:y + 480, x:x + 640] for y in range(3) for x in range(3)) / 9
 def compare(name, f, rec, s, limit=34, step_port=True, box=None):
     """rec = what the original drew. A block may differ by `limit` of 255 on average: edges of pictures fall between pixels on both sides."""
-    global bad
-    a = original(*rec); b = port(s, step_port); d = np.abs(soft(a) - soft(b)).mean(2)
+    report(name, f, original(*rec), port(s, step_port), limit, box)
+def report(name, f, a, b, limit, box=None):
+    global bad; d = np.abs(soft(a) - soft(b)).mean(2)
     if box: m = np.zeros_like(d); m[box[1]:box[3], box[0]:box[2]] = 1; d = d * m
     q = d.reshape(60, 8, 80, 8).mean((1, 3)); y, x = np.unravel_index(q.argmax(), q.shape); used = np.abs(a / 255 - BG).max(2) > .02; ok = q.max() <= limit; bad += not ok; r = seen.setdefault(name, [0, 0.0, 0.0, 0]); r[0] += 1; r[1] = max(r[1], q.max()); r[2] = max(r[2], d[used].mean() if used.any() else 0); r[3] += not ok
     if not ok or PNG: print(f"{'  ' if ok else 'NO'} {name} step {f}: worst block {q.max():.0f} at ({x * 8},{y * 8}), mean over the picture {d[used].mean() if used.any() else 0:.1f}")
@@ -194,6 +195,22 @@ def customer():                               # 0x98290 (flight from the hip to 
             if left < -30: break
             if f < 40 and f % 3 == 0 or f % 23 == 0 or -12 < left < 12: compare("customer", n * 1000 + f, q, s, limit=50)
             else: skip(1, s)
+@scenario
+def coins():                                  # 0x97ca0: the sign over a waiting customer; colour and light, turn, size with somebody aboard, flat ring from 450 on
+    O = 0x8a0000 + 0xe000; hooks[0xa75e0] = lambda a: setattr(St, "world", mtx(L4(0x2bb300) + (L4(L4(0x2bb300) + 0x840) + 1) * 64)) or 4; foc = 320 / math.tan(math.radians(30))
+    lib.fx_coin.argtypes = [C.c_void_p, I, C.c_uint32, C.c_uint32, F]; col = ((1, 0, 0), (1, .4, 0), (1, 1, 0), (.7, 1, .1), (0, 1, .35), (.1, .2, 1), (.4, .9, 1))
+    for n, (dist, h) in enumerate(((150, 30), (150, 200), (300, 100), (600, 300))):
+        for k, turn in enumerate((0, 0x1800, 0x3800, 0x6000, 0x9000, 0xc800, 0xf000)):
+            settle(); flush(); c = col[k]; h_ = math.radians(h); f = np.array([math.sin(h_) * .98, -.199, math.cos(h_) * .98]); x = np.cross(f, [0, 1, 0]); x /= np.linalg.norm(x); u = np.cross(x, f); eye = -f * dist + [0, 60, 0]
+            V = np.eye(4); V[:3, 0] = x; V[:3, 1] = u; V[:3, 2] = -f; V[3, :3] = -eye @ V[:3, :3]; put(0x8b0000 + 0x105590, V); St.view = V; aboard = k % 2
+            SF(0x21a0dc, eye[0]); SF(0x21a0e0, eye[1]); SF(0x21a0e4, eye[2]); S4(0x1cbb48, 1); S4(0x21c87c, aboard); mem[O:O+128] = bytes(128); S4(O + 0x78, 0x40); mem[O+0x64:O+0x70] = struct.pack("<3f", *c); mem[O+0x58:O+0x64] = struct.pack("<3f", 0, 20, 0); SF(O + 0x34, 40.0); S4(O + 0x3c, turn); S4(O + 0x20, k % 4 + 1)
+            St.world = np.eye(4); st.clear(); call(0x97ca0, esi=O); _, L = flush(); W = np.eye(4); fb = np.zeros((480, 640, 4)); fb[..., :3] = BG; zb = np.zeros((480, 640))
+            for q in L:
+                w = q["world"] if q["id"] in (0x2e, 0x2f, 0x30, 0x31) else q["world"] @ V
+                draw3d(fb, zb, dict(q, world=w - np.array([[0]*4]*3 + [[0, 0, -1, 0]]), proj=[60, 1.33333, .1, 1e4], light=None))              # the camera's own matrix: w = -z, without the 1 of the display's
+            a = fb[..., :3] * 255; M = np.zeros((4, 4)); M[:3, 0] = x * foc + f * 320; M[:3, 1] = -u * foc + f * 240; M[:3, 2] = 0; M[:3, 3] = f; M[3] = -eye @ M[:3]; M[3, 2] = 1; f3 = F * 3
+            lib.fx_begin((F * 16)(*M.ravel()), f3(*eye), f3(*x), f3(*u)); lib.fx_coin(f3(0, 60, 0), k % 4 + 1, sum(int(v * 255) << s_ for v, s_ in zip(c, (16, 8, 0))), turn, .5 if aboard else 1)
+            m = lib.fx_now(20000); buf = C.string_at(lib.host_ta(), m); im, _, _ = ui_render.render(struct.pack("<I", m) + buf + bytes(PAL) + bytes(VR), BG * 255); b = np.asarray(im).astype(float); report("coins", n * 100 + k, a, b, 25)
 if __name__ == "__main__":
     for n, f in SC.items():
         if not WANT or n in WANT: f()
