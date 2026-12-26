@@ -2,7 +2,8 @@
  * usage: vh DATA OUT SCRIPT|- [KEY=VALUE ...]     exit: 0 end reached, 3 a check failed, 4 main() returned, 5 script stuck, 6 hang, 7 end reached, but rounds were refused and left out (script.h, back), 1 ASan
  *   start=ac     the disc's start.txt          frames=N   stop after N pictures         shots=150,300   pictures of these frames
  *   ram=N        heap limit                    dump=1     also write NAME.ta and NAME.vram for every picture
- *   tiles=1      also write OUT/tiles.txt: how full the fullest tile of the translucent and of the cut-out list is, a line per picture
+ *   tiles=1      also write OUT/tiles.txt: how full the fullest tile of the translucent and of the cut-out list is, a line per picture. Without it too: tile_max, tile_max_at, tile_160, tile_170 in OUT/stat.txt and a line TILE for
+ *                every scene with more than 160 translucent triangles in one tile (tileload.h; the console reports 0x0200 above about 170)
  *   fps=N        pictures at that rate; the controller answers 60 times a second no matter how long a picture takes, sounds have a length. Without it: 1/30 s of waiting per picture, as always
  *     input=FILE   what the player does, by time: lines "STEP BUTTONS JOYX LTRIG RTRIG" (BUTTONS as in the scripts, - = none), valid from that 1/60 s after the first step of the drive on
  *     stepinput=FILE   the same, but the lines count the steps of the drive and not the time: such a drive repeats exactly (tools/clear)
@@ -284,11 +285,20 @@ static void words(void) {
     if(now) { if(!on) { on = 1; n = without = 0; from = clk; } n++; if(!say_) { without++; if(card_log > 1) fprintf(stdout, "HOST no words at %.2f\n", clk); } }
     else if(on) { on = 0; fprintf(stdout, "HOST save %.2f to %.2f, %d pictures, %d without words\n", from, clk, n, without); }
 }
+static int tl_max, tl_max_at, tl_160, tl_170;
+static void tile_check(void) {
+    static int last = -1000, most; const TileWorst w = tile_worst(ta, tn < sizeof ta ? tn : sizeof ta); float p[3], r[3][3];
+    if(w.n > tl_max) tl_max = w.n, tl_max_at = frame + 1;
+    if(w.n <= TILE_SAY) return;
+    tl_160++; tl_170 += w.n > TILE_LIMIT; if(frame - last > 60) most = 0;            /* a new scene: not one in the 60 pictures before */
+    if(w.n > most + 4) { drive_pose(p, r); fprintf(stdout, "TILE [%.2f] %d translucent triangles (%d with the culled ones) in tile %d,%d, picture %d, car %.0f %.0f %.0f, most (%d) with texture %08x\n", clk, w.n, w.ta, w.t % 20, w.t / 20, frame + 1, p[0], p[1], p[2], w.texn, w.tex); most = w.n; }
+    last = frame;
+}
 void pvr_scene_finish(void) {
     words();
     float p[3], r[3][3]; int t = tris[0] + tris[4] + tris[2]; static double last;
     if(!in_scene || in_list) check("scene closed wrongly");
-    in_scene = 0; finished = 1; stored(); if(tiles) tile_load(ta, tn < sizeof ta ? tn : sizeof ta, frame + 1, clk), fputc('\n', tiles); if(st_now[0] > ta_max) { ta_max = st_now[0]; ta_max_at = frame + 1; } if(st_now[0] > vbytes && !over++) check("vertex buffer overflow: %zu of %zu bytes", st_now[0], vbytes);
+    in_scene = 0; finished = 1; stored(); tile_check(); if(tiles) tile_load(ta, tn < sizeof ta ? tn : sizeof ta, frame + 1, clk), fputc('\n', tiles); if(st_now[0] > ta_max) { ta_max = st_now[0]; ta_max_at = frame + 1; } if(st_now[0] > vbytes && !over++) check("vertex buffer overflow: %zu of %zu bytes", st_now[0], vbytes);
     frame++; sum_v += verts; sum_t += t; drive_pose(p, r);
     fprintf(trace, "%d %zu %d %d %d %d %d %.2f %.2f %.2f\n", frame, tn, hdrs, verts, tris[0], tris[4], tris[2], p[0], p[1], p[2]);
     for(int i = 0; i < nshots; i++) if(shots[i] == frame) snprintf(want, sizeof want, "%05d", frame);
@@ -333,8 +343,8 @@ static void finish(int code) {
     static int once; if(once++) _exit(code);
     if(*card_file) { FILE *f = fopen(card_file, "wb"); if(f) { fwrite(&C[0], sizeof C[0], 1, f); fwrite(card_mem[0], sizeof card_mem[0], 1, f); fclose(f); } }
     char b[600]; snprintf(b, sizeof b, "%s/stat.txt", out); FILE *f = fopen(b, "w"); code = code && code != 7 ? code : checks ? 3 : code;
-    fprintf(f, "exit %d\nframes %d\nseconds %.2f\nchecks %d\nta_max %zu\nta_max_at %d\nta_size %zu\noverflow %d\nbad_vertices %d\nbad_textures %d\nram_refused %d\nvram_refused %d\nheap_peak %zu\nheap_end %zu\nvram_free_min %zu\nfiles_max %d\ndisc_opens %d\ndisc_reads %d\ndisc_seeks %d\ndisc_kb %lld\nverts_mean %lld\ntris_mean %lld\nshots %d\n",
-        code, frame, clk, checks, ta_max, ta_max_at, vbytes, over, bad_v, bad_t, mem_failed, vfailed, peak, live, vlow, fd_max, nopen, nread, nseek, rbytes / 1024, sum_v / (frame ? frame : 1), sum_t / (frame ? frame : 1), nshot);
+    fprintf(f, "exit %d\nframes %d\nseconds %.2f\nchecks %d\nta_max %zu\nta_max_at %d\nta_size %zu\noverflow %d\nbad_vertices %d\nbad_textures %d\nram_refused %d\nvram_refused %d\nheap_peak %zu\nheap_end %zu\nvram_free_min %zu\nfiles_max %d\ndisc_opens %d\ndisc_reads %d\ndisc_seeks %d\ndisc_kb %lld\nverts_mean %lld\ntris_mean %lld\nshots %d\ntile_max %d\ntile_max_at %d\ntile_160 %d\ntile_170 %d\n",
+        code, frame, clk, checks, ta_max, ta_max_at, vbytes, over, bad_v, bad_t, mem_failed, vfailed, peak, live, vlow, fd_max, nopen, nread, nseek, rbytes / 1024, sum_v / (frame ? frame : 1), sum_t / (frame ? frame : 1), nshot, tl_max, tl_max_at, tl_160, tl_170);
 #ifdef SOAK
     fprintf(stdout, "HOST exit %d: %.1f s played, %d pictures, checks %d, max TA %zu of %zu, over %d, bad vertices %d, refused RAM %d VRAM %d disc %d, RAM peak %zu of %zu, VRAM lowest free %zu\n", code, clk, frame, checks, ta_max, vbytes, over, bad_v, mem_failed, vfailed, io_failed, peak, ram_limit, vlow);
 #endif
