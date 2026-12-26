@@ -1,5 +1,5 @@
 /* readahead.c on a PC: three readers against the read-ahead thread, everything compared with the image.  readahead_test IMAGE [SEED [LIMIT_KB]]; test.sh builds and runs it
- * If the image has start.lz, packed blocks are taken from it; in the second half of seed 3 now and then one of them is destroyed. DECODE=1: only unlz.h with damaged data. CLAIM=1: only ra_claim() without room
+ * If the image has start.lz, packed blocks are taken from it; in the second half of seed 3 now and then one of them is destroyed. DECODE=1: only unlz.h with damaged data. CLAIM=1: only ra_claim() without room. BADTAB=1: a wrong letter in the table
  */
 #include "kos.h"
 #include <stdlib.h>
@@ -69,6 +69,7 @@ int main(int c, char **v) {
       for(uint32_t k = 0; k < size; k += d[k]) { if(!d[k]) { k = (k / 2048 + 1) * 2048; if(k >= size || !d[k]) break; } if(!strncasecmp((const char *)d + k + 33, "start.lz", 8)) { memcpy(&lz0, d + k + 2, 4); memcpy(&lz1, d + k + 10, 4); lz0 += 150; lz1 = lz0 + lz1 / 2048; } } }
     printf("start.lz: %u to %u\n", lz0, lz1);
     if(getenv("DECODE")) return lz0 ? decode() : 2;
+    if(getenv("BADTAB") && lz0) all[(size_t)(lz0 - 45150) * 2048 + 16] ^= 1;       /* the table of start.lz came wrong, also in the slow start: everything has to come from the files */
     ra_init(); if(b_fast) printf("fast\n"); ra_init();
     for(int i = 0; i < 8; i++) {                        /* the same directory by hand */
         const uint8_t *p = all + 16 * 2048, *d; uint32_t root = p[158] | p[159] << 8 | p[160] << 16, size = p[166] | p[167] << 8 | p[168] << 16; d = all + (root - 45000) * 2048;

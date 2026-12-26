@@ -331,7 +331,7 @@ static int open_lz(const block_t *run) {                 /* 0 = wrong data in ru
         if(good && run) good = !names && right(run);
     }
     free(h);
-    if(!good) return !run;                              /* read by itself: as without start.lz */
+    if(!good) { free(ents); ents = NULL; nent = nsum = 0; return !run; }       /* read by itself: as without start.lz */
     lz_sec = cat[c].sec;
     if(!(flat = memalign(32, BLOCK * SEC))) nent = 0;
     printf("CT3DC: read ahead: %d packed blocks\n", nent);

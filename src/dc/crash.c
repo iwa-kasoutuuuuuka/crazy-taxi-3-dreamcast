@@ -166,7 +166,9 @@ const char *crash_hint = "";
 static void on_vblank(uint32_t code, void *data) {
     (void)code; (void)data;
     if(!dog || --dog) return;
-    if(main_thd && thd_get_current() != main_thd) show("NO PROGRESS (HANG)", "THE MAIN THREAD WAITS HERE:", &main_thd->context);      /* it sleeps, the interrupted thread is only the idle one */
+    static char waits[84];                              /* line() cuts after 49 letters: the hint has the second line */
+    snprintf(waits, sizeof(waits), *crash_hint ? "%-49s%s" : "%s%s", "THE MAIN THREAD WAITS HERE:", crash_hint);
+    if(main_thd && thd_get_current() != main_thd) show("NO PROGRESS (HANG)", waits, &main_thd->context);      /* it sleeps, the interrupted thread is only the idle one */
     show("NO PROGRESS (HANG)", crash_hint, irq_get_context());
 }
 
