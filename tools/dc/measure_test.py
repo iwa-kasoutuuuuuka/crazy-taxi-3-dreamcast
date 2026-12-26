@@ -25,9 +25,46 @@ volatile uint32_t pvr_kind[6]; static const char build[] = "Dec 25 2026 18:58:15
 static int vid_check_cable(void) { return 0; } static int flash_region = 1; static int ja_on(void) { return 1; } static void disc_fit(int *a, int *b, int *c) { *a = 3459; *b = 18; *c = 44; }
 static int pvr_low, pvr_false, pvr_us; static struct { int n, low, soon, full, kb; } pvr_real;
 """
+CHIP = r"""
+/* a graphics chip for cache_test(): sorts every pixel, says 0x0200 above 170 triangles in a tile; way 1 also loses those above, way 3 never ends the 20th picture, way 4 cannot be read back */
+enum { PVR_CMD_VERTEX, PVR_CMD_VERTEX_EOL, PVR_LIST_OP_POLY, PVR_LIST_TR_POLY = 2, PVR_LIST_PT_POLY = 4, PVR_CULLING_NONE = 0, PVR_FB_ADDR = 0 };
+typedef int pvr_dr_state_t; typedef struct { int flags; float x, y, z, u, v; uint32_t argb, oargb; } pvr_vertex_t; typedef struct { uint32_t w[8]; } pvr_poly_hdr_t; typedef struct { struct { int culling; } gen; } pvr_poly_cxt_t; typedef struct { uint64_t rnd_last_time; } pvr_stats_t;
+static uint16_t screen[2][640 * 480]; static int on_show, way, list_now, npic, nv_, nt; static pvr_vertex_t slot, vs[40000]; static struct { int a, tile, ok; } ts[40000]; static uint64_t clock_;
+static struct { void (*gpu_idle)(void); } cb; static volatile int probing, probed;
+static uint16_t *m_frame(void) { return screen[on_show]; } static int PVR_GET(int r) { return on_show; } static uint64_t now_us(void) { return clock_ += 1000; } static void thd_pass(void) { } static void thd_sleep(int ms) { }
+static void pvr_scene_begin(void) { nv_ = nt = 0; } static void pvr_dr_init(pvr_dr_state_t *d) { } static void pvr_list_begin(int l) { list_now = l; } static void pvr_list_finish(void) { } static void pvr_poly_cxt_col(pvr_poly_cxt_t *c, int l) { } static void pvr_poly_compile(void *h, void *c) { }
+#define pvr_dr_target(d) ((void *)&slot)
+static int strip_, nper[8]; static int pvr_get_stats(pvr_stats_t *p) { p->rnd_last_time = 4000000 + nt * 1000; return 0; }
+static void pvr_dr_commit(void *p) {
+    if(list_now != PVR_LIST_TR_POLY || slot.z < 1 || slot.z > 3) return;
+    vs[nv_] = slot; strip_++; nv_++;
+    if(strip_ > 2) { ts[nt].a = nv_ - 3; ts[nt].ok = 1; nt++; }
+    if(slot.flags == PVR_CMD_VERTEX_EOL) strip_ = 0;
+    slot.z = 0;
+}
+static void pvr_scene_finish(void) {
+    uint16_t *o = screen[!on_show]; memset(nper, 0, sizeof(nper));
+    if(++npic == 20 && way == 3) return;
+    for(int i = 0; i < nt; i++) { const pvr_vertex_t *v = vs + ts[i].a; int t = ts[i].tile = ((int)v->x - 256) / 32 + ((int)v->y - 192) / 32 * 4;
+        for(int j = 0; j < 3; j++) if(((int)v[j].x - 256) >> 4 != ((int)v->x - 256) >> 4 || ((int)v[j].y - 192) >> 4 != ((int)v->y - 192) >> 4) { fprintf(stderr, "a triangle leaves its quarter\n"); exit(1); }
+        if(++nper[t] == 171) probed++; ts[i].ok = way != 1 || nper[t] <= 170; }
+    for(int y = 192; y < 256; y++) for(int x = 256; x < 384; x++) {
+        int L[600], n = 0; float c[3] = { 64, 96, 128 };
+        for(int i = 0; i < nt; i++) if(ts[i].ok && ts[i].tile == (x - 256) / 32 + (y - 192) / 32 * 4) {
+            const pvr_vertex_t *v = vs + ts[i].a; int s = 0;
+            for(int j = 0; j < 3; j++) { const pvr_vertex_t *a = v + j, *b = v + (j + 1) % 3; float e = (b->x - a->x) * (y + .5f - a->y) - (b->y - a->y) * (x + .5f - a->x); s += e > 0 ? 1 : -1; }
+            if(s == 3 || s == -3) { int k = n++; while(k && vs[ts[L[k - 1]].a].z > v->z) { L[k] = L[k - 1]; k--; } L[k] = i; }
+        }
+        for(int k = 0; k < n; k++) { uint32_t q = vs[ts[L[k]].a].argb; float a = (q >> 24) / 255.f; for(int j = 0; j < 3; j++) c[j] += ((q >> (16 - 8 * j) & 255) - c[j]) * a; }
+        o[y * 640 + x] = way == 4 ? 0 : (int)c[0] >> 3 << 11 | (int)c[1] >> 2 << 5 | (int)c[2] >> 3;
+    }
+    on_show ^= 1;
+}
+"""
 MAIN = r"""
 int main(int c, char **v) {
     int full = c > 1 && atoi(v[1]) == 1, empty = c > 1 && atoi(v[1]) == 2;
+    way = c > 1 ? atoi(v[1]) : 0; if(!empty) cache_test();
     if(empty) { m_state = 2; m_collect(); return 0; }
     for(int i = 0; i < M_SPOTS; i++) { m_got[i].n = 90; m_got[i].late = full ? 90 : i % 4; m_got[i].cpu = 90 * 12000 + i * 9000; m_got[i].gpu = 90 * 11000; m_got[i].cpumax = full ? 99999 : 13000 + i * 100; m_got[i].gpumax = full ? 99999 : 12000; m_got[i].err = full ? 9999 : i == 7 ? 9 : 0; }
     for(int i = 0; i < M_LEGS; i++) { m_leg[i].load = 2520; m_leg[i].kb = 6688; m_leg[i].longest = 40; }
@@ -50,7 +87,7 @@ int main(int c, char **v) {
     m_collect(); fprintf(stderr, "%d letters, %d squares\n", m_len, qr_make(m_code, m_len, 13)); return 0;
 }
 """
-c = STUB + "typedef struct { struct { uint64_t total; } cpu_time; } kthread_t;\n#define irq_disable_scoped()\n" + part("#define PVR_AT 12", "static int played;") + part("#define T_STEPS", "static int t_at[M_TRIES]") + "static int t_at[M_TRIES], m_vbuf, m_opb;\n" + part("static __attribute__((noinline)) void tile_scan", "int diag_pvr_err") + part("#define DISC_ROWS", "void diag_disc") + part("static int pvr_nth(int k)", "/* ----") + "#define M_STEPS 110\n#define M_SETTLE 20\n" + part("#define M_OVERS", "/* After the places of some") + part("/* Bits, packed:", "static void m_page(void)") + MAIN
+c = STUB + "typedef struct { struct { uint64_t total; } cpu_time; } kthread_t;\n#define irq_disable_scoped()\n" + part("#define PVR_AT 12", "static int played;") + part("#define T_STEPS", "static int t_at[M_TRIES]") + "static int t_at[M_TRIES], m_vbuf, m_opb;\n" + part("static __attribute__((noinline)) void tile_scan", "int diag_pvr_err") + part("#define DISC_ROWS", "void diag_disc") + part("static int pvr_nth(int k)", "/* ----") + "#define M_STEPS 110\n#define M_SETTLE 20\n" + part("#define M_OVERS", "/* After the places of some") + CHIP + part("#define C_KINDS 3", "static int m_say(") + part("/* Bits, packed:", "static void m_page(void)") + MAIN
 def old_table(rev):                          # a worktree made by git for Windows is known only to that one
     w = subprocess.run(["wslpath", "-w", ROOT], capture_output=True, text=True).stdout.strip()
     for g in (["git.exe", "-C", w], ["git", "-c", "safe.directory=*", "-C", ROOT]):
@@ -65,7 +102,7 @@ with tempfile.TemporaryDirectory() as d:
     open(d + "/t.c", "w").write(c); inc = os.path.join(ROOT, "src/dc")
     subprocess.run(["gcc", "-O1", "-w", "-fsanitize=undefined,address", "-I" + inc, d + "/t.c", inc + "/qr.c", "-lm", "-o", d + "/t"], check=True)
     out = {}
-    for k in "012":
+    for k in "01234":
         r = subprocess.run([d + "/t", k], capture_output=True, text=True, check=True); assert "runtime error" not in r.stderr, r.stderr
         out[k] = re.search(r"CT3M\w+", r.stdout)[0]; print("way", k, len(out[k]), "letters", r.stderr.strip())
         if k != "2": assert r.stderr.strip().endswith(" 69 squares"), "no longer version 13"
@@ -74,6 +111,9 @@ with tempfile.TemporaryDirectory() as d:
     assert a["pvr"] == [63, 0, 0, 0, 0, 0] and a["false"] == 6016 and a["left"] == 11 and a["us"] == 7 and a["real3"] == [0, 1, 0, 77] and a["vbuf"] == 880 << 10 and a["opb"] == 43 << 10
     assert a["at"] == [(0, 5, 0, 5, 12, 0, 0, 3, 0, 0, 0), (4, 2, 2, 40, 1020, 16000, -16000, 20, 299, 511, 255), (0, 1, 19, 18, 40, -3200, 6400, 18, 150, 190, 167)], a["at"]
     assert a["over"] == [[3, 4, 3, 2.5], [2, 2, 1.5, 2.5]], a["over"]
+    state, seen, part_err, K = a["cache"]; assert (state, part_err) == (2, 0) and seen > 3 and all(s[1] == 0 and s[2] == (s[0] > 160) for k in K for s in k), a["cache"]
+    print("one triangle less in every tile: 2^%d pixels; the triangles above 170 lost: %s" % (seen - 1, [[s[1] for s in k] for k in M.decode(out["1"], legs, tested)["cache"][3]]))
+    for k, say in (("0", "絵は1画素も変わらない"), ("1", "0200 が出た絵は、正しくない"), ("2", "試験はしていない"), ("3", "絵が 0.3 秒で終わらず"), ("4", "判定できない。** 三角形を1枚抜いた")): assert say in report(out[k], M.DATA), k
     assert [p[1:] for p in a["play"]] == [(0, 0), (2944, 1), (5888, 2), (8960, 3)], a["play"]
     assert a["tries"] == [] and "isp" not in a and a["rows"] == [(1, 2, 45100, 1, 0), (7, 3, 548245, 64, 4)], a["rows"]
     names = re.findall(r'"([^"]*)"', part("static const char *const ERR_STAGE[]", ";")); assert len(names) == len(M.STAGE)

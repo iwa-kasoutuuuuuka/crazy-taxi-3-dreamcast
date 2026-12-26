@@ -5,7 +5,7 @@ measure.py report PHOTO|TEXT.txt|-  the QR code of the result page (a photo of t
                                     --table FILE: the measure_data.h of that version, when the source has moved on"""
 import sys, os, re, zlib
 HERE = os.path.dirname(os.path.abspath(__file__)); DATA = os.path.join(HERE, "..", "..", "src", "dc", "measure_data.h")
-VERSION = "8"                               # 1: one digit for all PVR errors together; 2: four for each of the six kinds; 3: bits, errors of every place, the tries; 4: the jump of the clock; 5: the two modules of the video memory, how full the buffers were; 6: late pictures counted one by one, false alarms of the tile lists, where errors came, pictures while playing; 7: the test of 0x0200 in place of the tries, pictures and fullest tile of every error, late = the screen turned without a new picture; 8: failed commands of the drive in place of that test. All can be read
+VERSION = "9"                               # 1: one digit for all PVR errors together; 2: four for each of the six kinds; 3: bits, errors of every place, the tries; 4: the jump of the clock; 5: the two modules of the video memory, how full the buffers were; 6: late pictures counted one by one, false alarms of the tile lists, where errors came, pictures while playing; 7: the test of 0x0200 in place of the tries, pictures and fullest tile of every error, late = the screen turned without a new picture; 8: failed commands of the drive in place of that test; 9: what 0x0200 does to the picture (cache_test()); errors of a place only yes or no, two long pictures. All can be read
 TESTED = ()                                 # none since version 7; after the places of these cities: the one with the most PVR errors, drawn in four ways (T_VAR of diag.c). 6 s each
 # name, city or -1, stage number or -1, steps until the car is free; then x y z, direction x z. The heaviest places of the sweeps of docs/SPEED.md (processor) and docs/GPU.md (the last one of every city; 1-A = the bottom of the valley)
 LEGS = [
@@ -68,10 +68,11 @@ def old_pred():
 ERRS = 3                                    # M_ERRS of diag.c
 ROWS = 2                                    # DISC_ROWS
 DISC_ERR = ("?", "ディスクが無い(1)", "ディスクが替わった(2)", "そのほか(3)", "中断(4)", "命令が無い(5)", "時間切れ(6)", "7")      # ERR_* of KallistiOS
-OVERS = 3                                   # M_OVERS
+OVERS = 2                                   # M_OVERS; 3 up to version 8
+CACHE = ("小さい三角形", "大きい三角形(深い重なり)", "4枚ずつの帯"); SIZES = (160, 176, 256, 496)      # cache_test() of diag.c
 # isp_test() of diag.c, only version 7, in its order; the last two words: what the shapes are
 ISP = ("ばらばらの三角形", "4枚ずつの帯", "画素の無い点、ばらばら", "画素の無い点、4枚ずつの帯", "不透明の面に隠れた三角形", "不透明の面に隠れた、画素の無い点", "タイル全体の四角(1つ = 三角形2枚)", "抜き(パンチスルー)のばらばらの三角形")
-def letters(L, S, T): return 8 + (324 + 31 * L + 44 * S + 95 * T + 40 * ROWS + 18 + 40 + 80 + 82 * ERRS + 20 * OVERS + 30) // 31 * 6       # of the code: legs, places, legs with tries. 483 fit into version 13
+def letters(L, S, T): return 8 + (324 + 31 * L + 40 * S + 95 * T + 40 * ROWS + 18 + 40 + 80 + 82 * ERRS + 20 * OVERS + 7 + 44 * len(CACHE) + 30) // 31 * 6       # of the code: legs, places, legs with tries. 483 fit into version 13
 def make():
     n = letters(len(LEGS), sum(len(l[4]) for l in LEGS), len(TESTED)); assert n <= 483, "%d letters: too many places for one QR code of version 13" % n; print(n, "letters in the QR code, 483 fit")
     from PIL import Image, ImageDraw, ImageFont
@@ -103,7 +104,7 @@ def decode(t, legs, tested):
     n = 0
     for c in t[:-3]: n = (n * 37 + ord(c)) % 46649
     if n != int(t[-3:], 36): raise ValueError("文字の写し間違いがあります(検査の数が合わない)")
-    if t[4] in "345678": return decode3(t, legs, tested)
+    if t[4] in "3456789": return decode3(t, legs, tested)
     if t[4] not in "12": raise ValueError("コードの版が違います: %s" % t[4])
     at = 5
     def g(k):
@@ -131,26 +132,27 @@ def decode3(t, legs, tested):
         v = int(bits[at:at + k], 2); at += k; return v
     def fl(): v = g(10); return (v & 63) << (v >> 6)
     y, mo, da, s = g(5) + 2020, g(4), g(5), g(17); d = {"ver": int(t[4]), "build": "%s %2d %d %02d:%02d:%02d" % ("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()[mo - 1], da, y, s // 3600, s // 60 % 60, s % 60)}
-    for k, w in (("id", 21), ("state", 2), ("cable", 2), ("region", 2), ("ja", 1), ("cards", 4), ("blocks", 8), ("packs", 3), ("secs", 9), ("boot", 10), ("seq", 13), ("seek", 12), ("seekmax", 14), ("kbs", 13), ("next", 10), ("jump", 12), ("ram", 14), ("vram", 13), ("burst0", 10), ("burst1", 10), ("sound", 10)) + ((("clock", 5),) if t[4] in "45678" else ()): d[k] = g(w)
+    for k, w in (("id", 21), ("state", 2), ("cable", 2), ("region", 2), ("ja", 1), ("cards", 4), ("blocks", 8), ("packs", 3), ("secs", 9), ("boot", 10), ("seq", 13), ("seek", 12), ("seekmax", 14), ("kbs", 13), ("next", 10), ("jump", 12), ("ram", 14), ("vram", 13), ("burst0", 10), ("burst1", 10), ("sound", 10)) + ((("clock", 5),) if t[4] in "456789" else ()): d[k] = g(w)
     d["pvr"] = [fl() for _ in range(6)]; d["err"] = [sum(d["pvr"])] + [g(5) for _ in range(7)]
     d["legs"] = [(g(12) * 10, g(11) * 16, g(8) * 10) for _ in legs]; d["spots"] = []; d["rate"] = []
     for l in legs:
         d["spots"].append([]); d["rate"].append([])
         for _ in l[2]:
-            a, b, c, e, n, q = g(10) * .025, g(6) * .15, g(10) * .025, g(6) * .15, g(7 if t[4] in "678" else 4), g(5)
-            d["spots"][-1].append((a, a + b, c, c + e, n if t[4] in "678" else 1 + round((n - 1) * 34 / 14) if n else 0)); d["rate"][-1].append(RATE(q) if n else None)
+            a, b, c, e, n, q = g(10) * .025, g(6) * .15, g(10) * .025, g(6) * .15, g(7 if t[4] in "6789" else 4), g(1 if t[4] == "9" else 5)
+            d["spots"][-1].append((a, a + b, c, c + e, n if t[4] in "6789" else 1 + round((n - 1) * 34 / 14) if n else 0)); d["rate"][-1].append(RATE(q) if n else None)
     d["tries"] = []
-    if t[4] in "678":
+    if t[4] in "6789":
         if t[4] == "7": d["isp"] = [(g(5) * 16, g(5)) for _ in ISP]
-        if t[4] == "8": d["rows"] = [r for r in ((g(4), g(3), g(20), g(8), g(5)) for _ in range(ROWS)) if r[0]]
+        if t[4] in "89": d["rows"] = [r for r in ((g(4), g(3), g(20), g(8), g(5)) for _ in range(ROWS)) if r[0]]
+        if t[4] == "9": d["cache"] = (g(2), g(4), g(1), [[(n, g(4), g(1), g(8) / 10 if n != 256 else None) for n in SIZES] for _ in CACHE])
         d["tries"] = [(i, g(3), [(g(8) - 1, RATE(g(5)), RATE(g(5)), RATE(g(5))) for _ in WAYS6]) for i in tested]; d["vbuf"], d["opb"] = g(10) * 2048, g(8) * 1024
         d["false"], d["left"], d["us"] = fl(), g(8), g(8); k = [g(1) for _ in range(4)] + [g(8)]; d["real3"] = k[1:] if k[0] else None
         d["play"] = [(n, fl(), fl()) for n in ("AC", "LV", "SA", "クレイジーX")]; d["at"] = []
         for _ in range(ERRS):
             k = [g(3), g(4), g(5), fl(), g(8) * 4, g(8), g(8)]
-            if t[4] in "78": k += [fl(), g(9), g(9), g(8)]
+            if t[4] in "789": k += [fl(), g(9), g(9), g(8)]
             if k[0]: d["at"].append((k[0] - 1, k[1], k[2], k[3], k[4], (k[5] - 128) * 128, (k[6] - 128) * 128) + tuple(k[7:]))
-        d["over"] = [k for k in ([g(5), g(5) / 4, g(5) / 4, g(5) / 4] for _ in range(OVERS)) if k[0]]
+        d["over"] = [k for k in ([g(5), g(5) / 4, g(5) / 4, g(5) / 4] for _ in range(OVERS if t[4] == "9" else 3)) if k[0]]
         tested = []
     for i in tested:
         k, a, b = g(3), g(3), g(3); d["tries"].append((i, k, a, b, [(g(8) - 1, RATE(g(5)), RATE(g(5)), RATE(g(5))) for _ in WAYS]))
@@ -170,6 +172,20 @@ WAYS = [("ふつう", None, None, None),
 WAYS6 = ("ふつう", "半透明なし", "先に位置を戻す", "何も描かない")
 STAGE = ("そのほか(起動など)", "運転", "デモ、リプレイ、結末、一時停止", "計測", "読み込み", "メニュー", "映画", "設定", "リプレイのカード画面", "結果", "ステージの結果", "お知らせ", "GAME OVER", "街を出る所")      # ERR_STAGE of diag.c
 def place(k): return "" if not k else " " + (("AC", "LV", "SA")[k - 1] if k < 4 else "%d-%s" % (1 + (k - 4) // 12, "ABCDEFGHIJKL"[(k - 4) % 12]) if k < 28 else ("3-A", "3-B", "S-S")[k - 28] if k < 31 else "?")
+def cache(c):                                # does 0x0200 spoil the picture? cache_test() of diag.c
+    p = print; state, seen, part, K = c; px = lambda v: "0" if not v else "1" if v == 1 else "%d〜%d" % (2 ** (v - 1), 2 ** v - 1)
+    low = [k[0] for k in K]; high = [s for k in K for s in k[1:]]
+    p("\n### 0200 の時、絵は正しいか\n8つのタイルに同じ枚数の半透明の三角形を置いた絵を、枚数が境より少ない4枚の絵(タイルの4分の1ずつ)と、画素で比べた。\n")
+    if state != 2: p("**%s**" % ("試験はしていない(計測が途中で終わった)。" if not state else "絵が 0.3 秒で終わらず、試験を止めた。エラーで描画が止まった疑い。" if state == 1 else "メモリーが足りず、試験はしていない。"))
+    elif not seen: p("**判定できない。** 三角形を1枚抜いた絵との違いが見えなかった(画素を読めていない)。")
+    elif part or any(s[1] or s[2] for s in low): p("**判定できない。** 境より少ないはずの絵で、エラーか違いが出た。")
+    elif not all(s[2] for s in high): p("**判定できない。** 境より多い絵の一部で、エラーが出なかった(出なかった枚数は下の表)。")
+    elif any(s[1] for s in high): p("**0200 が出た絵は、正しくない。** 本当のエラーとして直す。")
+    else: p("**0200 が出ても、絵は1画素も変わらない。描画も終わった。**")
+    if state:
+        p("\n三角形を1枚ずつ抜いた絵との違い: %s 画素(0 なら、この試験は使えない)\n\n| 置いた物 | 1つのタイルの三角形 | 0200 | 違う画素(8192 のうち) | 描く時間 ms |\n|---|---|---|---|---|" % px(seen))
+        for n, k in zip(CACHE, K):
+            for s, w, e, ms in k: p("| %s | %d | %s | %s | %s |" % (n, s, "出た" if e else "-", px(w), "-" if not ms else "25.5 以上" if ms > 25.4 else "%.1f" % ms))
 def errors6(d, legs):
     p = print; real = sum(d["pvr"]); about = lambda n: "%s%d" % ("約 " if n > 63 else "", n)
     p("\n## 描画のエラー\n- **本物: %s**(電源を入れてから)" % (about(real) + " 回" if real else "なし"))
@@ -184,10 +200,11 @@ def errors6(d, legs):
         rest = real - sum(a[3] for a in d["at"])
         if rest > real * .05: p("\nこの表に無い所で、ほかに約 %d 回。" % rest)
     V = [("%s %d" % (l[0], i + 1), q) for l, r in zip(legs, d["rate"]) for i, q in enumerate(r) if q]
-    p("\n- 計測の場所での本物(1コマあたり): " + ("、".join("%s %.2f" % v for v in V) if V else "なし"))
+    p("\n- 計測の場所での本物%s: " % ("" if d["ver"] > 8 else "(1コマあたり)") + ("、".join(v[0] if d["ver"] > 8 else "%s %.2f" % v for v in V) if V else "なし"))
     if d["ver"] > 6 and d["at"]:
         p("\n| 出た所 | 出たコマ | 初めの1回の時、半透明の三角形が一番多かったタイル(左から、上から) | 三角形 | 帯のかけら |\n|---|---|---|---|---|")
         for k, st, pl, n, sec, x, z, pics, tile, tris, pcs in d["at"]: p("| %s%s | %s | %d、%d | %s | %s |" % (STAGE[st] if st < len(STAGE) else "?", place(pl), about(pics), tile % 20, tile // 20, "511 以上" if tris == 511 else tris, "255 以上" if pcs == 255 else pcs))
+    if "cache" in d: cache(d["cache"])
     if "isp" in d:
         p("\n### 0200 の試験\n1つのタイルに 16、32 … 496 枚の三角形を置いた31枚の絵。初めて出た枚数と、出た絵の数。エラーは1枚後の絵で数えられていたので、直してある(この試験の待ち方は、描き始めまでしか待たない)。\n\n| 置いた物 | 初めて出た枚数 | 出た絵(31 のうち) |\n|---|---|---|")
         # isp_test() waited only until a picture BEGAN to be drawn: every error was heard one picture late, that of the last picture of a kind (496 triangles) in the first picture of the next kind

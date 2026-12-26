@@ -1,5 +1,5 @@
 /* measure_data.h - the places of the measuring run, what the model says about them, and its lines of text as pictures (the font of the console is not asked). Made by tools/dc/measure.py: do not edit */
-#define M_VERSION "8"
+#define M_VERSION "9"
 #define M_TESTED 0                               /* bits: legs with tries (diag.c, T_VAR) */
 #define M_TRIES 2
 #define M_ID    1293879                             /* of the places and predictions, in every code */

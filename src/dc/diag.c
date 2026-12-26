@@ -426,7 +426,9 @@ static __attribute__((noinline)) void tile_scan(const uint32_t *vr, uint32_t at,
         if(n > a->tris) { a->tris = n; a->pcs = m; a->tile = t; }
     }
 }
+static volatile int probing, probed;                    /* cache_test(): its errors are wanted, they do not count as errors of the game */
 int diag_pvr_err(int kind) {                            /* in an interrupt: whole numbers, no memory, nothing printed */
+    if(probing && !kind) { probed++; return 0; }
     const uint32_t t64 = (uint32_t)now_us(), us = t64 - sw.at;
     if(kind == 3) {
         const uint32_t pos = opb_pos();
@@ -660,7 +662,7 @@ static void crash_qr(void) {
 static struct { int n, late, cpumax, gpumax, err; uint32_t cpu, gpu; } m_got[M_SPOTS];
 /* The pictures that lie furthest above the mean of their place, and what the disc thread and the game step took in them, us. KallistiOS adds up the time of a thread at every change of threads, with the clock
  * of 80 ns; the disc thread does not run while this is read, so its sum is complete. What it took during the wait for the graphics chip is taken off, as the wait is */
-#define M_OVERS 3
+#define M_OVERS 2
 static struct { int spot, over, disc, step; } m_over[M_OVERS];         /* spot: + 1 */
 static struct { uint16_t cpu, disc, step; } ov_one[M_STEPS - M_SETTLE];
 static uint32_t disc_t0, disc_w0, disc_w; kthread_t *diag_disc_thd;
@@ -738,6 +740,73 @@ static int m_state;                                     /* 0 none, 1 in progress
 static int m_cards, m_blocks, m_packs, m_secs, m_spot, m_step;
 static uint64_t m_t0;
 static uint16_t *m_frame(void) { return (uint16_t *)(0xa5000000u + (PVR_GET(PVR_FB_ADDR) & 0x7ffffc)); }
+/* Does 0x0200 "ISP out of cache" spoil the picture? 8 tiles side by side, each with 160, 176, 256, 496 translucent triangles in random colours and depths over a solid face; the limit is 170 in a tile (docs/PVR_NOTES.md).
+ * Every triangle lies in one quarter of its tile, so the same picture is drawn four times more with the triangles of one quarter only, 124 at most: below the limit. The pixels of that quarter must be the same as in the
+ * whole picture. No model of the chip is needed. One more picture lacks one triangle in every tile: that must be seen, or the test says nothing. 61 pictures of 2 or 3 vertical blanks, about 3 s, after all the places:
+ * what goes wrong here spoils no other number. A picture that does not end in 0.3 s ends the test */
+#define C_KINDS 3                                       /* small triangles, large ones (30 layers deep), strips of 4 */
+#define C_SIZES 4
+#define C_TILES 8
+#define C_X 256
+#define C_Y 192
+static const uint16_t C_SIZE[C_SIZES] = { 160, 176, 256, 496 };
+static struct { int state, seen, part_err; struct { int wrong, us, err; } at[C_KINDS][C_SIZES]; } c_got;      /* state: 0 not done, 1 a picture did not end, 2 done, 3 no memory; seen: pixels that differ without the one triangle */
+static void c_vertex(pvr_dr_state_t *dr, float x, float y, float z, uint32_t argb, int end) {
+    pvr_vertex_t *v = pvr_dr_target(*dr);
+    v->flags = end ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX; v->x = x; v->y = y; v->z = z; v->u = v->v = 0; v->argb = argb; v->oargb = 0; pvr_dr_commit(v);
+}
+static __attribute__((noinline)) int c_picture(int kind, int tris, int quarter, int without) {       /* quarter: -1 = all; 0 = it did not end. Then it is on show, and its errors have come */
+    static const struct { uint8_t nv, alpha; float w, h; } K[C_KINDS] = { { 3, 0x80, 5, 5 }, { 3, 0x30, 13, 13 }, { 6, 0x60, 4, 6 } };
+    static const int list[3] = { PVR_LIST_OP_POLY, PVR_LIST_PT_POLY, PVR_LIST_TR_POLY };
+    const int nv = K[kind].nv; const float w = K[kind].w, h = K[kind].h, wide = nv > 3 ? 2 * w : w;
+    const uint32_t shown = PVR_GET(PVR_FB_ADDR); pvr_dr_state_t dr;
+    probed = 0; pvr_scene_begin(); pvr_dr_init(&dr);
+    for(int l = 0; l < 3; l++) {
+        pvr_poly_cxt_t c; pvr_poly_hdr_t hd;
+        pvr_list_begin(list[l]); pvr_poly_cxt_col(&c, list[l]); c.gen.culling = PVR_CULLING_NONE; pvr_poly_compile(&hd, &c);
+        void *o = pvr_dr_target(dr); memcpy(o, &hd, 32); pvr_dr_commit(o);
+        if(!l) for(int j = 0; j < 4; j++) c_vertex(&dr, C_X - 8 + (j & 1) * 144, C_Y - 8 + (j >> 1) * 80, .5f, 0xff406080, j == 3);
+        if(l == 2) for(int t = 0; t < C_TILES; t++) for(int i = 0; i < tris / (nv - 2); i++) {
+            if((quarter >= 0 && (i & 3) != quarter) || i == without) continue;
+            uint32_t r = (uint32_t)(i * C_TILES + t + 1) * 2654435761u; r ^= r >> 15; r *= 0x85ebca6bu; r ^= r >> 13;
+            const float x = C_X + (t & 3) * 32 + (i & 1) * 16 + .15f + (r & 255) * (15.7f - wide) / 256, y = C_Y + (t >> 2) * 32 + (i >> 1 & 1) * 16 + .15f + (r >> 8 & 255) * (15.7f - h) / 256;
+            const uint32_t col = (uint32_t)K[kind].alpha << 24 | ((r * 0xc2b2ae35u) >> 8);
+            for(int j = 0; j < nv; j++) c_vertex(&dr, x + (nv > 3 ? j >> 1 : j & 1) * w, y + (nv > 3 ? j & 1 : j >> 1) * h, 1 + (float)((i * 37 + t) & 511) * .002f, col, j == nv - 1);
+        }
+        pvr_list_finish();
+    }
+    pvr_scene_finish();
+    const uint64_t t0 = now_us();
+    while(PVR_GET(PVR_FB_ADDR) == shown) { if(now_us() - t0 > 300000) return 0; thd_pass(); }     /* put on show = drawn to its end. pvr_wait_ready() comes back when the drawing begins: version 7 heard every error one picture late */
+    return 1;
+}
+static __attribute__((noinline)) int c_differ(const uint16_t *want, int quarter) {
+    const uint16_t *fb = m_frame() + C_Y * 640 + C_X; int n = 0;
+    for(int y = 0; y < 64; y++) for(int x = 0; x < 128; x++) if(quarter < 0 || (x >> 4 & 1) + (y >> 3 & 2) == quarter) n += fb[y * 640 + x] != want[y * 128 + x];
+    return n;
+}
+static __attribute__((noinline)) void cache_test(void) {
+    uint16_t *all = malloc(128 * 64 * 2);
+    memset(&c_got, 0, sizeof(c_got)); c_got.state = all ? 1 : 3;
+    if(!all) return;
+    if(cb.gpu_idle) cb.gpu_idle();
+    thd_sleep(60);                                      /* the last picture of the game is on show */
+    probing = 1;
+    for(int k = 0; k < C_KINDS; k++) for(int s = 0; s < C_SIZES; s++) {
+        pvr_stats_t p;
+        if(!c_picture(k, C_SIZE[s], -1, -1)) goto end;
+        c_got.at[k][s].err = probed; c_got.at[k][s].us = pvr_get_stats(&p) < 0 ? 0 : (int)(p.rnd_last_time / 1000);
+        const uint16_t *fb = m_frame() + C_Y * 640 + C_X;
+        for(int y = 0; y < 64; y++) for(int x = 0; x < 128; x++) all[y * 128 + x] = fb[y * 640 + x];
+        for(int q = 0; q < 4; q++) { if(!c_picture(k, C_SIZE[s], q, -1)) goto end; c_got.part_err += probed; c_got.at[k][s].wrong += c_differ(all, q); }
+        if(!k && !s) { if(!c_picture(0, C_SIZE[0], -1, 5)) goto end; c_got.seen = c_differ(all, -1); }
+        printf("MEAS cache kind %d triangles %d: errors %d, wrong pixels %d, %d us\n", k, C_SIZE[s], c_got.at[k][s].err, c_got.at[k][s].wrong, c_got.at[k][s].us);
+    }
+    c_got.state = 2;
+end:
+    if(c_got.state == 2) thd_sleep(20);
+    probing = 0; free(all); printf("MEAS cache state %d, without one triangle %d pixels, errors below the limit %d\n", c_got.state, c_got.seen, c_got.part_err);
+}
 static int m_say(int id, int x, int y, uint16_t color, uint16_t *buf, int stride) {        /* a line of measure_data.h in the language of the console; returns its width */
     int k = 2 * id + !ja_on();
     for(int j = 0; j < M_PIC_H; j++) for(int i = 0; i < M_PIC[k].w; i++) if(M_BITS[M_PIC[k].at + j * ((M_PIC[k].w + 7) >> 3) + (i >> 3)] >> (7 - (i & 7)) & 1) buf[(y + j) * stride + x + i] = color;
@@ -819,6 +888,7 @@ static __attribute__((noinline)) void m_bits(int v, int n) {
         if(++m_nbit == 31) { if(m_len < (int)sizeof(m_code) - 12) m_put((int)m_acc, 6); m_acc = 0; m_nbit = 0; }
     }
 }
+static int m_len2(int v) { int n = 0; while(v > 0) { v >>= 1; n++; } return n; }             /* 0, 1, 2 for 2..3, 3 for 4..7 .. */
 static int m_float(int v) { int e = 0; while(v > 63) { v >>= 1; e++; } return e << 6 | v; }      /* 10 bits */
 static __attribute__((noinline)) int m_rate(int err, int n) {                     /* errors per picture: 0 none, 1 = 1 in 90 pictures, 3 more = twice as many; 5 bits */
     int c = 1;
@@ -850,13 +920,15 @@ static __attribute__((noinline)) void m_collect(void) {
     for(int i = 0; i < M_LEGS; i++) { m_bits(m_leg[i].load / 10, 12); m_bits(m_leg[i].kb / 16, 11); m_bits(m_leg[i].longest / 10, 8); }
     for(int i = 0; i < M_SPOTS; i++) {
         int c = m_got[i].n ? m_got[i].n : 1, a = (int)m_got[i].cpu / c, g = (int)m_got[i].gpu / c;
-        m_bits((a + 12) / 25, 10); m_bits((m_got[i].cpumax - a + 75) / 150, 6); m_bits((g + 12) / 25, 10); m_bits((m_got[i].gpumax - g + 75) / 150, 6); m_bits(m_got[i].n ? 1 + m_got[i].late : 0, 7); m_bits(m_rate(m_got[i].err, c), 5);
+        m_bits((a + 12) / 25, 10); m_bits((m_got[i].cpumax - a + 75) / 150, 6); m_bits((g + 12) / 25, 10); m_bits((m_got[i].gpumax - g + 75) / 150, 6); m_bits(m_got[i].n ? 1 + m_got[i].late : 0, 7); m_bits(m_got[i].err > 0, 1);
     }
     for(int i = 0; i < DISC_ROWS; i++) {
         uint32_t u = disc_row[i].us / 100; int e = 0;   /* 1/10 ms: 0, 1, 2, 4, 8 .. */
         while(u) { e++; u >>= 1; }
         m_bits(disc_row[i].n, 4); m_bits(disc_row[i].err, 3); m_bits(disc_row[i].sector, 20); m_bits(disc_row[i].cnt, 8); m_bits(e, 5);
     }
+    m_bits(c_got.state, 2); m_bits(m_len2(c_got.seen), 4); m_bits(c_got.part_err > 0, 1);
+    for(int k = 0; k < C_KINDS; k++) for(int s = 0; s < C_SIZES; s++) { m_bits(m_len2(c_got.at[k][s].wrong), 4); m_bits(c_got.at[k][s].err > 0, 1); if(s != 2) m_bits((c_got.at[k][s].us + 50) / 100, 8); }
     for(int i = 0; i < __builtin_popcount(M_TESTED); i++) {
         m_bits(t_at[i], 3);
         for(int v = 0; v < T_COUNT; v++) {
@@ -1193,6 +1265,7 @@ static int m_next(int *city, int *stage) {
     m_now++; m_step = 0; m_spot = -1; diag_test = 1;
     if(m_state == 1 && (m_now >= M_LEGS || (m_now && now_us() - m_t0 > M_LAST * 1000000ull))) m_state = 3;
     if(m_state > 1) {
+        if(m_state == 3 && !has_opt('x')) { crash_watchdog(60); cache_test(); crash_watchdog(60); }
         diag_test = bench = meas = 0; m_secs = (int)((now_us() - m_t0) / 1000000);
         for(int i = 0; i < M_SPOTS; i++) if(m_got[i].n) printf("MEAS spot %d cpu %d max %d gpu %d max %d late %d of %d\n", i, (int)(m_got[i].cpu / m_got[i].n), m_got[i].cpumax, (int)(m_got[i].gpu / m_got[i].n), m_got[i].gpumax, m_got[i].late, m_got[i].n);
         for(int i = 0; i < M_TRIES; i++) for(int v = 0; v < T_COUNT; v++) { const try_t *t = &t_got[i][v]; if(t->n) printf("MEAS try %d place %d way %d: %d pictures gpu %d errors %d %d %d %d %d %d false %d\n", i, t_at[i], v, t->n, t->gpu / t->n, t->err[0], t->err[1], t->err[2], t->err[3], t->err[4], t->err[5], t->gone); }
