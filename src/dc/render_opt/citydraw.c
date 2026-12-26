@@ -1566,11 +1566,13 @@ CD_NEAR void cd_draw_city(int list, int cap) {
 
 /* The area is a parameter of its own (32 bytes, word 0 = type 1, words 4 to 7 = first column, first row, last column, last row, in tiles of 32 pixels, all four belong to it) and holds until the next one; bits 17, 16 of
  * a header say whether it counts (2 = inside), and only together with bit 23.  All other headers of the game have 0 there.  A header follows every area, also when the mesh is the same: nobody has to know whether the chip needs it */
-void cd_draw_boxed(const void *chunk, const ctpk_dir_t *d, const ctpk2_mesh_t *m, const int8_t box[4], int cap) {
+void cd_draw_boxed(const void *chunk, const ctpk_dir_t *d, const ctpk2_mesh_t *m, int at, int nv, const int8_t box[4], int cap) {
     static const float same[3][3] = { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } };
     const ctpk2_chunk_t *c = chunk;
     const float k = 1.0f / d->scale, e[3] = { (eye[0] - d->origin[0]) * k, (eye[1] - d->origin[1]) * k, (eye[2] - d->origin[2]) * k };
-    const job_t j = { (const ctpk2_cluster_t *)((const uint8_t *)c + c->cluster_offset), (const ctpk2_vertex_t *)((const uint8_t *)c + c->vertex_offset), e, d->scale, 1, cap };
+    ctpk2_cluster_t one = { { m->center[0], m->center[1], m->center[2] }, m->radius, { 0, 0, 0 }, 255, 0, nv };      /* seen from both sides */
+    ctpk2_mesh_t part = *m; part.first_vertex += at; part.first_cluster = 0; part.cluster_count = 1;
+    const job_t j = { &one, (const ctpk2_vertex_t *)((const uint8_t *)c + c->vertex_offset), e, d->scale, 1, cap };
     if(cd_stat.sent + 2 > cap && over(2, cap)) { cd_stat.dropped++; return; }
     cd_matrix(same, d->origin, d->scale);
     uint32_t *h = (uint32_t *)pvr_dr_target(cd_dr);
@@ -1578,6 +1580,6 @@ void cd_draw_boxed(const void *chunk, const ctpk_dir_t *d, const ctpk2_mesh_t *m
     pvr_dr_commit(h);
     cd_stat.sent++;
     boxed = 2u << 16; last_hdr[0] = 0;
-    mesh_careful(&j, m, 0, NULL);
+    mesh_careful(&j, &part, 0, NULL);
     boxed = 0; last_hdr[0] = 0;
 }

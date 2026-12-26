@@ -20,19 +20,26 @@
 #ifndef CORE_CLIP
 #define CORE_CLIP 1                     /* large cut-outs are drawn only in the tiles where they can be seen (user tile clip, cores_clipped()).  -DCORE_CLIP=0: as before; the picture must be the same */
 #endif
+#ifndef CLIP_CARD
 #define CLIP_CARD 50.0f                 /* pixels: radius of a cut-out that is worth it */
+#endif
+#ifndef CLIP_FACE
 #define CLIP_FACE 5000.0f               /* smallest solid face of the ground that hides cut-outs */
+#endif
 #ifndef CLIP_MIN
 #define CLIP_MIN  0.008f                /* and its solid angle */
 #endif
+#ifndef CLIP_MOST
 #define CLIP_MOST 64                    /* faces and middles looked at in a picture */
+#endif
 #define CLIP_CARDS 256
+#define CLIP_STRIPS 600
 int cores_clip = CORE_CLIP;
 typedef struct { float at[3], r; uint16_t core, full, ring, nv; uint8_t shown, state, pad[6]; } leaf_t;          /* ring 0: has no middle (the middle itself may be mesh 0); state 0 hidden, 1 whole, 2 middle and ring, 3 and 4: the same, but the whole card or the ring is drawn by cores_clipped(), if anything of it can be seen */
 typedef struct { float n[3], d, mid[3], area, v[4][3]; uint16_t mesh, nv; } face_t;     /* solid face of the ground, in the world: triangle, or four corners in one plane */
 static struct { void *data; leaf_t *l; int n, ring; uint32_t pattern; face_t *f; int nf; } cores[CORE_CHUNKS];
-typedef struct { ctpk2_mesh_t *m; const ctpk2_chunk_t *c; const ctpk_dir_t *d; int8_t box[2][4]; int n; } clip_t;
-static clip_t clip[CLIP_CARDS]; static int nclip;
+typedef struct { const ctpk2_mesh_t *m; const ctpk2_chunk_t *c; const ctpk_dir_t *d; int8_t box[2][4]; uint8_t n, nv; uint16_t at; } clip_t;     /* strip of nv vertices, the at-th vertex of the mesh is its first */
+static clip_t clip[CLIP_STRIPS]; static int nclip;
 static struct { float p[7][3]; int n; } wall[CLIP_MOST]; static int nwall;       /* solid faces before the camera: x to the right, y up, z ahead */
 typedef struct { float n[3], d, side[7][3], much; int sides; } shade_t;
 static shade_t shade[CORE_MOST];
@@ -278,29 +285,24 @@ static void clip_rows(float (*p)[3], int n, float zk, int8_t *left, int8_t *righ
     }
 }
 
-/* the tiles where one of the strips of a cut-out can be seen: one box, or two when that saves enough.  Returns their number */
-static int clip_boxes(const ctpk2_chunk_t *c, const ctpk_dir_t *d, const ctpk2_mesh_t *m, int nv, const float eye[3], const float fwd[3], const float rgt[3], const float upv[3], int8_t box[2][4]) {
-    const ctpk2_vertex_t *v = (const ctpk2_vertex_t *)((const uint8_t *)c + c->vertex_offset) + m->first_vertex, *end = v + nv;
-    const float zk = (1.0f + m->z_bias * 0.0004f) * 1.0005f, o[3] = { d->origin[0] - eye[0], d->origin[1] - eye[1], d->origin[2] - eye[2] };
+/* the tiles where one strip of a cut-out can be seen: one box, or two when that saves enough.  Returns their number */
+static int clip_boxes(const ctpk2_vertex_t *v, int n, float zk, const ctpk_dir_t *d, const float eye[3], const float fwd[3], const float rgt[3], const float upv[3], int8_t box[2][4]) {
+    const float o[3] = { d->origin[0] - eye[0], d->origin[1] - eye[1], d->origin[2] - eye[2] };
     int8_t left[15], right[15];
     memset(left, 99, sizeof(left)); memset(right, -1, sizeof(right));
-    while(v < end) {
-        float w[2][3], p[24][3], a[3] = { 0, 0, 0 }, r[3], t; int n = 1, k = 0, even;
-        while(v + n - 1 < end && v[n - 1].cmd != 0xF000) n++;
 #define CLIP_AT(o_, q) { const float w_[3] = { o[0] + (q)->x * d->scale, o[1] + (q)->y * d->scale, o[2] + (q)->z * d->scale }; clip_look(o_, w_, fwd, rgt, upv); }
-        if(n <= 16) {
-            for(int j = 0; j < n; j++) CLIP_AT(p[j], &v[j < (n + 1) / 2 ? 2 * j : 2 * (n - 1 - j) + 1]);        /* round the strip: up on one side, down on the other */
-            for(int j = 0, i = n - 1; j < n; i = j++) { a[0] += (p[i][1] - p[j][1]) * (p[i][2] + p[j][2]); a[1] += (p[i][2] - p[j][2]) * (p[i][0] + p[j][0]); a[2] += (p[i][0] - p[j][0]) * (p[i][1] + p[j][1]); }
-            even = unit3(a);
-            t = dot3(a, p[0]);
-            for(int j = 1; j < n && even; j++) even = fabsf(dot3(a, p[j]) - t) < 0.2f;
-            if(even) { clip_rows(p, n, zk, left, right); v += n; continue; }
-        }
-        for(int j = 0; j < n; j++) {                    /* a wall with folds: triangle by triangle */
-            CLIP_AT(r, &v[j]);
-            if(k >= 2) { memcpy(p[0], w[0], 12); memcpy(p[1], w[1], 12); memcpy(p[2], r, 12); clip_rows(p, 3, zk, left, right); memcpy(w[0], w[1], 12); memcpy(w[1], r, 12); } else memcpy(w[k++], r, 12);
-        }
-        v += n;
+    float w[2][3], p[24][3], c[3] = { 0, 0, 0 }, r[3], t; int even = n <= 16, k = 0;
+    if(even) {
+        for(int j = 0; j < n; j++) CLIP_AT(p[j], &v[j < (n + 1) / 2 ? 2 * j : 2 * (n - 1 - j) + 1]);        /* round the strip: up on one side, down on the other */
+        for(int j = 0, i = n - 1; j < n; i = j++) { c[0] += (p[i][1] - p[j][1]) * (p[i][2] + p[j][2]); c[1] += (p[i][2] - p[j][2]) * (p[i][0] + p[j][0]); c[2] += (p[i][0] - p[j][0]) * (p[i][1] + p[j][1]); }
+        even = unit3(c);
+        t = dot3(c, p[0]);
+        for(int j = 1; j < n && even; j++) even = fabsf(dot3(c, p[j]) - t) < 0.2f;
+    }
+    if(even) clip_rows(p, n, zk, left, right);
+    else for(int j = 0; j < n; j++) {                   /* a wall with folds: triangle by triangle */
+        CLIP_AT(r, &v[j]);
+        if(k >= 2) { memcpy(p[0], w[0], 12); memcpy(p[1], w[1], 12); memcpy(p[2], r, 12); clip_rows(p, 3, zk, left, right); memcpy(w[0], w[1], 12); memcpy(w[1], r, 12); } else memcpy(w[k++], r, 12);
     }
     int8_t up[15][2], a = 99, b = -1; int y0 = 0, y1 = 14, cut = -1;
     while(y0 < 15 && right[y0] < 0) y0++;
@@ -350,7 +352,7 @@ static void clip_hide(const float eye[3], const float fwd[3], const float rgt[3]
 
 /* in the cut-out list, after the rest of the stage: the large cards, each only in its tiles.  A tile is given the triangles of a card or not, inside of a tile nothing is cut: every pixel stays as it was */
 void cores_clipped(int cap) {
-    for(int i = 0; i < nclip; i++) { const clip_t *k = &clip[i]; for(int j = 0; j < k->n; j++) cd_draw_boxed(k->c, k->d, k->m, k->box[j], cap); }
+    for(int i = 0; i < nclip; i++) { const clip_t *k = &clip[i]; for(int j = 0; j < k->n; j++) cd_draw_boxed(k->c, k->d, k->m, k->at, k->nv, k->box[j], cap); }
 }
 
 static int core_hidden(const leaf_t *l, const float w[3], const ctpk2_chunk_t *c, const ctpk_dir_t *d, const float eye[3]) {
@@ -424,9 +426,16 @@ void cores_frame(const float eye[3], const float fwd[3], const float rgt[3], con
     if(!nb) return;
     clip_hide(eye, fwd, rgt, upv, dir, n, chunk);
     for(int j = 0; j < nb; j++) {
-        leaf_t *l = big[j].l; const int i = big[j].i, s = big[j].s; ctpk2_chunk_t *c = cores[i].data; ctpk2_mesh_t *m = (ctpk2_mesh_t *)(c + 1), *f = &m[s == 2 ? l->ring : l->full]; clip_t *k = &clip[nclip];
-        k->n = clip_boxes(c, &dir[i], f, s == 2 ? mesh_verts(c, f) : l->nv, eye, fwd, rgt, upv, k->box);
-        if(k->n > 0) { k->m = f; k->c = c; k->d = &dir[i]; nclip++; }
-        core_mark(l, m, k->n || s == 2 ? s + 2 : 0);      /* the middle stays also when nothing is seen of the ring: hide[][] may rely on it */
+        leaf_t *l = big[j].l; const int i = big[j].i, s = big[j].s; const ctpk2_chunk_t *c = cores[i].data; ctpk2_mesh_t *m = (ctpk2_mesh_t *)(c + 1); const ctpk2_mesh_t *f = &m[s == 2 ? l->ring : l->full];
+        const ctpk2_vertex_t *first = (const ctpk2_vertex_t *)((const uint8_t *)c + c->vertex_offset) + f->first_vertex, *v = first, *end = v + (s == 2 ? mesh_verts(c, f) : l->nv); const float zk = (1.0f + f->z_bias * 0.0004f) * 1.0005f; const int was = nclip;
+        while(v < end) {
+            int n = 1; while(v + n < end && v[n - 1].cmd != 0xF000) n++;
+            if(nclip == CLIP_STRIPS || n > 255) { nclip = -1; break; }
+            clip_t *k = &clip[nclip]; k->n = clip_boxes(v, n, zk, &dir[i], eye, fwd, rgt, upv, k->box);
+            if(k->n) { k->m = f; k->c = c; k->d = &dir[i]; k->at = v - first; k->nv = n; nclip++; }
+            v += n;
+        }
+        if(nclip < 0) { nclip = was; core_mark(l, m, s); continue; }      /* no room: the usual way */
+        core_mark(l, m, nclip > was || s == 2 ? s + 2 : 0);      /* the middle stays also when nothing is seen of the ring: hide[][] may rely on it */
     }
 }
