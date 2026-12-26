@@ -9,6 +9,8 @@
 #include <dc/vmufs.h>
 #include "fakevmu.h"
 #include "progress.h"
+#include "options.h"
+#include "ui.h"
 void *thd_create(bool d, void *(*f)(void *), void *a) { pthread_t t; (void)d; if(pthread_create(&t, NULL, f, a)) return NULL; pthread_detach(t); return (void *)1; }
 void thd_sleep(int ms) { usleep((unsigned)ms * 20); }
 static int bad, tests; static const char *what = "";
@@ -205,6 +207,48 @@ static void late_card(void) {
         what = "no answer at the first look"; C[0] = own; C[0].rderr = 1; boot(); CHECK(prog_state() == PROG_IO, "state %d", prog_state()); CHECK(prog_notice() != NULL, "no word about it"); if(n) earn(3000); run(50); idle(); C[0].rderr = 0; run(1400); idle(); settle();
         CHECK(prog_state() == PROG_OK && !prog_dirty() && has(&C[0], 777) && (!n || has(&C[0], 3000)), "state %d", prog_state()); CHECK(prog_opt()->vol_music == 3, "settings"); }
 }
+int prog_saving(void) __attribute__((weak)); int prog_saving(void) { return 1; }      /* sources from before it */
+/* ---- settings when the card comes late (docs/OPTIONS.md 5): what the player changed since the start stays, everything else comes from the card. The real screens (options.c) press the buttons */
+static uint32_t pushed(options_t *o, uint32_t p) { run(1); return (uint32_t)opt_step(o, p); }
+static void late_settings(void) {
+    card_t own; SaveData d; cards(0); boot(); *prog_opt() = (SaveOpt){ .time_setting = 7, .time_difficulty = 6, .traffic_difficulty = 5, .bgm = { 1, 2, 0 }, .vol_music = 3, .vol_se = 2, .vol_voice = 5, .pad_layout = 1, .vibration = 0, .locks = 1, .spare = { 9, 0, 0, 0 } };
+    prog_touch(); earn(777); settle(); prog_stop(); own = C[0]; const SaveOpt card = (newest(&own, &d), d.opt);
+    for(int rec = 0; rec < 2; rec++) for(int how = 0; how < 5; how++) {
+        static char w[120]; static const char *const H[5] = { "before the card came", "and the card never answered at first", "two times", "and back to the value of the start", "while the card is read at the start" }; what = w; snprintf(w, sizeof w, "a setting changed %s%s", H[how], rec ? ", and a record" : "");
+        C[0] = own; if(how == 1) C[0].rderr = 1; else if(how != 4) C[0].plug = 0; if(how == 4) { prog_stop(); delay_us = 2000; prog_start(); } else boot();
+        SaveOpt none = *prog_opt(), *o = prog_opt(); o->vol_se = 1; prog_touch(); if(how == 2) { o->time_setting = 1; prog_touch(); } if(how == 3) { o->vol_se = none.vol_se; prog_touch(); }
+        SaveOpt want = card; want.vol_se = how == 3 ? none.vol_se : 1; if(how == 2) want.time_setting = 1; if(rec) earn(3000);
+        run(50); C[0].rderr = 0; C[0].plug = 1; run(1400); idle(); settle(); delay_us = 0; newest(&C[0], &d);
+        CHECK(!memcmp(prog_opt(), &want, sizeof want), "in the game: effects %d (wanted %d), music %d of the card %d, time %d", o->vol_se, want.vol_se, o->vol_music, card.vol_music, o->time_setting); CHECK(!memcmp(&d.opt, &want, sizeof want) && !prog_dirty(), "on the card: effects %d", d.opt.vol_se);
+        CHECK(has(&C[0], 777) && (!rec || has(&C[0], 3000)), "a record is missing");
+    }
+    what = "the card is taken out, a setting changed, the card comes back"; C[0] = own; boot(); C[0].plug = 0; run(5); prog_opt()->vol_se = 1; prog_touch(); run(100); C[0].plug = 1; run(200); settle(); newest(&C[0], &d); CHECK(d.opt.vol_se == 1 && d.opt.vol_music == 3 && prog_opt()->vol_se == 1, "effects %d music %d", d.opt.vol_se, d.opt.vol_music);
+    what = "changed, then loaded by hand"; C[0] = own; C[0].plug = 0; boot(); prog_hold(1); prog_opt()->vol_se = 1; prog_touch(); C[0].plug = 1; run(5); prog_load(0); run(5); idle(); prog_hold(0); run(100); idle(); CHECK(!memcmp(prog_opt(), &card, sizeof card), "LOAD must take everything from the card");
+    for(int leave = 0; leave < 3; leave++) {                      /* the card comes while OPTIONS is open and the player has turned a dial he has not confirmed yet */
+        static const char *const L[3] = { "left with EXIT", "left with B", "SOUND confirmed before, left with EXIT" }; static char w[120]; what = w; snprintf(w, sizeof w, "the card comes while OPTIONS is open, %s", L[leave]);
+        static options_t o; C[0] = own; C[0].plug = 0; boot(); const uint8_t t0 = prog_opt()->time_setting; opt_init(&o, OPT_OPTIONS); SaveOpt want = card;
+        if(leave == 2) { for(int i = 0; i < 5; i++) pushed(&o, UI_BTN_DOWN); pushed(&o, UI_BTN_A); CHECK(o.screen == OPT_SOUND, "screen %d", o.screen); for(int i = 0; i < 4; i++) pushed(&o, UI_BTN_DOWN); pushed(&o, UI_BTN_LEFT); want.vol_se = prog_opt()->vol_se; pushed(&o, UI_BTN_DOWN); pushed(&o, UI_BTN_DOWN); pushed(&o, UI_BTN_A); CHECK(o.screen == OPT_OPTIONS, "screen %d", o.screen); for(int i = 0; i < 5; i++) pushed(&o, UI_BTN_UP); }
+        pushed(&o, UI_BTN_RIGHT); const uint8_t mine = prog_opt()->time_setting; CHECK(mine != t0 && o.cursor == 0, "no dial"); C[0].plug = 1; run(1); for(int i = 0; i < 400; i++) pushed(&o, 0); idle(); settle(); pushed(&o, 0);
+        CHECK(prog_state() == PROG_OK && prog_opt()->time_setting == mine, "the dial jumped to %d under the player's hand", prog_opt()->time_setting); newest(&C[0], &d); CHECK(d.opt.time_setting == card.time_setting, "written before it was confirmed");
+        if(leave == 1) CHECK(pushed(&o, UI_BTN_B) == OPT_EV_EXIT, "B"); else { pushed(&o, UI_BTN_UP); CHECK(pushed(&o, UI_BTN_A) == OPT_EV_EXIT, "EXIT"); want.time_setting = mine; }
+        run(100); idle(); settle(); newest(&C[0], &d); CHECK(!memcmp(prog_opt(), &want, sizeof want), "in the game: time %d (wanted %d) effects %d (%d) music %d (%d)", prog_opt()->time_setting, want.time_setting, prog_opt()->vol_se, want.vol_se, prog_opt()->vol_music, want.vol_music); CHECK(!memcmp(&d.opt, &want, sizeof want), "on the card: time %d effects %d", d.opt.time_setting, d.opt.vol_se);
+    }
+    prog_stop();
+}
+/* a record nobody can write must be said each time, not only the first */
+static void told(void) {
+    static const char *const W[5] = { "no card", "a damaged save", "a newer version", "an empty card that is full", "another card in its place" };
+    for(int k = 0; k < 5; k++) {
+        static char w[80]; what = w; snprintf(w, sizeof w, "a second record with %s", W[k]); cards(2); if(k == 0) C[0].plug = 0; if(k == 1) for(int i = 0; i < 2; i++) memset(C[0].d[i] + 680, 0x5a, 64); if(k == 2) C[0].d[0][644] = C[0].d[1][644] = 9; if(k == 3) { fresh(0); C[0].freeb = 3; }
+        boot(); if(k == 4) swap(); for(int n = 0; n < 2; n++) { for(int i = 0; i < 400; i++) { prog_notice(); run(1); } idle(); CHECK(!prog_notice(), "it stays for ever: %s", prog_notice()); earn(3000 + n); run(200); idle(); const char *t = prog_notice(); CHECK(t != NULL, "record %d: not written, and no word about it (state %d)", n + 1, prog_state()); }
+    }
+    prog_stop();
+}
+/* the line about the write is there from the step in which the write is asked for until it is over */
+static void said(void) {
+    for(int hand = 0; hand < 2; hand++) { what = hand ? "saved by hand: the line" : "saved by itself: the line"; cards(1); boot(); delay_us = 3000; int without = 0, seen_ = 0; earn(3000); if(hand) { prog_hold(1); prog_save(0, 0); CHECK(prog_saving(), "asked for, and no line"); } prog_step(); CHECK(prog_busy() == 2, "not begun");
+        while(prog_busy() == 2) { const char *t = prog_notice(); without += !t || strncmp(t, "Saving", 6) || !prog_saving(); seen_++; run(1); } CHECK(!without && seen_ > 5, "%d of %d steps", without, seen_); delay_us = 0; prog_hold(0); run(200); idle(); CHECK(!prog_saving(), "it stays"); }
+}
 /* what the game already knows must not be added again when the card is found later */
 static int times(const SaveData *d, int cents) { int n = 0; for(int i = 0; i < SAVE_PLACES; i++) n += d->arcade[0][SAVE_NORMAL][i].cabbie != SAVE_EMPTY && d->arcade[0][SAVE_NORMAL][i].value == cents; return n; }
 static void twice(void) {
@@ -256,6 +300,6 @@ int main(void) {
       prog_opt()->locks = 1; prog_touch(); settle(); SaveData x = *prog_data(); CHECK(prog_open_stages() == 0x3fffff && prog_dest_map() && !prog_free_rides(), "original rules with 1-A to 1-L cleared: %x", (unsigned)prog_open_stages());
       boot(); CHECK(prog_opt()->locks == 1 && !memcmp(prog_data()->arcade, x.arcade, sizeof x.arcade) && !memcmp(prog_data()->crazy, x.crazy, sizeof x.crazy), "not the same after a new start");
       prog_opt()->locks = 0; prog_touch(); settle(); boot(); CHECK(prog_open_stages() == 0x1ffffff && prog_level() == 1 && !memcmp(prog_data()->arcade, x.arcade, sizeof x.arcade) && !memcmp(prog_data()->crazy, x.crazy, sizeof x.crazy), "records after switching back"); }
-    late_card(); twice(); bad_writes(); form(); moments(); prog_stop();
+    late_card(); late_settings(); told(); said(); twice(); bad_writes(); form(); moments(); prog_stop();
     printf("%s, %d of %d\n", bad ? "NOT OK" : "OK", bad, tests); return bad != 0;
 }

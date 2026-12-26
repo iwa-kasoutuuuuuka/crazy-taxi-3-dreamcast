@@ -77,3 +77,15 @@ void host_stage_load(int s); void host_stage_step(const CxGame *g, const CxOut *
 #endif
 #endif
 #endif
+/* The header for a texture as KallistiOS makes it (pvr_poly_cxt_txr, pvr_poly_compile): without it the line of viewer.c (note_draw: LOADING, the card is being written) is in no picture */
+#undef pvr_poly_cxt_txr
+#undef pvr_poly_compile
+#undef PVR_TXRFMT_RGB565
+#undef PVR_TXRFMT_NONTWIDDLED
+#define PVR_TXRFMT_RGB565 (1u << 27)
+#define PVR_TXRFMT_NONTWIDDLED (1u << 26)
+static __attribute__((unused)) uint32_t host_txr[4];
+#define pvr_poly_cxt_txr(c, list, fmt, tw, th, ptr, filter) ((c)->tex = 0, host_txr[0] = 0x80840008u | (uint32_t)(list) << 24, host_txr[1] = 0x82000000u, \
+    host_txr[2] = ((list) ? 0x94100000u | 3u << 6 : 0x20080000u | 1u << 6) | 2u << 22 | 4u << 8 | (uint32_t)(filter) << 12 | (uint32_t)(__builtin_ctz(tw) - 3) << 3 | (uint32_t)(__builtin_ctz(th) - 3), \
+    host_txr[3] = (uint32_t)(fmt) | ((uint32_t)(uintptr_t)(ptr) & 0x7fffff) >> 3)
+#define pvr_poly_compile(h, c) (memset(h, 0, 32), memcpy(h, host_txr, 16), (void)(c))

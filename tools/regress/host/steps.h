@@ -106,7 +106,7 @@ void __wrap_pause_init(pause_t *p, int a, int b, int c) { __real_pause_init(p, a
 
 /* ---- the way to the end without driving there (clear=, earn=), and what the menus let one reach */
 #include "progress.h"
-int host_clear = -1, host_earn = -1;
+int host_clear = -1, host_earn = -1, host_timeup = -1;
 void __real_cx_step2(CxGame *, const GameIn *, const CxCar *, GameOut *, CxOut *); void __real_game_step(Game *, const GameIn *, GameOut *);
 void __wrap_cx_step2(CxGame *g, const GameIn *in, const CxCar *c, GameOut *o, CxOut *x) {
 #ifdef AGAIN
@@ -117,6 +117,7 @@ void __wrap_cx_step2(CxGame *g, const GameIn *in, const CxCar *c, GameOut *o, Cx
 }
 void __wrap_game_step(Game *g, const GameIn *in, GameOut *o) {
     extern int host_left; if(host_left >= 0) { g->time = host_left * 60; host_left = -1; }
+    if(host_timeup >= 0 && g->phase == 1) { g->total = host_timeup; host_timeup = -1; g->time = 1; g->time_add = 0; g->clock_mode = 1; }
     __real_game_step(g, in, o); bot_city(g, in, o);
     if(host_earn >= 0 && g->phase == 1) { g->total = host_earn; host_earn = -1; g->result = 1; o->total = g->total; o->rank = game_rank(g->total); o->phase = GP_RESULT; }
 }

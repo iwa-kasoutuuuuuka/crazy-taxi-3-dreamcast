@@ -27,7 +27,7 @@ int host_printf(const char *f, ...) {
 }
 
 /* ---------------------------------------------------------------- the player */
-static int map_go(int to, uint32_t *b), bot_set(const char *); static void say_state(const char *s); extern int host_clear, host_earn, host_see;
+static int map_go(int to, uint32_t *b), bot_set(const char *); static void say_state(const char *s); extern int host_clear, host_earn, host_timeup, host_see;
 static cont_state_t pad[4];
 #ifdef AGAIN
 static void ag_arm(const char *, int, const char *), ag_open(void); static int row_go(int, uint32_t *); static int ag_on, ag_armed, ag_step, ag_steps;
@@ -41,7 +41,7 @@ static uint32_t btn(const char *s) {
 }
 static void set(const char *s) {
     if(!strncmp(s, "seed=", 5)) { rs = (uint32_t)kv(s) * 2654435761u | 1; set_machine(s); } else if(!strncmp(s, "timeout=", 8)) tmo = kv(s);
-    else if(!strncmp(s, "demo=", 5)) host_demo = (int)kv(s); else if(!strncmp(s, "poke=", 5)) host_poke = (int)kv(s); else if(!strncmp(s, "time=", 5)) host_time = (int)kv(s); else if(!strncmp(s, "unlock=", 7)) host_unlock = 1; else if(!strncmp(s, "clear=", 6)) host_clear = (int)kv(s); else if(!strncmp(s, "earn=", 5)) host_earn = (int)kv(s); else if(!strncmp(s, "see=", 4)) host_see = (int)kv(s); else if(!strncmp(s, "left=", 5)) host_left = (int)kv(s);
+    else if(!strncmp(s, "demo=", 5)) host_demo = (int)kv(s); else if(!strncmp(s, "poke=", 5)) host_poke = (int)kv(s); else if(!strncmp(s, "time=", 5)) host_time = (int)kv(s); else if(!strncmp(s, "unlock=", 7)) host_unlock = 1; else if(!strncmp(s, "clear=", 6)) host_clear = (int)kv(s); else if(!strncmp(s, "earn=", 5)) host_earn = (int)kv(s); else if(!strncmp(s, "timeup=", 7)) host_timeup = (int)kv(s); else if(!strncmp(s, "see=", 4)) host_see = (int)kv(s); else if(!strncmp(s, "left=", 5)) host_left = (int)kv(s);
     else if(bot_set(s)) ;
     else if(!set_machine(s)) { printf("SCRIPT line %d: %s?\n", pc + 1, s); finish(5); }
 }

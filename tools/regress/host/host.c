@@ -9,7 +9,8 @@
  *     steps=N      stop after N steps      writes OUT/steps.txt (car, traffic) and OUT/events.txt (sounds, display, game), a line per game step: tools/regress/fps.py compares two of them
  * built with -DSOAK (tools/soak/build_host.sh) also: failread= shortread= failopen= failnth= failfile=NAME:N slow= missing= failmem= failmemnth= failvram= pads=N (0 = the controller is pulled out) idlepad= lid= lidread=N:S deaf=1 stall=N card0=... (docs/SOAK.md)
  *   cardN=plug unplug pull freeN rderr ok wrerrN garble empty swap verN   memory card N; swap = another card in its place, ver = number of the format     cardfile=FILE   card 0 from that file, and back at the end
- *   clear=VALUE  the Crazy X stage counts as cleared with that record (steps, cm or points)     earn=CENTS  the round in the city ends with that sum     (the results are the game's own, src/ knows nothing of it: ld --wrap)
+ *   clear=VALUE  the Crazy X stage counts as cleared with that record (steps, cm or points)     earn=CENTS  the round in the city ends with that sum     timeup=CENTS  the clock runs out in the next step, with that sum: TIME UP and all that follows     (the results are the game's own, src/ knows nothing of it: ld --wrap)
+ *   carddelay=US every call for the memory card takes that long     cardlog=1  a line for every write (HOST card), and one for every save with the pictures that did not say so
  * One thread runs at a time and time is a counter, so a run repeats exactly. Writes OUT/trace.txt (a line per frame), OUT/stat.txt, OUT/NAME.ppm. */
 #include "kos.h"
 #undef printf
@@ -257,7 +258,25 @@ static void memory_file(void) {
     for(int i = 0; i < nlow; i++) if(low[i].used) fprintf(f, "blk %u %u %lx\n", low[i].at, low[i].n, (long)low[i].who); else fprintf(f, "hole %u %u\n", low[i].at, low[i].n);
     fclose(f);
 }
+static int card_log;
+/* cardlog=1: is the warning on the screen in every picture that ends while the card is written? The line of viewer.c (note_draw) is found in what the chip got, the one of options.c by its question for the words */
+#include "options.h"
+static int words_asked;
+const char *__real_prog_notice(void) __attribute__((weak)); const char *__wrap_prog_notice(void);
+const char *__wrap_prog_notice(void) { const char *s = __real_prog_notice(); if(s && !strncmp(s, "Saving", 6) && (ui_loaded(UI_SET_MENU) || opt_loaded())) words_asked = 1; return s; }
+static void wrote(int c, int whole) { fprintf(stdout, "HOST card %d %s at %.2f\n", c, whole ? "written" : "WRITTEN IN PART", clk); }
+static void words(void) {
+    static int on, n, without; static double from;
+    if(!card_log) return;
+    card_wrote = wrote; const int now = prog_busy() == 2; int say_ = words_asked; words_asked = 0;
+    static const float at[3] = { 32, 440, 1000 }; uint32_t tcw = 0, w;      /* the place, and the words themselves in the texture the chip reads */
+    static uint16_t want_[512 * 32]; static int made; int ja_note(const char *, uint16_t *, int); if(!made) { made = 1; if(!ja_note("SAVING. DO NOT REMOVE THE CARD OR TURN OFF", want_, 512)) printf("HOST no words for the saving in ja_data.h\n"); }
+    for(size_t i = 0; now && !say_ && i + 32 <= tn; i += 32) { memcpy(&w, ta + i, 4); if(w >> 29 == 4) memcpy(&tcw, ta + i + 12, 4); else if(!memcmp(ta + i + 4, at, 12)) say_ = tcw && !memcmp(vram + ((tcw & 0x1fffff) << 3), want_, sizeof want_); }
+    if(now) { if(!on) { on = 1; n = without = 0; from = clk; } n++; if(!say_) { without++; if(card_log > 1) fprintf(stdout, "HOST no words at %.2f\n", clk); } }
+    else if(on) { on = 0; fprintf(stdout, "HOST save %.2f to %.2f, %d pictures, %d without words\n", from, clk, n, without); }
+}
 void pvr_scene_finish(void) {
+    words();
     float p[3], r[3][3]; int t = tris[0] + tris[4] + tris[2]; static double last;
     if(!in_scene || in_list) check("scene closed wrongly");
     in_scene = 0; finished = 1; stored(); if(st_now[0] > ta_max) { ta_max = st_now[0]; ta_max_at = frame + 1; } if(st_now[0] > vbytes && !over++) check("vertex buffer overflow: %zu of %zu bytes", st_now[0], vbytes);
@@ -277,7 +296,7 @@ void pvr_scene_finish(void) {
 #endif
     } }
 #ifndef SOAK
-    else if(clk - last > .5) clk = (floor(clk / 50) + 1) * 50;
+    else if(clk - last > .5 && !card_log) clk = (floor(clk / 50) + 1) * 50;
 #endif
     if(jitter > 0) { static uint32_t q = 7; q = q * 1103515245u + 12345u; rest(jitter * (q >> 16 & 255) / 255); }
     last = clk;
@@ -323,6 +342,7 @@ static int set_machine(const char *s) {
     else if(!strncmp(s, "fps=", 4)) fps_n = kv(s); else if(!strncmp(s, "jitter=", 7)) jitter = kv(s) / 1000; else if(!strncmp(s, "steps=", 6)) step_max = (int)kv(s); else if(!strncmp(s, "rnd=", 4)) rnd_us = (int)(kv(s) * 1000); else if(!strncmp(s, "input=", 6)) in_read(s + 6); else if(!strncmp(s, "stepinput=", 10)) { in_read(s + 10); in_steps = 1; }
     else if(!strncmp(s, "stepshots=", 10)) { for(const char *q = s + 9; q && nsshots < 256; q = strchr(q + 1, ',')) sshots[nsshots++] = atoi(q + 1); }
     else if(!strncmp(s, "shots=", 6)) { for(const char *q = s + 5; q && nshots < 64; q = strchr(q + 1, ',')) shots[nshots++] = atoi(q + 1); }
+    else if(!strncmp(s, "cardlog=", 8)) card_log = (int)kv(s);
     else if(!strncmp(s, "carddelay=", 10)) delay_us = (int)kv(s);                 /* microseconds: the memory card takes time, as a real one does */
 #ifdef SOAK
     else if(!strncmp(s, "until=", 6)) clk_max = kv(s); else if(!strncmp(s, "slow=", 5)) slow_max = kv(s); else if(!strncmp(s, "failread=", 9)) fail_read = kv(s); else if(!strncmp(s, "failnth=", 8)) fail_nth = (int)kv(s);

@@ -28,7 +28,7 @@ other file of 6 blocks: written 0 good 1; read of A -3; next save OK: other file
 other file of 7 blocks: written 0 good 1; read of A -3; next save OK: other file good 1; two more OK OK: good 1
 other file of 8 blocks: written 0 good 1; read of A -3; next save OK: other file good 1; two more OK OK: good 1
 other file of 9 blocks: written 0 good 1; read of A -3; next save OK: other file good 1; two more OK OK: good 1
-swap at each of 201 reads: the newest save of the second card lost 25 times (reads 136..162); the check before the write is at read 134
-normal: OK, 106 block reads, 6 writes
-block that never reads: IO, 185 block reads, 6 writes
-after the power cut: OK, 201 block reads, 7 writes
+swap at each of 122 reads: the newest save of the second card lost 25 times (reads 72..98); the check before the write is at read 70
+normal: OK, 76 block reads, 6 writes
+block that never reads: IO, 95 block reads, 6 writes
+after the power cut: OK, 122 block reads, 7 writes
