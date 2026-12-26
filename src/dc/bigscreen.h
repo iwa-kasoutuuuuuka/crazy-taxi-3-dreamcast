@@ -15,8 +15,10 @@ int  bigscreen_more(int go);
 void bigscreen_close(void);                                 /* before the texture is given back */
 /* once per frame: steps = 1/60 s since the last call (0 = pause); decodes one picture at most */
 void bigscreen_frame(const float eye[3], const float fwd[3], int steps);
-/* between pvr_dr_finish() and pvr_scene_finish(): then no picture that is being rendered can start using half a texture */
+/* between pvr_dr_finish() and pvr_scene_finish(): then no picture that is being rendered can start using half a texture.  Never waits: a picture with a new table has to stay
+   while the graphics chip draws, then bigscreen_late() is 1 and it is called again before the next picture is begun, while nothing is drawn */
 void bigscreen_upload(void);
+int  bigscreen_late(void);
 extern void *(*bigscreen_room)(size_t n); extern void (*bigscreen_free)(void *p);       /* where the film lies, on 32 bytes. NULL = memalign, free */
 #define BIGSCREEN_BYTES 6144                                /* VRAM needed: table 256 * 8, indices 64 * 64 */
 int  bigscreen_source(int city);                            /* source_index of the texture in the pack (entry of the original .art), -1 = the city has none */

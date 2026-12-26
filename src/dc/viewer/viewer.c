@@ -2027,6 +2027,7 @@ static uint32_t round_seed(void) { return cx_now < 0 ? 0x3039 : ROUND_SEED_CX; }
 static ProgResult city_result; static int city_counted, city_total;      /* the record of this round is made: city_record() */
 static void start_game(int seg, float *cam) {
     city_counted = 0;
+    diag_break();
     tseed = round_seed() - 1;
     lamps_off = 0;                                      /* 0x22FA0 */
     pairsInit(tennis);                                  /* 0x24204, 0x248EA */
@@ -2115,7 +2116,10 @@ static void watch_pvr(void) { for(int c = ASIC_EVT_PVR_ISP_OUTOFMEM; c <= ASIC_E
 static void watch_pvr(void) { }
 #endif
 static uint32_t waited_us;                              /* the last wait_pvr() */
-static void wait_pvr(void) { if(diag_test) diag_test_disc(1); uint64_t t = timer_us_gettime64(); for(int i = 0; i < 50 && pvr_wait_ready() < 0; i++) pvr_late++; diag_waited(waited_us = (uint32_t)(timer_us_gettime64() - t)); if(diag_test) diag_test_disc(2); }    /* never start a scene on top of an unfinished one */
+#ifndef _arch_dreamcast
+#define pvr_check_ready() 0                             /* PC */
+#endif
+static void wait_pvr(void) { if(diag_test) diag_test_disc(1); uint64_t t = timer_us_gettime64(); while(bigscreen_late() && pvr_check_ready() < 0) { bigscreen_upload(); if(bigscreen_late()) thd_pass(); } for(int i = 0; i < 50 && pvr_wait_ready() < 0; i++) pvr_late++; diag_waited(waited_us = (uint32_t)(timer_us_gettime64() - t)); if(diag_test) diag_test_disc(2); }    /* never start a scene on top of an unfinished one */
 #ifndef _arch_dreamcast
 #define pvr_wait_render_done() ((void)0)                /* PC */
 #endif
@@ -3666,7 +3670,7 @@ load_failed:
                 }
                 if((k & RPY_ATEND) || (auto_menu && steps - rp_step0 > 900)) { if(menus) goto new_round; rpySeek(rp, rp->first, &c); rp_first = 1; rp_chosen = 0; printf("REPLAY again\n"); }
             }
-            if(film_now && attract && rp) { if(film_show()) goto new_round; last = timer_us_gettime64(); acc = 0; dt = 0; }
+            if(film_now && attract && rp) { if(film_show()) goto new_round; last = timer_us_gettime64(); acc = 0; dt = 0; diag_break(); }
             if(rp) { acc += dt * 60.0f; dt = 0; fov = rfov; memcpy(tgt, rtgt, sizeof(tgt)); }
             acc += dt * 60.0f;
             cont_state_t each[16];
@@ -3747,7 +3751,7 @@ load_failed:
             cd_view_angle(fov);
             for(int i = 0; i < 3; i++) fwd[i] = r[0][i] - eye[i];
             norm(fwd);
-            if(cut) { fill(1500.0f, 200); fill_view(roll, fov); ahead_scenes(); cd_view_angle(fov); last = timer_us_gettime64(); fresh = FRESH; }        /* another place: at most a second */
+            if(cut) { fill(1500.0f, 200); fill_view(roll, fov); ahead_scenes(); cd_view_angle(fov); last = timer_us_gettime64(); fresh = FRESH; diag_break(); }        /* another place: at most a second */
         }
         else if(mode == 2) {
             float v = (in.rtrig - in.ltrig) * (1200.0f / 255.0f) * dt;

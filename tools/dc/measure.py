@@ -5,7 +5,7 @@ measure.py report PHOTO|TEXT.txt|-  the QR code of the result page (a photo of t
                                     --table FILE: the measure_data.h of that version, when the source has moved on"""
 import sys, os, re, zlib
 HERE = os.path.dirname(os.path.abspath(__file__)); DATA = os.path.join(HERE, "..", "..", "src", "dc", "measure_data.h")
-VERSION = "7"                               # 1: one digit for all PVR errors together; 2: four for each of the six kinds; 3: bits, errors of every place, the tries; 4: the jump of the clock; 5: the two modules of the video memory, how full the buffers were; 6: late pictures counted one by one, false alarms of the tile lists, where errors came, pictures while playing; 7: the test of 0x0200 in place of the tries, pictures and fullest tile of every error. All can be read
+VERSION = "7"                               # 1: one digit for all PVR errors together; 2: four for each of the six kinds; 3: bits, errors of every place, the tries; 4: the jump of the clock; 5: the two modules of the video memory, how full the buffers were; 6: late pictures counted one by one, false alarms of the tile lists, where errors came, pictures while playing; 7: the test of 0x0200 in place of the tries, pictures and fullest tile of every error, late = the screen turned without a new picture. All can be read
 TESTED = ()                                 # none since version 7; after the places of these cities: the one with the most PVR errors, drawn in four ways (T_VAR of diag.c). 6 s each
 # name, city or -1, stage number or -1, steps until the car is free; then x y z, direction x z. The heaviest places of the sweeps of docs/SPEED.md (processor) and docs/GPU.md (the last one of every city; 1-A = the bottom of the valley)
 LEGS = [
@@ -128,7 +128,7 @@ def decode3(t, legs, tested):
         nonlocal at
         v = int(bits[at:at + k], 2); at += k; return v
     def fl(): v = g(10); return (v & 63) << (v >> 6)
-    y, mo, da, s = g(5) + 2020, g(4), g(5), g(17); d = {"build": "%s %2d %d %02d:%02d:%02d" % ("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()[mo - 1], da, y, s // 3600, s // 60 % 60, s % 60)}
+    y, mo, da, s = g(5) + 2020, g(4), g(5), g(17); d = {"ver": int(t[4]), "build": "%s %2d %d %02d:%02d:%02d" % ("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()[mo - 1], da, y, s // 3600, s // 60 % 60, s % 60)}
     for k, w in (("id", 21), ("state", 2), ("cable", 2), ("region", 2), ("ja", 1), ("cards", 4), ("blocks", 8), ("packs", 3), ("secs", 9), ("boot", 10), ("seq", 13), ("seek", 12), ("seekmax", 14), ("kbs", 13), ("next", 10), ("jump", 12), ("ram", 14), ("vram", 13), ("burst0", 10), ("burst1", 10), ("sound", 10)) + ((("clock", 5),) if t[4] in "4567" else ()): d[k] = g(w)
     d["pvr"] = [fl() for _ in range(6)]; d["err"] = [sum(d["pvr"])] + [g(5) for _ in range(7)]
     d["legs"] = [(g(12) * 10, g(11) * 16, g(8) * 10) for _ in legs]; d["spots"] = []; d["rate"] = []
@@ -196,7 +196,7 @@ def errors6(d, legs):
         name = ["%s %d" % (l[0], i + 1) for l in legs for i in range(l[1])]; mean = [s[0] for l in d["spots"] for s in l]; x = lambda v: "%.2f" % v if v < 7.75 else "7.75 以上"
         p("\n## その場所の平均から一番長く飛び出したコマ(CPU、ミリ秒、0.25 刻み)\n\n| 場所 | そのコマの CPU | 平均より長い分 | ディスクのスレッド | ゲームの計算 | ディスクで説明できない分 |\n|---|---|---|---|---|---|")
         for s, o, di, st in d["over"]: p("| %s | %s%.2f | %s | %s | %s | %s |" % (name[s - 1], "" if o < 7.75 else "≧ ", mean[s - 1] + o, x(o), x(di), x(st), "%.2f" % max(0, o - di) if o < 7.75 and di < 7.75 else "?"))
-    p("\n## 遊んだ時の遅れたコマ(電源を入れてから。計測は除く。デモも入る)\n\n| 場所 | コマ | 遅れたコマ(17.5 ms より長い) |\n|---|---|---|")
+    p("\n## 遊んだ時の遅れたコマ(電源を入れてから。計測は除く。デモも入る)\n\n| 場所 | コマ | 遅れたコマ(%s) |\n|---|---|---|" % ("画面の書きかえに間に合わなかった。場面の切り替わり、映画、読み込みの直後は除く" if d["ver"] > 6 else "17.5 ms より長い。間に合ったコマも多く入る"))
     for n, a, b in d["play"]: p("| %s | %s | %s |" % (n, about(a) if a else "-", "%s(%.2f%%)" % (about(b), 100 * b / a) if a else "-"))
 def errors(d, legs):                        # version 3: which places, which way of drawing
     p = print; V = [(q, s[2], "%s %d" % (l[0], i + 1)) for l, r, m in zip(legs, d["rate"], d["spots"]) for i, (q, s) in enumerate(zip(r, m)) if q is not None]
