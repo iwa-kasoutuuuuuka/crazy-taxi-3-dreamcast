@@ -1072,6 +1072,13 @@ static struct { float at[3], r; } tflare[64];           /* head lamps of cars fa
 static int ntflare;
 
 static uint32_t tcar_from; static int tcar_parts;       /* where the shapes begin in trafcar.pak, how many of them SMALL APPLE takes */
+/* a model that is only translucent and lies flat at the top of its box: a shadow */
+static int is_flat(const ctpk_dir_t *d, const ctpk2_chunk_t *c) {
+    const ctpk2_vertex_t *v = (const ctpk2_vertex_t *)((const uint8_t *)c + c->vertex_offset);
+    if(c->op_count || c->pt_count || !c->tr_count) return 0;
+    for(uint32_t i = 0; i < c->vertex_count; i++) if(fabsf((float)v[i].y * d->scale - d->half[1]) > 0.01f) return 0;
+    return 1;
+}
 static uint32_t traffic_needs(int city) { return tcar && ntcar && (city >= 0 && city < 2 ? ntcar > tcar_parts : ntcar == tcar_parts) ? tcar_from : 0; }       /* so much from the beginning: only the textures, if the shapes are still there. 0 = all of it */
 static void load_traffic(int city) {
     static const char *fn[3] = { "/cd/ac.trf", "/cd/lv.trf", "/cd/sa.trf" };
@@ -1099,7 +1106,7 @@ static void load_traffic(int city) {
                 for(uint32_t i = 0; ok && i < use; i++) d[i].offset -= h.chunk_data_offset;
                 tdir = d; ntcar = ok ? use : 0; tcar_from = h.chunk_data_offset; tcar_parts = (int)h.reserved[0];
                 memset(tfind, 0, sizeof(tfind));
-                for(int i = 0; i < ntcar; i++) { uint32_t q = TFIND(d[i].id); while(tfind[q]) q = (q + 1) & 1023; tfind[q] = i + 1; }
+                for(int i = 0; i < ntcar; i++) { d[i].reserved = is_flat(&d[i], (const ctpk2_chunk_t *)((const uint8_t *)tcar + d[i].offset)); uint32_t q = TFIND(d[i].id); while(tfind[q]) q = (q + 1) & 1023; tfind[q] = i + 1; }
             }
             if(!ok) { tcar = NULL; free((void *)tdir); tdir = NULL; ntcar = 0; }      /* nothing half read may stay for the next round */
             ttexn = h.texture_count; tex_mask = cx_falls() ? 7u : cx_own() ? 1u | 4u : 1u << city | (city < 2 ? 8u : 0u);      /* the trucks of 1-F are cars of SMALL APPLE */
@@ -1144,6 +1151,16 @@ static int under_street(const TfVec *p) {
 }
 /* once a frame: parts of the cars in view, their shadows go to fx */
 static int in_view(const float *p, float r);
+/* a box (middle p, axes r, half its size) so flat on the screen that it lies between two rows of pixel centres: nothing of it can be seen. The shadows of far cars are 0.05 pixels high, 6 triangles each,
+ * and 50 of them in one tile of the translucent list were too many for the chip (0x0200 from about 170 triangles on, docs/PVR_NOTES.md), which counts triangles without pixels too */
+static int between_rows(const float *p, const float (*r)[3], const float *half) {
+    const float d[3] = { p[0] - eye[0], p[1] - eye[1], p[2] - eye[2] }, w = dot(d, fwd), t = dot(d, upv) / w;
+    float up = 0, near = w;
+    for(int k = 0; k < 3; k++) { const float a = dot(r[k], fwd); up += half[k] * fabsf(dot(r[k], upv) - t * a); near -= half[k] * fabsf(a); }
+    if(near < 100.0f) return 0;
+    const float y = 240.0f - FOCAL * t, h = FOCAL * up / near + 0.0625f;        /* 1/16 pixel to be safe */
+    return h < 0.5f && (int)(y - h + 4095.5f) == (int)(y + h + 4095.5f);
+}
 static void collect_cars(uint32_t t60) {
     const Traffic *t = drive_cars();
     ntpart = ntflare = 0;
@@ -1172,6 +1189,10 @@ static void collect_cars(uint32_t t60) {
             float *p = tpart[ntpart].at;
             for(int k = 0; k < 3; k++) p[k] = r[3][k] + g[0] * r[0][k] + g[1] * r[1][k] + g[2] * r[2][k];
             if(!in_view(p, t->radius)) continue;        /* most parts of the cars beside the picture */
+            if(t->reserved && f > 300.0f) {             /* the shadow: all of it at the top of its box */
+                const float half[3] = { t->half[0], 0, t->half[2] }, top[3] = { p[0] + r[1][0] * t->half[1], p[1] + r[1][1] * t->half[1], p[2] + r[1][2] * t->half[1] };
+                if(between_rows(top, r, half)) continue;
+            }
             tpart[ntpart].d = t; tpart[ntpart++].p = q[i];
         }
     }
