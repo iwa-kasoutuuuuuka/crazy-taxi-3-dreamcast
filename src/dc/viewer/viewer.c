@@ -917,7 +917,7 @@ static int draw_direct(const ctpk_chunk_t *c, const ctpk_mesh_t *m) {
     float us = m->u_scale, vs = m->v_scale, zk = 1.0f + m->z_bias * 0.0004f;
     if(!m->index_count) return 1;
     send_header(m); tris += m->triangle_count;
-    if(m->list == CTPK_LIST_TR && m->flags & CTPK_MESH_TWO_SIDED && cd_indexed_few(vb, ix, m->index_count, us, vs, zk, m->center, m->radius * cur_scale)) return 1;
+    if(m->list == CTPK_LIST_TR && m->flags & CTPK_MESH_TWO_SIDED && m->index_count >= 100 && cd_indexed_few(vb, ix, m->index_count, us, vs, zk, m->center, m->radius * cur_scale)) return 1;
     cd_indexed(vb, ix, m->index_count, us, vs, zk, 0, 0);
     return 1;
 }

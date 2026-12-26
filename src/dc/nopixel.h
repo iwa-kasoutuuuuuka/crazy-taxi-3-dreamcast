@@ -5,7 +5,7 @@
 #include <math.h>
 static int no_pixel(const float *s0, const float *s1, const float *s2) {         /* x, y of the corners, either way round */
     const float *s[3] = { s0, s1, s2 }; int a[2], b[2];
-    for(int k = 0; k < 2; k++) {
+    for(int k = 1; k >= 0; k--) {                                       /* the height first: most are flat */
         const float p = s0[k], q = s1[k], r = s2[k], lo = p < q ? p < r ? p : r : q < r ? q : r, hi = p > q ? p > r ? p : r : q > r ? q : r;
         if(!(hi - lo <= 4.0f)) return 0;
         if(hi < -8.0f || lo > 1000.0f) return 1;                        /* beside the picture */
