@@ -7,7 +7,9 @@
 #include "pvr_internal.h"                                   /* KallistiOS' own (Makefile) */
 static __attribute__((noinline)) int gpu_drawing(void) { return pvr_state.render_busy; }      /* a function of its own: tools/hw/sh4sim.c answers for it */
 #else
-static int gpu_drawing(void) { return 0; }
+static int gpu_drawing(void) { return 0; }                  /* PC */
+#define irq_disable() 0
+#define irq_restore(i) ((void)(i))
 #endif
 
 #define SIZE   128
