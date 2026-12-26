@@ -2097,9 +2097,10 @@ static void watch_pvr(void) { for(int c = ASIC_EVT_PVR_ISP_OUTOFMEM; c <= ASIC_E
 static void watch_pvr(void) { }
 #endif
 static uint32_t waited_us;                              /* the last wait_pvr() */
-static void wait_pvr(void) { if(diag_test) diag_test_disc(1); uint64_t t = timer_us_gettime64(); for(int i = 0; i < 50 && pvr_wait_ready() < 0; i++) pvr_late++; diag_waited(waited_us = (uint32_t)(timer_us_gettime64() - t)); if(diag_test) diag_test_disc(2); }    /* never start a scene on top of an unfinished one */
+static void wait_pvr(void) { if(diag_test) diag_test_disc(1); uint64_t t = timer_us_gettime64(); while(bigscreen_late() && pvr_check_ready() < 0) { bigscreen_upload(); if(bigscreen_late()) thd_pass(); } for(int i = 0; i < 50 && pvr_wait_ready() < 0; i++) pvr_late++; diag_waited(waited_us = (uint32_t)(timer_us_gettime64() - t)); if(diag_test) diag_test_disc(2); }    /* never start a scene on top of an unfinished one */
 #ifndef _arch_dreamcast
 #define pvr_wait_render_done() ((void)0)                /* PC */
+#define pvr_check_ready() 0
 #endif
 /* wait_pvr() returns when the last picture BEGINS to be drawn from its textures: before textures are freed and others loaded, wait for its end too */
 static void idle_pvr(void) { wait_pvr(); pvr_wait_render_done(); }

@@ -3,8 +3,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include "bigscreen.h"
-#ifndef _arch_dreamcast
-#define pvr_wait_render_done() ((void)0)     /* PC */
+#ifdef _arch_dreamcast
+#include "pvr_internal.h"                                   /* KallistiOS' own (Makefile) */
+static __attribute__((noinline)) int gpu_drawing(void) { return pvr_state.render_busy; }      /* a function of its own: tools/hw/sh4sim.c answers for it */
+#else
+static int gpu_drawing(void) { return 0; }
 #endif
 
 #define SIZE   128
@@ -155,15 +158,23 @@ void bigscreen_frame(const float eye[3], const float fwd[3], int steps) {
     if(d > bigscreen_st.dec_max) bigscreen_st.dec_max = d;
 }
 
+int bigscreen_late(void) { return film && dirty == 2; }
 void bigscreen_upload(void) {
     uint64_t t;
     uint32_t d;
     if(!film || !dirty) return;
     t = timer_us_gettime64();
     /* the last frame may still be rendering from this texture.  New indices with the old table: at worst part of the screen is one picture ahead.
-       A new table (every 10 pictures or so) would show wrong colours, so wait for that */
-    if(dirty == 2) { pvr_wait_render_done(); bigscreen_st.waits++; }
-    load(); bigscreen_st.loads++;
+       A new table (every 10 pictures or so) would show wrong colours: it stays here until nothing is being drawn, wait_pvr() asks again.  Never pvr_wait_render_done(): the end of a
+       picture wakes nobody, the game went on with the next tick of the clock, up to 10 ms later (SMALL APPLE 2 of the 14th set: 3.25 ms too long).  The drawing begins in an interrupt */
+    if(dirty == 2) {
+        int busy, irq = irq_disable();
+        if(!(busy = gpu_drawing())) load();
+        irq_restore(irq);
+        if(busy) { bigscreen_st.waits++; return; }
+    }
+    else load();
+    bigscreen_st.loads++;
     d = (uint32_t)(timer_us_gettime64() - t); bigscreen_st.load_us += d;
     if(d > bigscreen_st.load_max) bigscreen_st.load_max = d;
 }
