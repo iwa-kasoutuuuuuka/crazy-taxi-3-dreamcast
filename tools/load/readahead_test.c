@@ -16,6 +16,9 @@ uint64_t timer_us_gettime64(void) { return timer_ms_gettime64() * 1000; }
 void thd_sleep(int ms) { struct timespec t = { 0, ms * 20000L }; nanosleep(&t, NULL); }
 void *thd_create(bool d, void *(*f)(void *), void *a) { static pthread_t t; (void)d; pthread_create(&t, NULL, f, a); return &t; }
 uint64_t timer_ms_gettime64(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 50000 + (uint64_t)t.tv_nsec / 20000; }
+/* FAST=1: the fast start until something goes wrong */
+static atomic_int b_fast, b_slow; void boot_begin(void) { b_fast = getenv("FAST") != NULL; } void boot_slow(const char *w) { if(b_fast) { printf("slow: %s\n", w); b_fast = 0; b_slow = 1; } }
+int boot_fast(void) { return b_fast; } int boot_failed(void) { return b_slow && b_slow++ < 9; } void boot_ready(void) {}
 int ra_drive(void *b, int s, int n, int mode) {
     (void)mode; int r = 0;
     pthread_mutex_lock(&drv);
@@ -66,7 +69,7 @@ int main(int c, char **v) {
       for(uint32_t k = 0; k < size; k += d[k]) { if(!d[k]) { k = (k / 2048 + 1) * 2048; if(k >= size || !d[k]) break; } if(!strncasecmp((const char *)d + k + 33, "start.lz", 8)) { memcpy(&lz0, d + k + 2, 4); memcpy(&lz1, d + k + 10, 4); lz0 += 150; lz1 = lz0 + lz1 / 2048; } } }
     printf("start.lz: %u to %u\n", lz0, lz1);
     if(getenv("DECODE")) return lz0 ? decode() : 2;
-    ra_init();
+    ra_init(); if(b_fast) printf("fast\n"); ra_init();
     for(int i = 0; i < 8; i++) {                        /* the same directory by hand */
         const uint8_t *p = all + 16 * 2048, *d; uint32_t root = p[158] | p[159] << 8 | p[160] << 16, size = p[166] | p[167] << 8 | p[168] << 16; d = all + (root - 45000) * 2048;
         for(uint32_t k = 0; k < size; ) { uint32_t n = d[k]; if(!n) { k = (k / 2048 + 1) * 2048; continue; } char nm[40] = ""; memcpy(nm, d + k + 33, d[k + 32]); if(!strncasecmp(nm, F[i], strlen(F[i]))) { S[i] = (d[k + 2] | d[k + 3] << 8 | d[k + 4] << 16) + 150; L[i] = ((d[k + 10] | d[k + 11] << 8 | d[k + 12] << 16) + 2047) / 2048; } k += n; }

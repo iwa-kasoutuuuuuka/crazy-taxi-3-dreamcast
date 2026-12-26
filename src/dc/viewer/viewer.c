@@ -2357,6 +2357,23 @@ static int show_movie(const char *fn, int frames, int song) {     /* song: the p
     crash_watchdog(60); pad_press(NULL);
     return r == MOVIE_SKIPPED;
 }
+/* the banks of effects go into the sound RAM behind the logo. Stopped or not read yet: main() does it afterwards */
+static volatile int banks_stop;
+static void *banks_thread(void *p) {
+    (void)p;
+    while(!banks_stop && !(ra_ready("drive.snd", 0, 0) && ra_ready("hud.snd", 0, 0))) thd_sleep(50);
+    if(!banks_stop) sound_banks();
+    return NULL;
+}
+static void show_logo(void) {
+#ifdef CT3_HOST                                         /* nothing is read ahead there */
+    (void)banks_thread; show_movie("/cd/logo.ctm", 0, 0);
+#else
+    kthread_t *th = boot_slowed() ? NULL : thd_create(false, banks_thread, NULL);
+    show_movie("/cd/logo.ctm", 0, 0);
+    banks_stop = 1; if(th) thd_join(th, NULL);
+#endif
+}
 
 /* the short films about the drivers inside a demonstration: at[] steps after the start of each scene on a line (table 0x1BBDDC), stopped at picture end[]. 1 = stopped with a button */
 static int film_n, film_t = -1, film_now;
@@ -3307,10 +3324,13 @@ int main(void) {
     choose_50hz();
 
     diag_start();
+    if(boot_fast()) { ra_hurry(1); ra_want("say.vox", 0, 8192, RA_COMMON); }       /* its table. The drive works while the picture, the sound and the settings are set up */
+    if(boot_fast()) { char c[2] = ""; if(small_file("/cd/start.txt", c, 1) != 1 || c[0] == '-' || c[0] == 'm' || c[0] == 'k') { ra_want("logo.ctm", 0, 162 * 1024, RA_COMMON); ra_want("logo.ctm", 0, 384 * 1024, RA_COMMON); } }      /* 162 KB is what movie.c wants before the first picture: not a sector more in front of it */
     diag_boot("GRAPHICS"); pvr_init(&pp);
     crash_init(); diag_boot("THREADS");
     watch_pvr();
-    ra_init(); ui_room = big; ui_room_free = big_free; bigscreen_room = screen_room; bigscreen_free = big_free;
+    ra_init();                                          /* the slow start: here, after the file system, as ever */
+    ui_room = big; ui_room_free = big_free; bigscreen_room = screen_room; bigscreen_free = big_free;
     pvr_set_zclip(1e-9f);                               /* the sea reaches past w = 10000 */
     note_tex = pvr_mem_malloc(512 * 32 * 2);
     note_text("LOADING");
@@ -3346,11 +3366,12 @@ int main(void) {
     diag_boot("MOVIE"); diag_boot(NULL);
     { static const diag_calls_t c = { diag_tick, wait_pvr, diag_mute, note_text }; diag_ready(&c); }
     int menus0 = 1;                                     /* before the benchmark */
+    ra_hurry(0); boot_end();
     { char d[3] = ""; if(small_file("/cd/start.txt", d, 2) == 2 && d[0] == 'e' && d[1] >= '0' && d[1] < '3') { play.city = d[1] - '0'; ending_open(); }     /* e0..e2: the ending of that city, then the menu */
       if(d[0] == 'n' && d[1] == '0') { run_notices(0, 4); run_over(); open_main = 1; } }                                    /* n0: the four notices and GAME OVER */
     by_menu = menus; ahead_from = city_start(0, 0);
-    if(menus) { ra_want("drive.snd", 0, 0, RA_COMMON); ra_want("hud.snd", 0, 0, RA_COMMON); ahead_always(); if(!open_main && !showing) ahead_round(ahead_this(), ahead_ride(), 1); }      /* most players take the first city */
-    if(menus && !showing && !open_main && !diag_bench_on()) show_movie("/cd/logo.ctm", 0, 0);
+    if(menus) { ra_want("drive.snd", 0, 0, RA_COMMON); ra_want("hud.snd", 0, 0, RA_COMMON); ahead_always(); if(!open_main && !showing) ahead_round(ahead_this(), -1, 1); }      /* most players take the first city. Not the driver yet: his files would come before the logo */
+    if(menus && !showing && !open_main && !diag_bench_on()) show_logo();
     ra_hurry(1); sound_banks(); ra_hurry(0);
 new_round:
     rumble_stop();

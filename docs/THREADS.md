@@ -11,6 +11,7 @@
 | 先読み | viewer/readahead.c `work` | 次の画面のファイルを 128 KB ずつメイン RAM へ (`LOAD.md`)。ファイルは開かず、セクタだけを読む | `change` / 終わらない |
 | card | progress.c | メモリーカード。リプレイの保存も `prog_call` でここ | `go`/`jst` / 終わらない |
 | movie | movie.c `read_thread` | 動画ファイルの先読み | `sem`、`quit` を立てて join。閉じるのは join の後 |
+| (起動時だけ) | viewer.c `banks_thread` | ロゴの間に効果音を音のメモリーへ写す | `banks_stop` を立てて join |
 
 ## 割り込みの中で動くもの
 

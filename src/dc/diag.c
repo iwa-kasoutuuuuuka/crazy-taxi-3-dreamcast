@@ -947,16 +947,18 @@ void diag_boot(const char *step) {
     crash_stage(step); crash_watchdog(60);
     printf("BOOT %s\n", step);
     if(nboot < 16) { boot[nboot].name = step; boot[nboot++].ms = (int)(now_us() / 1000); }
-    page_clear(0);
+    if(nboot < 4) page_clear(0);                        /* then the picture on show stays the same (pvr_init was the last to change it): only new lines are drawn. A clearing is 600 KB */
     put(0, YELLOW, "CT3DC BUILD %s", build);
     page_boot();
     if(has_opt('B')) { crash_watchdog(5); for(;;) ; }
 }
+extern void ra_init(void) __attribute__((weak));       /* viewer/readahead.c: before the first file, so that the file system mounts the disc out of RAM */
 void diag_start(void) {
     crash_init(); crash_more = crash_pages;
     flash_region = flashrom_get_region(); ja_on();       /* before there is a disc thread; ja_on() keeps the language */
     vblank_handler_add(on_vblank, NULL);
     diag_boot("DISC");                                  /* the first file of the disc */
+    if(ra_init) ra_init();
     char b[17] = "";
     file_t fd = fs_open("/cd/start.txt", O_RDONLY);
     if(fd == FILEHND_INVALID) printf("NOT ON DISC: start.txt\n");

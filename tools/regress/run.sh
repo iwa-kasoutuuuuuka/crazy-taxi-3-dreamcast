@@ -8,6 +8,7 @@ if ! grep -qi microsoft /proc/version 2>/dev/null || [ -n "$MSYSTEM" ]; then
   D="$(cd "$(dirname "$0")" && pwd)"; exec wsl -d Ubuntu-24.04 -- env "RUNS=$RUNS" "JOBS=$JOBS" "NODC=$NODC" "KEEP=$KEEP" "TOL=$TOL" "NAME=$NAME" "DATA=$DATA" bash "$(w "$D")/$(basename "$0")" ${1:+"$(w "$1")"}; fi
 R="$(dirname "$(readlink -f "$0")")"; P="$(readlink -f "$R/../..")"; S="${1:-$P/src}"; export JOBS=${JOBS:-4} R P; T0=$SECONDS
 [ -d "$S/dc/viewer" ] || { echo "no sources in $S"; exit 3; }
+[ "$NAME" = "$(hostname)" ] && NAME=                                       # WSL itself sets NAME to the name of the machine
 if [ -z "$NAME" ]; then [ "$(readlink -f "$S")" = "$P/src" ] && NAME=live || NAME=other; fi
 B=~/dc/regress; export W=$B/$NAME D=${DATA:-$B/data}; mkdir -p $W "$P/build/regress"; exec 9> $B/lock; flock -n 9 || { echo "another check is running, waiting"; flock 9; }
 rm -rf $W/out $W/state; mkdir -p $W/out; O="$P/build/regress/$([ $NAME = live ] && echo last || echo $NAME)"; rm -rf "$O"; mkdir -p "$O"

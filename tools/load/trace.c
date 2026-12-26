@@ -44,14 +44,14 @@ static unsigned cost(int s, int n) {
 #endif
 #if DRIVE
 /* until the clock says so: TMU1 (nobody else uses it) wakes the thread as the interrupt of the DMA does in cdrom.c. thd_sleep would only look every 10 ms */
-static semaphore_t due = SEM_INITIALIZER(0); static volatile uint64_t due_at;
+static semaphore_t due = SEM_INITIALIZER(0); static volatile uint64_t due_at; static volatile int due_on;
 static void due_arm(void) { uint64_t t = timer_us_gettime64(); uint32_t us = due_at > t ? (uint32_t)(due_at - t) : 0; if(us > 500000) us = 500000; if(us < 20) us = 20; timer_prime(TMU1, 1000000 / us + 1, true); timer_start(TMU1); }
 static void due_irq(irq_t c, irq_context_t *x, void *d) {
     (void)c; (void)x; (void)d; timer_stop(TMU1); timer_clear(TMU1);
-    if(timer_us_gettime64() + 20 < due_at) due_arm(); else { sem_signal(&due); thd_schedule(1, 0); }
+    if(timer_us_gettime64() + 20 < due_at) due_arm(); else if(due_on) { due_on = 0; sem_signal(&due); thd_schedule(1, 0); }
 }
 static volatile uint64_t found_at, begun_at;
-static void due_vbl(uint32_t e, void *d) { uint64_t t = timer_us_gettime64(); (void)e; (void)d; if(!begun_at && t >= found_at) begun_at = t; }
+static void due_vbl(uint32_t e, void *d) { uint64_t t = timer_us_gettime64(); (void)e; (void)d; if(!begun_at && t >= found_at) begun_at = t; if(due_on && t > due_at + 1000) { due_on = 0; sem_signal(&due); } }      /* the alarm is lost when the main thread sets up the sound meanwhile (fast start): timer_spin_sleep of KallistiOS takes TMU1 */
 static void wait_found(uint64_t t) {
     static int set; if(!set) { set = 1; irq_set_handler(EXC_TMU1_TUNI1, due_irq, NULL); vblank_handler_add(due_vbl, NULL); }
     found_at = t; begun_at = 0;
@@ -60,7 +60,7 @@ static void wait_found(uint64_t t) {
 }
 static void wait_until(uint64_t t) {
     if(t <= timer_us_gettime64() + 20) return;
-    due_at = t; due_arm(); sem_wait(&due);
+    due_at = t; due_on = 1; due_arm(); sem_wait(&due);
 }
 #endif
 int __real_cdrom_read_sectors_ex(void *b, int s, int n, int mode); int trace_read(void *b, int s, int n, int mode);

@@ -2,9 +2,12 @@
  * place: one sweep over the disc without a jump. readahead.c takes from it what it finds there; everything else comes from the files as before.
  * gcc -O2 -o pack pack.c -lpthread; pack DIR_OF_THE_DISC_FILES OUT [JOBS]
  *   sector 0..: "CTZ2", files, entries, sectors of this table; per file: name[24], size; per entry: u16 file, u8 block (of 128 KB) of the file, u8 its sectors,
- *   u32 sector in start.lz << 8 | sectors there (the same number: not packed).  Entries in the order of their places */
+ *   u32 sector in start.lz << 8 | sectors there (the same number: not packed).  Entries in the order of their places
+ *   then "SUM1", number; per part: name[20], from, bytes, sum; the sum of all before: what the fast start reads (readahead.c) */
 #include <stdio.h>
 #include <pthread.h>
+#include <ctype.h>
+#include <dirent.h>
 #include <sys/stat.h>
 #include "lz.h"
 #include "../../src/dc/viewer/unlz.h"
@@ -109,7 +112,32 @@ int main(int c, char **v) {
         place(p, 0, NULL, NULL);
     }
     pthread_t t[16]; for(int i = 0; i < jobs && i < 16; i++) pthread_create(&t[i], NULL, work, NULL); for(int i = 0; i < jobs && i < 16; i++) pthread_join(t[i], NULL);
-    int head = (16 + nf * 28 + ne * 8 + SEC - 1) / SEC;
+    /* sums of what the fast start reads before the first picture (readahead.c, right) */
+    static const struct { const char *name; uint32_t at, n; } early[] = { { "pad.bin", 0, 0 }, { "pause.pak", 0, 0 }, { "fx.pak", 0, 0 }, { "say.vox", 0, 8192 }, { "logo.ctm", 0, 128 * 1024 }, { "logo.ctm", 128 * 1024, 34 * 1024 }, { "logo.ctm", 162 * 1024, 94 * 1024 }, { "logo.ctm", 256 * 1024, 128 * 1024 } };      /* as they are read, so that each is looked at when it comes */
+    uint8_t tail[8 + 12 * 32] = "SUM1"; uint32_t ns = 0;
+    for(int i = 0; i < 8; i++) {
+        char p[600]; struct stat st; uint32_t n = early[i].n, h = 0; snprintf(p, sizeof(p), "%s/%s", dir, early[i].name);
+        FILE *f = stat(p, &st) ? NULL : fopen(p, "rb"); if(!f) continue;
+        if(!n) n = (uint32_t)st.st_size;
+        uint32_t whole = (n + SEC - 1) / SEC * SEC; uint8_t *m = calloc(1, whole), *q = tail + 8 + ns * 32;
+        fseek(f, early[i].at, SEEK_SET); if(early[i].at + n > st.st_size || fread(m, 1, whole, f) < n) { fclose(f); free(m); continue; }
+        for(uint32_t k = 0; k < whole / 4; k++) h = (h << 5 | h >> 27) + ((uint32_t *)(void *)m)[k];
+        strcpy((char *)q, early[i].name); memcpy(q + 20, &early[i].at, 4); memcpy(q + 24, &whole, 4); memcpy(q + 28, &h, 4); ns++; fclose(f); free(m);
+    }
+    {                                                   /* the names and sizes of all files, as readahead.c name_sum */
+        DIR *d = opendir(dir); struct dirent *e; struct stat st; uint32_t all = 0, h; uint8_t *q = tail + 8 + ns++ * 32; char p[900];
+        while(d && (e = readdir(d))) {
+            char b[256]; int i = 0; for(; e->d_name[i] && i < 255; i++) b[i] = (char)tolower((unsigned char)e->d_name[i]);
+            b[i] = 0; snprintf(p, sizeof(p), "%s/%s", dir, e->d_name);
+            if(b[0] == '.' || stat(p, &st) || !strcmp(b, "1st_read.bin") || !strcmp(b, "start.txt") || !strcmp(b, "start.lz")) continue;
+            h = (uint32_t)st.st_size; for(i = 0; b[i]; i++) h = (h << 5 | h >> 27) + (uint8_t)b[i] * 0x9E3779B1u;
+            all += h;
+        }
+        if(d) closedir(d);
+        strcpy((char *)q, "*"); memcpy(q + 28, &all, 4);
+    }
+    memcpy(tail + 4, &ns, 4);
+    int used = 16 + nf * 28 + ne * 8, head = (used + 12 + (int)ns * 32 + SEC - 1) / SEC;
     uint8_t *h = calloc((size_t)head, SEC), *p = h + 16; uint32_t at = (uint32_t)head, x[4] = { 0x325a5443, (uint32_t)nf, (uint32_t)ne, (uint32_t)head };
     memcpy(h, x, 16);
     for(int i = 0; i < nf; i++, p += 28) { memcpy(p, F[i].name, 24); memcpy(p + 24, &F[i].size, 4); }
@@ -122,6 +150,8 @@ int main(int c, char **v) {
         if(fwrite(q->z, SEC, (size_t)q->k, o) != (size_t)q->k) return 1;
         at += (uint32_t)q->k; raw += q->n;
     }
+    memcpy(h + used, tail, 8 + ns * 32);
+    { uint32_t s = 0; for(uint32_t k = 0; k < (used + 8 + ns * 32) / 4; k++) s = (s << 5 | s >> 27) + ((uint32_t *)(void *)h)[k]; memcpy(h + used + 8 + ns * 32, &s, 4); }
     rewind(o); if(fwrite(h, SEC, (size_t)head, o) != (size_t)head || fclose(o)) return 1;
     printf("start.lz: %d files, %d blocks, table %d KB, %.1f MB for %.1f MB\n", nf, ne, head * 2, at / 512.0, raw / 512.0);
     return 0;
