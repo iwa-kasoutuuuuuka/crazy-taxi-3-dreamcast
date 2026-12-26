@@ -27,18 +27,19 @@ static int pvr_low, pvr_false, pvr_us; static struct { int n, low, soon, full, k
 """
 CHIP = r"""
 /* a graphics chip for cache_test(): sorts every pixel, says 0x0200 above 170 triangles in a tile; way 1 also loses those above, way 3 never ends the 20th picture, way 4 cannot be read back */
-enum { PVR_CMD_VERTEX, PVR_CMD_VERTEX_EOL, PVR_LIST_OP_POLY, PVR_LIST_TR_POLY = 2, PVR_LIST_PT_POLY = 4, PVR_CULLING_NONE = 0, PVR_FB_ADDR = 0 };
+enum { PVR_CMD_VERTEX, PVR_CMD_VERTEX_EOL, PVR_LIST_OP_POLY, PVR_LIST_TR_POLY = 2, PVR_LIST_PT_POLY = 4, PVR_CULLING_NONE = 0, PVR_CULLING_SMALL, PVR_CULLING_CW = 3, PVR_FB_ADDR = 0, PVR_OBJECT_CLIP };
 typedef int pvr_dr_state_t; typedef struct { int flags; float x, y, z, u, v; uint32_t argb, oargb; } pvr_vertex_t; typedef struct { uint32_t w[8]; } pvr_poly_hdr_t; typedef struct { struct { int culling; } gen; } pvr_poly_cxt_t; typedef struct { uint64_t rnd_last_time; } pvr_stats_t;
 static uint16_t screen[2][640 * 480]; static int on_show, way, list_now, npic, nv_, nt; static pvr_vertex_t slot, vs[40000]; static struct { int a, tile, ok; } ts[40000]; static uint64_t clock_;
 static struct { void (*gpu_idle)(void); } cb; static volatile int probing, probed;
-static uint16_t *m_frame(void) { return screen[on_show]; } static int PVR_GET(int r) { return on_show; } static uint64_t now_us(void) { return clock_ += 1000; } static void thd_pass(void) { } static void thd_sleep(int ms) { }
-static void pvr_scene_begin(void) { nv_ = nt = 0; } static void pvr_dr_init(pvr_dr_state_t *d) { } static void pvr_list_begin(int l) { list_now = l; } static void pvr_list_finish(void) { } static void pvr_poly_cxt_col(pvr_poly_cxt_t *c, int l) { } static void pvr_poly_compile(void *h, void *c) { }
+static uint16_t *m_frame(void) { return screen[on_show]; } static uint32_t PVR_GET(int r) { return r ? 0x3f800000 : on_show; } static int cull_now; static uint64_t now_us(void) { return clock_ += 1000; } static void thd_pass(void) { } static void thd_sleep(int ms) { }
+static void pvr_scene_begin(void) { nv_ = nt = 0; } static void pvr_dr_init(pvr_dr_state_t *d) { } static void pvr_list_begin(int l) { list_now = l; } static void pvr_list_finish(void) { } static void pvr_poly_cxt_col(pvr_poly_cxt_t *c, int l) { } static void pvr_poly_compile(void *h, pvr_poly_cxt_t *c) { cull_now = c->gen.culling; }
 #define pvr_dr_target(d) ((void *)&slot)
 static int strip_, nper[8]; static int pvr_get_stats(pvr_stats_t *p) { p->rnd_last_time = 4000000 + nt * 1000; return 0; }
 static void pvr_dr_commit(void *p) {
-    if(list_now != PVR_LIST_TR_POLY || slot.z < 1 || slot.z > 3) return;
+    if(list_now != PVR_LIST_TR_POLY || slot.z < 1 || slot.z > 4) return;
     vs[nv_] = slot; strip_++; nv_++;
-    if(strip_ > 2) { ts[nt].a = nv_ - 3; ts[nt].ok = 1; nt++; }
+    if(strip_ > 2 && cull_now) { const pvr_vertex_t *a = vs + nv_ - 3; float d = (a[1].x - a->x) * (a[2].y - a->y) - (a[1].y - a->y) * (a[2].x - a->x); if(cull_now == 1 && d >= 1 || cull_now == 3 && d <= 0) { fprintf(stderr, "not culled\\n"); exit(1); } if(way == 1) probed++; }
+    else if(strip_ > 2) { ts[nt].a = nv_ - 3; ts[nt].ok = 1; nt++; }
     if(slot.flags == PVR_CMD_VERTEX_EOL) strip_ = 0;
     slot.z = 0;
 }
@@ -82,12 +83,19 @@ int main(int c, char **v) {
     }
     {   /* the lists of three tiles, blocks of 16 words: strips of 2 and 6 triangles, a link; single triangles 3 in one word; nothing */
         static uint32_t v[128]; pvr_at_t a = { 0 }; for(int i = 0; i < 128; i++) v[i] = 0xf0000000; v[16] = 0x3u << 25 | 5; v[17] = 0x3fu << 25 | 9; v[18] = 0xe0000000 | 100 << 2; v[100] = 1u << 25; v[32] = 4u << 29 | 2u << 25;
-        tile_scan(v, 0, 64, 3, &a); if(a.tile != 1 || a.tris != 9 || a.pcs != 3) { fprintf(stderr, "tile_scan %d %d %d\n", a.tile, a.tris, a.pcs); return 1; }
+        tile_scan(v, NULL, 1, 0, 64, 3, &a); if(a.tile != 1 || a.tris != 9 || a.pcs != 3) { fprintf(stderr, "tile_scan %d %d %d\n", a.tile, a.tris, a.pcs); return 1; }
+        /* the same with the triangles: a strip of 6 of two words a vertex more than x y z, culled one way; the first tile has 2 small ones that count and 1 that does not */
+        static uint32_t p[400]; static const float X[8][2] = { { 0, 0 }, { 9, 0 }, { 0, 9 }, { 9, 9 }, { 0, 18 }, { 9, 18 }, { 0, 27 }, { 9, 27 } };
+        for(int c = 0; c < 4; c++) { p[100] = p[200] = c << 27; for(int i = 0; i < 8; i++) for(int k = 0; k < 2; k++) { float f = X[i][k], g = f * .1f; memcpy(p + 103 + 5 * i + k, &f, 4); memcpy(p + 203 + 5 * i + k, &g, 4); }
+            const int big = tile_kept(p + 100, 0x3fu << 25 | 2 << 21, 1), one = tile_kept(p + 100, 0x10u << 25 | 2 << 21, 1), tiny = tile_kept(p + 200, 0x3fu << 25 | 2 << 21, 1);
+            if(big != (c == 3 ? 0 : 6) || one != (c != 3) || tiny != (c ? 0 : 6)) { fprintf(stderr, "tile_kept cull %d: %d %d %d\n", c, big, one, tiny); return 1; } }
+        for(int i = 0; i < 128; i++) v[i] = 0xf0000000; v[0] = 0x3fu << 25 | 2 << 21 | 200; v[1] = 0x30u << 25 | 2 << 21 | 100; v[16] = 0x38u << 25 | 2 << 21 | 100; p[100] = p[200] = 1 << 27; memset(&a, 0, sizeof a);
+        tile_scan(v, p, 1, 0, 64, 2, &a); if(a.tile != 1 || a.tris != 3 || a.pcs != 1) { fprintf(stderr, "tile_scan, culled ones: %d %d %d\n", a.tile, a.tris, a.pcs); return 1; }
     }
     m_collect(); fprintf(stderr, "%d letters, %d squares\n", m_len, qr_make(m_code, m_len, 13)); return 0;
 }
 """
-c = STUB + "typedef struct { struct { uint64_t total; } cpu_time; } kthread_t;\n#define irq_disable_scoped()\n" + part("#define PVR_AT 12", "static int played;") + part("#define T_STEPS", "static int t_at[M_TRIES]") + "static int t_at[M_TRIES], m_vbuf, m_opb;\n" + part("static __attribute__((noinline)) void tile_scan", "int diag_pvr_err") + part("#define DISC_ROWS", "void diag_disc") + part("static int pvr_nth(int k)", "/* ----") + "#define M_STEPS 110\n#define M_SETTLE 20\n" + part("#define M_OVERS", "/* After the places of some") + CHIP + part("#define C_KINDS 3", "static int m_say(") + part("/* Bits, packed:", "static void m_page(void)") + MAIN
+c = STUB + "typedef struct { struct { uint64_t total; } cpu_time; } kthread_t;\n#define irq_disable_scoped()\n" + part("#define PVR_AT 12", "static int played;") + part("#define T_STEPS", "static int t_at[M_TRIES]") + "static int t_at[M_TRIES], m_vbuf, m_opb;\n" + part("static int tile_kept(", "static volatile int probing") + part("#define DISC_ROWS", "void diag_disc") + part("static int pvr_nth(int k)", "/* ----") + "#define M_STEPS 110\n#define M_SETTLE 20\n" + part("#define M_OVERS", "/* After the places of some") + CHIP + part("#define C_KINDS 3", "static int m_say(") + part("/* Bits, packed:", "static void m_page(void)") + MAIN
 def old_table(rev):                          # a worktree made by git for Windows is known only to that one
     w = subprocess.run(["wslpath", "-w", ROOT], capture_output=True, text=True).stdout.strip()
     for g in (["git.exe", "-C", w], ["git", "-c", "safe.directory=*", "-C", ROOT]):
@@ -111,9 +119,9 @@ with tempfile.TemporaryDirectory() as d:
     assert a["pvr"] == [63, 0, 0, 0, 0, 0] and a["false"] == 6016 and a["left"] == 11 and a["us"] == 7 and a["real3"] == [0, 1, 0, 77] and a["vbuf"] == 880 << 10 and a["opb"] == 43 << 10
     assert a["at"] == [(0, 5, 0, 5, 12, 0, 0, 3, 0, 0, 0), (4, 2, 2, 40, 1020, 16000, -16000, 20, 299, 511, 255), (0, 1, 19, 18, 40, -3200, 6400, 18, 150, 190, 167)], a["at"]
     assert a["over"] == [[3, 4, 3, 2.5], [2, 2, 1.5, 2.5]], a["over"]
-    state, seen, part_err, K = a["cache"]; assert (state, part_err) == (2, 0) and seen > 3 and all(s[1] == 0 and s[2] == (s[0] > 160) for k in K for s in k), a["cache"]
-    print("one triangle less in every tile: 2^%d pixels; the triangles above 170 lost: %s" % (seen - 1, [[s[1] for s in k] for k in M.decode(out["1"], legs, tested)["cache"][3]]))
-    for k, say in (("0", "絵は1画素も変わらない"), ("1", "0200 が出た絵は、正しくない"), ("2", "試験はしていない"), ("3", "絵が 0.3 秒で終わらず"), ("4", "判定できない。** 三角形を1枚抜いた")): assert say in report(out[k], M.DATA), k
+    state, seen, part_err, C, reg, K = a["cache"]; assert (state, part_err, C, reg) == (2, 0, [(0, 0), (0, 0)], 0x3f80) and seen > 3 and all(s[1] == 0 and s[2] == (s[0] > 160) for k in K for s in k), a["cache"]
+    print("one triangle less in every tile: 2^%d pixels; the triangles above 170 lost: %s" % (seen - 1, [[s[1] for s in k] for k in M.decode(out["1"], legs, tested)["cache"][5]]))
+    for k, say in (("0", "小さすぎて捨てる物 = 数えない、裏向きで捨てる物 = 数えない"), ("0", "0x005F8078): 1("), ("1", "小さすぎて捨てる物 = **数える**"), ("0", "絵は1画素も変わらない"), ("1", "0200 が出た絵は、正しくない"), ("2", "試験はしていない"), ("3", "絵が 0.3 秒で終わらず"), ("4", "判定できない。** 三角形を1枚抜いた")): assert say in report(out[k], M.DATA), k
     assert [p[1:] for p in a["play"]] == [(0, 0), (2944, 1), (5888, 2), (8960, 3)], a["play"]
     assert a["tries"] == [] and "isp" not in a and a["rows"] == [(1, 2, 45100, 1, 0), (7, 3, 548245, 64, 4)], a["rows"]
     names = re.findall(r'"([^"]*)"', part("static const char *const ERR_STAGE[]", ";")); assert len(names) == len(M.STAGE)

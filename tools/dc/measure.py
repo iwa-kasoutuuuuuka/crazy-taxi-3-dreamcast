@@ -3,7 +3,7 @@ measure.py make                     writes src/dc/measure_data.h again (places a
 measure.py predict LOG              takes the predictions out of the log of tools/hw/predict.sh into src/dc/measure_data.h
 measure.py report PHOTO|TEXT.txt|-  the QR code of the result page (a photo of the TV, or the letters a phone read from it) -> report in Japanese. For photos as read_qr.py: opencv-python-headless or zxing-cpp
                                     --table FILE: the measure_data.h of that version, when the source has moved on"""
-import sys, os, re, zlib
+import sys, os, re, struct, zlib
 HERE = os.path.dirname(os.path.abspath(__file__)); DATA = os.path.join(HERE, "..", "..", "src", "dc", "measure_data.h")
 VERSION = "9"                               # 1: one digit for all PVR errors together; 2: four for each of the six kinds; 3: bits, errors of every place, the tries; 4: the jump of the clock; 5: the two modules of the video memory, how full the buffers were; 6: late pictures counted one by one, false alarms of the tile lists, where errors came, pictures while playing; 7: the test of 0x0200 in place of the tries, pictures and fullest tile of every error, late = the screen turned without a new picture; 8: failed commands of the drive in place of that test; 9: what 0x0200 does to the picture (cache_test()); errors of a place only yes or no, two long pictures. All can be read
 TESTED = ()                                 # none since version 7; after the places of these cities: the one with the most PVR errors, drawn in four ways (T_VAR of diag.c). 6 s each
@@ -72,7 +72,7 @@ OVERS = 2                                   # M_OVERS; 3 up to version 8
 CACHE = ("小さい三角形", "大きい三角形(深い重なり)", "4枚ずつの帯"); SIZES = (160, 176, 256, 496)      # cache_test() of diag.c
 # isp_test() of diag.c, only version 7, in its order; the last two words: what the shapes are
 ISP = ("ばらばらの三角形", "4枚ずつの帯", "画素の無い点、ばらばら", "画素の無い点、4枚ずつの帯", "不透明の面に隠れた三角形", "不透明の面に隠れた、画素の無い点", "タイル全体の四角(1つ = 三角形2枚)", "抜き(パンチスルー)のばらばらの三角形")
-def letters(L, S, T): return 8 + (324 + 31 * L + 40 * S + 95 * T + 40 * ROWS + 18 + 40 + 80 + 82 * ERRS + 20 * OVERS + 7 + 44 * len(CACHE) + 30) // 31 * 6       # of the code: legs, places, legs with tries. 483 fit into version 13
+def letters(L, S, T): return 8 + (324 + 31 * L + 40 * S + 95 * T + 40 * ROWS + 18 + 40 + 80 + 82 * ERRS + 20 * OVERS + 27 + 36 * len(CACHE) + 30) // 31 * 6       # of the code: legs, places, legs with tries. 483 fit into version 13
 def make():
     n = letters(len(LEGS), sum(len(l[4]) for l in LEGS), len(TESTED)); assert n <= 483, "%d letters: too many places for one QR code of version 13" % n; print(n, "letters in the QR code, 483 fit")
     from PIL import Image, ImageDraw, ImageFont
@@ -144,7 +144,7 @@ def decode3(t, legs, tested):
     if t[4] in "6789":
         if t[4] == "7": d["isp"] = [(g(5) * 16, g(5)) for _ in ISP]
         if t[4] in "89": d["rows"] = [r for r in ((g(4), g(3), g(20), g(8), g(5)) for _ in range(ROWS)) if r[0]]
-        if t[4] == "9": d["cache"] = (g(2), g(4), g(1), [[(n, g(4), g(1), g(8) / 10 if n != 256 else None) for n in SIZES] for _ in CACHE])
+        if t[4] == "9": d["cache"] = (g(2), g(4), g(1), [(g(1), g(1)), (g(1), g(1))], g(16), [[(n, g(4), g(1), g(8) / 10 if n in (160, 496) else None) for n in SIZES] for _ in CACHE])
         d["tries"] = [(i, g(3), [(g(8) - 1, RATE(g(5)), RATE(g(5)), RATE(g(5))) for _ in WAYS6]) for i in tested]; d["vbuf"], d["opb"] = g(10) * 2048, g(8) * 1024
         d["false"], d["left"], d["us"] = fl(), g(8), g(8); k = [g(1) for _ in range(4)] + [g(8)]; d["real3"] = k[1:] if k[0] else None
         d["play"] = [(n, fl(), fl()) for n in ("AC", "LV", "SA", "クレイジーX")]; d["at"] = []
@@ -173,7 +173,7 @@ WAYS6 = ("ふつう", "半透明なし", "先に位置を戻す", "何も描か�
 STAGE = ("そのほか(起動など)", "運転", "デモ、リプレイ、結末、一時停止", "計測", "読み込み", "メニュー", "映画", "設定", "リプレイのカード画面", "結果", "ステージの結果", "お知らせ", "GAME OVER", "街を出る所")      # ERR_STAGE of diag.c
 def place(k): return "" if not k else " " + (("AC", "LV", "SA")[k - 1] if k < 4 else "%d-%s" % (1 + (k - 4) // 12, "ABCDEFGHIJKL"[(k - 4) % 12]) if k < 28 else ("3-A", "3-B", "S-S")[k - 28] if k < 31 else "?")
 def cache(c):                                # does 0x0200 spoil the picture? cache_test() of diag.c
-    p = print; state, seen, part, K = c; px = lambda v: "0" if not v else "1" if v == 1 else "%d〜%d" % (2 ** (v - 1), 2 ** v - 1)
+    p = print; state, seen, part, C, reg, K = c; px = lambda v: "0" if not v else "1" if v == 1 else "%d〜%d" % (2 ** (v - 1), 2 ** v - 1)
     low = [k[0] for k in K]; high = [s for k in K for s in k[1:]]
     p("\n### 0200 の時、絵は正しいか\n8つのタイルに同じ枚数の半透明の三角形を置いた絵を、枚数が境より少ない4枚の絵(タイルの4分の1ずつ)と、画素で比べた。\n")
     if state != 2: p("**%s**" % ("試験はしていない(計測が途中で終わった)。" if not state else "絵が 0.3 秒で終わらず、試験を止めた。エラーで描画が止まった疑い。" if state == 1 else "メモリーが足りず、試験はしていない。"))
@@ -186,6 +186,9 @@ def cache(c):                                # does 0x0200 spoil the picture? ca
         p("\n三角形を1枚ずつ抜いた絵との違い: %s 画素(0 なら、この試験は使えない)\n\n| 置いた物 | 1つのタイルの三角形 | 0200 | 違う画素(8192 のうち) | 描く時間 ms |\n|---|---|---|---|---|" % px(seen))
         for n, k in zip(CACHE, K):
             for s, w, e, ms in k: p("| %s | %d | %s | %s | %s |" % (n, s, "出た" if e else "-", px(w), "-" if not ms else "25.5 以上" if ms > 25.4 else "%.1f" % ms))
+    if state:
+        if seen: p("\n見えない三角形を数えるか(160 枚に 336 枚足した絵。0200 が出なければ、数えない): " + "、".join("%s = %s%s" % (n, "**数える**" if e else "数えない", "、**絵が変わった**" if w else "") for n, (e, w) in zip(("小さすぎて捨てる物", "裏向きで捨てる物"), C)))
+        p("\nFPU_CULL_VAL(捨てる小ささの境、0x005F8078): %g(上の16ビットから。1 とみて模型を作った)" % struct.unpack(">f", struct.pack(">HH", reg, 0)))
 def errors6(d, legs):
     p = print; real = sum(d["pvr"]); about = lambda n: "%s%d" % ("約 " if n > 63 else "", n)
     p("\n## 描画のエラー\n- **本物: %s**(電源を入れてから)" % (about(real) + " 回" if real else "なし"))
