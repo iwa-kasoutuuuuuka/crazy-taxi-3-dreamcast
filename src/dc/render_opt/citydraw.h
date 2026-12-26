@@ -33,6 +33,9 @@ extern struct cd_hot { cd_hot_t h; } cd_hot;
 #define cd_dr   cd_hot.h.dr
 extern int cd_guard;                    /* 1 = no corner farther than 1000 pixels beside the picture: triangles are cut there (slow, only for the measuring run of diag.c) */
 extern int cd_cull;                     /* PVR culling mode: 3 = normal; 0 or 2 (debugging) also turn the cluster test off */
+#ifndef CORE_CLIP
+#define CORE_CLIP 0                     /* 1: large cut-outs are drawn only in the tiles where they can be seen (user tile clip, clips.c), the picture stays the same.  Off: 15 % fewer late pictures in falls, but 4 ms more for the processor, and never tried on a console.  docs/GPU.md, chapter 19 */
+#endif
 extern float cd_near;                   /* the city is cut off so near before the eye: 4, less for a camera that lies on the road */
 extern float cd_min_px;                 /* spheres with a smaller radius on screen are skipped; 0 = off */
 

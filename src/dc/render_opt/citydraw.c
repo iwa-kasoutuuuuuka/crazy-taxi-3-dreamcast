@@ -277,7 +277,11 @@ CD_NEAR static __attribute__((noinline)) void header_own(int list, const ctpk2_m
     pvr_dr_commit(h);
     cd_stat.sent++; cd_stat.headers++;
 }
+#if CORE_CLIP
 static uint32_t boxed;                                  /* cd_draw_boxed(): 2 << 16 = only in the tiles of the last user tile clip */
+#else
+#define boxed 0u
+#endif
 /* the same for the meshes of the city: short, it runs for every mesh */
 CD_NEAR static __attribute__((noinline)) void header(int list, const ctpk2_mesh_t *m) {
     uint32_t f = m->flags;
@@ -1564,6 +1568,7 @@ CD_NEAR void cd_draw_city(int list, int cap) {
     last_hdr[0] = 0;
 }
 
+#if CORE_CLIP
 /* The area is a parameter of its own (32 bytes, word 0 = type 1, words 4 to 7 = first column, first row, last column, last row, in tiles of 32 pixels, all four belong to it) and holds until the next one; bits 17, 16 of
  * a header say whether it counts (2 = inside), and only together with bit 23.  All other headers of the game have 0 there.  A header follows every area, also when the mesh is the same: nobody has to know whether the chip needs it */
 void cd_draw_boxed(const void *chunk, const ctpk_dir_t *d, const ctpk2_mesh_t *m, int at, int nv, const int8_t box[4], int list, int cap) {
@@ -1583,3 +1588,4 @@ void cd_draw_boxed(const void *chunk, const ctpk_dir_t *d, const ctpk2_mesh_t *m
     mesh_careful(&j, &part, 0, NULL);
     boxed = 0; last_hdr[0] = 0;
 }
+#endif
