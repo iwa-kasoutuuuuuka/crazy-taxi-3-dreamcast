@@ -55,12 +55,13 @@ static void clip_faces(int i, const ctpk2_chunk_t *c, const ctpk_dir_t *d) {
 static int mesh_verts(const ctpk2_chunk_t *c, const ctpk2_mesh_t *m) { const ctpk2_cluster_t *k = (const ctpk2_cluster_t *)((const uint8_t *)c + c->cluster_offset) + m->first_cluster; int n = 0; for(int g = 0; g < m->cluster_count; g++) n += k[g].vertex_count; return n; }
 /* p without what lies nearer than the near plane; a face that bulges outwards gets one corner more at most, any other half as many again */
 static int clip_near(float (*p)[3], int n) {
+    const float at = cd_near;                           /* as citydraw.c cuts */
     float q[24][3]; int k = 0, any = 0;
-    for(int j = 0; j < n; j++) any |= p[j][2] < CORE_NEAR;
+    for(int j = 0; j < n; j++) any |= p[j][2] < at;
     if(!any) return n;
     for(int j = 0, i = n - 1; j < n; i = j++) {
-        const float u = p[i][2] - CORE_NEAR, v = p[j][2] - CORE_NEAR;
-        if((u < 0) != (v < 0)) { const float t = u / (u - v); q[k][0] = p[i][0] + (p[j][0] - p[i][0]) * t; q[k][1] = p[i][1] + (p[j][1] - p[i][1]) * t; q[k++][2] = CORE_NEAR; }
+        const float u = p[i][2] - at, v = p[j][2] - at;
+        if((u < 0) != (v < 0)) { const float t = u / (u - v); q[k][0] = p[i][0] + (p[j][0] - p[i][0]) * t; q[k][1] = p[i][1] + (p[j][1] - p[i][1]) * t; q[k++][2] = at; }
         if(v >= 0) memcpy(q[k++], p[j], 12);
     }
     memcpy(p, q, k * 12); return k;
@@ -78,13 +79,13 @@ static int clip_plane(float (*s)[3], int n, float g[3]) {
 }
 static inline void clip_screen(float (*s)[3], float (*p)[3], int n) { for(int j = 0; j < n; j++) { const float q = 1.0f / p[j][2]; s[j][0] = 320.0f + p[j][0] * q * cd_focal; s[j][1] = 240.0f - p[j][1] * q * cd_focal; s[j][2] = q; } }
 
-/* n corners on the screen that bulge outwards -> lines e: x * e[0] + y * e[1] + e[2] >= 0 for the upper left corner of every square of c pixels that lies wholly inside; first and last row of such squares */
-static void clip_lines(float (*s)[3], int n, float c, float (*e)[3], int *y0, int *y1) {
+/* n corners on the screen that bulge outwards -> lines e: x * e[0] + y * e[1] + e[2] >= 0 for the upper left corner of every square of c pixels that lies wholly inside, in pixels within the edges; first and last row of such squares */
+static void clip_lines(float (*s)[3], int n, float c, float in, float (*e)[3], int *y0, int *y1) {
     float top = 1e9f, low = -1e9f, turn = 0;
     for(int j = 0; j < n; j++) { const float *a = s[j], *b = s[j + 1 < n ? j + 1 : 0]; turn += a[0] * b[1] - a[1] * b[0]; if(a[1] < top) top = a[1]; if(a[1] > low) low = a[1]; }
     for(int j = 0; j < n; j++) {
         const float *a = s[j], *b = s[j + 1 < n ? j + 1 : 0], k = turn > 0 ? 1.0f : -1.0f, ex = (a[1] - b[1]) * k, ey = (b[0] - a[0]) * k;
-        e[j][0] = ex; e[j][1] = ey; e[j][2] = -(ex * a[0] + ey * a[1]) + (ex < 0 ? ex * c : 0) + (ey < 0 ? ey * c : 0) - 0.05f * (fabsf(ex) + fabsf(ey));
+        e[j][0] = ex; e[j][1] = ey; e[j][2] = -(ex * a[0] + ey * a[1]) + (ex < 0 ? ex * c : 0) + (ey < 0 ? ey * c : 0) - (0.05f + in) * (fabsf(ex) + fabsf(ey));
     }
     *y0 = top <= 0 ? 0 : (int)(top / c); *y1 = low >= 480.0f ? (int)(480.0f / c) - 1 : (int)(low / c) - 1;
 }
@@ -101,7 +102,7 @@ static void clip_wall(float (*p)[3], int n) {
     if((n = clip_near(p, n)) < 3) return;
     clip_screen(s, p, n);
     if(!clip_plane(s, n, g)) return;
-    clip_lines(s, n, CELL, e, &y0, &y1);
+    clip_lines(s, n, CELL, 0, e, &y0, &y1);
     const float far = (g[0] < 0 ? g[0] * CELL : 0) + (g[1] < 0 ? g[1] * CELL : 0) + g[2], dq = g[0] * CELL;
     for(int y = y0; y <= y1; y++) if(clip_span(e, n, CELL, y * CELL, &x0, &x1)) {
         float q = far + dq * x0 + g[1] * (y * CELL);
@@ -149,14 +150,14 @@ static int clip_largest(uint32_t m[15], int8_t box[4]) {
 }
 
 /* p: the n corners round the strip v before the camera, c: its normal, c * p = t */
-static void clip_solid(const ctpk2_vertex_t *v, int n, const ctpk2_chunk_t *ch, const ctpk_dir_t *d, const ctpk2_mesh_t *m, const ctpk2_vertex_t *first, float (*p)[3], const float c[3], float t) {
+static void clip_solid(const ctpk2_vertex_t *v, int n, const ctpk2_chunk_t *ch, const ctpk_dir_t *d, const ctpk2_mesh_t *m, const ctpk2_vertex_t *first, float (*p)[3], const float c[3], float t, float off) {
     float q[24][3], s[24][3], e[24][3], uv[16][2], a[2][3], b[2], near = 1e9f, most = 0; int k, at = 1, y0, y1, x0, x1, any = 0;
     if(fabsf(t) < 2.0f || nown == CLIP_OWN || nsolid + 4 > CLIP_SOLID) return;
     for(int j = 0; j < n; j++) if(p[j][2] < near) near = p[j][2];
     if(near > CLIP_NEAR) return;
     memcpy(q, p, n * 12);
     if((k = clip_near(q, n)) < 3) return;
-    clip_screen(s, q, k); clip_lines(s, k, 32.0f, e, &y0, &y1);
+    clip_screen(s, q, k); clip_lines(s, k, 32.0f, off * cd_focal / (near > cd_near ? near : cd_near), e, &y0, &y1);
     if(y0 > y1) return;
     /* texel = a * p + b */
     const float us = LEAF * ldexpf(1.0f, m->u_exp), vs = LEAF * ldexpf(1.0f, m->v_exp); float e1[3], e2[3], x[3], y[3];
@@ -198,7 +199,7 @@ static void clip_solid(const ctpk2_vertex_t *v, int n, const ctpk2_chunk_t *ch, 
         clip_t *w = &solid[nsolid];
         if(clip_largest(in, w->box) < CLIP_WORTH) break;
         w->m = m; w->c = ch; w->d = d; w->at = v - first; w->nv = n; nsolid++;
-        const float sure = 1.0f - 0.2f / fabsf(t);          /* clip_round() lets a corner be 0.2 beside the plane */
+        const float sure = 1.0f - (off + 0.01f) / fabsf(t);
         const float dx = g[0][0] * CELL, z = g[0][2] + (g[0][0] < 0 ? dx : 0) + (g[0][1] < 0 ? g[0][1] * CELL : 0);
         for(int ty = w->box[1]; ty <= w->box[3]; ty++) o->row[ty] |= (2u << w->box[2]) - (1u << w->box[0]);
         for(int y = w->box[1] * 2; y <= w->box[3] * 2 + 1; y++) for(int i = w->box[0] * 2; i <= w->box[2] * 2 + 1; i++) { const float h = (z + dx * i + g[0][1] * (y * CELL)) * sure; if(h > hide[y][i]) hide[y][i] = h; }
@@ -245,8 +246,8 @@ static void clip_rows(float (*p)[3], int n, float zk, int8_t *left, int8_t *righ
     }
 }
 
-/* the corners round a strip before the camera; 1 = they lie in one plane c * p = t */
-static int clip_round(const ctpk2_vertex_t *v, int n, const ctpk_dir_t *d, const float o[3], const float fwd[3], const float rgt[3], const float upv[3], float (*p)[3], float c[3], float *t) {
+/* the corners round a strip before the camera; 0 = they do not lie in one plane c * p = t, 1 = not quite and it is cut off before the eye (then the outline is not that of the corners), 2 = they do; wide: how far they are beside it */
+static int clip_round(const ctpk2_vertex_t *v, int n, const ctpk_dir_t *d, const float o[3], const float fwd[3], const float rgt[3], const float upv[3], float (*p)[3], float c[3], float *t, float *wide) {
 #define CLIP_AT(o_, q) { const float w_[3] = { o[0] + (q)->x * d->scale, o[1] + (q)->y * d->scale, o[2] + (q)->z * d->scale }; clip_look(o_, w_, fwd, rgt, upv); }
     if(n > 16) return 0;
     for(int j = 0; j < n; j++) CLIP_AT(p[j], &v[j < (n + 1) / 2 ? 2 * j : 2 * (n - 1 - j) + 1]);        /* up on one side of the strip, down on the other */
@@ -254,8 +255,9 @@ static int clip_round(const ctpk2_vertex_t *v, int n, const ctpk_dir_t *d, const
     for(int j = 0, i = n - 1; j < n; i = j++) { c[0] += (p[i][1] - p[j][1]) * (p[i][2] + p[j][2]); c[1] += (p[i][2] - p[j][2]) * (p[i][0] + p[j][0]); c[2] += (p[i][0] - p[j][0]) * (p[i][1] + p[j][1]); }
     if(!unit3(c)) return 0;
     *t = dot3(c, p[0]);
-    for(int j = 1; j < n; j++) if(fabsf(dot3(c, p[j]) - *t) > 0.2f) return 0;
-    return 1;
+    float off = 0; int cut = p[0][2] < cd_near;
+    for(int j = 1; j < n; j++) { const float e = fabsf(dot3(c, p[j]) - *t); if(e > off) off = e; cut |= p[j][2] < cd_near; }
+    *wide = off; return off > 0.2f ? 0 : cut && off > 0.01f ? 1 : 2;       /* before the eye 0.2 is 30 pixels */
 }
 
 /* box round the ones of m[] in rows y0..y1, columns of k; returns its tiles */
@@ -285,9 +287,9 @@ static int clip_split(const uint32_t m[15], int8_t box[CLIP_BOXES][4]) {
 
 /* the tiles where one strip of a cut-out can be seen, as boxes.  Returns their number */
 static int clip_boxes(const ctpk2_vertex_t *v, int n, float zk, const ctpk_dir_t *d, const float o[3], const float fwd[3], const float rgt[3], const float upv[3], int8_t box[CLIP_BOXES][4]) {
-    int8_t left[15], right[15]; float w[2][3], p[24][3], c[3], r[3], t; int k = 0;
+    int8_t left[15], right[15]; float w[2][3], p[24][3], c[3], r[3], t, off; int k = 0;
     memset(left, 99, sizeof(left)); memset(right, -1, sizeof(right));
-    if(clip_round(v, n, d, o, fwd, rgt, upv, p, c, &t)) clip_rows(p, n, zk, left, right);
+    if(clip_round(v, n, d, o, fwd, rgt, upv, p, c, &t, &off) == 2) clip_rows(p, n, zk, left, right);
     else for(int j = 0; j < n; j++) {                   /* a wall with folds: triangle by triangle */
         CLIP_AT(r, &v[j]);
         if(k >= 2) { memcpy(p[0], w[0], 12); memcpy(p[1], w[1], 12); memcpy(p[2], r, 12); clip_rows(p, 3, zk, left, right); memcpy(w[0], w[1], 12); memcpy(w[1], r, 12); } else memcpy(w[k++], r, 12);
@@ -364,7 +366,7 @@ static int clip_mesh(const ctpk2_chunk_t *c, const ctpk_dir_t *d, const ctpk2_me
     const float zk = (1.0f + m->z_bias * 0.0004f) * 1.0005f, o[3] = { d->origin[0] - eye[0], d->origin[1] - eye[1], d->origin[2] - eye[2] }; const int was = nclip;
     for(int n; v < end; v += n) {
         n = 1; while(v + n < end && v[n - 1].cmd != 0xF000) n++;
-        if(!what) { float p[24][3], a[3], t; if(clip_round(v, n, d, o, fwd, rgt, upv, p, a, &t)) clip_solid(v, n, c, d, m, first, p, a, t); continue; }
+        if(!what) { float p[24][3], a[3], t, off; if(clip_round(v, n, d, o, fwd, rgt, upv, p, a, &t, &off)) clip_solid(v, n, c, d, m, first, p, a, t, off); continue; }
         int8_t box[CLIP_BOXES][4];
         if(nclip + CLIP_BOXES > CLIP_STRIPS || n > 255) { nclip = was; return -1; }
         for(int j = clip_boxes(v, n, zk, d, o, fwd, rgt, upv, box) - 1; j >= 0; j--) { clip_t *k = &clip[nclip++]; k->m = m; k->c = c; k->d = d; k->at = v - first; k->nv = n; memcpy(k->box, box[j], 4); }

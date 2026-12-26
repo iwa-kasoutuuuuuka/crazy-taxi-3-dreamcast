@@ -33,7 +33,13 @@
 #ifndef CLIP_MOST
 #define CLIP_MOST 100                   /* faces and middles looked at in a picture */
 #endif
-#define CLIP_CARDS 256
+#ifndef CLIP_CARDS
+#define CLIP_CARDS 32                   /* so many cut-outs in a picture: each costs the processor about 0.04 ms */
+#endif
+#define CLIP_FULL 320.0f                /* pixels: a radius counts as no more than this */
+#ifndef CLIP_LOAD
+#define CLIP_LOAD 1.9e6f                /* sum of radius x radius of the large cut-outs of a picture that makes it worth the time: at the bottom of the valley at most 0.9e6, below 1.9e6 no fall comes near 16 ms */
+#endif
 #define CLIP_STRIPS 700
 #define CLIP_BOXES 4                    /* for one strip */
 #define CLIP_NEAR 320.0f                /* so near solid tiles are looked for */
@@ -188,7 +194,7 @@ void cores_frame(const float eye[3], const float fwd[3], const float rgt[3], con
     static struct { float w[3]; leaf_t *l; uint8_t i, near; } seen[CORE_SEEN];
     const float wide = 320.0f / cd_focal, high = 240.0f / cd_focal, sx = sqrtf(1.0f + wide * wide), sy = sqrtf(1.0f + high * high);
     int k = 0;
-    static struct { leaf_t *l; uint8_t i, s; } big[CLIP_CARDS]; int nb = 0;
+    static struct { leaf_t *l; float px, z; uint8_t i, s; } big[CLIP_CARDS]; int nb = 0; float load = 0;
     nclip = nwall = nsolid = nown = 0; scenery_box = NULL;
     if(n > CORE_CHUNKS) return;
     nshade = 0;
@@ -220,12 +226,21 @@ void cores_frame(const float eye[3], const float fwd[3], const float rgt[3], con
     for(int j = 0; j < k; j++) {
         leaf_t *l = seen[j].l; int i = seen[j].i;
         const int s = nshade && core_hidden(l, seen[j].w, cores[i].data, &dir[i], eye) ? 0 : seen[j].near ? 2 : 1;
-        if(s && cores_clip && nb < CLIP_CARDS && l->r * cd_focal > CLIP_CARD * dot3(seen[j].w, fwd)) { big[nb].l = l; big[nb].i = i; big[nb++].s = s; continue; }
+        const float z = dot3(seen[j].w, fwd), px = z * CLIP_FULL > l->r * cd_focal ? l->r * cd_focal / z : CLIP_FULL;
+        if(s && cores_clip && px > CLIP_CARD) {         /* the largest ones, as many as the processor has time for */
+            int at = 0; load += px * px;
+            if(nb < CLIP_CARDS) at = nb++;
+            else {
+                for(int q = 1; q < nb; q++) if(big[q].px < big[at].px) at = q;
+                if(px > big[at].px) core_mark(big[at].l, (ctpk2_mesh_t *)((ctpk2_chunk_t *)cores[big[at].i].data + 1), big[at].s); else at = -1;
+            }
+            if(at >= 0) { big[at].l = l; big[at].px = px; big[at].z = z - l->r; big[at].i = i; big[at].s = s; continue; }
+        }
         core_mark(l, (ctpk2_mesh_t *)((ctpk2_chunk_t *)cores[i].data + 1), s);
     }
-    if(!nb) return;
+    if(load < CLIP_LOAD) { for(int j = 0; j < nb; j++) core_mark(big[j].l, (ctpk2_mesh_t *)((ctpk2_chunk_t *)cores[big[j].i].data + 1), big[j].s); return; }      /* the regular course: nothing to gain, and no time for it */
     clip_hide(eye, fwd, rgt, upv, dir, n, chunk);
-    for(int j = 0; j < nb && leafy; j++) if(big[j].s == 1) { const int i = big[j].i; const ctpk2_chunk_t *c = cores[i].data; const ctpk2_mesh_t *f = (const ctpk2_mesh_t *)(c + 1) + big[j].l->full; if(f->tcw == leafy_tcw) clip_mesh(c, &dir[i], f, big[j].l->nv, eye, fwd, rgt, upv, 0); }
+    for(int j = 0; j < nb && leafy; j++) if(big[j].s == 1 && big[j].z < CLIP_NEAR) { const int i = big[j].i; const ctpk2_chunk_t *c = cores[i].data; const ctpk2_mesh_t *f = (const ctpk2_mesh_t *)(c + 1) + big[j].l->full; if(f->tcw == leafy_tcw) clip_mesh(c, &dir[i], f, big[j].l->nv, eye, fwd, rgt, upv, 0); }
     for(int j = 0; j < nb; j++) {
         leaf_t *l = big[j].l; const int i = big[j].i, s = big[j].s; const ctpk2_chunk_t *c = cores[i].data; ctpk2_mesh_t *m = (ctpk2_mesh_t *)(c + 1); const ctpk2_mesh_t *f = &m[s == 2 ? l->ring : l->full];
         const int some = clip_mesh(c, &dir[i], f, s == 2 ? mesh_verts(c, f) : l->nv, eye, fwd, rgt, upv, 1);
