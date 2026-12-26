@@ -75,8 +75,8 @@ static void one(void) {
 }
 static int bot_jump(void), bot_set(const char *);
 static void bot_city(Game *, const GameIn *, const GameOut *), bot_stage(CxGame *, const GameIn *, const GameOut *, const CxOut *);
-int __wrap_drive_step(int s, int a, int b, int d, int r, int h) { FIRST_STEP(); int j = bot_jump(), e = j | __real_drive_step(s, a, b, d, r, h); if(fps_n > 0) { one(); fprintf(f_step, " %d %d %d %d%d%d\n", s, a, b, !!d, !!r, !!h); } return e; }
-void __wrap_drive_replay_step(const RpyCar *q, int cut) { FIRST_STEP(); __real_drive_replay_step(q, cut); if(fps_n > 0) { one(); fprintf(f_step, " %d\n", cut); } }
+int __wrap_drive_step(int s, int a, int b, int d, int r, int h) { n_moved++; FIRST_STEP(); int j = bot_jump(), e = j | __real_drive_step(s, a, b, d, r, h); if(fps_n > 0) { one(); fprintf(f_step, " %d %d %d %d%d%d\n", s, a, b, !!d, !!r, !!h); } return e; }
+void __wrap_drive_replay_step(const RpyCar *q, int cut) { n_moved++; FIRST_STEP(); __real_drive_replay_step(q, cut); if(fps_n > 0) { one(); fprintf(f_step, " %d\n", cut); } }
 void __wrap_hud_step(const hud_state_t *s) {
     static char was[400]; char b[400];
     __real_hud_step(s);

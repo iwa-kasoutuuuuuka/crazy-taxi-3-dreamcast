@@ -1,11 +1,14 @@
 /* botgo.h - a driver who gets there: customers, fares and places without good driving. Regression check (arguments in runs.txt, "set bot=0" in a script) and soak test. Included by steps.h; the calls are taken over with ld --wrap, src/ knows nothing of it.
  *   bot=N     the car is put next to a waiting customer (party of N, 0 = any number) and, once he sits, after botwait= seconds of driving, into the place he wants to go to; again and again. -1 = off
  *             In Crazy X: the customers of the stage, the places of 3-B and S-S, the check points of 3-A.   The game counts each jump as a fall out of the world (drive_step returns 1), a cut in the recording
+ *   scan=D    in a city: the car is put on every street of the arrow data, each D units (10 = 1 m), along the street and against it, for scanhold= steps (45) each; the clock stands. scanat=K/N: only the K-th of N parts (from 0). Ends the program
  *   botmax=N  stops after N places (then the round goes on without him) */
 static int bot = -1, bot_quiet, bot_max = 1 << 30, bot_n, bot_car, bot_ask, bot_t; static double bot_wait = 5; static float bot_to[3], bot_ahead[3] = { 0, 0, 1 };
 static float put_at[5]; static int put_on;
+static double scan_d; static int scan_hold = 45, scan_k, scan_n = 1;
 static int botgo_set(const char *s) {
     if(!strncmp(s, "put=", 4)) return put_on = sscanf(s + 4, "%f,%f,%f,%f,%f", put_at, put_at + 1, put_at + 2, put_at + 3, put_at + 4) == 5;
+    if(!strncmp(s, "scan=", 5)) { scan_d = kv(s); return 1; } if(!strncmp(s, "scanhold=", 9)) { scan_hold = (int)kv(s); return 1; } if(!strncmp(s, "scanat=", 7)) { sscanf(s + 7, "%d/%d", &scan_k, &scan_n); return 1; }
     if(!strncmp(s, "bot=", 4)) { bot = (int)kv(s); bot_n = bot_t = 0; } else if(!strncmp(s, "botmax=", 7)) bot_max = (int)kv(s); else if(!strncmp(s, "botwait=", 8)) bot_wait = kv(s); else return 0;
     return 1;
 }
@@ -44,7 +47,20 @@ static void bot_cust(const GCust *c, const float *road) {
     if(road && (d = sqrtf(bot_far(road, p))) > 1) for(int i = 0; i < 3; i += 2) p[i] += (road[i] - p[i]) / d * (80 - 48 * k) * .6f;
     bot_go("customer", p);
 }
+static int bot_scan(Game *g) {                         /* the next stop; 0 = all seen */
+    static int l, i, back, nth = -1; static float at; const GameData *d = &g->d;
+    for(; l < d->h->nline; l++, i = 0, at = 0) for(; i + 1 < d->line[l].n; i++, at = 0) {
+        const float *a = d->point[d->line[l].first + i], *b = a + 3; const float s = sqrtf(bot_far(a, b));
+        for(; at < s; back = 0, at += (float)scan_d) for(; back < 2; ) {
+            back++; if(++nth % scan_n != scan_k) continue;
+            const float t = at / s, k = back == 1 ? 1 / s : -1 / s; for(int j = 0; j < 3; j++) { bot_to[j] = a[j] + (b[j] - a[j]) * t; bot_ahead[j] = j == 1 ? 0 : (b[j] - a[j]) * k; }
+            float y; if(drive_ground(bot_to[0], bot_to[1] + 50, bot_to[2], &y)) bot_to[1] = y; bot_to[1] += 1; bot_ask = 1; return 1;
+        }
+    }
+    printf("SCAN done, %d stops in all parts\n", nth + 1); return 0;
+}
 static void bot_city(Game *g, const GameIn *in, const GameOut *o) {
+    if(scan_d > 0) { static int n; extern int host_left; host_left = 60; bot_quiet = 1; if(o->phase != GP_COUNTDOWN && n++ % scan_hold == 0 && !bot_scan(g)) finish(0); return; }
     bot_quiet = 0; if(o->phase == GP_COUNTDOWN) bot_n = bot_ask = bot_t = 0;       /* a new round */
     bot_round(in, o, &g->wrong);
     if(bot < 0 || o->phase == GP_COUNTDOWN || o->phase >= GP_OVER || bot_n >= bot_max) return;
