@@ -3,7 +3,7 @@
  *   start=ac     the disc's start.txt          frames=N   stop after N pictures         shots=150,300   pictures of these frames
  *   ram=N        heap limit                    dump=1     also write NAME.ta and NAME.vram for every picture
  *   tiles=1      also write OUT/tiles.txt: how full the fullest tile of the translucent and of the cut-out list is, a line per picture. Without it too: tile_max, tile_max_at, tile_160, tile_170 in OUT/stat.txt and a line TILE for
- *                every scene with more than 160 translucent triangles in one tile (tileload.h; the console reports 0x0200 above about 170), and OUT/tile.txt: every picture above 140 (picture, seconds, that count, with the culled ones, tile, car, most of them with one texture word)
+ *                every scene with more than 160 translucent triangles in one tile (tileload.h; the console reports 0x0200 above about 170), and OUT/tile.txt: every picture above 140 (picture, seconds, that count, with the culled ones, tile, car, most of them with one texture word, game steps since the picture before (0: pause, free view, menus), culling mode of the city, 3 = normal (Y in the free view changes it))
  *   fps=N        pictures at that rate; the controller answers 60 times a second no matter how long a picture takes, sounds have a length. Without it: 1/30 s of waiting per picture, as always
  *     input=FILE   what the player does, by time: lines "STEP BUTTONS JOYX LTRIG RTRIG" (BUTTONS as in the scripts, - = none), valid from that 1/60 s after the first step of the drive on
  *     stepinput=FILE   the same, but the lines count the steps of the drive and not the time: such a drive repeats exactly (tools/clear)
@@ -286,12 +286,14 @@ static void words(void) {
     else if(on) { on = 0; fprintf(stdout, "HOST save %.2f to %.2f, %d pictures, %d without words\n", from, clk, n, without); }
 }
 static FILE *f_tile; static int tl_max, tl_max_at, tl_160, tl_170;
+extern int cd_cull; static int n_moved;                 /* steps of the car or of a replay since the last picture, steps.h */
 static void tile_check(void) {
+    const int moved = n_moved; n_moved = 0;
     static int last = -1000, most; const TileWorst w = tile_worst(ta, tn < sizeof ta ? tn : sizeof ta); float p[3], r[3][3];
     if(w.n > tl_max) tl_max = w.n, tl_max_at = frame + 1;
     if(w.n <= TILE_LOG) return;
     if(!f_tile) { char b[600]; snprintf(b, sizeof b, "%s/tile.txt", out); f_tile = fopen(b, "w"); }
-    drive_pose(p, r); if(f_tile) fprintf(f_tile, "%d %.2f %d %d %d %d %.0f %.0f %.0f %d %08x\n", frame + 1, clk, w.n, w.ta, w.t % 20, w.t / 20, p[0], p[1], p[2], w.texn, w.tex);
+    drive_pose(p, r); if(f_tile) fprintf(f_tile, "%d %.2f %d %d %d %d %.0f %.0f %.0f %d %08x %d %d\n", frame + 1, clk, w.n, w.ta, w.t % 20, w.t / 20, p[0], p[1], p[2], w.texn, w.tex, moved, cd_cull);
     if(w.n <= TILE_SAY) return;
     tl_170 += w.n > TILE_LIMIT; tl_160 += w.n > TILE_SAY; if(frame - last > 60) most = 0;            /* a new scene: not one in the 60 pictures before */
     if(w.n > most + 4) { fprintf(stdout, "TILE [%.2f] %d translucent triangles (%d with the culled ones) in tile %d,%d, picture %d, car %.0f %.0f %.0f, most (%d) with texture %08x\n", clk, w.n, w.ta, w.t % 20, w.t / 20, frame + 1, p[0], p[1], p[2], w.texn, w.tex); most = w.n; }
