@@ -3,7 +3,7 @@
  *   start=ac     the disc's start.txt          frames=N   stop after N pictures         shots=150,300   pictures of these frames
  *   ram=N        heap limit                    dump=1     also write NAME.ta and NAME.vram for every picture
  *   tiles=1      also write OUT/tiles.txt: how full the fullest tile of the translucent and of the cut-out list is, a line per picture. Without it too: tile_max, tile_max_at, tile_160, tile_170 in OUT/stat.txt and a line TILE for
- *                every scene with more than 160 translucent triangles in one tile (tileload.h; the console reports 0x0200 above about 170)
+ *                every scene with more than 160 translucent triangles in one tile (tileload.h; the console reports 0x0200 above about 170), and OUT/tile.txt: every picture above 140 (picture, seconds, that count, with the culled ones, tile, car, most of them with one texture word)
  *   fps=N        pictures at that rate; the controller answers 60 times a second no matter how long a picture takes, sounds have a length. Without it: 1/30 s of waiting per picture, as always
  *     input=FILE   what the player does, by time: lines "STEP BUTTONS JOYX LTRIG RTRIG" (BUTTONS as in the scripts, - = none), valid from that 1/60 s after the first step of the drive on
  *     stepinput=FILE   the same, but the lines count the steps of the drive and not the time: such a drive repeats exactly (tools/clear)
@@ -285,13 +285,16 @@ static void words(void) {
     if(now) { if(!on) { on = 1; n = without = 0; from = clk; } n++; if(!say_) { without++; if(card_log > 1) fprintf(stdout, "HOST no words at %.2f\n", clk); } }
     else if(on) { on = 0; fprintf(stdout, "HOST save %.2f to %.2f, %d pictures, %d without words\n", from, clk, n, without); }
 }
-static int tl_max, tl_max_at, tl_160, tl_170;
+static FILE *f_tile; static int tl_max, tl_max_at, tl_160, tl_170;
 static void tile_check(void) {
     static int last = -1000, most; const TileWorst w = tile_worst(ta, tn < sizeof ta ? tn : sizeof ta); float p[3], r[3][3];
     if(w.n > tl_max) tl_max = w.n, tl_max_at = frame + 1;
+    if(w.n <= TILE_LOG) return;
+    if(!f_tile) { char b[600]; snprintf(b, sizeof b, "%s/tile.txt", out); f_tile = fopen(b, "w"); }
+    drive_pose(p, r); if(f_tile) fprintf(f_tile, "%d %.2f %d %d %d %d %.0f %.0f %.0f %d %08x\n", frame + 1, clk, w.n, w.ta, w.t % 20, w.t / 20, p[0], p[1], p[2], w.texn, w.tex);
     if(w.n <= TILE_SAY) return;
-    tl_160++; tl_170 += w.n > TILE_LIMIT; if(frame - last > 60) most = 0;            /* a new scene: not one in the 60 pictures before */
-    if(w.n > most + 4) { drive_pose(p, r); fprintf(stdout, "TILE [%.2f] %d translucent triangles (%d with the culled ones) in tile %d,%d, picture %d, car %.0f %.0f %.0f, most (%d) with texture %08x\n", clk, w.n, w.ta, w.t % 20, w.t / 20, frame + 1, p[0], p[1], p[2], w.texn, w.tex); most = w.n; }
+    tl_170 += w.n > TILE_LIMIT; tl_160 += w.n > TILE_SAY; if(frame - last > 60) most = 0;            /* a new scene: not one in the 60 pictures before */
+    if(w.n > most + 4) { fprintf(stdout, "TILE [%.2f] %d translucent triangles (%d with the culled ones) in tile %d,%d, picture %d, car %.0f %.0f %.0f, most (%d) with texture %08x\n", clk, w.n, w.ta, w.t % 20, w.t / 20, frame + 1, p[0], p[1], p[2], w.texn, w.tex); most = w.n; }
     last = frame;
 }
 void pvr_scene_finish(void) {
@@ -348,7 +351,7 @@ static void finish(int code) {
 #ifdef SOAK
     fprintf(stdout, "HOST exit %d: %.1f s played, %d pictures, checks %d, max TA %zu of %zu, over %d, bad vertices %d, refused RAM %d VRAM %d disc %d, RAM peak %zu of %zu, VRAM lowest free %zu\n", code, clk, frame, checks, ta_max, vbytes, over, bad_v, mem_failed, vfailed, io_failed, peak, ram_limit, vlow);
 #endif
-    fclose(f); memory_file(); fclose(trace); if(tiles) fclose(tiles); if(f_step) { fclose(f_step); fclose(f_ev); } fflush(stdout); _exit(code);
+    fclose(f); memory_file(); fclose(trace); if(tiles) fclose(tiles); if(f_tile) fclose(f_tile); if(f_step) { fclose(f_step); fclose(f_ev); } fflush(stdout); _exit(code);
 }
 #ifdef AGAIN
 static int ag_set(const char *);

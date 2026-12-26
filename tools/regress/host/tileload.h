@@ -7,6 +7,7 @@
  * tiles above TILE_SAY; then of the translucent list only: tile_seen() */
 #define TILE_LIMIT 170
 #define TILE_SAY 160
+#define TILE_LOG 140
 static int tl_off(int cull, float A) { return cull == 2 ? A < 1 : cull == 3 ? A > -1 : cull == 1 ? A < 1 && A > -1 : 0; }
 typedef struct { int n, ta, t; uint32_t tex; int texn; } TileWorst;     /* that count, all in that tile, y * 20 + x; the texture word of the header with the most of them, and how many */
 static TileWorst tile_worst(const uint8_t *ta, size_t n) {
@@ -26,7 +27,7 @@ static TileWorst tile_worst(const uint8_t *ta, size_t n) {
                 if(off || r.t / 20 < Y0 || r.t / 20 > Y1 || r.t % 20 < X0 || r.t % 20 > X1) continue;
                 int k = 0; while(k < nh && h[k].tex != tex) k++; if(k == nh) { if(nh == 64) continue; h[nh].tex = tex; h[nh++].n = 0; } if(++h[k].n > r.texn) r.texn = h[k].n, r.tex = tex; }
             st = -1; }
-        if(!pass) { for(int t = 0; t < 300; t++) if(c[t] > c[r.t]) r.t = t; r.n = c[r.t]; r.ta = a_[r.t]; if(r.n <= TILE_SAY) return r; } }
+        if(!pass) { for(int t = 0; t < 300; t++) if(c[t] > c[r.t]) r.t = t; r.n = c[r.t]; r.ta = a_[r.t]; if(r.n <= TILE_LOG) return r; } }
     return r;
 }
 static FILE *tiles;
