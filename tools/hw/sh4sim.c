@@ -12,6 +12,7 @@
  *   gpu    every n-th frame goes through the PVR model;  dump: every n-th frame is written as .ta + .vram
  *   dumps  a list of frames to write (dumps=380,1237);  conf=1: PREFIX.conf.csv, lines that throw each other out of the operand cache
  *   spots=N  the measuring run: every N-th picture that counts is written as PREFIX_{place}_{way}_{picture}.ta + .vram (way 0..7 = T_VAR of diag.c, 8..11 = the swapped memory), and column spot, way of .frames.csv
+ *   tiles=1  PREFIX.tiles.txt: how full the fullest tile is, a line per picture (../regress/host/tileload.h), at the end of the line the place of the measuring run, -1 = does not count
  *   gpus=FILE  one number (ms) a line, picture 0 first: what the game is told about the graphics chip instead of the model's value (0 = the model's)
  *   ticks=1  as KallistiOS does it: at the clock's tick every 10 ms another thread that can go on takes the processor from the game in the middle of a picture, until it waits again. That time
  *          counts as time of the picture (column pre); without it the longest pictures come out too short
@@ -28,6 +29,7 @@
 #include <xmmintrin.h>
 #include <setjmp.h>
 #include "pvrmodel.h"
+#include "../regress/host/tileload.h"
 typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u32; typedef uint64_t u64; typedef int32_t s32; typedef int8_t s8; typedef int16_t s16;
 
 /* ---- timing constants, CPU cycles (200 MHz) */
@@ -388,14 +390,15 @@ static pm_result gr;
 static void h_stats(void) { memset(H(A0), 0, 56); double ms_ = gpus && frame_no > 0 && frame_no <= ngpus && gpus[frame_no - 1] > 0 ? gpus[frame_no - 1] : gr.ms[1]; u64 t = (u64)(ms_ * 1e6); memcpy(H(A0 + 16), &t, 8); RET(0); cost(200); }   /* the time of the last picture that was calculated (gpu=N) */
 /* (see above) hot=MS: functions and instructions of the frames longer than that -> .hot.csv, .pc.csv */
 static int leg = -1, want_hash; static u32 m_spot;
-static void leg_frame(void) {                       /* legs=, trace=, hash=: at the end of a picture */
-    int k = m_spot && frame_no > 100 ? (int)H32(m_spot) : -1; static int seen[64];
+static void leg_frame(void) {                       /* 300: isp_test() of diag.c comes first, 248 pictures; legs=, trace=, hash=: at the end of a picture */
+    int k = m_spot && frame_no > 300 ? (int)H32(m_spot) : -1; static int seen[64];
     if(want_hash) { static FILE *f; if(!f) { char b[600]; snprintf(b, 600, "%s.hash", prefix); f = fopen(b, "w"); } u64 h = 1469598103934665603ull; for(size_t i = 0; i < tn; i += 4) h = (h ^ *(u32 *)(ta + i)) * 1099511628211ull; fprintf(f, "%d %d %016llx %zu\n", frame_no, k, (unsigned long long)h, tn); }
     if(tr_i) { u32 z = 0; tr_on = k >= 0 && k < 64 && (seen[k]++ == 25 || seen[k] == 71); if(tr_on) { fwrite(&z, 4, 1, tr_i); fwrite(&z, 4, 1, tr_d); tr_li = tr_ld = 0; tr_end = end_sym & 0xffffff; } }
-    if(leg >= 0 && frame_no > 200 && ((s32)H32(data_of("_t_now")) >= 0 || H32(data_of("_m_now")) != (u32)leg)) finish("leg");
+    if(leg >= 0 && frame_no > 300 && ((s32)H32(data_of("_t_now")) >= 0 || H32(data_of("_m_now")) != (u32)leg)) finish("leg");
 }
 static void h_finish(void) {
     in_scene = 0; cost(1200); RET(0);
+    if(tiles) { static u32 a; if(!a) a = data_of("_m_spot"); tile_load(ta, tn, frame_no, now() / 1e6); fprintf(tiles, "  %d\n", a ? (int)H32(a) : -1); }
     static double game0 = -1;
     u64 total = cur - f_cyc0 - io_cyc + pre_cyc;                      /* io_cyc: other threads */
     draw_cyc = cur - draw_at;
@@ -403,7 +406,7 @@ static void h_finish(void) {
     if(g) pm_run(ta, tn, vram, &gr, NULL);
     if(dump_every && frame_no >= from_frame && frame_no % dump_every == 0) write_dump(); for(int i = 0; i < ndumps; i++) if(dumps[i] == (u32)frame_no) write_dump();
     static u32 a_spot, a_now, a_leg, a_at, a_bat; if(spots_every && !a_spot) { a_spot = data_of("_m_spot"); a_now = data_of("_t_now"); a_leg = data_of("_t_leg"); a_at = data_of("_t_at"); a_bat = data_of("_b_at"); if(!a_spot || !a_now || !a_leg || !a_at) die("no measuring run in this program"); }
-    int sp = -1, wy = -1; if(spots_every) { sp = (int)H32(a_spot); wy = (int)H32(a_now); if(sp < 0 && wy >= 0) sp = 100 + (int)H32(a_leg); if(frame_no < 60) sp = wy = -1; if(sp >= 0 && g && frame_no % spots_every == 0) write_spot(sp, wy < 0 ? 0 : wy); }
+    int sp = -1, wy = -1; if(spots_every) { sp = (int)H32(a_spot); wy = (int)H32(a_now); if(sp < 0 && wy >= 0) sp = 100 + (int)H32(a_leg); if(frame_no < 300) sp = wy = -1; if(sp >= 0 && g && frame_no % spots_every == 0) write_spot(sp, wy < 0 ? 0 : wy); }
     u32 e = data_of("_eye"), car = data_of("_car_now");
     if(g || 1) {
         fprintf(fcsv, "%d,%.0f,%.4f,%.4f,%.4f,%.4f,%ld,%llu,%.4f,%.4f,%.4f,%.4f,%llu,%llu,%zu,%.0f,%.0f,%.0f", frame_no, now(), total / 2e5, draw_cyc / 2e5, step_cyc / 2e5, io_cyc / 2e5, nsteps, (unsigned long long)(n_ins - f_ins0), (st_i - f_i0) / 2e5, (st_d - f_d0) / 2e5, (st_dw - f_dw0) / 2e5, (st_sq - f_sq0) / 2e5, (unsigned long long)(n_im - f_im0), (unsigned long long)(n_dm - f_dm0), tn, e ? *(float *)H(e) : 0, e ? *(float *)H(e + 4) : 0, e ? *(float *)H(e + 8) : 0);
@@ -677,7 +680,7 @@ int main(int c, char **v) {
     elf_name = v[1]; data = v[2]; prefix = v[3]; const char *cs = "mid"; int test = 0; irq_on = 1;
     for(int i = 4; i < c; i++) { char *q = strchr(v[i], '='); if(!q) continue; *q++ = 0;
         if(!strcmp(v[i], "real")) real = atoi(q); else if(!strcmp(v[i], "irq")) irq_on = atoi(q); else if(!strcmp(v[i], "frames")) nframes = atoi(q); else if(!strcmp(v[i], "hz")) hz = atoi(q); else if(!strcmp(v[i], "start")) snprintf(start_txt, 17, "%s", q); else if(!strcmp(v[i], "gpu")) gpu_every = atoi(q); else if(!strcmp(v[i], "dump")) dump_every = atoi(q);
-        else if(!strcmp(v[i], "dumps")) { for(char *z = strtok(q, ","); z && ndumps < 64; z = strtok(NULL, ",")) dumps[ndumps++] = atoi(z); } else if(!strcmp(v[i], "case")) cs = q; else if(!strcmp(v[i], "seek")) seek_s = atof(q); else if(!strcmp(v[i], "rate")) rate_bs = atof(q); else if(!strcmp(v[i], "from")) from_frame = atoi(q); else if(!strcmp(v[i], "test")) test = 1; else if(!strcmp(v[i], "spots")) spots_every = atoi(q); else if(!strcmp(v[i], "ticks")) ticks_on = atoi(q);
+        else if(!strcmp(v[i], "dumps")) { for(char *z = strtok(q, ","); z && ndumps < 64; z = strtok(NULL, ",")) dumps[ndumps++] = atoi(z); } else if(!strcmp(v[i], "case")) cs = q; else if(!strcmp(v[i], "seek")) seek_s = atof(q); else if(!strcmp(v[i], "rate")) rate_bs = atof(q); else if(!strcmp(v[i], "from")) from_frame = atoi(q); else if(!strcmp(v[i], "test")) test = 1; else if(!strcmp(v[i], "tiles")) { char b[600]; snprintf(b, 600, "%s.tiles.txt", prefix); tiles = fopen(b, "w"); } else if(!strcmp(v[i], "spots")) spots_every = atoi(q); else if(!strcmp(v[i], "ticks")) ticks_on = atoi(q);
         else if(!strcmp(v[i], "gpus")) { FILE *f = fopen(q, "r"); if(!f) { perror(q); return 2; } gpus = malloc(200000 * sizeof(float)); while(ngpus < 200000 && fscanf(f, "%f", &gpus[ngpus]) == 1) ngpus++; fclose(f); }
         else if(!strcmp(v[i], "hot")) hotms = atof(q); else if(!strcmp(v[i], "conf")) conf = calloc((1 << 20) + 1, sizeof(*conf)); }
     if(!strcmp(cs, "fast")) { LAT = 14; OCC = 16; WB = 10; SQB = 20; UNC = 16; HK = 0.5; } if(!strcmp(cs, "slow")) { LAT = 30; OCC = 28; WB = 24; SQB = 28; UNC = 40; HK = 2; } if(!strcmp(cs, "ideal")) perfect = 1, irq_on = 0;

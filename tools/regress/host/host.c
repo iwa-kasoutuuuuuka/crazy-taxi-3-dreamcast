@@ -2,6 +2,7 @@
  * usage: vh DATA OUT SCRIPT|- [KEY=VALUE ...]     exit: 0 end reached, 3 a check failed, 4 main() returned, 5 script stuck, 6 hang, 7 end reached, but rounds were refused and left out (script.h, back), 1 ASan
  *   start=ac     the disc's start.txt          frames=N   stop after N pictures         shots=150,300   pictures of these frames
  *   ram=N        heap limit                    dump=1     also write NAME.ta and NAME.vram for every picture
+ *   tiles=1      also write OUT/tiles.txt: how full the fullest tile of the translucent and of the cut-out list is, a line per picture
  *   fps=N        pictures at that rate; the controller answers 60 times a second no matter how long a picture takes, sounds have a length. Without it: 1/30 s of waiting per picture, as always
  *     input=FILE   what the player does, by time: lines "STEP BUTTONS JOYX LTRIG RTRIG" (BUTTONS as in the scripts, - = none), valid from that 1/60 s after the first step of the drive on
  *     stepinput=FILE   the same, but the lines count the steps of the drive and not the time: such a drive repeats exactly (tools/clear)
@@ -250,6 +251,7 @@ static void stored(void) {
     size_t h = largest(); if(h < hole_min) hole_min = h, hole_at = frame + 1;
     if(sp_now[0] > opb_room) { static int said; if(!said++) check("tile lists: %zu bytes of spare blocks wanted, %zu there", sp_now[0], opb_room); }
 }
+#include "tileload.h"
 uint32_t host_vbuf(void) { stored(); return (uint32_t)st_now[0]; }
 static void memory_file(void) {
     char b[600]; snprintf(b, sizeof b, "%s/memory.txt", out); FILE *f = fopen(b, "w"); if(!f) return;
@@ -260,7 +262,7 @@ static void memory_file(void) {
 void pvr_scene_finish(void) {
     float p[3], r[3][3]; int t = tris[0] + tris[4] + tris[2]; static double last;
     if(!in_scene || in_list) check("scene closed wrongly");
-    in_scene = 0; finished = 1; stored(); if(st_now[0] > ta_max) { ta_max = st_now[0]; ta_max_at = frame + 1; } if(st_now[0] > vbytes && !over++) check("vertex buffer overflow: %zu of %zu bytes", st_now[0], vbytes);
+    in_scene = 0; finished = 1; stored(); if(tiles) tile_load(ta, tn < sizeof ta ? tn : sizeof ta, frame + 1, clk), fputc('\n', tiles); if(st_now[0] > ta_max) { ta_max = st_now[0]; ta_max_at = frame + 1; } if(st_now[0] > vbytes && !over++) check("vertex buffer overflow: %zu of %zu bytes", st_now[0], vbytes);
     frame++; sum_v += verts; sum_t += t; drive_pose(p, r);
     fprintf(trace, "%d %zu %d %d %d %d %d %.2f %.2f %.2f\n", frame, tn, hdrs, verts, tris[0], tris[4], tris[2], p[0], p[1], p[2]);
     for(int i = 0; i < nshots; i++) if(shots[i] == frame) snprintf(want, sizeof want, "%05d", frame);
@@ -310,7 +312,7 @@ static void finish(int code) {
 #ifdef SOAK
     fprintf(stdout, "HOST exit %d: %.1f s played, %d pictures, checks %d, max TA %zu of %zu, over %d, bad vertices %d, refused RAM %d VRAM %d disc %d, RAM peak %zu of %zu, VRAM lowest free %zu\n", code, clk, frame, checks, ta_max, vbytes, over, bad_v, mem_failed, vfailed, io_failed, peak, ram_limit, vlow);
 #endif
-    fclose(f); memory_file(); fclose(trace); if(f_step) { fclose(f_step); fclose(f_ev); } fflush(stdout); _exit(code);
+    fclose(f); memory_file(); fclose(trace); if(tiles) fclose(tiles); if(f_step) { fclose(f_step); fclose(f_ev); } fflush(stdout); _exit(code);
 }
 #ifdef AGAIN
 static int ag_set(const char *);
@@ -318,7 +320,7 @@ static int ag_set(const char *);
 static double kv(const char *s); static void in_read(const char *fn); static int in_steps, bot_set(const char *);
 static int set_machine(const char *s) {
     if(!strncmp(s, "seek=", 5)) seek_s = kv(s); else if(!strncmp(s, "rate=", 5)) rate = kv(s); else if(!strncmp(s, "ram=", 4)) ram_limit = (size_t)kv(s);
-    else if(!strncmp(s, "log=", 4)) ; else if(!strncmp(s, "seed=", 5)) seed(kv(s)); else if(!strncmp(s, "dump=", 5)) dump = (int)kv(s); else if(!strncmp(s, "frames=", 7)) nframes = (int)kv(s);
+    else if(!strncmp(s, "log=", 4)) ; else if(!strncmp(s, "seed=", 5)) seed(kv(s)); else if(!strncmp(s, "dump=", 5)) dump = (int)kv(s); else if(!strncmp(s, "tiles=", 6)) { char b[600]; snprintf(b, sizeof b, "%s/tiles.txt", out); tiles = fopen(b, "w"); } else if(!strncmp(s, "frames=", 7)) nframes = (int)kv(s);
     else if(!strncmp(s, "start=", 6)) start = s + 6;
     else if(!strncmp(s, "fps=", 4)) fps_n = kv(s); else if(!strncmp(s, "jitter=", 7)) jitter = kv(s) / 1000; else if(!strncmp(s, "steps=", 6)) step_max = (int)kv(s); else if(!strncmp(s, "rnd=", 4)) rnd_us = (int)(kv(s) * 1000); else if(!strncmp(s, "input=", 6)) in_read(s + 6); else if(!strncmp(s, "stepinput=", 10)) { in_read(s + 10); in_steps = 1; }
     else if(!strncmp(s, "stepshots=", 10)) { for(const char *q = s + 9; q && nsshots < 256; q = strchr(q + 1, ',')) sshots[nsshots++] = atoi(q + 1); }
