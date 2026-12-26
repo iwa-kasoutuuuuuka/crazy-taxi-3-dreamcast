@@ -204,7 +204,7 @@ void pvr_dr_commit(void *p) {
         verts++; if(++strip > 2) tris[cur_l]++; if(w[0] >> 28 & 1) strip = 0;
     } else if(kind == 1) {                              /* user tile clip: tiles, the last ones belong to it */
         if(strip) check("user tile clip inside a strip"); boxed = 1;
-        if(w[0] >> 24 != 0x24 || w[4] > w[6] || w[5] > w[7] || w[6] > 19 || w[7] > 14) check("user tile clip %08x: %u %u %u %u", w[0], w[4], w[5], w[6], w[7]);
+        if((w[0] >> 24 != 0x24 && w[0] >> 24 != 0x20) || w[4] > w[6] || w[5] > w[7] || w[6] > 19 || w[7] > 14) check("user tile clip %08x: %u %u %u %u", w[0], w[4], w[5], w[6], w[7]);
     } else if(kind == 4) {
         if((w[0] >> 16 & 3) && ((w[0] >> 16 & 3) != 2 || !(w[0] >> 23 & 1) || !boxed)) check("header %08x wants a user tile clip", w[0]); boxed = 0;
         if(strip) check("strip not closed before a new header"); strip = 0; hdrs++; nheads++; cur_l = w[0] >> 24 & 7;
