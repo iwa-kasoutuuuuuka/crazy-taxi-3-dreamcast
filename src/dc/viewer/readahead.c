@@ -116,14 +116,31 @@ static int unpack(block_t *b, void *to) {
     return ok;
 }
 
+/* What lies in start.lz is in its file, too: when its place cannot be read, nobody waits long for it */
+__attribute__((noinline)) static int patience(block_t *const *l, int n) { for(int i = 0; i < n; i++) if(l[i]->from == l[i]->sec) return RA_PATIENCE; return RA_BRIEF; }
+/* the thread's command is over. An error: what lay in start.lz is in the list again, from its file; whoever needs the rest tries for himself.  (These are functions of their own because work() and
+ * the one below have their places in the cache, places.ld: 32 bytes more there cost 16 KB) */
+__attribute__((noinline)) static void over(block_t **l, int n, int r) {
+    const int again = r != ERR_OK && patience(l, n) == RA_BRIEF;
+    bad = r == ERR_OK ? 0 : again ? bad : bad + 1;
+    for(int i = 0; i < n; i++) if(!l[i]->tag || (r != ERR_OK && !again)) clear(l[i]); else if(!again) l[i]->state = READY; else { put(l[i]); l[i]->ent = -1; l[i]->state = QUEUED; stuck = 0; }
+}
+
 /* one command for somebody else than the thread; with the lock, gives it back meanwhile */
-static int other(void *buf, uint32_t sec, uint32_t n, int mode) {
+static int other(void *buf, uint32_t sec, uint32_t n, int mode, int ms) {
     want++; head = sec + n; mutex_unlock(&lock);
-    int r = ra_drive(buf, (int)sec, (int)n, mode);
+    int r = ra_drive_for(buf, (int)sec, (int)n, mode, ms);
     mutex_lock(&lock);
     if(!--want) cond_broadcast(&change);
     last_other = timer_ms_gettime64(); n_drive += n;
     return r;
+}
+/* b has its memory */
+__attribute__((noinline)) static void fetch(block_t *b) {
+    b->state = LOADING;
+    const int r = other(b->mem, b->from, b->k, CDROM_READ_DMA, patience(&b, 1));
+    if(r != ERR_OK || !b->tag) clear(b); else b->state = READY;
+    cond_broadcast(&change);
 }
 
 int __wrap_cdrom_read_sectors_ex(void *buf, int sector, int count, int mode) {
@@ -163,17 +180,13 @@ int __wrap_cdrom_read_sectors_ex(void *buf, int sector, int count, int mode) {
             /* not begun: take it out of the list and read it straight to where it belongs, unless only a part is wanted now or it is to be kept */
             if(b) locate(b);
             if(b && (b->zip || !(b->tag & ONCE) || b->sec != sec || b->n > n) && (b->mem = __real_memalign(32, b->k * SEC))) {
-                b->state = LOADING;
-                r = other(b->mem, b->from, b->k, CDROM_READ_DMA);
-                if(r != ERR_OK || !b->tag) clear(b); else b->state = READY;
-                if(b->state == FREE) r = ERR_OK;        /* the rest of this loop tries the file itself */
-                cond_broadcast(&change);
+                fetch(b);                               /* after an error the rest of this loop tries the file itself */
                 continue;
             }
             if(b) clear(b);
             for(uint32_t p = b ? b->sec + b->n : sec; (b = at(p)) && b->state == QUEUED && b->tag & ONCE && p + b->n <= sec + n; p += b->n) clear(b);
             m = gap(sec, n);
-            r = other(o, sec, m, mode);
+            r = other(o, sec, m, mode, RA_PATIENCE);
         }
         sec += m; n -= m; o += m * SEC;
     }
@@ -258,13 +271,12 @@ static void *work(void *p) {
         rush(hurry);
         mutex_unlock(&lock);
         uint64_t t = timer_us_gettime64();
-        int r = ra_drive(b->mem, (int)b->from, (int)k, CDROM_READ_DMA);
+        int r = ra_drive_for(b->mem, (int)b->from, (int)k, CDROM_READ_DMA, patience(l, n));
         t = timer_us_gettime64() - t;
         rush(0);
         mutex_lock(&lock);
         t_sec += k; t_us += (uint32_t)t; if(t_sec > 1024) { t_sec /= 2; t_us /= 2; }
-        bad = r == ERR_OK ? 0 : bad + 1;
-        for(int i = 0; i < n; i++) if(r != ERR_OK || !l[i]->tag) clear(l[i]); else l[i]->state = READY;     /* after an error whoever needs it tries for himself */
+        over(l, n, r);
         if(early) for(int i = 0; i < n; i++) if(l[i]->state == READY && !right(l[i])) { boot_slow("WRONG DATA"); clear(l[i]); }      /* all of the command is READY first: a sum may go over two of its blocks. The logo may have begun: only the wrong one again */
         if(bad > 1) lost = 1;
         if(bad > 1) for(int i = 0; i < BLOCKS; i++) if(B[i].state == QUEUED) clear(&B[i]);      /* the disc is gone: nobody shall wait for all of them, one after the other */

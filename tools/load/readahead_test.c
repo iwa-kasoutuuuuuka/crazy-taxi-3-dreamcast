@@ -1,6 +1,7 @@
 /* readahead.c on a PC: three readers against the read-ahead thread, everything compared with the image.  readahead_test IMAGE [SEED [LIMIT_KB]]; test.sh builds and runs it
  * If the image has start.lz, packed blocks are taken from it; in the second half of seed 3 now and then one of them is destroyed. DECODE=1: only unlz.h with damaged data. CLAIM=1: only ra_claim() without room. BADTAB=1: a wrong letter in the table
- */
+ * BADSPOT=1: places of start.lz that never can be read, and one command in ten fails.  SEQ=1: the loads of the measuring run one after the other, each command of 1-F fails once
+ * Every command: a buffer on 32 bytes, whole sectors of the disc, at most as long as readahead.c says, not over the end of start.lz; its buffer must belong to nobody else while the drive works on it */
 #include "kos.h"
 #include <stdlib.h>
 #include <string.h>
@@ -19,16 +20,28 @@ uint64_t timer_ms_gettime64(void) { struct timespec t; clock_gettime(CLOCK_MONOT
 /* FAST=1: the fast start until something goes wrong */
 static atomic_int b_fast, b_slow; void boot_begin(void) { b_fast = getenv("FAST") != NULL; } void boot_slow(const char *w) { if(b_fast) { printf("slow: %s\n", w); b_fast = 0; b_slow = 1; } }
 int boot_fast(void) { return b_fast; } int boot_failed(void) { return b_slow && b_slow++ < 9; } void boot_ready(void) {}
-int ra_drive(void *b, int s, int n, int mode) {
-    (void)mode; int r = 0;
+static atomic_int badspot, spotted; static int seq, seq_cmd, seq_fail = -1, seq_n; static struct { uint32_t s, n; } seq_c[64];
+static int spot(uint32_t s, uint32_t n) { for(uint32_t k = s; k < s + n; k++) if(k >= lz0 + 16 && k < lz1 && (k - lz0) % 700 < 2) return 1; return 0; }
+int ra_drive(void *b, int s, int n, int mode);
+int ra_drive_for(void *b, int s, int n, int mode, int ms);
+int ra_drive_for(void *b, int s, int n, int mode, int ms) {
+    int r = 0; const uint8_t *const from = all + (size_t)(s - 45150) * 2048; const size_t len = (size_t)n * 2048;
     pthread_mutex_lock(&drv);
-    if(s < 45150 || (uint32_t)(s - 45150 + n) > nsec) { printf("outside: %d %d\n", s, n); exit(1); }
-    thd_sleep(1 + n / 16); reads++;
-    if(!full && rand() % 200 == 0) { r = ERR_SYS; errs++; memset(b, 0xEE, 100); } else memcpy(b, all + (size_t)(s - 45150) * 2048, (size_t)n * 2048);
-    if((uint32_t)s >= lz0 + 16 && (uint32_t)s < lz1) { packed++; if(spoil && rand() % 20 == 0) { memset(b, 0xEE, (size_t)n * 2048); spoiled++; } }
+    if(s < 45150 || n < 1 || (uint32_t)(s - 45150 + n) > nsec) { printf("outside: %d %d\n", s, n); exit(1); }
+    if((mode != CDROM_READ_DMA && mode != CDROM_READ_PIO) || (uintptr_t)b & 31 || n > (b_fast || (uint32_t)s < 45150 + 200 ? 256 : 200) || ((uint32_t)s < lz1 && (uint32_t)(s + n) > lz1) || (n > 112 && (uint32_t)s >= lz0 + 16 && (uint32_t)s < lz1)) { printf("bad arguments: %p %d %d %d\n", b, s, n, mode); exit(1); }
+    memset(b, 0xEE, len);                               /* freed memory: the address sanitizer */
+    if(seq) { if(seq_n < 64) { seq_c[seq_n].s = (uint32_t)s; seq_c[seq_n].n = (uint32_t)n; } seq_n++; if(seq_cmd++ == seq_fail) r = ERR_SYS; }
+    else if(badspot && spot((uint32_t)s, (uint32_t)n)) { r = ERR_SYS; spotted++; }
+    else if(!full && rand() % (badspot ? 10 : 200) == 0) { r = ERR_SYS; errs++; }
+    if(seq) { struct timespec t = { 0, 20000L * (r ? ms : 2 + n * 65 / 100) }; nanosleep(&t, NULL); } else thd_sleep(r && badspot ? ms / 10 : 1 + n / 16);
+    reads++;
+    for(size_t i = 0; i < len; i += 64) if(((uint8_t *)b)[i] != 0xEE) { printf("somebody wrote into the buffer of a command: %d %d at %zu\n", s, n, i); exit(1); }
+    if(!r) memcpy(b, from, len);
+    if((uint32_t)s >= lz0 + 16 && (uint32_t)s < lz1) { packed++; if(spoil && rand() % 20 == 0) { memset(b, 0xEE, len); spoiled++; } }
     pthread_mutex_unlock(&drv);
     return r;
 }
+int ra_drive(void *b, int s, int n, int mode) { return ra_drive_for(b, s, n, mode, 700); }
 static const char *const F[] = { "ac.wal", "ac.pak", "ac.cl2", "ac.prp", "ac.trf", "ac.cam", "ac.sky", "ac.gam" };
 static uint32_t S[8], L[8];
 /* unlz.h must never read or write outside, whatever it gets (address sanitizer), and undamaged blocks must come out */
@@ -59,6 +72,42 @@ static void *reader(void *a) {
         else while(at < L[f] && !quit) { uint32_t n = 1 + rand_r(&sd) % 200; if(n > L[f] - at) n = L[f] - at; check(S[f] + at, n); at += n; }
     }
     return NULL;
+}
+/* a file of the directory */
+static uint32_t find(const char *name, uint32_t *n) {
+    const uint8_t *p = all + 16 * 2048, *d; uint32_t root, size; memcpy(&root, p + 158, 4); memcpy(&size, p + 166, 4); d = all + (root - 45000) * 2048;
+    for(uint32_t k = 0; k < size; k += d[k]) { if(!d[k]) { k = (k / 2048 + 1) * 2048; if(k >= size || !d[k]) break; } if(!strncasecmp((const char *)d + k + 33, name, strlen(name))) { uint32_t s; memcpy(&s, d + k + 2, 4); memcpy(n, d + k + 10, 4); return s + 150; } }
+    return 0;
+}
+static int seq_load(int leg) {                          /* viewer.c ahead_load ... ahead_end: asks as it does, takes the files as main() does. ms */
+    static const char *const L[9] = { "sa", "ac", "lv", "x1f", "x1a", "x2i", "x1c", "x1h", "x3b" };
+    static const char *const A[] = { "%s.sky", "%s.cam", "%s.pak", "%s.zon", "%s.pvs", "%s.wal", "%s.cl2", "%s.lit", "%s.gam", "%s.trf", "%s.prp", "%s.run" };
+    const char *w[40]; char fn[16][16]; int n = 0, k = 0, town = strlen(L[leg]) == 2;
+    ra_drop(RA_SCENE | RA_OLD); ra_hurry(1); ra_drop(RA_CITY | (town ? 0 : RA_COMMON)); ra_drop(RA_DRIVER);
+#define W(name, len, tag) do { if(ra_want(name, 0, len, tag)) w[n++] = name; } while(0)
+    W("ja_load.pak", 0, RA_COMMON); if(town) W("traf.snd", 0, RA_COMMON); else W("x03020000.str", 0, RA_CITY);
+    W("hud.pak", 0, RA_MENU); W("ja_hud.pak", 0, RA_MENU);
+    for(int i = 0; i < 12; i++) { snprintf(fn[k], 16, A[i], L[leg]); W(fn[k], town && i == 2 ? 3 << 20 : 0, RA_CITY); k++; }
+    if(town || leg == 3) W("trafcar.pak", 0, RA_COMMON); W("stage.pak", 0, RA_CITY);
+    W("car08.pak", 0, RA_DRIVER); W("d00.pak", 0, RA_DRIVER); W("eng_axel.snd", 0, RA_DRIVER);
+    uint64_t t = timer_ms_gettime64();
+    for(int i = n - 3, j = 0; j < n; j++, i = i + 1 < n ? i + 1 : 0) {
+        uint32_t len, s = find(w[i], &len); len = (len + 2047) / 2048; if(!s) { printf("no %s\n", w[i]); fails++; continue; }
+        if(town && strstr(w[i], ".pak") && len > 1536) len = 1536;
+        for(uint32_t o = 0; o < len; o += 200) check(s + o, len - o < 200 ? len - o : 200);
+    }
+    int ms = (int)(timer_ms_gettime64() - t);
+    ra_hurry(0); ra_drop(RA_DRIVER | RA_CITY | RA_COMMON | RA_MENU);
+    return ms;
+}
+static int sequence(void) {
+    int cmds[9], good = 0, worst = 0;
+    full = 1; seq = 1;
+    for(int leg = 0; leg < 9; leg++) { seq_cmd = seq_n = 0; int ms = seq_load(leg); cmds[leg] = seq_cmd; uint32_t sum = 0; for(int i = 0; i < seq_n && i < 64; i++) sum += seq_c[i].n; printf("load %d: %d commands, %u KB, %d ms\n", leg, seq_cmd, sum * 2, ms); if(leg == 3) good = ms; }
+    for(int i = 0; i < 4; i++) { int ms = seq_load(3); if(ms < good) good = ms; }
+    for(int k = 0; k < cmds[3]; k++) { for(int leg = 0; leg < 3 && k < 2; leg++) seq_load(leg); seq_cmd = seq_n = 0; seq_fail = k; int ms = seq_load(3); seq_fail = -1; uint32_t sum = 0; for(int i = 0; i < seq_n && i < 64; i++) sum += seq_c[i].n; printf("1-F, command %d (%u, %u sectors) fails for good: + %d ms, %u KB, %d commands\n", k, seq_c[k].s, seq_c[k].n, ms - good, sum * 2, seq_n); if(ms - good > worst) worst = ms - good; }
+    printf("fails %d, 1-F %d ms, longest delay %d ms\n", fails, good, worst);
+    return fails != 0;
 }
 int main(int c, char **v) {
     if(c < 2 || !(img = fopen(v[1], "rb"))) return 2;
@@ -92,6 +141,8 @@ int main(int c, char **v) {
         check(S[0], L[0]);
         return fails || !was || !gone || !again;
     }
+    if(getenv("SEQ")) return sequence();
+    badspot = getenv("BADSPOT") != NULL;
     pthread_t t[3]; for(int i = 0; i < 3; i++) pthread_create(&t[i], NULL, reader, (void *)(size_t)(sd * 10 + i));
     struct { uint8_t *p, v; size_t n; } C[8] = { 0 }; int claims = 0, lent = 0;      /* pieces of the room for large files: nobody may write to them between ra_claim and ra_lend */
     for(int k = 0; k < 1500; k++) {
@@ -113,11 +164,11 @@ int main(int c, char **v) {
     if(ra_claim(64 << 20)) { printf("claimed too much\n"); fails++; }
     if(!claims || !lent || ra_lend(&claims)) { printf("claims %d, lent %d\n", claims, lent); fails++; }
     for(int c = 0; c < 8; c++) if(C[c].p) ra_lend(C[c].p);
-    ra_hold(0); ra_hurry(1); ra_want("ac.wal", 0, 0, 2); quit = 1; for(int i = 0; i < 3; i++) pthread_join(t[i], NULL);
+    badspot = 0; ra_hold(0); ra_hurry(1); ra_want("ac.wal", 0, 0, 2); quit = 1; for(int i = 0; i < 3; i++) pthread_join(t[i], NULL);
     if(limit < 1700 * 1024) { printf("fails %d (never room for the thread)\n", fails); return fails != 0; }
     ra_drop(127); ra_want("ac.wal", 0, 0, 2); for(int i = 0; !ra_ready("ac.wal", 0, 0); i++) { thd_sleep(1000); if(ra_lost() || !ra_busy()) ra_want("ac.wal", 0, 0, 2); /* one failed command: its block is dropped, whoever needs it asks again */ if(i > 5000) { printf("never ready\n"); return 1; } }
     int r0 = reads; check(S[0], L[0]); if(reads != r0) { printf("read again\n"); fails++; }
     if(ra_ready("ac.wal", 0, 0)) { printf("not given back\n"); fails++; }
-    printf("fails %d, drive errors %d, commands %d, packed %u, spoiled %d\n", fails, errs, reads, packed, spoiled);
+    printf("fails %d, drive errors %d, commands %d, packed %u, spoiled %d, bad places %d\n", fails, errs, reads, packed, spoiled, spotted);
     return fails != 0;
 }
