@@ -126,23 +126,38 @@ static uint32_t expect, gen, saved_gen, job_gen;                  /* expect = �
 static int want_scan, want_load, want_save, want_over, manual;    /* 番号 + 1。0 = なし */
 static int autosave, hold, retry, wait, show;                     /* show = 書込中の文を出す残り */
 static int slow;                                                  /* 3回やり直してもだめな時の間隔 (ステップ)。だんだん長くする */
-static int seek, seen_card, late;                                 /* seek = 使うカードがまだ決まっていないので、探し続ける。late = 起動時の1回目より後に探した */
+static int seek, seen_card;                                       /* seek = 使うカードがまだ決まっていないので、探し続ける */
 static uint32_t told;                                             /* 最後に失敗を知らせた時の gen */
+/* 設定は1バイトずつ持ち主を覚える (docs/OPTIONS.md 5)。conf = 決めた設定。D.opt は、画面で回している途中の値も入る。mine = 電源を入れてから遊ぶ人が変えた項目 */
+static SaveOpt conf; static uint8_t mine[sizeof(SaveOpt)];
+_Static_assert(sizeof(SaveOpt) == 16, "settings are bytes");
 static char note[96]; static int note_t, drawn;
 static ProgDiag diag;
 enum { SEEN = 30, SLOW = 600, SLOWEST = 3600, FOREVER = 1 << 30 };
 
 static void say(const char *s) { snprintf(note, sizeof note, "%s", s); note_t = 300; }
 const char *prog_slot_name(int s) { static const char n[PROG_SLOTS][3] = { "A1", "A2", "B1", "B2", "C1", "C2", "D1", "D2" }; return s >= 0 && s < PROG_SLOTS ? n[s] : "--"; }
+int prog_saving(void) { return prog_busy() == 2 || show > 0 || want_save; }
 const char *prog_notice(void) {
     static char b[96];
-    if(prog_busy() == 2 || show > 0) { snprintf(b, sizeof b, "Saving to memory card %s. Do not remove it or turn the power off.", prog_slot_name(prog_busy() == 2 ? J.slot : slot)); return b; }
+    if(prog_saving()) { snprintf(b, sizeof b, "Saving to memory card %s. Do not remove it or turn the power off.", prog_slot_name(prog_busy() == 2 ? J.slot : want_save ? want_save - 1 : slot)); return b; }
     drawn = 8;
     return note_t > 0 ? note : NULL;
 }
 const SaveData *prog_data(void) { return &D; }
 SaveOpt *prog_opt(void) { return &D.opt; }
-void prog_touch(void) { gen++; if(wait > 60) wait = 0; }          /* 新しい記録は、長い待ちの後まで延ばさない */
+const SaveOpt *prog_opt_kept(void) { return &conf; }
+static void changed(void) { gen++; if(wait > 60) wait = 0; }       /* 新しい記録は、長い待ちの後まで延ばさない */
+void prog_touch(void) {
+    const uint8_t *a = (const uint8_t *)&D.opt, *b = (const uint8_t *)&conf;
+    for(unsigned i = 0; i < sizeof conf; i++) mine[i] |= a[i] != b[i];
+    conf = D.opt; changed();
+}
+/* 読んだセーブの設定と合わせる: 遊ぶ人が変えた項目はそのまま、ほかはカードの値。まだ決めていない途中の値は、画面では動かさず、保存もしない */
+static void merge_opt(SaveOpt *card) {
+    uint8_t *c = (uint8_t *)card, *k = (uint8_t *)&conf, *live = (uint8_t *)&D.opt;
+    for(unsigned i = 0; i < sizeof conf; i++) { const int turning = live[i] != k[i]; if(!mine[i]) k[i] = c[i]; c[i] = turning ? live[i] : k[i]; }
+}
 void prog_hold(int on) { hold = on; }
 ProgState prog_state(void) { return state; }
 int prog_slot(void) { return slot; }
@@ -156,9 +171,9 @@ int prog_load(int s) { if(!have_thread || want_save || want_load || s < 0 || s >
 
 int prog_start(void) {
     if(have_thread) return 1;
-    memset(info, 0, sizeof info); save_default(&D); D.opt.locks = !CT3_UNLOCK_ALL;
+    memset(info, 0, sizeof info); save_default(&D); D.opt.locks = !CT3_UNLOCK_ALL; conf = D.opt; memset(mine, 0, sizeof mine);
     state = PROG_LOADING; slot = -1; expect = gen = saved_gen = job_gen = 0;
-    want_scan = want_load = want_save = want_over = manual = autosave = hold = retry = wait = show = note_t = seek = seen_card = late = 0; slow = SLOW; told = 0; diag = (ProgDiag){ .load = -1, .store = -1 }; jst = 0; J.tried = 0;
+    want_scan = want_load = want_save = want_over = manual = autosave = hold = retry = wait = show = note_t = seek = seen_card = 0; slow = SLOW; told = 0; diag = (ProgDiag){ .load = -1, .store = -1 }; jst = 0; J.tried = 0;
     sem_init(&go, 0); sem_init(&quit_done, 0);
     if(!thd_create(true, worker, NULL)) { state = PROG_NOCARD; return 0; }
     have_thread = 1;
@@ -203,7 +218,7 @@ static void complain(ProgState s, int sl) {
     }
     say(b);
 }
-static int finish(void) {
+static int __attribute__((noinline)) finish(void) {                /* rare: not among the instructions of every picture (places.ld) */
     int s = J.slot, ev = 0; ProgState r = from_vmu(J.st);
     if(J.op == J_CALL) { if(autosave && state == PROG_FULL && gen != saved_gen) wait = 0; if(seek && state == PROG_FULL) wait = 0; return 0; }      /* リプレイを消して空きができたかもしれない */
     if(J.op == J_BOOT || J.op == J_LOAD) { diag.load = J.st; diag.loads += J.st == SV_OK; diag.looks += J.op == J_BOOT; }
@@ -220,17 +235,15 @@ static int finish(void) {
             if(seek) { wait = r == PROG_FULL ? FOREVER : slow; if(slow < SLOWEST) slow *= 2; } else { wait = 0; slow = SLOW; if(before != PROG_LOADING) note_t = 0; }
             if(J.st == SV_OK) {
                 expect = J.sum; ev = PROG_EV_LOADED;
-                if(gen != saved_gen) {                            /* 起動時は、読む間に変えた設定を残す。後から見えたカードでは、カードの設定が優先: 初めの値や、ほかの人の設定で消さない */
-                    SaveOpt o = D.opt; SaveData none; save_default(&none); none.opt.locks = !CT3_UNLOCK_ALL; merge(&J.d, &D);
-                    if(!late && memcmp(&o, &none.opt, sizeof o)) { memcpy(o.spare, J.d.opt.spare, sizeof o.spare); J.d.opt = o; }
-                }
+                if(gen != saved_gen) merge(&J.d, &D);
+                merge_opt(&J.d.opt);
                 D = J.d; info[s].same = 1;
             } else { expect = 0; if(J.st != SV_NONE && r != before) complain(r, s); }
-            late = 1; seen_card = 0; }
+            seen_card = 0; }
             break;
         case J_SCAN: ev = PROG_EV_SCANNED; break;
         case J_LOAD:
-            if(J.st == SV_OK) { D = J.d; slot = s; expect = J.sum; state = PROG_OK; autosave = 1; seek = retry = wait = 0; slow = SLOW; saved_gen = ++gen; info[s].same = 1; ev = PROG_EV_LOADED; say("The game has been loaded."); }
+            if(J.st == SV_OK) { D = J.d; conf = D.opt; memset(mine, 0, sizeof mine); slot = s; expect = J.sum; state = PROG_OK; autosave = 1; seek = retry = wait = 0; slow = SLOW; saved_gen = ++gen; info[s].same = 1; ev = PROG_EV_LOADED; say("The game has been loaded."); }
             else { ev = PROG_EV_FAILED; if(J.st == SV_NONE) say("There is no saved game."); else complain(r, s); }
             break;
         case J_STORE:
@@ -265,11 +278,11 @@ int prog_step(void) {
     if(__atomic_load_n(&jst, __ATOMIC_ACQUIRE) == 2) { ev = finish(); __atomic_store_n(&jst, 0, __ATOMIC_RELEASE); }
     if(__atomic_load_n(&jst, __ATOMIC_ACQUIRE)) return ev;
     if(want_load) { int s = want_load - 1; want_load = 0; manual = 1; post(J_LOAD, s); }
-    else if(want_save) { int s = want_save - 1; want_save = 0; manual = 1; J.overwrite = want_over; J.expect = s == slot && !(info[s].known && info[s].st == SV_NONE) ? expect : 0; /* セーブの無い別のカードには、手で保存できる */ J.d = D; job_gen = gen; show = 90; post(J_STORE, s); }
+    else if(want_save) { int s = want_save - 1; want_save = 0; manual = 1; J.overwrite = want_over; J.expect = s == slot && !(info[s].known && info[s].st == SV_NONE) ? expect : 0; /* セーブの無い別のカードには、手で保存できる */ J.d = D; J.d.opt = conf; job_gen = gen; show = 90; post(J_STORE, s); }
     else if(want_scan) { int s = want_scan - 1; want_scan = 0; post(J_SCAN, s); }
     else if(autosave && !hold && !wait && slot >= 0 && gen != saved_gen) {
         if(!dev(slot)) { if(state != PROG_REMOVED) complain(PROG_REMOVED, slot); state = PROG_REMOVED; wait = 60; return ev; }
-        J.overwrite = 0; J.expect = expect; J.d = D; job_gen = gen; show = 90; post(J_STORE, slot);
+        J.overwrite = 0; J.expect = expect; J.d = D; J.d.opt = conf; job_gen = gen; show = 90; post(J_STORE, slot);
     } else if(seek && !hold) {                                    /* 起動の時にカードが無かったか、読めなかった。KallistiOS は、コントローラーかカードが1回答えないだけで「無い」とする */
         int any = 0; for(int s = 0; s < PROG_SLOTS; s++) any |= dev(s) != NULL;
         if(state == PROG_NOCARD) { if(!any) seen_card = 0; else if(++seen_card >= SEEN) post(J_BOOT, -1); }      /* 差し込んだ直後は接触が落ち着くまで待つ */
@@ -297,6 +310,8 @@ int32_t prog_date(void) {
     y = m->tm_year + 1900;
     return y < 2000 || y > 2127 ? 0 : y * 10000 + (m->tm_mon + 1) * 100 + m->tm_mday;
 }
+/* 新しい記録。自動保存ができない間は、その度に理由を知らせる: 出ている記録が、黙って消えないように */
+static void record(void) { changed(); if(have_thread && (!autosave || state == PROG_REMOVED) && state != PROG_LOADING) complain(state, slot); }
 static int bad_who(int driver, int vehicle) { return driver < 0 || driver > 11 || vehicle < 0 || vehicle > 3; }
 
 int prog_top100(int city, int day, int cents) {                   /* 0x7CAE0。10 位から押し出された自分の記録は保存していないので数えない */
@@ -313,7 +328,7 @@ void prog_arcade(int city, int rule, int cents, int driver, int vehicle, ProgRes
     if(q.value > 0 && !bad_who(driver, vehicle)) r->pos = save_insert(D.arcade[city][rule], SAVE_PLACES, &q, 0);
     r->rank = r->pos + 1;
     if(rule == SAVE_NORMAL || rule == SAVE_ANOTHER) r->top100 = prog_top100(city, rule == SAVE_ANOTHER, q.value);
-    if(r->pos >= 0) prog_touch();
+    if(r->pos >= 0) record();
 }
 /* 目標値 (運転手 12) と同じ値なら自分が上 (0x7C580)。だから目標値のうち本当に良い物だけを数える */
 static int ahead(int stage, int32_t v) {
@@ -334,7 +349,7 @@ void prog_crazy(int stage, int value, int driver, int vehicle, ProgResult *r) {
     if(i > 5) return;                                             /* 元は目標値も含めて 5 位まで */
     r->first_clear = !save_cleared(&D, stage);
     r->pos = save_insert(D.crazy[stage], SAVE_RANKS, &q, lo); r->rank = i; r->level_new = prog_level();
-    if(r->pos >= 0) prog_touch();
+    if(r->pos >= 0) record();
 }
 
 /* ================= 開放 ================= */
@@ -351,7 +366,7 @@ int prog_free_rides(void) { return !D.opt.locks || prog_unlock_vehicles(); }
 int prog_dest_map(void) { return !D.opt.locks || prog_unlock_dest_list(); }
 void prog_unlock_all(void) {
     for(int s = 0; s < SAVE_STAGES; s++) if(!save_cleared(&D, s)) D.crazy[s][0] = (SaveRec){ save_lower_better(s) ? 0xFFFFFF : 0, 0, SAVE_CHEAT, 0 };
-    prog_touch();
+    changed();
 }
 
 /* ================= 設定 -> 規則と音 ================= */

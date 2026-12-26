@@ -16,14 +16,33 @@ static maple_device_t *card(int port, int unit) {
     return v && (v->info.functions & MAPLE_FUNC_MEMCARD) ? v : NULL;
 }
 
+/* 2つのファイルを1度に読む。vmufs_read を2回呼ぶと、管理領域 (15 ブロック、1ブロックに1コマ) も2回読み、記録が残るまでが 0.5 秒延びる。r[] は vmufs_read と同じ: 0、-1 管理領域が読めない、-2 ファイルなし、-3 中身が読めない */
+static void read_both(maple_device_t *v, void *b[2], int n[2], int r[2]) {
+    static vmu_root_t root; vmu_dir_t *dir = NULL; uint16_t *fat = NULL; int i, k, me, plain;
+    r[0] = r[1] = -1;
+    vmufs_mutex_lock();
+    if(vmufs_root_read(v, &root)) { vmufs_mutex_unlock(); return; }
+    plain = root.fat_size == 1 && root.dir_size > 0 && root.dir_size < 32;
+    if(plain && (dir = malloc(vmufs_dir_blocks(&root))) && (fat = malloc(512)) && vmufs_dir_read(v, &root, dir) == 0 && vmufs_fat_read(v, &root, fat) == 0) for(i = 0; i < 2; i++) {
+        if((me = vmufs_dir_find(&root, dir, NAME[i])) < 0) { r[i] = -2; continue; }
+        unsigned at = dir[me].firstblk; const int size = dir[me].filesize;
+        r[i] = -3; for(k = 0; k < size && at < 256; k++) at = fat[at];
+        if(size < 1 || size > 200 || k < size || at != 0xfffa || !(b[i] = malloc(size * 512))) continue;      /* 並びが壊れている */
+        for(k = 0; k < 2 && r[i]; k++) if(vmufs_file_read(v, fat, dir + me, b[i]) == 0) { r[i] = 0; n[i] = size * 512; }      /* 一度の読み損ないで、1つ前のセーブを選ばない */
+    }
+    free(dir); free(fat); vmufs_mutex_unlock();
+    if(!plain) for(i = 0; i < 2; i++) {                                /* ふつうと違うカード: KallistiOS に任せる */
+        r[i] = vmufs_read(v, NAME[i], &b[i], &n[i]);
+        if(r[i] == -3) { free(b[i]); b[i] = NULL; n[i] = 0; r[i] = vmufs_read(v, NAME[i], &b[i], &n[i]); }
+    }
+}
 typedef struct { int which, found[2], blocks[2]; SaveErr e[2]; } state;      /* blocks = 今のファイルの大きさ。読めなければ 0 */
 static SaveVmu scan(maple_device_t *v, SaveData *d, state *s) {
-    void *b[2] = { NULL, NULL }; int n[2] = { 0, 0 };
+    void *b[2] = { NULL, NULL }; int n[2] = { 0, 0 }, r[2];
+    read_both(v, b, n, r);
+    if(r[0] == -1 || r[1] == -1) { free(b[0]); free(b[1]); return SV_IO; }      /* カードの管理領域が読めない */
     for(int i = 0; i < 2; i++) {
-        int r = vmufs_read(v, NAME[i], &b[i], &n[i]);
-        if(r == -3) { free(b[i]); b[i] = NULL; n[i] = 0; r = vmufs_read(v, NAME[i], &b[i], &n[i]); }      /* 一度の読み損ないで、1つ前のセーブを選ばない */
-        if(r == -1) { free(b[0]); return SV_IO; }                      /* カードの管理領域が読めない */
-        s->found[i] = r != -2;                                         /* -2 = ファイルなし、-3 = 読めない */
+        s->found[i] = r[i] != -2;                                         /* -2 = ファイルなし、-3 = 読めない */
         s->blocks[i] = n[i] / 512;
         if(n[i] < HDR) { free(b[i]); b[i] = NULL; }
     }

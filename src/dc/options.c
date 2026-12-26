@@ -136,7 +136,7 @@ static void gauge(float x, float y, int v, const char *lo, const char *hi, float
 static const uint8_t ROWS[5] = { 9, 7, 2, 5, 4 };
 static int card_mask(void) { int m = 0; for(int i = 0; i < PROG_SLOTS; i++) m |= prog_card(i) << i; return m; }
 static void go(options_t *o, int screen, int cursor) {
-    o->screen = screen; o->cursor = cursor; o->frame = 0; o->undo = *prog_opt(); o->loads = prog_diag()->loads; o->ask = 0;
+    o->screen = screen; o->cursor = cursor; o->frame = 0; o->undo = *prog_opt(); o->loads = prog_diag()->loads; o->kept = *prog_opt_kept(); o->ask = 0;
     if(screen == OPT_SAVE) {
         o->cards = card_mask(); o->slot = prog_slot();
         if(o->slot < 0 || !(o->cards >> o->slot & 1)) o->slot = o->cards ? __builtin_ctz((unsigned)o->cards) : 0;
@@ -190,7 +190,11 @@ static int do_save(options_t *o, uint32_t p, int ok) {
 }
 int opt_step(options_t *o, uint32_t p) {
     SaveOpt *s = prog_opt(); int n = ROWS[o->screen], c0 = o->cursor, ok = (p & (UI_BTN_A | UI_BTN_START)) != 0, ch = 0;
-    if(o->loads != prog_diag()->loads) { o->loads = prog_diag()->loads; o->undo = *s; o->changed = 0; }
+    if(o->loads != prog_diag()->loads) {             /* 前の画面で決めた項目 (まだ保存を頼んでいない) は、戻す値もそのまま */
+        const uint8_t *k = (const uint8_t *)prog_opt_kept(); uint8_t *u = (uint8_t *)&o->undo; const uint8_t *was = (const uint8_t *)&o->kept;
+        for(unsigned i = 0; i < sizeof o->undo; i++) if(u[i] == was[i]) u[i] = k[i];
+        o->loads = prog_diag()->loads; o->kept = *prog_opt_kept();
+    }
     o->sound = MENU_SND_NONE; if(++o->frame >= 1200000) o->frame = 0;
     if(!o->ask) {
         if(p & UI_BTN_UP) o->cursor = (o->cursor + n - 1) % n;

@@ -19,4 +19,5 @@ int vmu_pkg_build(vmu_pkg_t *s, uint8_t **d, int *k) { *k = 640 + s->data_len; *
 /* save.c が壊れた見出しを探して消す時に使う。ファイル単位のこの模型には FAT も見出しも無い (fat_size 0) ので、調べずに進み、消すことはできない。本物の vmufs.c での試験は tools/regress/card_test.sh */
 int vmufs_root_read(maple_device_t *m, vmu_root_t *r) { (void)m; memset(r, 0, sizeof *r); return 0; } int vmufs_dir_blocks(vmu_root_t *r) { return r->dir_size * 512; }
 int vmufs_dir_read(maple_device_t *m, vmu_root_t *r, vmu_dir_t *d) { (void)m; (void)r; (void)d; return -1; } int vmufs_dir_write(maple_device_t *m, vmu_root_t *r, vmu_dir_t *d) { (void)m; (void)r; (void)d; return -1; }
+int vmufs_file_read(maple_device_t *m, uint16_t *f, vmu_dir_t *d, void *o) { (void)m; (void)f; (void)d; (void)o; return -1; }
 int vmufs_fat_read(maple_device_t *m, vmu_root_t *r, uint16_t *f) { (void)m; (void)r; (void)f; return -1; } int vmufs_dir_find(vmu_root_t *r, vmu_dir_t *d, const char *n) { (void)r; (void)d; (void)n; return -1; }

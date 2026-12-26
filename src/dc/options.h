@@ -21,7 +21,7 @@ typedef struct {
     int slot, ask, yes, cards;                                    /* SAVE & LOAD: 選んだスロット、確認の種類 (0 なし 1 上書き 2 読込)、はい、見えているカード */
     int changed;                                                  /* OPTIONS を開いてから設定が変わった */
     SaveOpt undo;                                                 /* B で戻す値 */
-    int loads;                                                    /* prog_diag()->loads。画面を開いている間に、後から見えたカードを読んだら、戻す値も新しくする */
+    int loads; SaveOpt kept;                                      /* prog_diag()->loads と、その時の prog_opt_kept()。画面を開いている間に、後から見えたカードを読んだら、戻す値も新しくする */
 } options_t;
 void opt_init(options_t *o, int screen);                          /* OPT_OPTIONS / OPT_RECORDS / OPT_SAVE */
 int  opt_step(options_t *o, uint32_t pressed);                    /* prog_step() と同じステップで呼ぶ。戻り値 OPT_EV_* */
