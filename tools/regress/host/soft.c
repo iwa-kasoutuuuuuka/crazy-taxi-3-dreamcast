@@ -63,7 +63,7 @@ static struct { int off, fog, inten; float face[4]; tex_t *t; int env, mu, mv, u
 static inline float cl(float x) { return x < 0 ? 0 : x > 1 ? 1 : x; }
 static void tri(const sv_t *a, const sv_t *b, const sv_t *c) {
     double ar = ((double)b->x - a->x) * ((double)c->y - a->y) - ((double)c->x - a->x) * ((double)b->y - a->y);
-    if(ar == 0 || ar != ar || (S.cull == 3 && ar > 0) || (S.cull == 2 && ar < 0)) return;
+    if(ar == 0 || ar != ar || (S.cull == 1 && ar < 1 && ar > -1) || (S.cull == 3 && ar > 0) || (S.cull == 2 && ar < 0)) return;
     float fy0 = fminf(a->y, fminf(b->y, c->y)), fy1 = fmaxf(a->y, fmaxf(b->y, c->y)), fx0 = fminf(a->x, fminf(b->x, c->x)), fx1 = fmaxf(a->x, fmaxf(b->x, c->x));
     if(fx1 < 0 || fy1 < 0 || fx0 > W || fy0 > H) return;
     int y0 = fy0 < 0 ? 0 : (int)ceilf(fy0 - .5f), y1 = fy1 > H ? H - 1 : (int)floorf(fy1 - .5f); if(y1 > H - 1) y1 = H - 1;

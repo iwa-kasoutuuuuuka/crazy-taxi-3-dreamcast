@@ -259,10 +259,13 @@ static inline void put(uint32_t cmd, float x, float y, float z, float u, float v
 }
 void cd_put(uint32_t cmd, float x, float y, float z, float u, float v, uint32_t argb) { put(cmd, x, y, z, u, v, argb, 0); last_hdr[0] = 0; }
 
+/* culling of a mesh that shows both sides: none, but in the translucent list 1 = "small" (twice the area below 1 pixel, FPU_CULL_VAL, set in main()): a far net or a far shadow is hundreds of triangles without a pixel in
+ * one tile, and the chip has room for about 170 translucent ones there, culled ones not counted (0x0200, docs/PVR_NOTES.md) */
+#define TWO_SIDES(list) ((list) == CTPK_LIST_TR ? 1u << 27 : 0u)
 CD_NEAR static __attribute__((noinline)) void header_own(int list, const ctpk2_mesh_t *m) {      /* own textures, a hue or an offset colour: things that move, some glass */
     static const uint8_t lists[3] = { 0, 4, 2 };        /* OP, PT, TR */
     uint32_t t = m->flags & CTPK2_TEXTURED, pcw = 0x808C0002u | (uint32_t)lists[list] << 24 | (t ? 8 : 0);
-    uint32_t isp = 6u << 29 | (uint32_t)((m->flags & CTPK2_TWO_SIDED) ? 0 : cd_cull) << 27 | (t ? 1u << 25 : 0) | 1u << 23;
+    uint32_t isp = 6u << 29 | (m->flags & CTPK2_TWO_SIDED ? TWO_SIDES(list) : (uint32_t)cd_cull << 27) | (t ? 1u << 25 : 0) | 1u << 23;
     uint32_t tcw = m->tcw;
     if(own_tcw && t) tcw = own_tcw[tcw + (!own_paint || !(m->flags & (CTPK2_PAINT | CTPK2_PAINT1)) ? 0 : (m->flags & CTPK2_PAINT) ? own_paint : own_paint - 1)];
     uint32_t hue = m->flags & CTPK2_HUE ? (uint32_t)m->tri_ratio << 16 | m->reserved : 0;
@@ -286,7 +289,7 @@ static uint32_t boxed;                                  /* cd_draw_boxed(): 2 <<
 CD_NEAR static __attribute__((noinline)) void header(int list, const ctpk2_mesh_t *m) {
     uint32_t f = m->flags;
     if(own_tcw || f & (CTPK2_HUE | CTPK2_SUM)) { header_own(list, m); return; }
-    uint32_t t = f & CTPK2_TEXTURED, isp = (6u << 29 | 1u << 23) + (t << 24) + (f & CTPK2_TWO_SIDED ? 0 : (uint32_t)cd_cull << 27), tsp = m->tsp, tcw = m->tcw;
+    uint32_t t = f & CTPK2_TEXTURED, isp = (6u << 29 | 1u << 23) + (t << 24) + (f & CTPK2_TWO_SIDED ? TWO_SIDES(list) : (uint32_t)cd_cull << 27), tsp = m->tsp, tcw = m->tcw;
     sum = lit = 0; odd = li_on && f & CTPK2_LIT;
     if(last_hdr[2] == tcw && last_hdr[1] == tsp && last_hdr[0] == isp && !last_hdr[3]) return;
     last_hdr[0] = isp; last_hdr[1] = tsp; last_hdr[2] = tcw; last_hdr[3] = 0;
@@ -1515,7 +1518,7 @@ CD_NEAR static void draw_chunk(const ctpk2_chunk_t *c, int list, const float e[3
                     uint32_t f = q->flags;
                     if(__builtin_expect(!own && !(f & special), 1)) {           /* nearly every mesh of the city: header() written out, what stays the same for all of them is worked out above */
                         uint32_t t = f & CTPK2_TEXTURED, isp = isp1 + (t << 24), tsp = q->tsp, tcw = q->tcw;
-                        if(__builtin_expect(f & CTPK2_TWO_SIDED, 0)) isp &= ~(3u << 27);
+                        if(__builtin_expect(f & CTPK2_TWO_SIDED, 0)) isp = (isp & ~(3u << 27)) | TWO_SIDES(list);
                         if(last_hdr[2] != tcw || last_hdr[1] != tsp || last_hdr[0] != isp || last_hdr[3]) {
                             uint32_t *h = (uint32_t *)pvr_dr_target(cd_dr);
                             last_hdr[0] = isp; last_hdr[1] = tsp; last_hdr[2] = tcw; last_hdr[3] = 0;

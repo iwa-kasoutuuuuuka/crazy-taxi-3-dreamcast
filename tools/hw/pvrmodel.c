@@ -147,7 +147,7 @@ int pm_run(const uint8_t *ta, size_t n, const uint8_t *vram, pm_result *r, pm_ma
                         const vtx *A = &V[a], *Bb = &V[a + 1], *C = &V[a + 2]; const vtx *p0 = &V[t->v[0]], *p1 = &V[t->v[1]];
                         t->A = ((double)p1->x - p0->x) * ((double)C->y - p0->y) - ((double)p1->y - p0->y) * ((double)C->x - p0->x);
                         t->x0 = fminf(A->x, fminf(Bb->x, C->x)); t->x1 = fmaxf(A->x, fmaxf(Bb->x, C->x)); t->y0 = fminf(A->y, fminf(Bb->y, C->y)); t->y1 = fmaxf(A->y, fmaxf(Bb->y, C->y));
-                        int md = P[cur].isp >> 27 & 3; t->cull = md == 2 ? t->A <= 0 : md == 3 ? t->A >= 0 : t->A == 0;
+                        int md = P[cur].isp >> 27 & 3; t->cull = md == 2 ? t->A <= 0 : md == 3 ? t->A >= 0 : md == 1 ? fabs(t->A) < 1 : t->A == 0;
                         r->tris++; r->tri_list[P[cur].list]++; if(t->cull) r->tris_cull++;
                         if(t->x1 < 0 || t->x0 >= PM_W || t->y1 < 0 || t->y0 >= PM_H) { r->tris_off++; nT++; continue; }
                         int a0 = t->x0 < 0 ? 0 : (int)t->x0 >> 5, a1 = t->x1 >= PM_W ? 19 : (int)t->x1 >> 5, b0 = t->y0 < 0 ? 0 : (int)t->y0 >> 5, b1 = t->y1 >= PM_H ? 14 : (int)t->y1 >> 5;
