@@ -66,6 +66,8 @@ MAIN = r"""
 int main(int c, char **v) {
     int full = c > 1 && atoi(v[1]) == 1, empty = c > 1 && atoi(v[1]) == 2;
     way = c > 1 ? atoi(v[1]) : 0; if(!empty) cache_test();
+    pvr_kind[0] = 63; if(m_pvr_bad() != (way == 1 || way == 3)) { fprintf(stderr, "the red line, way %d\n", way); return 1; }        /* 0x0200 alone is no error, a wrong or unfinished picture is */
+    pvr_kind[2] = 1; if(!m_pvr_bad()) return 1; pvr_kind[0] = pvr_kind[2] = 0;
     if(empty) { m_state = 2; m_collect(); return 0; }
     for(int i = 0; i < M_SPOTS; i++) { m_got[i].n = 90; m_got[i].late = full ? 90 : i % 4; m_got[i].cpu = 90 * 12000 + i * 9000; m_got[i].gpu = 90 * 11000; m_got[i].cpumax = full ? 99999 : 13000 + i * 100; m_got[i].gpumax = full ? 99999 : 12000; m_got[i].err = full ? 9999 : i == 7 ? 9 : 0; }
     for(int i = 0; i < M_LEGS; i++) { m_leg[i].load = 2520; m_leg[i].kb = 6688; m_leg[i].longest = 40; }

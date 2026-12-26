@@ -837,6 +837,14 @@ end:
     if(c_got.state == 2) thd_sleep(20);
     probing = 0; free(all); printf("MEAS cache state %d, without one triangle %d pixels, errors below the limit %d; with 336 small ones errors %d wrong pixels %d, 336 backs %d %d; FPU_CULL_VAL %08lx\n", c_got.state, c_got.seen, c_got.part_err, c_got.cull_err[0], c_got.cull_wrong[0], c_got.cull_err[1], c_got.cull_wrong[1], (unsigned long)c_got.cull_val);
 }
+/* anything that went wrong on the graphics chip. 0x0200 alone (kind 0) is none: more than 170 translucent triangles in a tile, the picture stays right to the last pixel (set 17, docs/CONSOLE17.md).
+ * Unless this console says otherwise: a picture of cache_test() that did not end, or that is right below the limit and wrong above it */
+static int m_pvr_bad(void) {
+    int bad = c_got.state == 1;
+    for(int i = 1; i < 6; i++) bad |= pvr_kind[i] != 0;
+    for(int k = 0; k < C_KINDS; k++) for(int s = 1; s < C_SIZES; s++) bad |= !c_got.at[k][0].wrong && c_got.at[k][s].wrong;
+    return bad;
+}
 static int m_say(int id, int x, int y, uint16_t color, uint16_t *buf, int stride) {        /* a line of measure_data.h in the language of the console; returns its width */
     int k = 2 * id + !ja_on();
     for(int j = 0; j < M_PIC_H; j++) for(int i = 0; i < M_PIC[k].w; i++) if(M_BITS[M_PIC[k].at + j * ((M_PIC[k].w + 7) >> 3) + (i >> 3)] >> (7 - (i & 7)) & 1) buf[(y + j) * stride + x + i] = color;
@@ -986,7 +994,7 @@ static __attribute__((noinline)) void m_collect(void) {
     printf("MEAS code %.*s\n", m_len, m_code);
 }
 static void m_page(void) {
-    int pics = 0, late = 0, load = 0, bad = cur.pvrerr || disc_errors || cur.failed || bad_files || no_mem;
+    int pics = 0, late = 0, load = 0, bad = m_pvr_bad() || disc_errors || cur.failed || bad_files || no_mem;
     char s[COLS + 1];
     uint16_t *fb = m_frame();
     for(int i = 0; i < M_SPOTS; i++) { pics += m_got[i].n; late += m_got[i].late; }
