@@ -103,7 +103,7 @@ int hud_landmark(int slot, int dest, const void *data) {
 
 /* ================= 四角形を送る ================= */
 static pvr_dr_state_t *drp;
-static int cur_list, only_tr, sent;
+static int cur_list, only_tr, only_op, sent;
 static float zq;                            /* 1/w。後に描くものほど手前 */
 static float mz;                            /* 立体の文字とコイン: 同じ組の中は本当の奥行きで前後が決まるように、この 1 つの値に足す */
 static uint32_t last[3];
@@ -124,7 +124,7 @@ static uint32_t fade(uint32_t c, float a) { a = a < 0 ? 0 : a > 1 ? 1 : a; retur
 /* v: 左上、右上、左下、右下。kind 0 乗算済み画像、1 1555 (抜き)、2 565 (不透明)、3 色だけ、4 不透明の色だけ */
 typedef struct { float x, y, u, v; uint32_t c; } vt_t;
 static int begin_poly(uint32_t tcw, uint32_t tsp, int kind, int translucent) {
-    int list = only_tr || translucent || kind == 0 || kind == 3 ? UI_TR : kind == 1 ? UI_PT : UI_OP;
+    int list = only_op ? UI_OP : only_tr || translucent || kind == 0 || kind == 3 ? UI_TR : kind == 1 ? UI_PT : UI_OP;
     zq += 0.5f;
     if(list != cur_list || !drp) return 0;
     uint32_t w1 = 6u << 29 | (kind < 3 ? 1u << 25 : 0) | 1u << 23;      /* 手前なら描く、裏表なし */
@@ -496,9 +496,10 @@ static void draw_rating(const hud_state_t *s) {                 /* 0x53a90 */
 
 static const float METAL[3][3] = { { 1, .7f, .3f }, { .9f, .9f, .9f }, { 1, 1, .5f } };        /* 銅 銀 金 (0x535ea) */
 /* 0x53640: 記号 (物体49) は正面を向いたまま、輪 (45、団体と2枚目からは薄い 50) だけが縦の軸で回る。金属の色は環境光だけに掛かり (0xa4480 の旗 2)、太陽の光は白のまま */
+static int coin_op;                         /* 1 = このコマのコインは hud_solid() が不透明のリストで描いた */
 static void coin(const hud_state_t *s, float x, float y, float turn, int metal, int flat) {
     const float sc = .0037f / 512, px = (x - 320) * .0037f, py = (240 - y) * .0037f, *m = METAL[metal]; float co = fcos(turn), si = fsin(turn);
-    if(!begin_poly(0, 0, 3, 1)) return;
+    if(!begin_poly(0, 0, cur_list == UI_OP ? 4 : 3, cur_list != UI_OP)) return;
     for(int part = 0; part < 2; part++) {
         const msg_letter_t *l = &MSG_LETTER[part ? flat ? MSG_FLAT : MSG_RING : MSG_SIGN]; const msg_vert_t *q = &MSG_VERT[l->vert]; float c = part ? co : 1, n = part ? si : 0;
         for(int k = 0; k < l->tris; k++) {
@@ -515,12 +516,13 @@ static void coin(const hud_state_t *s, float x, float y, float turn, int metal, 
     }
 }
 static void draw_coins(const hud_state_t *s) {                  /* 運賃機械の後ろを通る */
-    mz = zq;
+    mz = zq; if(coin_op && cur_list == UI_TR) only_op = 1;
     for(int i = 0; i < N(H.pay); i++) if(H.pay[i].life > 0) coin(s, H.pay[i].x, H.pay[i].y, (float)((51 - H.pay[i].life) * 0x200) * TURN, H.pay_kind, 0);
     for(int i = 0; i < N(H.coin); i++) if(H.coin[i].t >= 0) {   /* チップのコイン (0x53540) */
         int l = H.coin[i].level; coin(s, H.coin[i].x, H.coin[i].y, (float)((int)(H.coin[i].vy * H.coin[i].vy) << 11 & 0xffff) * TURN, l <= 1 ? 0 : l == 2 ? 1 : 2, H.coin[i].n != 1);
     }
     if(zq < mz + 2) zq = mz + 2;
+    only_op = 0;
 }
 static void draw_coin_text(void) {                              /* コインに付いて行く金額。字は 3D の物より前 */
     char b[32];
@@ -636,13 +638,6 @@ static void draw_dest(void) {                   /* 0x5b180 */
     }
 }
 
-/* 写真は透けないので、不透明のリストへ: 後ろの街と水と煙が塗られずに済む。z はほかの HUD (1000 から) のすぐ後ろ。入れ替わりの間は文字と重なるので前のまま */
-void hud_solid(void) {
-    photo_op = 0;
-    if(H.pan < 1 || H.pan >= 4 || H.swap < 1) return;
-    zq = 990; draw_dest(); photo_op = 1;
-}
-
 /* 立体の文字 (msg_data.h) は鏡: 絵 CHROME を、目 (カメラの空間の原点。投影の中心 z = 1 ではない) から頂点への向きを面で返した向き r で引く (0xf3e6d)。u = .5 + env r.x、v = .5 - env r.y。
  * size: 模型の倍率、(px, py, pz): 場所、c, n: 画面の中の回り、alpha 0..255。裏向きの面は送らない */
 static void letter(int id, float size, float px, float py, float pz, float c, float n, float env, int alpha) {
@@ -704,6 +699,24 @@ static void draw_class(void) {
     }
 }
 
+/* 写真は透けないので、不透明のリストへ: 後ろの街と水と煙が塗られずに済む。z はほかの HUD (1000 から) のすぐ後ろ。入れ替わりの間は文字と重なるので前のまま
+ * コインも透けない (色の濃さはいつも 255)。運賃を払う時は 16 枚ほどが FARE の板の後ろに集まり、1つのタイルに 250 枚を超える三角形になって、半透明のリストでは PVR の 0x0200 (約 170 枚から) が出た (docs/PVR_NOTES.md) */
+static void solid_coins(const hud_state_t *s) {
+    int n = 0; coin_op = 0;
+    for(int i = 0; i < N(H.pay); i++) n += H.pay[i].life > 0;
+    for(int i = 0; i < N(H.coin); i++) n += H.coin[i].t >= 0;
+    if(!n) return;
+    zq = 1000;                              /* hud_draw() と同じ順に数えて、同じ奥行きにする。矢印と文字はここでは送られない */
+    if(s->arrow_on) draw_arrow(s);
+    if(H.msg != HUD_MSG_TIMEUP) draw_msg3();
+    draw_coins(s); coin_op = 1;
+}
+void hud_solid(const hud_state_t *s) {
+    photo_op = 0;
+    if(H.pan >= 1 && H.pan < 4 && H.swap >= 1) { zq = 990; draw_dest(); photo_op = 1; }
+    solid_coins(s);
+}
+
 void hud_message(int msg, int frame) { only_tr = 1; H.msg = msg; H.msg_t = frame; draw_msg3(); draw_class(); only_tr = 0; }
 void hud_draw(const hud_state_t *s) {
     only_tr = 1;
@@ -724,7 +737,7 @@ void hud_draw(const hud_state_t *s) {
     if(s->speed >= 0) { char b[16]; snprintf(b, sizeof(b), "%dkm", clampi(s->speed, 0, 999)); text_i(F_9, 585, 440, UI_RIGHT, 1, -1, WHITE, 0xff808080, b); }
     draw_tip(); draw_class();
     if(H.rate_t >= 0) draw_rating(s);
-    only_tr = photo_op = 0;
+    only_tr = photo_op = coin_op = 0;
 }
 
 /* ================= メニュー ================= */

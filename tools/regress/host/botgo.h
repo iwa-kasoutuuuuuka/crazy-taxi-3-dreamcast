@@ -3,7 +3,9 @@
  *             In Crazy X: the customers of the stage, the places of 3-B and S-S, the check points of 3-A.   The game counts each jump as a fall out of the world (drive_step returns 1), a cut in the recording
  *   botmax=N  stops after N places (then the round goes on without him) */
 static int bot = -1, bot_quiet, bot_max = 1 << 30, bot_n, bot_car, bot_ask, bot_t; static double bot_wait = 5; static float bot_to[3], bot_ahead[3] = { 0, 0, 1 };
+static float put_at[5]; static int put_on;
 static int botgo_set(const char *s) {
+    if(!strncmp(s, "put=", 4)) return put_on = sscanf(s + 4, "%f,%f,%f,%f,%f", put_at, put_at + 1, put_at + 2, put_at + 3, put_at + 4) == 5;
     if(!strncmp(s, "bot=", 4)) { bot = (int)kv(s); bot_n = bot_t = 0; } else if(!strncmp(s, "botmax=", 7)) bot_max = (int)kv(s); else if(!strncmp(s, "botwait=", 8)) bot_wait = kv(s); else return 0;
     return 1;
 }
@@ -20,7 +22,7 @@ static float bot_was[3];
 #define ROUND_BEGINS() ((void)0)
 #endif
 void __real_drive_start(int, const float *, const float *);
-void __wrap_drive_start(int car, const float *p, const float *a) { bot_car = car; memcpy(bot_ahead, a, 12); ROUND_BEGINS(); __real_drive_start(car, p, a); }
+void __wrap_drive_start(int car, const float *p, const float *a) { if(put_on) { put_on = 0; bot_to[0] = put_at[0]; bot_to[1] = put_at[1]; bot_to[2] = put_at[2]; bot_ahead[0] = put_at[3]; bot_ahead[1] = 0; bot_ahead[2] = put_at[4]; __real_drive_start(car, bot_to, bot_ahead); return; } bot_car = car; memcpy(bot_ahead, a, 12); ROUND_BEGINS(); __real_drive_start(car, p, a); }
 /* before the next step of the car: 1 = it was put somewhere */
 static int bot_jump(void) { if(!bot_ask) return 0; bot_ask = 0; bot_t = 0; __real_drive_start(bot_car, bot_to, bot_ahead); return !bot_quiet; }
 /* the first place around p with level ground under the whole car; asked for the same p again: the next one */

@@ -102,6 +102,15 @@ if have:
     gone = sorted(O.keys() - N.keys()); more = sorted(N.keys() - O.keys())
     if gone and N: fault.append(("runs missing", some(gone, 8), ""))
     if more: change.append("new runs without a reference: " + some(more, 12))
+# more than 160 translucent triangles in one 32 x 32 tile: the console reports 0x0200 above about 170 (docs/PVR_NOTES.md). A change only if it is new or more than in the reference; the lines TILE of the logs say where
+worse, same_ = [], []
+for r, x in sorted(N.items(), key=lambda t: -t[1].st.get("tile_max", 0)):
+    m, c, k = (int(x.st.get(q, 0)) for q in ("tile_max", "tile_160", "tile_170"))
+    if m > 160:
+        o = O[r].st if r in O else {}; t = f"{r} {m} ({k} pictures above 170, {c} above 160)"; full += [f"tile {r}: {l}" for l in x.log.splitlines() if l.startswith("TILE")]
+        (worse if "tile_max" in o and (o["tile_max"] < m or o["tile_170"] < k) else same_).append(t)
+if worse: change.append("too many translucent triangles in one tile (0x0200): " + some(worse, 6))
+if same_: note.append("tiles near or above the limit of 0x0200 as before: " + some(same_, 6))
 moved = {}; M = collections.defaultdict(list)
 #        name in stat.txt, words, least difference, least share
 LIM = [("ta_max", "largest vertex buffer", 0, .02), ("verts_mean", "vertices per frame", 50, .02), ("tris_mean", "polygons per frame", 30, .02), ("heap_peak", "most RAM used", 16384, 0), ("heap_end", "RAM in use at the end", 16384, 0), ("vram_free_min", "least free VRAM", 8192, 0),

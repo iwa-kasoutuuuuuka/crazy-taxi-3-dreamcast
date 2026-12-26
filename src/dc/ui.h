@@ -69,7 +69,7 @@ void hud_reset(void);                                             /* 営業開�
 void hud_step(const hud_state_t *s);                              /* 1/60秒ごとに1回。出来事 (tip, rating, chosen) はここで受け取る */
 void hud_message(int msg, int frame);                             /* HUD_MSG_* だけを描く。ui_begin(dr, UI_TR) の後。hud_reset() までほかの HUD には使わない */
 void hud_draw(const hud_state_t *s);                              /* 描画フレームごとに1回。ui_begin(dr, UI_TR) の後 */
-void hud_solid(void);                                             /* 行き先の写真だけ。同じコマの hud_draw() の前に、ui_begin(dr, UI_OP) の後で。呼ばなければ hud_draw() が描く */
+void hud_solid(const hud_state_t *s);                             /* 行き先の写真とコインだけ。同じコマの hud_draw() の前に、ui_begin(dr, UI_OP) の後で。呼ばなければ hud_draw() が描く */
 const float (*ui_arrow_model(int *n))[4][3];                      /* 物体164: 三角形ごとに3点と向き */
 uint32_t hud_arrow_color(float dist, float rgb[3]);               /* 元の距離と色の表 */
 /* 目的地の写真。land_{ac,lv,sa}.bin の 目的地番号*UI_LAND_SIZE から UI_LAND_SIZE バイト (CDの3セクター)。slot 0..3 は hud_state_t.dest の並び */

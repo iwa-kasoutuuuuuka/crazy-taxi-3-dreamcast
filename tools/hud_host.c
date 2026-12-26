@@ -7,5 +7,5 @@ void dest_draw(int c, int r, int b, float x) {} int fig_draw(int p, float z, pvr
 int press_draw(int s, pvr_dr_state_t *d) { return 0; } int press_steps; uint32_t li_wet, li_fog = ~0u;
 extern size_t tn; extern uint32_t pal[1024]; extern uint8_t vram[8 << 20]; static pvr_dr_state_t dr; size_t hud_size(void) { return sizeof(hud_state_t); }
 void hud_begin(void) { tn = 0; ui_begin(&dr, UI_TR); } int hud_end(void) { ui_end(); return (int)tn; }
-void hud_solid_now(void) { tn = 0; ui_begin(&dr, UI_OP); hud_solid(); ui_end(); } void hud_more(void) { ui_begin(&dr, UI_TR); }
+void hud_solid_now(const hud_state_t *s) { tn = 0; ui_begin(&dr, UI_OP); hud_solid(s); ui_end(); } void hud_more(void) { ui_begin(&dr, UI_TR); }
 int fx_now(int room) { tn = 0; fx_draw(&dr, room); return (int)tn; }
