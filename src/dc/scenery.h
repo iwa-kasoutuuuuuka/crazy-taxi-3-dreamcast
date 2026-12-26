@@ -31,5 +31,8 @@ void scenery_begin(const matrix_t view, const float eye[3], uint32_t frame, floa
 int  scenery_draw(int list, pvr_dr_state_t *dr, int max_verts);
 
 void scenery_turn(const float at[3], int angle);    /* the object that stands there: its angle about y, 65536 = full turn. The turntables of the trams (rail_ref.c) */
+/* cut-outs of the scenery only where they can be seen (viewer/clips.c): gets the corners as x * w, y * w, w, code, 16 bytes each, n indices with CTPK_STRIP_END, and gives up to 4 boxes of tiles: first column, first row, last column, last row.
+ * NULL = everywhere */
+extern int (*scenery_box)(const float *xyw, const uint16_t *ix, int n, float zk, int8_t box[4][4]);
 extern int scenery_tris, scenery_dropped;   /* since scenery_begin */
 #endif

@@ -194,16 +194,21 @@ void host_set(uint32_t r, uint32_t v) { if(r >= 0x1000 && r < 0x2000) pal[(r - 0
 void host_bg(float r, float g, float b) { bg[0] = r; bg[1] = g; bg[2] = b; }
 
 /* ---------------------------------------------------------------- tile accelerator */
-static int hdrs, verts, tris[8], cur_l, strip, nheads; static int bad_t;
+static int hdrs, verts, tris[8], cur_l, strip, nheads, boxed; static int bad_t;
 void pvr_dr_commit(void *p) {
     uint32_t *w = p; float *f = p; uint32_t kind = w[0] >> 29;
     if(!in_list) check("vertex data outside a list");
     if(tn + 32 <= sizeof ta) memcpy(ta + tn, p, 32);
     tn += 32;
     if(kind == 7) {
+        if(boxed) { check("vertex behind a user tile clip without a header"); boxed = 0; }
         for(int i = 1; i < 6; i++) if(!(fabsf(f[i]) < 1e9f) || (i == 3 && f[i] <= 0)) { if(!bad_v++) check("bad vertex, word %d %g", i, f[i]); }
         verts++; if(++strip > 2) tris[cur_l]++; if(w[0] >> 28 & 1) strip = 0;
+    } else if(kind == 1) {                              /* user tile clip: tiles, the last ones belong to it */
+        if(strip) check("user tile clip inside a strip"); boxed = 1;
+        if((w[0] >> 24 != 0x24 && w[0] >> 24 != 0x20) || w[4] > w[6] || w[5] > w[7] || w[6] > 19 || w[7] > 14) check("user tile clip %08x: %u %u %u %u", w[0], w[4], w[5], w[6], w[7]);
     } else if(kind == 4) {
+        if((w[0] >> 16 & 3) && ((w[0] >> 16 & 3) != 2 || !(w[0] >> 23 & 1) || !boxed)) check("header %08x wants a user tile clip", w[0]); boxed = 0;
         if(strip) check("strip not closed before a new header"); strip = 0; hdrs++; nheads++; cur_l = w[0] >> 24 & 7;
         if(w[0] & 8) {                                  /* textured: does the picture still exist? */
             uint32_t t = w[3], W = 8u << (w[2] >> 3 & 7), H = t >> 31 ? W : 8u << (w[2] & 7), px = 0, a = (t & 0x1fffff) << 3, fmt = t >> 27 & 7;
@@ -230,11 +235,12 @@ static long long sum_v, sum_t;
  * [0] with the strip length of the headers, [1..4] as if all headers said 1, 2, 4, 6 */
 static size_t st_max[5], st_now[5], sp_max[5], sp_now[5]; static int st_at, sp_at;
 static void stored(void) {
-    static uint16_t cnt[5][3][300]; static const int SL[4] = { 1, 2, 4, 6 }; int st = -1, L = 2, li = 0, tex = 24; size_t n = tn < sizeof ta ? tn : sizeof ta;
+    static uint16_t cnt[5][3][300]; static const int SL[4] = { 1, 2, 4, 6 }; int st = -1, L = 2, li = 0, tex = 24, now[4] = { 0, 0, 19, 14 }, cl[4] = { 0, 0, 19, 14 }; size_t n = tn < sizeof ta ? tn : sizeof ta;
     memset(cnt, 0, sizeof cnt); memset(st_now, 0, sizeof st_now); memset(sp_now, 0, sizeof sp_now);
     for(size_t o = 0; o + 32 <= n; o += 32) {
         uint32_t w = *(uint32_t *)(ta + o);
-        if(w >> 29 == 4) { int l = w >> 24 & 7; li = l == 0 ? 0 : l == 4 ? 1 : 2; if(w >> 23 & 1) L = SL[w >> 18 & 3]; tex = w >> 3 & 1 ? w >> 2 & 1 ? 28 : 24 : 16; st = -1; continue; }
+        if(w >> 29 == 1) { for(int i = 0; i < 4; i++) now[i] = ((uint32_t *)(ta + o))[4 + i] & 63; continue; }
+        if(w >> 29 == 4) { int l = w >> 24 & 7; if((w >> 16 & 3) == 2) memcpy(cl, now, sizeof cl); else { cl[0] = cl[1] = 0; cl[2] = 19; cl[3] = 14; } li = l == 0 ? 0 : l == 4 ? 1 : 2; if(w >> 23 & 1) L = SL[w >> 18 & 3]; tex = w >> 3 & 1 ? w >> 2 & 1 ? 28 : 24 : 16; st = -1; continue; }
         if(w >> 29 != 7) continue;
         if(st < 0) st = o / 32; if(!(w >> 28 & 1)) continue;
         int k = o / 32 - st - 1, per = tex;
@@ -243,6 +249,7 @@ static void stored(void) {
                 for(int i = g; i < g + m; i++) { float *a = (float *)(ta + (st + i) * 32), *b = a + 8, *d = b + 8, x0 = fminf(a[1], fminf(b[1], d[1])), x1 = fmaxf(a[1], fmaxf(b[1], d[1])), y0 = fminf(a[2], fminf(b[2], d[2])), y1 = fmaxf(a[2], fmaxf(b[2], d[2]));
                     if(!(x1 >= 0 && x0 < 640 && y1 >= 0 && y0 < 480)) continue;
                     int a0 = x0 < 0 ? 0 : (int)x0 >> 5, a1 = x1 >= 640 ? 19 : (int)x1 >> 5, b0 = y0 < 0 ? 0 : (int)y0 >> 5, b1 = y1 >= 480 ? 14 : (int)y1 >> 5; any = 1;
+                    if(a0 < cl[0]) a0 = cl[0]; if(b0 < cl[1]) b0 = cl[1]; if(a1 > cl[2]) a1 = cl[2]; if(b1 > cl[3]) b1 = cl[3]; if(a0 > a1) continue;
                     for(int y = b0; y <= b1; y++) row[y] |= (2u << a1) - (1u << a0); }
                 if(any) { st_now[c] += 12 + (m + 2) * per; for(int y = 0; y < 15; y++) for(uint32_t q = row[y]; q; q &= q - 1) cnt[c][li][y * 20 + __builtin_ctz(q)]++; } } }
         st = -1;
