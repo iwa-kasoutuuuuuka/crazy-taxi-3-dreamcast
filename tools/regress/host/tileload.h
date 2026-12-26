@@ -1,7 +1,37 @@
-/* tileload.h - for host.c and tools/hw/sh4sim.c. tiles=1: OUT/tiles.txt (sh4sim: PREFIX.tiles.txt), a line for every picture (the caller ends it): what waits in the fullest tile of the translucent, then of the cut-out list. The chip counts triangles there and reports 0x0200 "ISP out of cache" from about 128 on
- * (docs/PVR_NOTES.md). Frame, seconds, then per list: triangles, those that face away left out, vertices, pieces, layers on one point, x and y of the tile, tiles with 128 triangles or more; then of the translucent list only: triangles that win a point against the solid faces, those that hold a point at all, points won, x and y of the tile of the first */
+/* tileload.h - for host.c and tools/hw/sh4sim.c: how many translucent triangles wait in the fullest tile. From about 170 on (TILE_LIMIT) the chip reports 0x0200 "ISP out of cache" (docs/PVR_NOTES.md).
+ * What counts: every triangle whose bounding box touches the tile, seen or hidden, with or without a pixel, but NOT one that the culling of its header throws away. With culling on that is also every
+ * triangle whose determinant (twice its area) is below FPU_CULL_VAL (0x005F8078, 1.0 since the start of the console, KallistiOS never writes it): the far, tiny things of the cities do not count, those without culling do.
+ * tile_worst(): cheap, for every picture of every run.
+ * tiles=1: OUT/tiles.txt (sh4sim: PREFIX.tiles.txt), a line for every picture (the caller ends it). Frame, seconds, then for the translucent, then for the cut-out list: triangles that count, triangles
+ * with the culled ones (what the TA writes and tile_scan() of diag.c reads: of its own fullest tile, often another one), vertices, pieces, layers on one point, x and y of the tile with the most that count,
+ * tiles above TILE_SAY; then of the translucent list only: tile_seen() */
+#define TILE_LIMIT 170
+#define TILE_SAY 160
+static int tl_off(int cull, float A) { return cull == 2 ? A < 1 : cull == 3 ? A > -1 : cull == 1 ? A < 1 && A > -1 : 0; }
+typedef struct { int n, ta, t; uint32_t tex; int texn; } TileWorst;     /* that count, all in that tile, y * 20 + x; the texture word of the header with the most of them, and how many */
+static TileWorst tile_worst(const uint8_t *ta, size_t n) {
+    static uint16_t c[300], a_[300]; TileWorst r = { 0 }; memset(c, 0, sizeof c); memset(a_, 0, sizeof a_);
+    for(int pass = 0; pass < 2; pass++) { int st = -1, li = -1, cull = 0; uint32_t tex = 0; static struct { uint32_t tex; int n; } h[64]; int nh = 0;
+        for(size_t o = 0; o + 32 <= n; o += 32) {
+            const uint32_t *w = (const uint32_t *)(ta + o);
+            if(*w >> 29 == 4) { li = *w >> 24 & 7; cull = w[1] >> 27 & 3; tex = *w & 8 ? w[3] : 0; st = -1; continue; }
+            if(*w >> 29 != 7) continue;
+            if(st < 0) st = o / 32; if(!(*w >> 28 & 1)) continue;
+            for(int i = 0; li == 2 && i < (int)(o / 32) - st - 1; i++) { const float *a = (const float *)(ta + (st + i) * 32), *b = a + 8, *d = b + 8;
+                float x0 = fminf(a[1], fminf(b[1], d[1])), x1 = fmaxf(a[1], fmaxf(b[1], d[1])), y0 = fminf(a[2], fminf(b[2], d[2])), y1 = fmaxf(a[2], fmaxf(b[2], d[2]));
+                if(!(x1 >= 0 && x0 < 640 && y1 >= 0 && y0 < 480)) continue;
+                float D = (b[1] - a[1]) * (d[2] - a[2]) - (b[2] - a[2]) * (d[1] - a[1]); int off = tl_off(cull, i & 1 ? -D : D);
+                int X0 = x0 < 0 ? 0 : (int)x0 >> 5, X1 = x1 >= 640 ? 19 : (int)x1 >> 5, Y0 = y0 < 0 ? 0 : (int)y0 >> 5, Y1 = y1 >= 480 ? 14 : (int)y1 >> 5;
+                if(!pass) { for(int y = Y0; y <= Y1; y++) for(int x = X0; x <= X1; x++) { a_[y * 20 + x]++; c[y * 20 + x] += !off; } continue; }
+                if(off || r.t / 20 < Y0 || r.t / 20 > Y1 || r.t % 20 < X0 || r.t % 20 > X1) continue;
+                int k = 0; while(k < nh && h[k].tex != tex) k++; if(k == nh) { if(nh == 64) continue; h[nh].tex = tex; h[nh++].n = 0; } if(++h[k].n > r.texn) r.texn = h[k].n, r.tex = tex; }
+            st = -1; }
+        if(!pass) { for(int t = 0; t < 300; t++) if(c[t] > c[r.t]) r.t = t; r.n = c[r.t]; r.ta = a_[r.t]; if(r.n <= TILE_SAY) return r; } }
+    return r;
+}
 static FILE *tiles;
-/* the same tiles with the depth of the solid faces: triangles of the translucent list that win at least one point (every pixel is tried), and those that are only hidden */
+/* tile_seen(): of the tile with the most that win a point or hold none: how many, those without a point, x and y; then the most triangles in one tile that win a point against the solid faces, that hold a point at all, points won, x and y of the tile of the first.
+ * The same tiles with the depth of the solid faces: triangles of the translucent list that win at least one point (every pixel is tried), and those that are only hidden */
 static float tl_z[480][640]; static int tl_seen[300], tl_hid[300], tl_px[300], tl_no[300];
 static void tile_seen(const uint8_t *ta, size_t n) {
     memset(tl_z, 0, sizeof tl_z); memset(tl_seen, 0, sizeof tl_seen); memset(tl_hid, 0, sizeof tl_hid); memset(tl_px, 0, sizeof tl_px); memset(tl_no, 0, sizeof tl_no);
@@ -11,7 +41,7 @@ static void tile_seen(const uint8_t *ta, size_t n) {
         if(w >> 29 != 7) continue;
         if(st < 0) st = o / 32; if(!(w >> 28 & 1)) continue;
         for(int i = 0; li == want && i < (int)(o / 32) - st - 1; i++) { const float *a = (const float *)(ta + (st + i) * 32), *b = a + 8, *d = b + 8;
-            float D = (b[1] - a[1]) * (d[2] - a[2]) - (b[2] - a[2]) * (d[1] - a[1]), A = i & 1 ? -D : D; if(cull == 2 ? A <= 0 : cull == 3 ? A >= 0 : D == 0) continue;
+            float D = (b[1] - a[1]) * (d[2] - a[2]) - (b[2] - a[2]) * (d[1] - a[1]), A = i & 1 ? -D : D; if(tl_off(cull, A)) continue;
             float x0 = fminf(a[1], fminf(b[1], d[1])), x1 = fmaxf(a[1], fmaxf(b[1], d[1])), y0 = fminf(a[2], fminf(b[2], d[2])), y1 = fmaxf(a[2], fmaxf(b[2], d[2]));
             if(!(x1 >= 0 && x0 < 640 && y1 >= 0 && y0 < 480) || D == 0) continue;
             int X0 = x0 < 0 ? 0 : (int)x0, X1 = x1 >= 639 ? 639 : (int)x1, Y0 = y0 < 0 ? 0 : (int)y0, Y1 = y1 >= 479 ? 479 : (int)y1; float k = 1 / D; static int hit[300], any[300];
@@ -39,16 +69,16 @@ static void tile_load(const uint8_t *ta, size_t n, int frame, double clk) {
         for(int g = 0; li == pass && g < k; g += L) { int m = k - g < L ? k - g : L; uint32_t row[15] = { 0 };
             for(int i = g; i < g + m; i++) { float *a = (float *)(ta + (st + i) * 32), *b = a + 8, *d = b + 8, x0 = fminf(a[1], fminf(b[1], d[1])), x1 = fmaxf(a[1], fmaxf(b[1], d[1])), y0 = fminf(a[2], fminf(b[2], d[2])), y1 = fmaxf(a[2], fmaxf(b[2], d[2]));
                 if(!(x1 >= 0 && x0 < 640 && y1 >= 0 && y0 < 480)) continue;
-                float A = ((b[1] - a[1]) * (d[2] - a[2]) - (b[2] - a[2]) * (d[1] - a[1])) * (i & 1 ? -1 : 1), s = A * (i & 1 ? -1 : 1) > 0 ? 1 : -1; int off = cull == 2 ? A <= 0 : cull == 3 ? A >= 0 : A == 0;
+                float A = ((b[1] - a[1]) * (d[2] - a[2]) - (b[2] - a[2]) * (d[1] - a[1])) * (i & 1 ? -1 : 1), s = A * (i & 1 ? -1 : 1) > 0 ? 1 : -1; int off = tl_off(cull, A);
                 int a0 = x0 < 0 ? 0 : (int)x0 >> 5, a1 = x1 >= 640 ? 19 : (int)x1 >> 5, b0 = y0 < 0 ? 0 : (int)y0 >> 5, b1 = y1 >= 480 ? 14 : (int)y1 >> 5;
-                for(int y = b0; y <= b1; y++) { row[y] |= (2u << a1) - (1u << a0); for(int x = a0; x <= a1; x++) { int t = y * 20 + x; c[li][0][t]++; if(off) continue; c[li][1][t]++;
+                for(int y = b0; y <= b1; y++) { row[y] |= (2u << a1) - (1u << a0); for(int x = a0; x <= a1; x++) { int t = y * 20 + x; c[li][1][t]++; if(off) continue; c[li][0][t]++;
                     for(int q = 0; q < 64; q++) { float px = x * 32 + (q & 7) * 4 + 2.5f, py = y * 32 + (q >> 3) * 4 + 2.5f;
                         pt[t][q] += s * ((b[1] - a[1]) * (py - a[2]) - (b[2] - a[2]) * (px - a[1])) >= 0 && s * ((d[1] - b[1]) * (py - b[2]) - (d[2] - b[2]) * (px - b[1])) > 0 && s * ((a[1] - d[1]) * (py - d[2]) - (a[2] - d[2]) * (px - d[1])) >= 0; } } } }
             for(int y = 0; y < 15; y++) for(uint32_t q = row[y]; q; q &= q - 1) { int t = y * 20 + __builtin_ctz(q); c[li][2][t] += m + 2; c[li][3][t]++; } }
         st = -1; }
         for(int t = 0; t < 300; t++) for(int q = 0; q < 64; q++) if(pt[t][q] > c[pass][4][t]) c[pass][4][t] = pt[t][q]; }
     fprintf(tiles, "%d %.2f", frame, clk);
-    for(int l = 0; l < 2; l++) { int at = 0, full = 0, m[5] = { 0 }; for(int t = 0; t < 300; t++) { if(c[l][0][t] > c[l][0][at]) at = t; full += c[l][0][t] >= 128; for(int k = 0; k < 5; k++) if(c[l][k][t] > m[k]) m[k] = c[l][k][t]; }
+    for(int l = 0; l < 2; l++) { int at = 0, full = 0, m[5] = { 0 }; for(int t = 0; t < 300; t++) { if(c[l][0][t] > c[l][0][at]) at = t; full += c[l][0][t] > TILE_SAY; for(int k = 0; k < 5; k++) if(c[l][k][t] > m[k]) m[k] = c[l][k][t]; }
         fprintf(tiles, "  %d %d %d %d %d %d %d %d", m[0], m[1], m[2], m[3], m[4], at % 20, at / 20, full); }
     tile_seen(ta, n);
 }
