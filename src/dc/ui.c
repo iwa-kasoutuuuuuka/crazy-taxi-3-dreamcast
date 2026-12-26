@@ -11,6 +11,7 @@
 #include "dest.h"
 #include "figure.h"
 #include "tape.h"
+#include "nopixel.h"
 
 #define PAL_BASE 0x1000                     /* PVR の色表 (1024 x 32ビット) */
 #define PAL_CFG  0x0108
@@ -645,25 +646,6 @@ void hud_solid(void) {
 
 /* 立体の文字 (msg_data.h) は鏡: 絵 CHROME を、目 (カメラの空間の原点。投影の中心 z = 1 ではない) から頂点への向きを面で返した向き r で引く (0xf3e6d)。u = .5 + env r.x、v = .5 - env r.y。
  * size: 模型の倍率、(px, py, pz): 場所、c, n: 画面の中の回り、alpha 0..255。裏向きの面は送らない */
-/* 画素の中心を1つも含まない三角形 (画面の x, y、画面で裏表をそろえた後: 面積は負)。実機は1つのタイルの半透明の三角形が約 170 枚を超えると 0x0200 を出し、画素の無い物も数える (docs/PVR_NOTES.md)。
- * どの比べ方にも 1/64 画素の余裕。4 画素より大きい三角形は調べない */
-static int no_pixel(const float s[3][3]) {
-    int a[2], b[2];
-    for(int k = 0; k < 2; k++) {
-        const float p = s[0][k], q = s[1][k], r = s[2][k], lo = p < q ? p < r ? p : r : q < r ? q : r, hi = p > q ? p > r ? p : r : q > r ? q : r;
-        if(hi - lo > 4) return 0;
-        a[k] = (int)(lo + 4096.484375f) - 4096; b[k] = (int)(hi + 4095.515625f) - 4096;       /* 中心が k + .5 の画素 a..b */
-    }
-    for(int y = a[1]; y <= b[1]; y++) for(int x = a[0]; x <= b[0]; x++) {
-        int in = 1;
-        for(int k = 0; k < 3 && in; k++) {
-            const float *p = s[k], *q = s[k < 2 ? k + 1 : 0], dx = q[0] - p[0], dy = q[1] - p[1];
-            in = dx * ((float)y + .5f - p[1]) - dy * ((float)x + .5f - p[0]) <= (fabsf(dx) + fabsf(dy)) * .015625f;
-        }
-        if(in) return 0;
-    }
-    return 1;
-}
 static void letter(int id, float size, float px, float py, float pz, float c, float n, float env, int alpha) {
     const msg_letter_t *l = &MSG_LETTER[id]; const msg_vert_t *q = &MSG_VERT[l->vert]; const float sc = size / 4096; uint32_t tcw, tsp, col = (uint32_t)alpha << 24 | 0xffffff; int kind;
     if(!alpha || !spr_tex(ui_loaded(UI_SET_HUD) ? S_CHROME : S_CHROME_O, 0, &tcw, &tsp, &kind) || !begin_poly(tcw, tsp, kind, 1)) return;
@@ -674,7 +656,7 @@ static void letter(int id, float size, float px, float py, float pz, float c, fl
             o = 1 / (1 - p[j][2]); s[j][0] = 320 + FOCAL * o * p[j][0]; s[j][1] = 240 - FOCAL * o * p[j][1]; s[j][2] = mz + o * 16;
         }
         if((s[1][0] - s[0][0]) * (s[2][1] - s[0][1]) - (s[1][1] - s[0][1]) * (s[2][0] - s[0][0]) >= 0) continue;
-        if(view_k == 1 && no_pixel((const float (*)[3])s)) continue;
+        if(view_k == 1 && no_pixel(s[0], s[1], s[2])) continue;
         for(j = 0; j < 3; j++) {
             const int8_t *v = q[t[j]].n; float nx = ((float)v[0] * c - (float)v[1] * n) * (1 / 127.0f), ny = ((float)v[0] * n + (float)v[1] * c) * (1 / 127.0f), nz = (float)v[2] * (1 / 127.0f), i = 1 / fsqrt(p[j][0] * p[j][0] + p[j][1] * p[j][1] + p[j][2] * p[j][2]), d = 2 * (p[j][0] * nx + p[j][1] * ny + p[j][2] * nz);
             vert(s[j][0], s[j][1], s[j][2], .5f + env * i * (p[j][0] - d * nx), .5f - env * i * (p[j][1] - d * ny), col, j == 2);

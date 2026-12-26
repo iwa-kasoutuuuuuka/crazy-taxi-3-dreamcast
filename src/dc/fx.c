@@ -2,6 +2,7 @@
  * Values marked [P] are placeholders: not taken from the original. */
 #include "fx.h"
 #include "light.h"
+#include "nopixel.h"
 #include <math.h>
 #include <string.h>
 #include "fx_hop.h"
@@ -582,6 +583,11 @@ static void polygon(uint32_t hdr, const sv_t *s, int n, float pull) {
     if(area > 4000.0f) area = on_screen(s, n);                            /* a wall beside the car reaches far out of the picture: only what is seen costs */
     if(fx_pixels + (int)area > limit || sent + n + 1 > room) { fx_skipped++; return; }
     fx_pixels += (int)area;
+    if(area < 4.0f) {                                                     /* the outline of a far destination: more than a hundred triangles on some pixels */
+        int i = 2;
+        while(i < n && no_pixel(&s[0].X, &s[i - 1].X, &s[i].X)) i++;
+        if(i == n) return;
+    }
     header(hdr);
     for(int i = 0, a = 0, b = n - 1; i < n; i++) {                        /* 0, n-1, 1, n-2 ... */
         const sv_t *p = i & 1 ? &s[b--] : &s[a++];

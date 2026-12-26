@@ -79,4 +79,5 @@ void cd_put(uint32_t cmd, float x, float y, float z, float u, float v, uint32_t 
 void cd_ready_chunk(ctpk_chunk_t *c);
 #define CTPK_READY_MAGIC 0x524E4843u    /* "CHNR" */
 void cd_indexed(const ctpk_vertex_t *vb, const uint16_t *ix, int n, float us, float vs, float zk, float u0, float v0);
+int  cd_indexed_few(const ctpk_vertex_t *vb, const uint16_t *ix, int n, float us, float vs, float zk, const int16_t at[3], float r);      /* the same, both sides shown, if the ball at[] (chunk units), r (world) is small on the screen: without the triangles that hold no pixel. 0 = not small, nothing was sent */
 #endif

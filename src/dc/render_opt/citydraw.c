@@ -4,6 +4,7 @@
 #include <string.h>
 #include "citydraw.h"
 #include "light.h"
+#include "nopixel.h"
 
 #define NEAR_W   cd_hot.h.near_w
 #define FABS(x) __builtin_fabsf(x)         /* one instruction; fabsf() is a call (viewer/fastmath.c) */
@@ -761,6 +762,35 @@ CD_NEAR void cd_indexed(const ctpk_vertex_t *vb, const uint16_t *ix, int n, floa
 #endif
 }
 
+/* ---------------------------------------------------------------- small translucent things that show both sides: only the triangles that hold a pixel (nopixel.h). The glass dome of a far UFO of 1-G is 360 triangles on
+ * 4 x 3 pixels, 14 of them are seen. All in front of the near plane, matrix loaded, header sent */
+static struct { float t[3][5]; uint32_t c[3]; int n, open; } sp;           /* the last three corners; open: a strip has begun, its last corner is still to be sent */
+static void sp_send(int k, int eol) { const float *t = sp.t[k]; put(eol ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX, t[0], t[1], t[2], t[3], t[4], sp.c[k], 0); }
+static __attribute__((noinline)) void sp_corner(float x, float y, float z, float u, float v, uint32_t c, int eol, float zk) {
+    float w = 1.0f; mat_trans_nodiv(x, y, z, w);
+    const float q = frsqrt(w * w); const int k = sp.n % 3, k1 = (sp.n + 2) % 3, k2 = (sp.n + 1) % 3;
+    float *t = sp.t[k]; const int full = sp.n >= 2;
+    const float nx = x * q, ny = y * q, keep[2] = { nx, ny };
+    const int show = full && !no_pixel(sp.t[k2], sp.t[k1], keep);
+    if(sp.open) { sp_send(k1, !show); if(!show) sp.open = 0; }
+    else if(show) { sp_send(k2, 0); sp_send(k1, 0); sp.open = 1; }
+    t[0] = nx; t[1] = ny; t[2] = q * zk; t[3] = u; t[4] = v; sp.c[k] = c; sp.n++;
+    if(eol) { if(sp.open) sp_send(k, 1); sp.open = sp.n = 0; }
+}
+#define FEW_PX 40.0f                    /* worth it when the ball around it, radius r on the screen, is small for so many corners (r * r < 40 * n; shadows are flat) and in few tiles */
+#define FEW_R  60.0f
+static int small_there(float x, float y, float z, float r, int n) { float w = 1.0f; mat_trans_nodiv(x, y, z, w); r *= cd_focal; return w > cd_near && r < FEW_R * w && r * r < FEW_PX * (float)n * w * w; }
+static __attribute__((noinline)) void few(const run_t *r, float us, float vs, float zk) {
+    sp.n = sp.open = 0;
+    for(; r->n; r++) for(int i = 0; i < r->n; i++) { const ctpk2_vertex_t *p = r->v + i; sp_corner(p->x, p->y, p->z, p->u * us, p->v * vs, p->argb, p->cmd >> 12 & 1, zk); }
+}
+int cd_indexed_few(const ctpk_vertex_t *vb, const uint16_t *ix, int n, float us, float vs, float zk, const int16_t at[3], float r) {
+    if(!small_there(at[0], at[1], at[2], r, n)) return 0;
+    sp.n = sp.open = 0;
+    for(; n; n--, ix++) { const ctpk_vertex_t *p = &vb[*ix & CTPK_INDEX_MASK]; sp_corner(p->x, p->y, p->z, p->u * us, p->v * vs, CTPK_ARGB(p), *ix & CTPK_STRIP_END, zk); }
+    return 1;
+}
+
 /* ---------------------------------------------------------------- near-plane path */
 typedef struct { float X, Y, w, u, v; uint32_t c, out; } cv_t;             /* out: on which sides of the picture the vertex lies outside, see slow_strips(); BEHIND = not in front of the near plane */
 #define BEHIND 16u
@@ -1513,6 +1543,10 @@ CD_NEAR static void draw_chunk(const ctpk2_chunk_t *c, int list, const float e[3
                 if(end == runs) continue;
                 if(__builtin_expect(!nears && cd_stat.sent + nv + 9 <= cap, 1)) {
                     uint32_t f = q->flags;
+                    if(__builtin_expect(list == 2 && f & CTPK2_TWO_SIDED && !under, 0) && small_there(q->center[0], q->center[1], q->center[2], q->radius * s, nv)) {
+                        header(list, q);
+                        if(!odd) { end->v = v; end->n = 0; few(runs, pow2f(q->u_exp), pow2f(q->v_exp), 1.0f + (int)q->z_bias * 0.0004f); continue; }
+                    }
                     if(__builtin_expect(!own && !(f & special), 1)) {           /* nearly every mesh of the city: header() written out, what stays the same for all of them is worked out above */
                         uint32_t t = f & CTPK2_TEXTURED, isp = isp1 + (t << 24), tsp = q->tsp, tcw = q->tcw;
                         if(__builtin_expect(f & CTPK2_TWO_SIDED, 0)) isp &= ~(3u << 27);
