@@ -405,11 +405,11 @@ static void places(void) {                          /* over the tables of measur
     while(first + n < 30 && fscanf(f, "%f %f %f %f %f", v, v + 1, v + 2, v + 3, v + 4) == 5) { memcpy(H(s + 28 * (first + n)), v, 20); n++; }
     fclose(f); *(u8 *)H(l + 10 * leg + 8) = n; for(int i = 0; i < 4; i++) H32(h + 80 * i) = ~0u;
 }
-static void leg_frame(void) {                       /* 300: isp_test() of diag.c comes first, 248 pictures; legs=, trace=, hash=: at the end of a picture */
-    int k = m_spot && frame_no > 300 ? (int)H32(m_spot) : -1; static int seen[64];
+static void leg_frame(void) {                       /* legs=, trace=, hash=: at the end of a picture */
+    int k = m_spot && frame_no > 100 ? (int)H32(m_spot) : -1; static int seen[64];
     if(want_hash) { static FILE *f; if(!f) { char b[600]; snprintf(b, 600, "%s.hash", prefix); f = fopen(b, "w"); } u64 h = 1469598103934665603ull; for(size_t i = 0; i < tn; i += 4) h = (h ^ *(u32 *)(ta + i)) * 1099511628211ull; fprintf(f, "%d %d %016llx %zu\n", frame_no, k, (unsigned long long)h, tn); }
     if(tr_i) { u32 z = 0; tr_on = k >= 0 && k < 64 && (seen[k]++ == 25 || seen[k] == 71); if(tr_on) { fwrite(&z, 4, 1, tr_i); fwrite(&z, 4, 1, tr_d); tr_li = tr_ld = 0; tr_end = end_sym & 0xffffff; } }
-    if(leg >= 0 && frame_no > 300 && ((s32)H32(data_of("_t_now")) >= 0 || H32(data_of("_m_now")) != (u32)leg)) finish("leg");
+    if(leg >= 0 && frame_no > 100 && ((s32)H32(data_of("_t_now")) >= 0 || H32(data_of("_m_now")) != (u32)leg)) finish("leg");
 }
 static void h_finish(void) {
     in_scene = 0; cost(1200); RET(0);

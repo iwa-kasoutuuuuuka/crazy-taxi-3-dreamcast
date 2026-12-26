@@ -186,12 +186,23 @@ static void disc_fit(int *kbs, int *next, int *jump) {  /* KB/s, 1/10 ms */
     int *o[2] = { jump, next };
     for(int i = 0; i < 2; i++) *o[i] = fit[i].n ? (int)(((float)fit[i].y - b * (float)fit[i].x) / fit[i].n / 100.0f) : 0;
 }
+/* the failed commands: one line for all that come one after the other for the same place. In the code of the measuring run: the first one and the longest row of the others */
+#define DISC_ROWS 2
+static struct { int sector, cnt, err, n; uint32_t us; } disc_row[DISC_ROWS + 1];     /* the last: the one that goes on now */
+static void disc_failed(int sector, int cnt, uint32_t us, int err) {
+    typeof(disc_row[0]) *a = disc_row, *b = &disc_row[DISC_ROWS];
+    if(b->sector != sector || b->cnt != cnt) { b->sector = sector; b->cnt = cnt; b->err = err; b->n = 0; b->us = 0; }
+    b->n++; if(us > b->us) b->us = us;
+    if(!a[0].n || (a[0].sector == sector && a[0].cnt == cnt)) a[0] = *b;
+    else if(b->n >= a[1].n || (a[1].sector == sector && a[1].cnt == cnt)) a[1] = *b;
+}
 void diag_disc(int sector, int cnt, uint32_t us, int err) {
     if(err) { disc_errors++; printf("DISC ERROR %d at sector %d, %d sectors, %lu ms\n", err, sector, cnt, (unsigned long)us / 1000); }
     int old = irq_disable();
     disc_add(&disc_sec, err ? 0 : cnt * 2048, us); disc_add(&disc_run, err ? 0 : cnt * 2048, us);
     if(loading) disc_add(&disc_load, err ? 0 : cnt * 2048, us);
     if(!err && us < 1000000) { int k = sector == disc_next; fit[k].n++; fit[k].x += cnt; fit[k].y += us; fit[k].xx += cnt * cnt; fit[k].xy += (int64_t)cnt * us; }      /* longer ones are accidents: they are in MAX */
+    if(err) disc_failed(sector, cnt, us, err); else disc_row[DISC_ROWS].cnt = 0;       /* a good one ends the row */
     disc_next = err ? -1 : sector + cnt;
     irq_restore(old);
 }
@@ -415,9 +426,7 @@ static __attribute__((noinline)) void tile_scan(const uint32_t *vr, uint32_t at,
         if(n > a->tris) { a->tris = n; a->pcs = m; a->tile = t; }
     }
 }
-static int probing, probed;                             /* isp_test(): its errors are wanted */
 int diag_pvr_err(int kind) {                            /* in an interrupt: whole numbers, no memory, nothing printed */
-    if(probing && !kind) { probed++; return 0; }
     const uint32_t t64 = (uint32_t)now_us(), us = t64 - sw.at;
     if(kind == 3) {
         const uint32_t pos = opb_pos();
@@ -668,7 +677,7 @@ static __attribute__((noinline)) void m_overs(int spot, int n) {        /* all n
     }
 }
 /* After the places of some cities (M_TESTED): the one with the most PVR errors again and again, each time drawn in another way: as always, nothing translucent, another order of the registers at the change of the
- * tile lists, nothing at all. measure.py knows the order. Up to the 13th set there were eight ways, and the two modules of the video memory changed places (no difference: docs/CONSOLE13.md). Since version 7 no city is in M_TESTED: 0x0203 is explained (docs/CONSOLE14.md), and isp_test() takes the place in the code */
+ * tile lists, nothing at all. measure.py knows the order. Up to the 13th set there were eight ways, and the two modules of the video memory changed places (no difference: docs/CONSOLE13.md). Since version 7 no city is in M_TESTED: 0x0203 is explained (docs/CONSOLE14.md) */
 #define T_STEPS  90
 #define T_SETTLE 12
 #define T_COUNT  4
@@ -724,45 +733,6 @@ static __attribute__((noinline)) void bus_test(void) {
         m_burst[in] = (int)(best * 2 / (STRIPS * 4));   /* ns -> cycles x 10 at 200 MHz */
     }
     printf("MEAS burst %d %d x 0.1 cycles, 2 KB to sound memory %d x 0.1 us\n", m_burst[0], m_burst[1], m_sound);
-}
-/* What raises 0x0200 "ISP out of cache"? Pictures with 16, 32 .. 496 triangles in one tile of the translucent list, in eight kinds. Published measurements (docs/PVR_NOTES.md) know only the kinds 0 and 6.
- * Kept: the first number that raised it, in 16s, 0 = none did, and how many of the 31 pictures did. About 5 s. measure.py has the names of the kinds */
-#define P_KINDS 8
-enum { P_STRIP = 1, P_DOT = 2, P_HID = 4, P_FULL = 8, P_CUT = 16 };       /* strips of 4 triangles, not single ones; so small that no pixel lies in them; behind a solid face; as large as the tile, two triangles each; in the cut-out list */
-static const uint8_t P_KIND[P_KINDS] = { 0, P_STRIP, P_DOT, P_DOT | P_STRIP, P_HID, P_DOT | P_HID, P_FULL, P_CUT };
-static struct { uint8_t first, n; } p_got[P_KINDS];
-static void isp_vertex(pvr_dr_state_t *dr, float x, float y, float z, int end) {
-    pvr_vertex_t *v = pvr_dr_target(*dr);
-    v->flags = end ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX; v->x = x; v->y = y; v->z = z; v->u = v->v = 0; v->argb = 0x20ffffff; v->oargb = 0; pvr_dr_commit(v);
-}
-static __attribute__((noinline)) void isp_test(void) {
-    static const int list[3] = { PVR_LIST_OP_POLY, PVR_LIST_PT_POLY, PVR_LIST_TR_POLY };
-    if(cb.gpu_idle) cb.gpu_idle();
-    probing = 1;
-    for(int k = 0; k < P_KINDS; k++) {
-        const int f = P_KIND[k], nv = f & P_FULL ? 4 : f & P_STRIP ? 6 : 3; const float w = f & P_FULL ? 31.8f : f & P_DOT ? 0.1f : f & P_STRIP ? 3.0f : 6.0f, h = f & P_FULL ? 31.8f : f & P_DOT ? 0.2f : 6.0f;
-        p_got[k].first = p_got[k].n = 0;
-        for(int s = 1; s < 32; s++) {
-            pvr_dr_state_t dr;
-            probed = 0; pvr_scene_begin(); pvr_dr_init(&dr);
-            for(int l = 0; l < 3; l++) {
-                pvr_poly_cxt_t c; pvr_poly_hdr_t hd;
-                pvr_list_begin(list[l]); pvr_poly_cxt_col(&c, list[l]); c.gen.culling = PVR_CULLING_NONE; pvr_poly_compile(&hd, &c);
-                void *o = pvr_dr_target(dr); memcpy(o, &hd, 32); pvr_dr_commit(o);
-                if(!l && f & P_HID) for(int i = 0; i < 4; i++) isp_vertex(&dr, 320.0f + (i & 1) * 32.0f, 224.0f + (i >> 1) * 32.0f, 2.0f, i == 3);
-                if(l == (f & P_CUT ? 1 : 2)) for(int i = 0; i < 16 * s / (nv - 2); i++) {
-                    const float x = 320.15f + (f & P_FULL ? 0 : 1 + i * 7 % 23), y = 224.15f + (f & P_FULL ? 0 : 1 + i * 5 % 23);
-                    for(int j = 0; j < nv; j++) isp_vertex(&dr, x + (nv > 4 ? j >> 1 : j & 1) * w, y + (nv > 4 ? j & 1 : j >> 1) * h, 1.0f + (float)(i * 37 % 256) * 0.001f, j == nv - 1);
-                }
-                pvr_list_finish();
-            }
-            pvr_scene_finish();
-            if(cb.gpu_idle) cb.gpu_idle();              /* it is drawn to its end */
-            if(probed) { p_got[k].n++; if(!p_got[k].first) p_got[k].first = (uint8_t)s; }
-        }
-        printf("MEAS isp kind %d: from %d triangles on, %d of 31\n", k, p_got[k].first * 16, p_got[k].n);
-    }
-    probing = 0;
 }
 static int m_state;                                     /* 0 none, 1 in progress, 2 broken off, 3 finished */
 static int m_cards, m_blocks, m_packs, m_secs, m_spot, m_step;
@@ -882,7 +852,11 @@ static __attribute__((noinline)) void m_collect(void) {
         int c = m_got[i].n ? m_got[i].n : 1, a = (int)m_got[i].cpu / c, g = (int)m_got[i].gpu / c;
         m_bits((a + 12) / 25, 10); m_bits((m_got[i].cpumax - a + 75) / 150, 6); m_bits((g + 12) / 25, 10); m_bits((m_got[i].gpumax - g + 75) / 150, 6); m_bits(m_got[i].n ? 1 + m_got[i].late : 0, 7); m_bits(m_rate(m_got[i].err, c), 5);
     }
-    for(int i = 0; i < P_KINDS; i++) { m_bits(p_got[i].first, 5); m_bits(p_got[i].n, 5); }
+    for(int i = 0; i < DISC_ROWS; i++) {
+        uint32_t u = disc_row[i].us / 100; int e = 0;   /* 1/10 ms: 0, 1, 2, 4, 8 .. */
+        while(u) { e++; u >>= 1; }
+        m_bits(disc_row[i].n, 4); m_bits(disc_row[i].err, 3); m_bits(disc_row[i].sector, 20); m_bits(disc_row[i].cnt, 8); m_bits(e, 5);
+    }
     for(int i = 0; i < __builtin_popcount(M_TESTED); i++) {
         m_bits(t_at[i], 3);
         for(int v = 0; v < T_COUNT; v++) {
@@ -1213,7 +1187,7 @@ static int m_next(int *city, int *stage) {
             if(d->info.functions & MAPLE_FUNC_MEMCARD && !m_cards++) { crash_watchdog(20); m_blocks = vmufs_free_blocks(d); }
             if(d->info.functions & MAPLE_FUNC_PURUPURU && !m_packs++) { purupuru_rumble_raw(d, 0x11u | 7u << 12 | 40u << 16 | 1u << 24); thd_sleep(700); purupuru_rumble_raw(d, 0x10u); }
         }
-        crash_watchdog(60); disc_test(); crash_watchdog(60); bus_test(); isp_test(); clock_test();
+        crash_watchdog(60); disc_test(); crash_watchdog(60); bus_test(); clock_test();
     }
     t_end();                                            /* also after the B button */
     m_now++; m_step = 0; m_spot = -1; diag_test = 1;
