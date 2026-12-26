@@ -4,7 +4,7 @@ H="$(cd "$(dirname "$0")" && pwd)"; D="$(cd "$1" && pwd)"; K=${KOS:-~/dc/kos}/ke
 grep '^#define \(CMD\|ERR\|CD\|CDDA\|CDROM\|TOC\|ATA\)_\|^#define \(FAILED\|NO_ACTIVE\|PROCESSING\|COMPLETED\|STREAMING\|BUSY\) ' $K/include/dc/cdrom.h | sed 's:/\*.*::' > inc/cd_defs.h
 for f in $(cat $K/hardware/cdrom.c "$D/gdrom.c" "$D/disc.c" | tr -d '\r' | sed -n 's/^#include <\(\(arch\|dc\|kos\)\/.*\)>.*/\1/p' | sort -u); do mkdir -p inc/$(dirname $f); echo '#include <kos.h>' > inc/$f; done
 cp "$H/kos.h" inc/
-{ cat $K/hardware/cdrom.c; echo 'void drive_test_hook(void) { asic_evt_set_handler(ASIC_EVT_GD_DMA, g1_dma_irq_hnd, NULL); vblank_handler_add(cdrom_vblank, NULL); inited = true; }'; } > cdrom_kos.c
+{ cat $K/hardware/cdrom.c; echo 'void drive_test_hook(void) { asic_evt_set_handler(ASIC_EVT_GD_DMA, g1_dma_irq_hnd, NULL); vblank_handler_add(cdrom_vblank, NULL); inited = true; } int drive_test_left(void) { int n = dma_done.count + dma_in_progress; dma_done.count = 0; dma_in_progress = dma_blocking = false; return n != 0; }'; } > cdrom_kos.c
 mkdir h; cp "$D"/{gdrom.c,disc.c,disc.h,readahead.h} "$D"/../{crash.h,diag.h} h/
 S="-O1 -g -std=gnu11 -fsanitize=address,undefined -Iinc -Ih -D_arch_dreamcast"
 gcc $S -w -c cdrom_kos.c && gcc $S -Wall -Wextra -c h/gdrom.c h/disc.c && gcc $S -Wall -Wextra -c "$H/drive_test.c" || exit 1

@@ -30,7 +30,7 @@ int __wrap_cdrom_read_toc(CDROM_TOC *t, bool high) {
 #define RUSH       8                                    /* ms: KallistiOS asks in a loop until the drive begins. Twice what a GDEMU needs; from then on the thread for reading ahead lets the others go on meanwhile */
 #define LIMIT_INIT 8000                                 /* not the first, before main(): there KallistiOS has no limit. And the second for the reset: KallistiOS gives up after 10 s, breaks off with its lock held, which takes the lock again, and hangs */
 static volatile uint32_t dead;                          /* since when nothing has been answered in time, 0 = it answers */
-static volatile uint32_t cmd, since, limit, end_cmd, seen_ms, turns; static volatile int broken, was_reset, end_r; static int32_t end_st[4];
+static volatile uint32_t cmd, since, limit, end_cmd, seen_ms, turns; static volatile int broken, was_reset, end_r, dma; static int32_t end_st[4];
 uint32_t __real_syscall_gdrom_send_command(uint32_t c, void *p);
 uint32_t __wrap_syscall_gdrom_send_command(uint32_t c, void *p);
 int __real_syscall_gdrom_check_command(uint32_t h, int32_t st[4]);
@@ -50,7 +50,7 @@ uint32_t __wrap_syscall_gdrom_send_command(uint32_t c, void *p) {
     if((int)h > 0) {
         broken = 0; since = clock_ms();
         limit = c == CMD_INIT && inits++ ? LIMIT_INIT : (boot_fast() ? LIMIT_FAST : LIMIT) + (c == CMD_DMAREAD || c == CMD_PIOREAD ? 4 * ((const uint32_t *)p)[1] : 0);
-        cmd = h;
+        dma = c == CMD_DMAREAD; cmd = h;
     }
     return h;
 }
@@ -72,6 +72,7 @@ int __wrap_syscall_gdrom_check_command(uint32_t h, int32_t st[4]) {      /* also
             if(!broken) dead = 0;
             if(broken) { st[0] = 0; r = FAILED; }       /* broken off: not read, whatever the BIOS says */
             memcpy(end_st, st, sizeof(end_st)); end_r = r; end_cmd = h; cmd = 0;
+            if(dma && !irq_inside_int()) r = PROCESSING;        /* the thread hears it first: a DMA that failed before it began. KallistiOS then forgets to end its waiting for the interrupt: the next picture interrupt signals into the void, and from then on every read finds that signal, does not sleep and asks in a loop until its end. So: not yet; the thread goes to sleep and that interrupt brings it the answer */
         }
     }
     irq_restore(irq);
@@ -128,9 +129,9 @@ ssize_t __wrap_fs_read(file_t f, void *buf, size_t n) {
 }
 
 /* KallistiOS gives up at the first failed command, and one failed read while a city is loaded ends the program.  Try again; the drive is initialised anew
- * from the third time on.  Never answer "disc changed" or "no disc": the block cache would then lock its own mutex a second time and hang */
+ * after the third, fifth ... time.  Never answer "disc changed" or "no disc": the block cache would then lock its own mutex a second time and hang */
 int __real_cdrom_read_sectors_ex(void *buf, int sector, int n, int mode);
-static int one_read(void *buf, int sector, int n, int mode) {      /* with its time for diag.c */
+static __attribute__((noinline)) int one_read(void *buf, int sector, int n, int mode) {      /* with its time for diag.c */
     static mutex_t one = MUTEX_INITIALIZER;             /* KallistiOS lets the threads wait inside: that is not the drive's time */
     int l = !irq_inside_int();
     if(l) mutex_lock(&one);
@@ -143,15 +144,26 @@ static int one_read(void *buf, int sector, int n, int mode) {      /* with its t
     if(l) mutex_unlock(&one);
     return r;
 }
-int ra_drive(void *buf, int sector, int n, int mode) {
-    int r = one_read(buf, sector, n, mode);
-    for(int i = 0; r != ERR_OK && i < 6 && !irq_inside_int(); i++) {
+/* How long a fault lasts nobody knows beforehand, and the reader loses that and the rest of the pause it falls into: pauses of 50 ms at most (they were 10, 20 ... 320 ms, 630 together: docs/LOAD.md).
+ * From the third time on in parts: what can be read is not read again, and a place that fails only in a long command gets a short one.
+ * ms: for how long; there is another way to the same data if it is short. Seven times at least if not: a drive that answers late must not be given up by the clock */
+#define PART 16
+__attribute__((optimize("Os"))) int ra_drive_for(void *buf, int sector, int n, int mode, int ms) {
+    int r = ERR_OK, done = 0, step = n, fails = 0;
+    uint32_t t0 = 0;
+    while(done < n) {
+        const int k = step < n - done ? step : n - done;
+        if((r = one_read((uint8_t *)buf + done * 2048, sector + done, k, mode)) == ERR_OK) { done += k; continue; }
+        if(irq_inside_int()) break;
+        if(!fails++) t0 = (uint32_t)timer_ms_gettime64();
+        if((uint32_t)timer_ms_gettime64() - t0 >= (uint32_t)ms && fails > (ms < RA_PATIENCE ? 1 : 6)) break;
         ra_slow();                                      /* the others go on while this is tried again */
         if(!gone()) crash_watchdog(60);                 /* the main thread may be waiting for this read: not a hang */
-        thd_sleep(10 << i);
-        if(i > 1 || r == ERR_DISC_CHG || was_reset) { was_reset = 0; cdrom_reinit(); }
+        thd_sleep(fails < 3 ? 10 * fails : fails < 4 ? 40 : 50);
+        if((fails > 2 && fails & 1) || r == ERR_DISC_CHG || was_reset) { was_reset = 0; cdrom_reinit(); }
         if(disc_give_up()) break;
-        r = one_read(buf, sector, n, mode);
+        if(fails > 1) step = PART;
     }
     return r == ERR_OK ? ERR_OK : ERR_SYS;
 }
+int ra_drive(void *buf, int sector, int n, int mode) { return ra_drive_for(buf, sector, n, mode, RA_PATIENCE); }
