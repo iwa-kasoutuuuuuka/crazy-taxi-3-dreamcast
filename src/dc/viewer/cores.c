@@ -31,10 +31,10 @@
 #define CLIP_MIN  0.008f                /* and its solid angle */
 #endif
 #ifndef CLIP_MOST
-#define CLIP_MOST 100                   /* faces and middles looked at in a picture */
+#define CLIP_MOST 40                    /* faces and middles looked at in a picture */
 #endif
 #ifndef CLIP_CARDS
-#define CLIP_CARDS 32                   /* so many cut-outs in a picture: each costs the processor about 0.04 ms */
+#define CLIP_CARDS 24                   /* so many cut-outs in a picture: 24 cost the processor about 4 ms */
 #endif
 #define CLIP_FULL 320.0f                /* pixels: a radius counts as no more than this */
 #ifndef CLIP_LOAD

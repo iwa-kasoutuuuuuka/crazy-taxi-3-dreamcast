@@ -1,9 +1,12 @@
 /* clips.c - part of cores.c.  Large cut-outs of Crazy X 2-I are drawn only in the tiles where they can be seen, with the user tile clip of the graphics chip: the chip goes over all the cut-out triangles of a tile once for every
  * layer of leaves in it, whether they can be seen or not.  docs/GPU.md, chapter 19 */
 /* ---- the tiles where a large cut-out can be seen.  hide[][] holds for every 16 x 16 pixels the 1/distance behind which nothing can be seen, because a solid face covers all of it */
-#define CELL 16
-#define CELL_W 40
-#define CELL_H 30
+#ifndef CELL
+#define CELL 32                         /* pixels: 32 = the tiles themselves; 16 finds 3 % more and costs the processor twice as much */
+#endif
+#define CELL_W (640 / CELL)
+#define CELL_H (480 / CELL)
+#define CELL_N (32 / CELL)              /* cells along the side of a tile */
 #ifndef CT3_HOST
 static
 #endif
@@ -187,8 +190,8 @@ static void clip_solid(const ctpk2_vertex_t *v, int n, const ctpk2_chunk_t *ch, 
             if(!(u0 > 2.0f && v0 > 2.0f && u1 < LEAF - 2.0f && v1 < LEAF - 2.0f && u1 - u0 < 20.0f && v1 - v0 < 20.0f)) continue;      /* inside of the picture, and no small level */
             const int ua = (int)(u0 - 0.75f), ub = (int)(u1 + 1.75f), va = (int)(v0 - 0.75f), vb = (int)(v1 + 1.75f);        /* the four texels round every place, with a quarter to spare */
             if(leafy[vb][ub] - leafy[va][ub] - leafy[vb][ua] + leafy[va][ua]) continue;
-            const float *h = &hide[ty * 2][i * 2], z = (g[0][0] * (i * 32) + g[0][1] * ya + g[0][2] + more) * 1.0005f;
-            if(h[0] > z && h[1] > z && h[CELL_W] > z && h[CELL_W + 1] > z) continue;
+            const float *h = &hide[ty * CELL_N][i * CELL_N], z = (g[0][0] * (i * 32) + g[0][1] * ya + g[0][2] + more) * 1.0005f;
+            if(h[0] > z && (CELL_N == 1 || (h[1] > z && h[CELL_W] > z && h[CELL_W + 1] > z))) continue;
             in[ty] |= 1u << i; any++;
         }
     }
@@ -202,7 +205,7 @@ static void clip_solid(const ctpk2_vertex_t *v, int n, const ctpk2_chunk_t *ch, 
         const float sure = 1.0f - (off + 0.01f) / fabsf(t);
         const float dx = g[0][0] * CELL, z = g[0][2] + (g[0][0] < 0 ? dx : 0) + (g[0][1] < 0 ? g[0][1] * CELL : 0);
         for(int ty = w->box[1]; ty <= w->box[3]; ty++) o->row[ty] |= (2u << w->box[2]) - (1u << w->box[0]);
-        for(int y = w->box[1] * 2; y <= w->box[3] * 2 + 1; y++) for(int i = w->box[0] * 2; i <= w->box[2] * 2 + 1; i++) { const float h = (z + dx * i + g[0][1] * (y * CELL)) * sure; if(h > hide[y][i]) hide[y][i] = h; }
+        for(int y = w->box[1] * CELL_N; y < (w->box[3] + 1) * CELL_N; y++) for(int i = w->box[0] * CELL_N; i < (w->box[2] + 1) * CELL_N; i++) { const float h = (z + dx * i + g[0][1] * (y * CELL)) * sure; if(h > hide[y][i]) hide[y][i] = h; }
     }
     nown += nsolid > had;
 }
@@ -235,14 +238,14 @@ static void clip_rows(float (*p)[3], int n, float zk, int8_t *left, int8_t *righ
     if(!flat) { g[0] = g[1] = 0; g[2] = near; } else { g[2] = (g[2] + (g[0] > 0 ? g[0] * CELL : 0) + (g[1] > 0 ? g[1] * CELL : 0)) * zk; g[0] *= CELL * zk; g[1] *= CELL * zk; }       /* the nearest corner of square 0, 0; the step from square to square */
     for(int y = y0; y <= y1; y++) {
         if(hi[y] < -1.0f || lo[y] > 641.0f || lo[y] > hi[y]) continue;
-        int x0 = lo[y] <= 1.0f ? 0 : (int)((lo[y] - 1.0f) * (1.0f / CELL)), x1 = hi[y] >= 638.0f ? CELL_W - 1 : (int)((hi[y] + 1.0f) * (1.0f / CELL)); const int k = y >> 1;
+        int x0 = lo[y] <= 1.0f ? 0 : (int)((lo[y] - 1.0f) * (1.0f / CELL)), x1 = hi[y] >= 638.0f ? CELL_W - 1 : (int)((hi[y] + 1.0f) * (1.0f / CELL)); const int k = y / CELL_N;
         /* from both ends inwards, as long as something solid lies before it */
         const float *h = hide[y], q = g[2] + g[1] * y;
         while(x0 <= x1 && (h[x0] > near || h[x0] > q + g[0] * x0)) x0++;
         while(x0 <= x1 && (h[x1] > near || h[x1] > q + g[0] * x1)) x1--;
         if(x0 > x1) continue;
-        if(x0 >> 1 < left[k]) left[k] = x0 >> 1;
-        if(x1 >> 1 > right[k]) right[k] = x1 >> 1;
+        if(x0 / CELL_N < left[k]) left[k] = x0 / CELL_N;
+        if(x1 / CELL_N > right[k]) right[k] = x1 / CELL_N;
     }
 }
 
