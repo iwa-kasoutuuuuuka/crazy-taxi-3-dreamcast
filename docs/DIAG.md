@@ -41,7 +41,7 @@ LとRを両方引いたまま十字キー。`pad_press()` を通る所すべて�
 ```
 python tools/dc/measure.py report 写真.jpg          # 日本語の報告。予測との比、SMALL APPLE の駐車中の車を出せるか、読み込み、エラー
 python tools/dc/measure.py report 文字.txt          # スマートフォンで読んだ文字(CT3M… で始まる1行)でもよい
-wsl: bash tools/hw/predict.sh viewer.elf ディスクの中身 出力先      # 予測を作り直す(約15分)。続けて measure.py predict 出力先/measure.log
+wsl: bash tools/hw/predict.sh viewer.elf ディスクの中身 出力先      # 予測を作り直す(約2分半。9つの読み込みを同時に計算)。続けて measure.py predict 出力先/measure.log
 ```
 - **速さ、絵、データを変えたら、配る前に予測を作り直す。** 表には番号があり、違う版の写真には報告の道具が注意を出す。`--table` で、その版の `measure_data.h` を渡せる。
 - 予測に、割り込みと音などは入っていない(ふつう約0.5ms、[SPEED](SPEED.md))。

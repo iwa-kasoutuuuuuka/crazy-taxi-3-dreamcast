@@ -405,11 +405,19 @@ static void places(void) {                          /* over the tables of measur
     while(first + n < 30 && fscanf(f, "%f %f %f %f %f", v, v + 1, v + 2, v + 3, v + 4) == 5) { memcpy(H(s + 28 * (first + n)), v, 20); n++; }
     fclose(f); *(u8 *)H(l + 10 * leg + 8) = n; for(int i = 0; i < 4; i++) H32(h + 80 * i) = ~0u;
 }
+#ifndef LEG_FROM
+#define LEG_FROM 100                                /* pictures before the first place at the earliest. Programs up to the 15th set: 300 (248 pictures of isp_test()) */
+#endif
+static void leg_print(void) {                       /* m_got of diag.c, 28 bytes a place: n, late, cpumax, gpumax, err, cpu, gpu. The program itself prints it only after its last leg */
+    u32 g = data_of("_m_got"), l = data_of("_M_LEG"); int first = 0; if(!g || !l) return;
+    for(int i = 0; i < leg; i++) first += *(u8 *)H(l + 10 * i + 8);
+    for(int i = first, e = first + *(u8 *)H(l + 10 * leg + 8); i < e; i++) { u32 *q = (u32 *)H(g + 28 * i); if(q[0]) printf("MEAS spot %d cpu %u max %u gpu %u max %u late %u of %u\n", i, q[5] / q[0], q[2], q[6] / q[0], q[3], q[1], q[0]); }
+}
 static void leg_frame(void) {                       /* legs=, trace=, hash=: at the end of a picture */
-    int k = m_spot && frame_no > 100 ? (int)H32(m_spot) : -1; static int seen[64];
+    int k = m_spot && frame_no > LEG_FROM ? (int)H32(m_spot) : -1; static int seen[64];
     if(want_hash) { static FILE *f; if(!f) { char b[600]; snprintf(b, 600, "%s.hash", prefix); f = fopen(b, "w"); } u64 h = 1469598103934665603ull; for(size_t i = 0; i < tn; i += 4) h = (h ^ *(u32 *)(ta + i)) * 1099511628211ull; fprintf(f, "%d %d %016llx %zu\n", frame_no, k, (unsigned long long)h, tn); }
     if(tr_i) { u32 z = 0; tr_on = k >= 0 && k < 64 && (seen[k]++ == 25 || seen[k] == 71); if(tr_on) { fwrite(&z, 4, 1, tr_i); fwrite(&z, 4, 1, tr_d); tr_li = tr_ld = 0; tr_end = end_sym & 0xffffff; } }
-    if(leg >= 0 && frame_no > 100 && ((s32)H32(data_of("_t_now")) >= 0 || H32(data_of("_m_now")) != (u32)leg)) finish("leg");
+    if(leg >= 0 && frame_no > LEG_FROM && ((s32)H32(data_of("_t_now")) >= 0 || H32(data_of("_m_now")) != (u32)leg)) { leg_print(); finish("leg"); }
 }
 static void h_finish(void) {
     in_scene = 0; cost(1200); RET(0);
