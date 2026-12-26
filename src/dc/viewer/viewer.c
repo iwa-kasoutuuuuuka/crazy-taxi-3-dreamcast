@@ -882,7 +882,7 @@ CD_NEAR static void send_header(const ctpk_mesh_t *m) {
     int t = m->texture != CTPK_NO_TEXTURE;
     uint32_t tsp = (uint32_t)m->src_blend << 29 | (uint32_t)m->dst_blend << 26 | 2u << 22 | (uint32_t)(m->uv_mode & 15) << 15 | (uint32_t)m->tex_env << 6;
     if(m->list != CTPK_LIST_OP) tsp |= 1u << 20;
-    h1 = 6u << 29 | (uint32_t)((m->flags & CTPK_MESH_TWO_SIDED) ? m->list == CTPK_LIST_TR : cull_mode) << 27 | (t ? 1u << 25 : 0) | 1u << 23;
+    h1 = 6u << 29 | (uint32_t)((m->flags & CTPK_MESH_TWO_SIDED) ? 0 : cull_mode) << 27 | (t ? 1u << 25 : 0) | 1u << 23;
     if(t) {
         int ti = m->texture;
         const ctpk_texture_t *x = &cur_tex[ti];
@@ -3395,7 +3395,6 @@ int main(void) {
     watch_pvr();
     ra_init();                                          /* the slow start: here, after the file system, as ever */
     ui_room = big; ui_room_free = big_free; bigscreen_room = screen_room; bigscreen_free = big_free;
-    PVR_SET(0x78, 0x3f800000);                          /* FPU_CULL_VAL = 1.0: every triangle of a header with culling whose twofold area is below that is left out. KallistiOS never writes it; citydraw.c relies on it */
     pvr_set_zclip(1e-9f);                               /* the sea reaches past w = 10000 */
     note_tex = pvr_mem_malloc(512 * 32 * 2);
     note_text("LOADING");
