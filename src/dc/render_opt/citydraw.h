@@ -33,6 +33,9 @@ extern struct cd_hot { cd_hot_t h; } cd_hot;
 #define cd_dr   cd_hot.h.dr
 extern int cd_guard;                    /* 1 = no corner farther than 1000 pixels beside the picture: triangles are cut there (slow, only for the measuring run of diag.c) */
 extern int cd_cull;                     /* PVR culling mode: 3 = normal; 0 or 2 (debugging) also turn the cluster test off */
+#ifndef CORE_CLIP
+#define CORE_CLIP 0                     /* 1: large cut-outs are drawn only in the tiles where they can be seen (user tile clip, clips.c), the picture stays the same.  Off: 15 % fewer late pictures in falls, but 4 ms more for the processor, and never tried on a console.  docs/GPU.md, chapter 19 */
+#endif
 extern float cd_near;                   /* the city is cut off so near before the eye: 4, less for a camera that lies on the road */
 extern float cd_min_px;                 /* spheres with a smaller radius on screen are skipped; 0 = off */
 
@@ -58,6 +61,8 @@ void *cd_picked(int k);
 
 /* per list, between pvr_list_begin/finish, after pvr_dr_init(&cd_dr). cap = limit for cd_stat.sent */
 void cd_draw_city(int list, int cap);
+/* one strip (nv vertices from the at-th of the mesh on) of the cut-out list of a chunk, in list 0 (then it must be solid there) or 1, only in the tiles box = first column, first row, last column, last row (viewer/cores.c) */
+void cd_draw_boxed(const void *chunk, const ctpk_dir_t *d, const ctpk2_mesh_t *m, int at, int nv, const int8_t box[4], int list, int cap);
 extern int (*cd_more)(int cap);          /* asked when the limit is reached: the new one, or the same; NULL = none */
 /* one chunk with its own placement: world = v * scale * rot + pos (rot orthonormal, row vectors) */
 void cd_draw_chunk(const void *chunk, int list, const float rot[3][3], const float pos[3], float scale, int cap);

@@ -127,8 +127,10 @@ void ja_card_put(int ch, float x, float y, float k, uint32_t c, ja_put_t put) {
 }
 int ja_note(const char *en, uint16_t *buf, int stride) {
     static const uint16_t grey[4] = { 0, 0x528a, 0xad55, 0xffff };
-    if(ja_on()) for(int i = 0; i < N(JNOTE); i++) if(!strncmp(en, JNOTE[i].en, strlen(JNOTE[i].en)) && JNOTE[i].w <= stride) {
-        for(int k = 0; k < JNOTE[i].w * JNOTE_H; k++) buf[k / JNOTE[i].w * stride + k % JNOTE[i].w] = grey[JNOTE[i].bits[k >> 2] >> 2 * (k & 3) & 3];
+    if(ja_on()) for(int i = 0; i <= N(JNOTE); i++) {
+        const char *s = i < N(JNOTE) ? JNOTE[i].en : JNOTE_SAVE.en; const uint8_t *bits = i < N(JNOTE) ? JNOTE[i].bits : JNOTE_SAVE.bits; const int w = i < N(JNOTE) ? JNOTE[i].w : JNOTE_SAVE.w;      /* w は 4 の倍数 */
+        if(strncmp(en, s, strlen(s)) || w > stride) continue;
+        for(int y = 0; y < JNOTE_H; y++, buf += stride) for(int x = 0; x < w; x += 4) { const unsigned b = *bits++; if(b) for(int k = 0; k < 4; k++) buf[x + k] = grey[b >> 2 * k & 3]; }
         return 1;
     }
     return 0;

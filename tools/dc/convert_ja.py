@@ -158,6 +158,8 @@ def main():
         H.append(f"static const uint8_t JNOTE{k}[{len(b)}] = {{ " + ",".join(map(str, b)) + " };"); NOTE[k] = (en, w)
     H.append("#define JNOTE_H %d\nstatic const struct { const char *en; const uint8_t *bits; int w; } JNOTE[%d] = { %s };" % (CARD_H, len(NOTE), ", ".join('{ "%s", JNOTE%d, %d }' % (en, k, w) for k, (en, w) in enumerate(NOTE))))
     ID = zlib.crc32("".join(H).encode()) & 0x7fffffff; H.insert(1, f"#define JA_DATA_ID 0x{ID:08x}u\n#define JA_TEX {max(len(t) for t in files.values())}")
+    m = stencil("@KEEPIN", CARD_H); w = m.shape[1] + 3 & ~3; m = np.pad(m, ((0, 0), (0, w - m.shape[1]))); v = (m / 85).round().astype(int).reshape(-1, 4); b = v[:, 0] | v[:, 1] << 2 | v[:, 2] << 4 | v[:, 3] << 6      # 走行中のセーブの知らせ。番号 (ID) を決めた後に足すので、pak は前の物のまま使える
+    H.append(f"static const struct {{ const char *en; int w; uint8_t bits[{len(b)}]; }} JNOTE_SAVE = {{ \"SAVING. DO NOT REMOVE\", {w}, {{ " + ",".join(map(str, b)) + " } };")
     open(os.path.join(A.out, "ja_data.h"), "w", newline="\n", encoding="utf-8").write("\n".join(H) + "\n")
     for s, tex in files.items():
         head = b""; body = b""; off = 32 + 32 * len(tex)

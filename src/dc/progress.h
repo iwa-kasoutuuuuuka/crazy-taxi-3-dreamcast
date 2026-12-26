@@ -25,12 +25,14 @@ int  prog_start(void);                                            /* 既定値�
 int  prog_step(void);                                             /* 1/60秒ごと。戻り値 PROG_EV_* の和 */
 void prog_stop(void);                                             /* 書込が終わるのを待ってスレッドを終える。本体のメニューへ戻る前に */
 const SaveData *prog_data(void);
-SaveOpt *prog_opt(void);                                          /* 書き換えたら prog_touch() */
-void prog_touch(void);                                            /* 変わったので保存してほしい */
+SaveOpt *prog_opt(void);                                          /* 書き換えたら、決まった所で prog_touch()。それまでの値は保存しない */
+const SaveOpt *prog_opt_kept(void);                               /* 決まっている設定。画面で回している途中の値は入らない */
+void prog_touch(void);                                            /* 設定が決まったので保存してほしい。変わった項目は、後から読んだカードの値より優先する */
 void prog_hold(int on);                                           /* 1 の間は自動保存を始めない (始まった物は続く) */
 ProgState prog_state(void);
 int  prog_slot(void);                                             /* 使用中のスロット。-1 = なし */
 int  prog_busy(void);                                             /* 0 なし、1 読込中、2 書込中 (カードを抜かないよう表示する) */
+int  prog_saving(void);                                           /* 1 = 「抜かないで」の文を出す間: 書込中、手で頼まれた書込の前、書いた後の少しの間 */
 int  prog_dirty(void);                                            /* 保存していない変更がある */
 int  prog_call(void (*fn)(void *arg), void *arg);                 /* カードを触る別の仕事(リプレイ)を同じスレッドで1つ実行する。1 = 受け付けた。その間、自動保存は待つ */
 const uint16_t *prog_icon(const uint8_t **icon);                  /* カードの絵: 色表16個と、4bpp 512バイト */

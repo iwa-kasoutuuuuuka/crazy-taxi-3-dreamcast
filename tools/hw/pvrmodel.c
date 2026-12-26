@@ -19,7 +19,7 @@ pm_const pm_c = {
     .lines = 32, .codes = 64, .pt_ref = 128 };
 
 typedef struct { float x, y, z, u, v; uint32_t c; } vtx;
-typedef struct { uint32_t isp, tsp, tcw; int list, tex, slen; } poly;
+typedef struct { uint32_t isp, tsp, tcw; int list, tex, slen, cl[4]; } poly;        /* cl: tiles left, top, right, bottom that it is entered in (user tile clip) */
 int pm_bypass = 1;
 pm_tile *pm_tl;
 pm_acct *pm_ac; int pm_nac;      /* per header (see pvrmodel.h); NULL = off */
@@ -123,12 +123,14 @@ int pm_run(const uint8_t *ta, size_t n, const uint8_t *vram, pm_result *r, pm_ma
     nV = nP = nT = 0; for(int l = 0; l < 3; l++) for(int i = 0; i < PM_TILES; i++) B[l][i].n = 0;
     static int ptr[3][PM_TILES]; memset(ptr, 0, sizeof(ptr));
     int st = 0, cur = -1, dead = 1;      /* start of the strip, current polygon */
-    r->ta_bytes = n;
+    r->ta_bytes = n; int clip[4] = { 0, 0, 19, 14 };
     for(size_t o = 0; o + 32 <= n; o += 32) {
         const uint8_t *q = ta + o; uint32_t w = rd32(q);
-        if(w >> 29 == 4) {
+        if(w >> 29 == 1) { for(int i = 0; i < 4; i++) clip[i] = rd32(q + 16 + 4 * i) & 63; }     /* user tile clip: holds until the next one */
+        else if(w >> 29 == 4) {
             GROW(P, nP, cP); poly *p = &P[nP]; p->isp = rd32(q + 4); p->tsp = rd32(q + 8); p->tcw = rd32(q + 12); p->list = LI[w >> 24 & 7]; p->tex = w >> 3 & 1;
             static const int SL[4] = { 1, 2, 4, 6 }; static int keep = 2; if(w >> 23 & 1) keep = SL[w >> 18 & 3]; p->slen = keep;
+            static const int ALL[4] = { 0, 0, 19, 14 }; static int in; if(w >> 23 & 1) in = (w >> 16 & 3) == 2; memcpy(p->cl, in ? clip : ALL, sizeof(p->cl));
             dead = p->list > 2; cur = nP++; if(pm_ac && cur < PM_ACCT) { pm_acct *A_ = &pm_ac[cur]; memset(A_, 0, sizeof(*A_)); A_->isp = p->isp; A_->tsp = p->tsp; A_->tcw = p->tcw; A_->list = p->list; A_->tex = p->tex; pm_nac = cur + 1; } st = nV; r->nhead++;
         } else if(w >> 29 == 7 && !dead) {
             GROW(V, nV, cV); vtx *v = &V[nV++]; memcpy(&v->x, q + 4, 20); v->c = rd32(q + 24); r->nvert++;
@@ -149,6 +151,7 @@ int pm_run(const uint8_t *ta, size_t n, const uint8_t *vram, pm_result *r, pm_ma
                         r->tris++; r->tri_list[P[cur].list]++; if(t->cull) r->tris_cull++;
                         if(t->x1 < 0 || t->x0 >= PM_W || t->y1 < 0 || t->y0 >= PM_H) { r->tris_off++; nT++; continue; }
                         int a0 = t->x0 < 0 ? 0 : (int)t->x0 >> 5, a1 = t->x1 >= PM_W ? 19 : (int)t->x1 >> 5, b0 = t->y0 < 0 ? 0 : (int)t->y0 >> 5, b1 = t->y1 >= PM_H ? 14 : (int)t->y1 >> 5;
+                        { const int *cl = P[cur].cl; if(a0 < cl[0]) a0 = cl[0]; if(b0 < cl[1]) b0 = cl[1]; if(a1 > cl[2]) a1 = cl[2]; if(b1 > cl[3]) b1 = cl[3]; }
                         for(int y = b0; y <= b1; y++) for(int x = a0; x <= a1; x++) {
                             bin *z = &B[P[cur].list][y * 20 + x]; GROW(z->t, z->n, z->c); z->t[z->n++] = nT;
                             if(!seen[y * 20 + x]) { seen[y * 20 + x] = 1; touched[nt++] = y * 20 + x; }

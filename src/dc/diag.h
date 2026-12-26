@@ -26,6 +26,7 @@ enum { DIAG_NO_OP = 1, DIAG_NO_PT = 2, DIAG_NO_TR = 4, DIAG_ORDER = 8, DIAG_CLIP
 #define diag_quiet() ((void)0)
 #define diag_ready(c) ((void)(c))
 #define diag_load(on, place) ((void)0)
+#define diag_break() ((void)0)
 #define diag_thread(t, name) ((void)(t))
 #define diag_waited(us) ((void)(us))
 #define diag_second(s) ((void)(s))
@@ -53,6 +54,7 @@ void diag_boot(const char *step);               /* name of the step that begins 
 void diag_quiet(void);                          /* nothing to the serial port any more, the log in RAM goes on */
 void diag_ready(const diag_calls_t *c);         /* everything is set up */
 void diag_load(int on, int place);              /* 1 = a place is being loaded, 0 = driving begins */
+void diag_break(void);                          /* the picture before this one was a cut, a film or a new round: the time since then is no late picture */
 void diag_second(const diag_sec_t *s);          /* once a second, outside a scene */
 extern int diag_driving;                       /* 1 = the player drives: L+R with left or right is steering */
 void diag_pad(cont_state_t *in);                /* once a frame, outside a scene, right after reading the controller; opens the pages, hides its own buttons */

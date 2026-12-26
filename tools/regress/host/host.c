@@ -2,6 +2,7 @@
  * usage: vh DATA OUT SCRIPT|- [KEY=VALUE ...]     exit: 0 end reached, 3 a check failed, 4 main() returned, 5 script stuck, 6 hang, 7 end reached, but rounds were refused and left out (script.h, back), 1 ASan
  *   start=ac     the disc's start.txt          frames=N   stop after N pictures         shots=150,300   pictures of these frames
  *   ram=N        heap limit                    dump=1     also write NAME.ta and NAME.vram for every picture
+ *   tiles=1      also write OUT/tiles.txt: how full the fullest tile of the translucent and of the cut-out list is, a line per picture
  *   fps=N        pictures at that rate; the controller answers 60 times a second no matter how long a picture takes, sounds have a length. Without it: 1/30 s of waiting per picture, as always
  *     input=FILE   what the player does, by time: lines "STEP BUTTONS JOYX LTRIG RTRIG" (BUTTONS as in the scripts, - = none), valid from that 1/60 s after the first step of the drive on
  *     stepinput=FILE   the same, but the lines count the steps of the drive and not the time: such a drive repeats exactly (tools/clear)
@@ -9,7 +10,8 @@
  *     steps=N      stop after N steps      writes OUT/steps.txt (car, traffic) and OUT/events.txt (sounds, display, game), a line per game step: tools/regress/fps.py compares two of them
  * built with -DSOAK (tools/soak/build_host.sh) also: failread= shortread= failopen= failnth= failfile=NAME:N slow= missing= failmem= failmemnth= failvram= pads=N (0 = the controller is pulled out) idlepad= lid= lidread=N:S deaf=1 stall=N card0=... (docs/SOAK.md)
  *   cardN=plug unplug pull freeN rderr ok wrerrN garble empty swap verN   memory card N; swap = another card in its place, ver = number of the format     cardfile=FILE   card 0 from that file, and back at the end
- *   clear=VALUE  the Crazy X stage counts as cleared with that record (steps, cm or points)     earn=CENTS  the round in the city ends with that sum     (the results are the game's own, src/ knows nothing of it: ld --wrap)
+ *   clear=VALUE  the Crazy X stage counts as cleared with that record (steps, cm or points)     earn=CENTS  the round in the city ends with that sum     timeup=CENTS  the clock runs out in the next step, with that sum: TIME UP and all that follows     (the results are the game's own, src/ knows nothing of it: ld --wrap)
+ *   carddelay=US every call for the memory card takes that long     cardlog=1  a line for every write (HOST card), and one for every save with the pictures that did not say so
  * One thread runs at a time and time is a counter, so a run repeats exactly. Writes OUT/trace.txt (a line per frame), OUT/stat.txt, OUT/NAME.ppm. */
 #include "kos.h"
 #undef printf
@@ -192,16 +194,21 @@ void host_set(uint32_t r, uint32_t v) { if(r >= 0x1000 && r < 0x2000) pal[(r - 0
 void host_bg(float r, float g, float b) { bg[0] = r; bg[1] = g; bg[2] = b; }
 
 /* ---------------------------------------------------------------- tile accelerator */
-static int hdrs, verts, tris[8], cur_l, strip, nheads; static int bad_t;
+static int hdrs, verts, tris[8], cur_l, strip, nheads, boxed; static int bad_t;
 void pvr_dr_commit(void *p) {
     uint32_t *w = p; float *f = p; uint32_t kind = w[0] >> 29;
     if(!in_list) check("vertex data outside a list");
     if(tn + 32 <= sizeof ta) memcpy(ta + tn, p, 32);
     tn += 32;
     if(kind == 7) {
+        if(boxed) { check("vertex behind a user tile clip without a header"); boxed = 0; }
         for(int i = 1; i < 6; i++) if(!(fabsf(f[i]) < 1e9f) || (i == 3 && f[i] <= 0)) { if(!bad_v++) check("bad vertex, word %d %g", i, f[i]); }
         verts++; if(++strip > 2) tris[cur_l]++; if(w[0] >> 28 & 1) strip = 0;
+    } else if(kind == 1) {                              /* user tile clip: tiles, the last ones belong to it */
+        if(strip) check("user tile clip inside a strip"); boxed = 1;
+        if((w[0] >> 24 != 0x24 && w[0] >> 24 != 0x20) || w[4] > w[6] || w[5] > w[7] || w[6] > 19 || w[7] > 14) check("user tile clip %08x: %u %u %u %u", w[0], w[4], w[5], w[6], w[7]);
     } else if(kind == 4) {
+        if((w[0] >> 16 & 3) && ((w[0] >> 16 & 3) != 2 || !(w[0] >> 23 & 1) || !boxed)) check("header %08x wants a user tile clip", w[0]); boxed = 0;
         if(strip) check("strip not closed before a new header"); strip = 0; hdrs++; nheads++; cur_l = w[0] >> 24 & 7;
         if(w[0] & 8) {                                  /* textured: does the picture still exist? */
             uint32_t t = w[3], W = 8u << (w[2] >> 3 & 7), H = t >> 31 ? W : 8u << (w[2] & 7), px = 0, a = (t & 0x1fffff) << 3, fmt = t >> 27 & 7;
@@ -228,11 +235,12 @@ static long long sum_v, sum_t;
  * [0] with the strip length of the headers, [1..4] as if all headers said 1, 2, 4, 6 */
 static size_t st_max[5], st_now[5], sp_max[5], sp_now[5]; static int st_at, sp_at;
 static void stored(void) {
-    static uint16_t cnt[5][3][300]; static const int SL[4] = { 1, 2, 4, 6 }; int st = -1, L = 2, li = 0, tex = 24; size_t n = tn < sizeof ta ? tn : sizeof ta;
+    static uint16_t cnt[5][3][300]; static const int SL[4] = { 1, 2, 4, 6 }; int st = -1, L = 2, li = 0, tex = 24, now[4] = { 0, 0, 19, 14 }, cl[4] = { 0, 0, 19, 14 }; size_t n = tn < sizeof ta ? tn : sizeof ta;
     memset(cnt, 0, sizeof cnt); memset(st_now, 0, sizeof st_now); memset(sp_now, 0, sizeof sp_now);
     for(size_t o = 0; o + 32 <= n; o += 32) {
         uint32_t w = *(uint32_t *)(ta + o);
-        if(w >> 29 == 4) { int l = w >> 24 & 7; li = l == 0 ? 0 : l == 4 ? 1 : 2; if(w >> 23 & 1) L = SL[w >> 18 & 3]; tex = w >> 3 & 1 ? w >> 2 & 1 ? 28 : 24 : 16; st = -1; continue; }
+        if(w >> 29 == 1) { for(int i = 0; i < 4; i++) now[i] = ((uint32_t *)(ta + o))[4 + i] & 63; continue; }
+        if(w >> 29 == 4) { int l = w >> 24 & 7; if((w >> 16 & 3) == 2) memcpy(cl, now, sizeof cl); else { cl[0] = cl[1] = 0; cl[2] = 19; cl[3] = 14; } li = l == 0 ? 0 : l == 4 ? 1 : 2; if(w >> 23 & 1) L = SL[w >> 18 & 3]; tex = w >> 3 & 1 ? w >> 2 & 1 ? 28 : 24 : 16; st = -1; continue; }
         if(w >> 29 != 7) continue;
         if(st < 0) st = o / 32; if(!(w >> 28 & 1)) continue;
         int k = o / 32 - st - 1, per = tex;
@@ -241,6 +249,7 @@ static void stored(void) {
                 for(int i = g; i < g + m; i++) { float *a = (float *)(ta + (st + i) * 32), *b = a + 8, *d = b + 8, x0 = fminf(a[1], fminf(b[1], d[1])), x1 = fmaxf(a[1], fmaxf(b[1], d[1])), y0 = fminf(a[2], fminf(b[2], d[2])), y1 = fmaxf(a[2], fmaxf(b[2], d[2]));
                     if(!(x1 >= 0 && x0 < 640 && y1 >= 0 && y0 < 480)) continue;
                     int a0 = x0 < 0 ? 0 : (int)x0 >> 5, a1 = x1 >= 640 ? 19 : (int)x1 >> 5, b0 = y0 < 0 ? 0 : (int)y0 >> 5, b1 = y1 >= 480 ? 14 : (int)y1 >> 5; any = 1;
+                    if(a0 < cl[0]) a0 = cl[0]; if(b0 < cl[1]) b0 = cl[1]; if(a1 > cl[2]) a1 = cl[2]; if(b1 > cl[3]) b1 = cl[3]; if(a0 > a1) continue;
                     for(int y = b0; y <= b1; y++) row[y] |= (2u << a1) - (1u << a0); }
                 if(any) { st_now[c] += 12 + (m + 2) * per; for(int y = 0; y < 15; y++) for(uint32_t q = row[y]; q; q &= q - 1) cnt[c][li][y * 20 + __builtin_ctz(q)]++; } } }
         st = -1;
@@ -250,6 +259,7 @@ static void stored(void) {
     size_t h = largest(); if(h < hole_min) hole_min = h, hole_at = frame + 1;
     if(sp_now[0] > opb_room) { static int said; if(!said++) check("tile lists: %zu bytes of spare blocks wanted, %zu there", sp_now[0], opb_room); }
 }
+#include "tileload.h"
 uint32_t host_vbuf(void) { stored(); return (uint32_t)st_now[0]; }
 static void memory_file(void) {
     char b[600]; snprintf(b, sizeof b, "%s/memory.txt", out); FILE *f = fopen(b, "w"); if(!f) return;
@@ -257,10 +267,28 @@ static void memory_file(void) {
     for(int i = 0; i < nlow; i++) if(low[i].used) fprintf(f, "blk %u %u %lx\n", low[i].at, low[i].n, (long)low[i].who); else fprintf(f, "hole %u %u\n", low[i].at, low[i].n);
     fclose(f);
 }
+static int card_log;
+/* cardlog=1: is the warning on the screen in every picture that ends while the card is written? The line of viewer.c (note_draw) is found in what the chip got, the one of options.c by its question for the words */
+#include "options.h"
+static int words_asked;
+const char *__real_prog_notice(void) __attribute__((weak)); const char *__wrap_prog_notice(void);
+const char *__wrap_prog_notice(void) { const char *s = __real_prog_notice(); if(s && !strncmp(s, "Saving", 6) && (ui_loaded(UI_SET_MENU) || opt_loaded())) words_asked = 1; return s; }
+static void wrote(int c, int whole) { fprintf(stdout, "HOST card %d %s at %.2f\n", c, whole ? "written" : "WRITTEN IN PART", clk); }
+static void words(void) {
+    static int on, n, without; static double from;
+    if(!card_log) return;
+    card_wrote = wrote; const int now = prog_busy() == 2; int say_ = words_asked; words_asked = 0;
+    static const float at[3] = { 32, 440, 1000 }; uint32_t tcw = 0, w;      /* the place, and the words themselves in the texture the chip reads */
+    static uint16_t want_[512 * 32]; static int made; int ja_note(const char *, uint16_t *, int); if(!made) { made = 1; if(!ja_note("SAVING. DO NOT REMOVE THE CARD OR TURN OFF", want_, 512)) printf("HOST no words for the saving in ja_data.h\n"); }
+    for(size_t i = 0; now && !say_ && i + 32 <= tn; i += 32) { memcpy(&w, ta + i, 4); if(w >> 29 == 4) memcpy(&tcw, ta + i + 12, 4); else if(!memcmp(ta + i + 4, at, 12)) say_ = tcw && !memcmp(vram + ((tcw & 0x1fffff) << 3), want_, sizeof want_); }
+    if(now) { if(!on) { on = 1; n = without = 0; from = clk; } n++; if(!say_) { without++; if(card_log > 1) fprintf(stdout, "HOST no words at %.2f\n", clk); } }
+    else if(on) { on = 0; fprintf(stdout, "HOST save %.2f to %.2f, %d pictures, %d without words\n", from, clk, n, without); }
+}
 void pvr_scene_finish(void) {
+    words();
     float p[3], r[3][3]; int t = tris[0] + tris[4] + tris[2]; static double last;
     if(!in_scene || in_list) check("scene closed wrongly");
-    in_scene = 0; finished = 1; stored(); if(st_now[0] > ta_max) { ta_max = st_now[0]; ta_max_at = frame + 1; } if(st_now[0] > vbytes && !over++) check("vertex buffer overflow: %zu of %zu bytes", st_now[0], vbytes);
+    in_scene = 0; finished = 1; stored(); if(tiles) tile_load(ta, tn < sizeof ta ? tn : sizeof ta, frame + 1, clk), fputc('\n', tiles); if(st_now[0] > ta_max) { ta_max = st_now[0]; ta_max_at = frame + 1; } if(st_now[0] > vbytes && !over++) check("vertex buffer overflow: %zu of %zu bytes", st_now[0], vbytes);
     frame++; sum_v += verts; sum_t += t; drive_pose(p, r);
     fprintf(trace, "%d %zu %d %d %d %d %d %.2f %.2f %.2f\n", frame, tn, hdrs, verts, tris[0], tris[4], tris[2], p[0], p[1], p[2]);
     for(int i = 0; i < nshots; i++) if(shots[i] == frame) snprintf(want, sizeof want, "%05d", frame);
@@ -277,7 +305,7 @@ void pvr_scene_finish(void) {
 #endif
     } }
 #ifndef SOAK
-    else if(clk - last > .5) clk = (floor(clk / 50) + 1) * 50;
+    else if(clk - last > .5 && !card_log) clk = (floor(clk / 50) + 1) * 50;
 #endif
     if(jitter > 0) { static uint32_t q = 7; q = q * 1103515245u + 12345u; rest(jitter * (q >> 16 & 255) / 255); }
     last = clk;
@@ -310,7 +338,7 @@ static void finish(int code) {
 #ifdef SOAK
     fprintf(stdout, "HOST exit %d: %.1f s played, %d pictures, checks %d, max TA %zu of %zu, over %d, bad vertices %d, refused RAM %d VRAM %d disc %d, RAM peak %zu of %zu, VRAM lowest free %zu\n", code, clk, frame, checks, ta_max, vbytes, over, bad_v, mem_failed, vfailed, io_failed, peak, ram_limit, vlow);
 #endif
-    fclose(f); memory_file(); fclose(trace); if(f_step) { fclose(f_step); fclose(f_ev); } fflush(stdout); _exit(code);
+    fclose(f); memory_file(); fclose(trace); if(tiles) fclose(tiles); if(f_step) { fclose(f_step); fclose(f_ev); } fflush(stdout); _exit(code);
 }
 #ifdef AGAIN
 static int ag_set(const char *);
@@ -318,11 +346,12 @@ static int ag_set(const char *);
 static double kv(const char *s); static void in_read(const char *fn); static int in_steps, bot_set(const char *);
 static int set_machine(const char *s) {
     if(!strncmp(s, "seek=", 5)) seek_s = kv(s); else if(!strncmp(s, "rate=", 5)) rate = kv(s); else if(!strncmp(s, "ram=", 4)) ram_limit = (size_t)kv(s);
-    else if(!strncmp(s, "log=", 4)) ; else if(!strncmp(s, "seed=", 5)) seed(kv(s)); else if(!strncmp(s, "dump=", 5)) dump = (int)kv(s); else if(!strncmp(s, "frames=", 7)) nframes = (int)kv(s);
+    else if(!strncmp(s, "log=", 4)) ; else if(!strncmp(s, "seed=", 5)) seed(kv(s)); else if(!strncmp(s, "dump=", 5)) dump = (int)kv(s); else if(!strncmp(s, "tiles=", 6)) { char b[600]; snprintf(b, sizeof b, "%s/tiles.txt", out); tiles = fopen(b, "w"); } else if(!strncmp(s, "frames=", 7)) nframes = (int)kv(s);
     else if(!strncmp(s, "start=", 6)) start = s + 6;
     else if(!strncmp(s, "fps=", 4)) fps_n = kv(s); else if(!strncmp(s, "jitter=", 7)) jitter = kv(s) / 1000; else if(!strncmp(s, "steps=", 6)) step_max = (int)kv(s); else if(!strncmp(s, "rnd=", 4)) rnd_us = (int)(kv(s) * 1000); else if(!strncmp(s, "input=", 6)) in_read(s + 6); else if(!strncmp(s, "stepinput=", 10)) { in_read(s + 10); in_steps = 1; }
     else if(!strncmp(s, "stepshots=", 10)) { for(const char *q = s + 9; q && nsshots < 256; q = strchr(q + 1, ',')) sshots[nsshots++] = atoi(q + 1); }
     else if(!strncmp(s, "shots=", 6)) { for(const char *q = s + 5; q && nshots < 64; q = strchr(q + 1, ',')) shots[nshots++] = atoi(q + 1); }
+    else if(!strncmp(s, "cardlog=", 8)) card_log = (int)kv(s);
     else if(!strncmp(s, "carddelay=", 10)) delay_us = (int)kv(s);                 /* microseconds: the memory card takes time, as a real one does */
 #ifdef SOAK
     else if(!strncmp(s, "until=", 6)) clk_max = kv(s); else if(!strncmp(s, "slow=", 5)) slow_max = kv(s); else if(!strncmp(s, "failread=", 9)) fail_read = kv(s); else if(!strncmp(s, "failnth=", 8)) fail_nth = (int)kv(s);

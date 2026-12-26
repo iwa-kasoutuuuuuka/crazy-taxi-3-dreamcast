@@ -220,12 +220,25 @@ static int m_now, m_vram, m_ram;                        /* which leg */
 uint32_t diag_wait_us;
 
 static void new_second(uint64_t t) { memset(&f, 0, sizeof(f)); memset(&disc_sec, 0, sizeof(disc_sec)); diag_wait_us = 0; t_sec = t; skip = 0; }
+/* A late picture: the screen turned and there was no new one, so the one before stayed. Counted from the screen's own counters. The time between two calls of the loop is no measure: the loop waits for the
+ * graphics chip in its middle, so a picture that takes 1 ms longer to send than the one before comes 1 ms later through here, and is still shown in time (docs/DIAG.md). Those were most of the late ones until
+ * the 14th set. After a break nothing is on its way to the screen: the first pictures only fill the queue */
+typedef struct { int base, rest; } turns_t;
+static turns_t turns_drive, turns_meas;
+static int late_now(turns_t *w, const pvr_stats_t *p) {     /* turns without a new picture since the last call */
+    int d = (int)(p->vbl_count - p->frame_count), n = d - w->base;
+    if(w->rest > 0) { w->rest--; w->base = d; return 0; }
+    if(n <= 0) return 0;                                /* below 0: an interrupt between the two numbers */
+    w->base = d;
+    return n;
+}
+void diag_break(void) { turns_drive.rest = 4; t_frame = 0; }
 static void count_frame(uint64_t t) {
     pvr_stats_t p;
-    int us = (int)(t - t_frame);
-    if(t_frame) { f.frames++; if(us > 17500) f.slow++; if(us > f.maxframe) f.maxframe = us; }
+    int us = (int)(t - t_frame), ok = pvr_get_stats(&p) >= 0, late = ok ? late_now(&turns_drive, &p) : 0;
+    if(t_frame) { f.frames++; if(late) f.slow++; if(us > f.maxframe) f.maxframe = us; }
     t_frame = t;
-    if(pvr_get_stats(&p) < 0) return;
+    if(!ok) return;
     uint32_t g = (uint32_t)(p.rnd_last_time / 1000);
     f.gpu += g; if(g > f.gpumax) f.gpumax = g;
     if((int)p.vtx_buffer_used > f.vbuf) f.vbuf = p.vtx_buffer_used;
@@ -358,7 +371,7 @@ void diag_load(int on, int place) {
         printf("DIAG drive %d KB/s, next %d jump %d x 0.1 ms, %d commands; loading %lu KB %d KB/s max %lu ms\n", k, n, j, fit[0].n + fit[1].n, (unsigned long)disc_load.bytes >> 10, disc_speed(&disc_load), (unsigned long)disc_load.max / 1000);
     }
     memset(&disc_run, 0, sizeof(disc_run));
-    skip = 1; t_frame = 0;
+    skip = 1; diag_break();
 }
 
 /* ---------------------------------------------------------------- error interrupts of the PVR: which are real, and where they come
@@ -369,7 +382,8 @@ static struct { uint32_t at; int n, low, full; } sw;    /* the last change: when
 static int pvr_low, pvr_false, pvr_us;                  /* changes to the lower lists, false alarms, the longest time between the two, us */
 static struct { int n, low, soon, full, kb; } pvr_real; /* 0x0203 that is not explained: how often, then the first one: lower lists, soon after a change, sw.full, position from the start of the lists */
 #define PVR_AT 12
-typedef struct { const char *stage; uint32_t place; int kind, n, sec, last, secs, x, z; } pvr_at_t;       /* kind: 0..5; how often, first and last second since power on, in how many seconds */
+typedef struct { const char *stage; uint32_t place; int kind, n, sec, last, secs, x, z, pics, pic, tile, tris, pcs; } pvr_at_t;       /* kind: 0..5; how often, first and last second since power on, in how many seconds;
+    * in how many pictures, the last of them; at the first one the fullest tile of the translucent list (y * 20 + x), its triangles and pointers */
 static pvr_at_t pvr_at[PVR_AT];
 static int played;                                      /* diag_driving when the controller was read last */
 static uint32_t opb_pos(void) { uint32_t o = PVR_GET(PVR_TA_OPB_POS); return o < PVR_GET(PVR_TA_OPB_START) ? o << 2 : o; }      /* counts words, if the names in pvr_misc.c are right */
@@ -387,7 +401,23 @@ void __wrap_pvr_sync_reg_buffer(void) {                 /* in an interrupt, once
     }
     __real_pvr_sync_reg_buffer();
 }
+/* The translucent list of the picture that is being drawn, read where the TA left it: one word for every piece of a strip and tile. 1xx = other than a strip, 111 = link to the next block or the end.
+ * About 1 ms, and only when something new went wrong: for the 12 lines of pvr_at[] */
+static __attribute__((noinline)) void tile_scan(const uint32_t *vr, uint32_t at, uint32_t step, int tiles, pvr_at_t *a) {
+    int left = 4000;                                    /* words: ends in any case */
+    for(int t = 0; t < tiles; t++) {
+        const uint32_t *q = vr + ((at + step * (uint32_t)t) >> 2); int n = 0, m = 0;
+        while(left-- > 0) {
+            const uint32_t w = *q++;
+            if(w >> 29 == 7) { if(w >> 28 & 1) break; q = vr + ((w & 0xfffffc) >> 2); continue; }
+            m++; n += w >> 31 ? (int)(w >> 25 & 15) + 1 : __builtin_popcount(w >> 25 & 63);
+        }
+        if(n > a->tris) { a->tris = n; a->pcs = m; a->tile = t; }
+    }
+}
+static int probing, probed;                             /* isp_test(): its errors are wanted */
 int diag_pvr_err(int kind) {                            /* in an interrupt: whole numbers, no memory, nothing printed */
+    if(probing && !kind) { probed++; return 0; }
     const uint32_t t64 = (uint32_t)now_us(), us = t64 - sw.at;
     if(kind == 3) {
         const uint32_t pos = opb_pos();
@@ -402,7 +432,9 @@ int diag_pvr_err(int kind) {                            /* in an interrupt: whol
     for(k = 0; k < PVR_AT && pvr_at[k].n; k++) if(pvr_at[k].kind == kind && pvr_at[k].place == place && !strcmp(pvr_at[k].stage, s)) break;
     if(k == PVR_AT) return 1;                           /* the total still counts */
     pvr_at_t *a = &pvr_at[k];
-    if(!a->n++) { a->stage = s; a->place = place; a->kind = kind; a->sec = sec; a->last = -1; if(in) { a->x = cur.pos[0]; a->z = cur.pos[2]; } }
+    if(a->pic != sw.n) { a->pic = sw.n; a->pics++; }
+    if(!a->n++) { const volatile pvr_ta_buffers_t *b = pvr_state.ta_buffers + (pvr_state.ta_target ^ pvr_state.vbuf_doublebuf); tile_scan((const uint32_t *)PVR_RAM_BASE, b->opb_addresses[2], (uint32_t)pvr_state.opb_size[2], pvr_state.tw * pvr_state.th, a);
+        a->stage = s; a->place = place; a->kind = kind; a->sec = sec; a->last = -1; if(in) { a->x = cur.pos[0]; a->z = cur.pos[2]; } }
     if(a->last != sec) { a->last = sec; a->secs++; }
     return 1;
 }
@@ -579,7 +611,7 @@ static void qr_collect(void) {
     qr_say("ERRORS PVR %d LATE %d DROP %d DISC %d BAD %d GAPS %d", cur.pvrerr, cur.late, cur.dropped, disc_errors, cur.failed, cur.held);
     if(cur.pvrerr) qr_say("PVR %d %d %d %d %d %d", cur.pvr[0], cur.pvr[1], cur.pvr[2], cur.pvr[3], cur.pvr[4], cur.pvr[5]);
     if(pvr_low) qr_say("PVRSW %d OF %d US %d", pvr_false, pvr_low, pvr_us);     /* false alarms 0x0203, see diag_pvr_err() */
-    for(int k = 0, i; k < 6 && (i = pvr_nth(k)) >= 0; k++) { const pvr_at_t *a = &pvr_at[i]; qr_say("PVRAT %d %s %.4s N %d SEC %d TO %d IN %d X %d Z %d", a->kind, a->stage, a->place ? (const char *)&a->place : "-", a->n, a->sec, a->last, a->secs, a->x, a->z); }
+    for(int k = 0, i; k < 6 && (i = pvr_nth(k)) >= 0; k++) { const pvr_at_t *a = &pvr_at[i]; qr_say("PVRAT %d %s %.4s N %d SEC %d TO %d IN %d X %d Z %d PICS %d TILE %d %d TRIS %d IN %d", a->kind, a->stage, a->place ? (const char *)&a->place : "-", a->n, a->sec, a->last, a->secs, a->x, a->z, a->pics, a->tile % 20, a->tile / 20, a->tris, a->pcs); }
     qr_say("MISSING %d %s", bad_files, bad_file);
     qr_say("NOMEM %d SIZE %lu FOR %08lx", no_mem, (unsigned long)mem_size, (unsigned long)mem_from);
     qr_say("SLOWEST PLACE FPS MAX CPU WAIT GPU X Y Z VTX CARS OBJ WANT DISC SEC");
@@ -636,7 +668,7 @@ static __attribute__((noinline)) void m_overs(int spot, int n) {        /* all n
     }
 }
 /* After the places of some cities (M_TESTED): the one with the most PVR errors again and again, each time drawn in another way: as always, nothing translucent, another order of the registers at the change of the
- * tile lists, nothing at all. measure.py knows the order. Up to the 13th set there were eight ways, and the two modules of the video memory changed places (no difference: docs/CONSOLE13.md) */
+ * tile lists, nothing at all. measure.py knows the order. Up to the 13th set there were eight ways, and the two modules of the video memory changed places (no difference: docs/CONSOLE13.md). Since version 7 no city is in M_TESTED: 0x0203 is explained (docs/CONSOLE14.md), and isp_test() takes the place in the code */
 #define T_STEPS  90
 #define T_SETTLE 12
 #define T_COUNT  4
@@ -693,9 +725,48 @@ static __attribute__((noinline)) void bus_test(void) {
     }
     printf("MEAS burst %d %d x 0.1 cycles, 2 KB to sound memory %d x 0.1 us\n", m_burst[0], m_burst[1], m_sound);
 }
+/* What raises 0x0200 "ISP out of cache"? Pictures with 16, 32 .. 496 triangles in one tile of the translucent list, in eight kinds. Published measurements (docs/PVR_NOTES.md) know only the kinds 0 and 6.
+ * Kept: the first number that raised it, in 16s, 0 = none did, and how many of the 31 pictures did. About 5 s. measure.py has the names of the kinds */
+#define P_KINDS 8
+enum { P_STRIP = 1, P_DOT = 2, P_HID = 4, P_FULL = 8, P_CUT = 16 };       /* strips of 4 triangles, not single ones; so small that no pixel lies in them; behind a solid face; as large as the tile, two triangles each; in the cut-out list */
+static const uint8_t P_KIND[P_KINDS] = { 0, P_STRIP, P_DOT, P_DOT | P_STRIP, P_HID, P_DOT | P_HID, P_FULL, P_CUT };
+static struct { uint8_t first, n; } p_got[P_KINDS];
+static void isp_vertex(pvr_dr_state_t *dr, float x, float y, float z, int end) {
+    pvr_vertex_t *v = pvr_dr_target(*dr);
+    v->flags = end ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX; v->x = x; v->y = y; v->z = z; v->u = v->v = 0; v->argb = 0x20ffffff; v->oargb = 0; pvr_dr_commit(v);
+}
+static __attribute__((noinline)) void isp_test(void) {
+    static const int list[3] = { PVR_LIST_OP_POLY, PVR_LIST_PT_POLY, PVR_LIST_TR_POLY };
+    if(cb.gpu_idle) cb.gpu_idle();
+    probing = 1;
+    for(int k = 0; k < P_KINDS; k++) {
+        const int f = P_KIND[k], nv = f & P_FULL ? 4 : f & P_STRIP ? 6 : 3; const float w = f & P_FULL ? 31.8f : f & P_DOT ? 0.1f : f & P_STRIP ? 3.0f : 6.0f, h = f & P_FULL ? 31.8f : f & P_DOT ? 0.2f : 6.0f;
+        p_got[k].first = p_got[k].n = 0;
+        for(int s = 1; s < 32; s++) {
+            pvr_dr_state_t dr;
+            probed = 0; pvr_scene_begin(); pvr_dr_init(&dr);
+            for(int l = 0; l < 3; l++) {
+                pvr_poly_cxt_t c; pvr_poly_hdr_t hd;
+                pvr_list_begin(list[l]); pvr_poly_cxt_col(&c, list[l]); c.gen.culling = PVR_CULLING_NONE; pvr_poly_compile(&hd, &c);
+                void *o = pvr_dr_target(dr); memcpy(o, &hd, 32); pvr_dr_commit(o);
+                if(!l && f & P_HID) for(int i = 0; i < 4; i++) isp_vertex(&dr, 320.0f + (i & 1) * 32.0f, 224.0f + (i >> 1) * 32.0f, 2.0f, i == 3);
+                if(l == (f & P_CUT ? 1 : 2)) for(int i = 0; i < 16 * s / (nv - 2); i++) {
+                    const float x = 320.15f + (f & P_FULL ? 0 : 1 + i * 7 % 23), y = 224.15f + (f & P_FULL ? 0 : 1 + i * 5 % 23);
+                    for(int j = 0; j < nv; j++) isp_vertex(&dr, x + (nv > 4 ? j >> 1 : j & 1) * w, y + (nv > 4 ? j & 1 : j >> 1) * h, 1.0f + (float)(i * 37 % 256) * 0.001f, j == nv - 1);
+                }
+                pvr_list_finish();
+            }
+            pvr_scene_finish();
+            if(cb.gpu_idle) cb.gpu_idle();              /* it is drawn to its end */
+            if(probed) { p_got[k].n++; if(!p_got[k].first) p_got[k].first = (uint8_t)s; }
+        }
+        printf("MEAS isp kind %d: from %d triangles on, %d of 31\n", k, p_got[k].first * 16, p_got[k].n);
+    }
+    probing = 0;
+}
 static int m_state;                                     /* 0 none, 1 in progress, 2 broken off, 3 finished */
 static int m_cards, m_blocks, m_packs, m_secs, m_spot, m_step;
-static uint64_t m_t0, m_prev;
+static uint64_t m_t0;
 static uint16_t *m_frame(void) { return (uint16_t *)(0xa5000000u + (PVR_GET(PVR_FB_ADDR) & 0x7ffffc)); }
 static int m_say(int id, int x, int y, uint16_t color, uint16_t *buf, int stride) {        /* a line of measure_data.h in the language of the console; returns its width */
     int k = 2 * id + !ja_on();
@@ -741,9 +812,7 @@ static uint16_t u16(uint32_t v) { return v > 65535 ? 65535 : v; }
 void diag_test_frame(uint32_t us, uint32_t step) {
     const uint32_t disc = disc_us() - disc_t0 - disc_w;
     pvr_stats_t p;
-    uint64_t t = now_us();
-    int d = (int)(t - m_prev);
-    m_prev = t;
+    const int late = pvr_get_stats(&p) < 0 ? 0 : late_now(&turns_meas, &p);
     int e[6], all = 0, v = (int)(PVR_GET(PVR_TA_VERTBUF_POS) - PVR_GET(PVR_TA_VERTBUF_START));
     uint32_t o = opb_pos(), o0 = PVR_GET(PVR_TA_OPB_INIT);
     int gone = pvr_false - t_false; t_false += gone;
@@ -755,7 +824,7 @@ void diag_test_frame(uint32_t us, uint32_t step) {
     if(t_now >= 0) { try_t *w = &t_got[t_leg][t_now]; w->n++; w->gpu += g; w->gone += gone; for(int i = 0; i < 6; i++) w->err[i] += e[i]; return; }
     if(m_got[m_spot].n < M_STEPS - M_SETTLE) { ov_one[m_got[m_spot].n].cpu = u16(us); ov_one[m_got[m_spot].n].disc = u16(disc); ov_one[m_got[m_spot].n].step = u16(step); }
     m_got[m_spot].err += all;
-    m_got[m_spot].n++; m_got[m_spot].cpu += us; m_got[m_spot].gpu += g; m_got[m_spot].late += d > 17500;
+    m_got[m_spot].n++; m_got[m_spot].cpu += us; m_got[m_spot].gpu += g; m_got[m_spot].late += late > 0;
     if((int)us > m_got[m_spot].cpumax) m_got[m_spot].cpumax = us;
     if(g > m_got[m_spot].gpumax) m_got[m_spot].gpumax = g;
     if(m_got[m_spot].n == M_STEPS - M_SETTLE) m_overs(m_spot, M_STEPS - M_SETTLE);
@@ -813,7 +882,8 @@ static __attribute__((noinline)) void m_collect(void) {
         int c = m_got[i].n ? m_got[i].n : 1, a = (int)m_got[i].cpu / c, g = (int)m_got[i].gpu / c;
         m_bits((a + 12) / 25, 10); m_bits((m_got[i].cpumax - a + 75) / 150, 6); m_bits((g + 12) / 25, 10); m_bits((m_got[i].gpumax - g + 75) / 150, 6); m_bits(m_got[i].n ? 1 + m_got[i].late : 0, 7); m_bits(m_rate(m_got[i].err, c), 5);
     }
-    for(int i = 0; i < M_TRIES; i++) {
+    for(int i = 0; i < P_KINDS; i++) { m_bits(p_got[i].first, 5); m_bits(p_got[i].n, 5); }
+    for(int i = 0; i < __builtin_popcount(M_TESTED); i++) {
         m_bits(t_at[i], 3);
         for(int v = 0; v < T_COUNT; v++) {
             const try_t *t = &t_got[i][v];
@@ -831,6 +901,7 @@ static __attribute__((noinline)) void m_collect(void) {
         for(int j = 1; j < (int)(sizeof(ERR_STAGE) / sizeof(*ERR_STAGE)); j++) if(a->stage && !strcmp(a->stage, ERR_STAGE[j])) st = j;
         m_bits(i < 0 ? 0 : a->kind + 1, 3); m_bits(i < 0 ? 0 : st, 4); m_bits(i < 0 ? 0 : m_place(a->place), 5); m_bits(i < 0 ? 0 : m_float(a->n), 10); m_bits(i < 0 ? 0 : a->sec >> 2, 8);
         m_bits(i < 0 ? 0 : (a->x >> 7) + 128, 8); m_bits(i < 0 ? 0 : (a->z >> 7) + 128, 8);
+        m_bits(i < 0 ? 0 : m_float(a->pics), 10); m_bits(i < 0 ? 0 : a->tile, 9); m_bits(i < 0 ? 0 : a->tris, 9); m_bits(i < 0 ? 0 : a->pcs, 8);
     }
     for(int i = 0; i < M_OVERS; i++) { m_bits(m_over[i].spot, 5); m_bits((m_over[i].over + 125) / 250, 5); m_bits((m_over[i].disc + 125) / 250, 5); m_bits((m_over[i].step + 125) / 250, 5); }
     if(m_nbit) m_bits(0, 31 - m_nbit);
@@ -1142,7 +1213,7 @@ static int m_next(int *city, int *stage) {
             if(d->info.functions & MAPLE_FUNC_MEMCARD && !m_cards++) { crash_watchdog(20); m_blocks = vmufs_free_blocks(d); }
             if(d->info.functions & MAPLE_FUNC_PURUPURU && !m_packs++) { purupuru_rumble_raw(d, 0x11u | 7u << 12 | 40u << 16 | 1u << 24); thd_sleep(700); purupuru_rumble_raw(d, 0x10u); }
         }
-        crash_watchdog(60); disc_test(); crash_watchdog(60); bus_test(); clock_test();
+        crash_watchdog(60); disc_test(); crash_watchdog(60); bus_test(); isp_test(); clock_test();
     }
     t_end();                                            /* also after the B button */
     m_now++; m_step = 0; m_spot = -1; diag_test = 1;

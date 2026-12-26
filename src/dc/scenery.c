@@ -246,6 +246,12 @@ static inline void put(uint32_t flags, float x, float y, float z, float u, float
     sent++;
 }
 
+#if CORE_CLIP
+int (*scenery_box)(const float *xyw, const uint16_t *ix, int n, float zk, int8_t box[4][4]);
+static uint32_t boxed;                                  /* 2 << 16: the mesh is drawn only in the tiles of the last user tile clip */
+#else
+#define boxed 0u
+#endif
 CD_NEAR static void header(const ctpk_mesh_t *m, int back) {
     static const uint32_t lists[3] = { 0, 4, 2 };       /* OP, PT, TR */
     uint32_t *h = (uint32_t *)pvr_dr_target(*drp), h3 = 0;
@@ -257,7 +263,7 @@ CD_NEAR static void header(const ctpk_mesh_t *m, int back) {
         tsp |= 1u << 13 | (uint32_t)(x->mip_adjust & 15) << 8 | (uint32_t)(__builtin_ctz(x->width) - 3) << 3 | (uint32_t)(__builtin_ctz(x->height) - 3);
         h3 = x->tcw | (((uint32_t)txaddr[m->texture] & 0x7fffff) >> 3);
     }
-    h[0] = 0x808C0000u | lists[m->list] << 24 | (t ? 8 : 0) | 2;
+    h[0] = 0x808C0000u | lists[m->list] << 24 | (t ? 8 : 0) | 2 | boxed;
     /* the opaque dome ignores the depth: KOS's background plane lies at 1/w = 0.0001, in front of everything beyond 10000 units */
     h[1] = (back && m->list == CTPK_LIST_OP ? 7u : 6u) << 29 | ((m->flags & CTPK_MESH_TWO_SIDED) ? 0u : 3u) << 27 | (t ? 1u << 25 : 0) | 1u << 23;
     h[2] = back && !li_sky ? tsp : li_tsp(tsp);       /* the original leaves the fog on for the sky of the cities (0x13140 is called for Crazy X only): under water it is all fog */
@@ -398,14 +404,42 @@ CD_NEAR static __attribute__((noinline)) int transform(const ctpk_vertex_t *vb, 
 }
 
 extern ctpk_vertex_t tinted[];           /* viewer.c: room for a mesh with other colours */
+#if CORE_CLIP
+static void mesh_out(const ctpk_chunk_t *c, const ctpk_mesh_t *m, int back, float u0, float v0, int codes);
+#endif
 CD_NEAR static void mesh(const ctpk_chunk_t *c, const ctpk_mesh_t *m, int back, float u0, float v0) {
     const ctpk_vertex_t *vb = (const ctpk_vertex_t *)((const uint8_t *)c + c->vertex_offset) + m->first_vertex;
+#if CORE_CLIP
+    int codes;
+#else
     const uint16_t *ix = (const uint16_t *)((const uint8_t *)c + c->index_offset) + m->first_index, *end = ix + m->index_count, *e, *from = ix;
     float us = m->u_scale, vs = m->v_scale, zk = back ? BACK_Z : 1.0f + m->z_bias * 0.0004f;
     int codes, one = !(m->flags & CTPK_MESH_TWO_SIDED);
+#endif
     if(sent + m->index_count + 1 > cap) { scenery_dropped++; return; }
     codes = transform(vb, m->vertex_count);
+#if CORE_CLIP
+    if((codes & ONE_SIDE) || !m->index_count) return;
+    if(scenery_box && m->list == CTPK_LIST_PT && !back) {                 /* Crazy X 2-I: the ground far below */
+        const uint16_t *ix = (const uint16_t *)((const uint8_t *)c + c->index_offset) + m->first_index; int8_t box[4][4]; const int n = scenery_box(&tv[0].x, ix, m->index_count, 1.0f + m->z_bias * 0.0004f, box);
+        for(int i = 0; i < n; i++) {
+            if(sent + m->index_count + 2 > cap) { scenery_dropped++; break; }
+            uint32_t *h = (uint32_t *)pvr_dr_target(*drp); h[0] = PVR_CMD_USERCLIP | 4u << 24; h[1] = h[2] = h[3] = 0; for(int j = 0; j < 4; j++) h[4 + j] = box[i][j];
+            pvr_dr_commit(h); sent++;
+            boxed = 2u << 16; mesh_out(c, m, back, u0, v0, codes); boxed = 0;
+        }
+        return;
+    }
+    mesh_out(c, m, back, u0, v0, codes);
+}
+CD_NEAR static void mesh_out(const ctpk_chunk_t *c, const ctpk_mesh_t *m, int back, float u0, float v0, int codes) {          /* behind transform() */
+    const ctpk_vertex_t *vb = (const ctpk_vertex_t *)((const uint8_t *)c + c->vertex_offset) + m->first_vertex;
+    const uint16_t *ix = (const uint16_t *)((const uint8_t *)c + c->index_offset) + m->first_index, *end = ix + m->index_count, *e, *from = ix;
+    float us = m->u_scale, vs = m->v_scale, zk = back ? BACK_Z : 1.0f + m->z_bias * 0.0004f;
+    const int one = !(m->flags & CTPK_MESH_TWO_SIDED);
+#else
     if((codes & ONE_SIDE) || ix == end) return;
+#endif
     header(m, back);
     scenery_tris += m->triangle_count;
     if(li_wet && m->src_blend != 2 && !(back && li_sky)) {                   /* under water: a copy with the colours times li_wet */

@@ -3,7 +3,7 @@
 # QUICK=1: the self-running menu (letters mq, mx) presses its button after 0.35 s instead of 3.3 s.  WORK=dir OUT=dir: other places than the two below
 # LAG=n: every n-th command of the drive 1.5 s longer
 # NOLZ=1: a disc without start.lz
-# FAULT=n:k[:place,place...]: the drive fails (fault.c); 8: no room for the large files; 9: X held (both only on the branch boot-fast)
+# FAULT=n:k[:place,place...]: the drive fails (fault.c); 8: no room for the large files; 9: X held
 # SPEED=n: flies along the route with n units (0.1 m) a second and somebody talks all the time
 # compiles in ~/dc/load/NAME, writes build/disc/load_NAME/ct3dc.gdi. The first call collects the files of the disc in ~/dc/load/root. SORT=1: files in the order of order.sh
 P="/mnt/g/Crazy Taxi 3"; T=$1; N=$2; D=$3; L=$4; . ~/dc/kos/environ.sh; W=${WORK:-~/dc/load}; H0="$(cd "$(dirname "$0")" && pwd)"; mkdir -p $W; V=$W/$N; rm -rf $V; mkdir -p $V
