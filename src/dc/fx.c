@@ -2,6 +2,7 @@
  * Values marked [P] are placeholders: not taken from the original. */
 #include "fx.h"
 #include "light.h"
+#include "nopixel.h"
 #include <math.h>
 #include <string.h>
 #include "fx_hop.h"
@@ -511,8 +512,8 @@ static void header(uint32_t which) {
     if(which == now_hdr) return;
     now_hdr = which;
     uint32_t t = tex[which], *h = (uint32_t *)pvr_dr_target(*dr);
-    h[0] = 0x828C0000u | (t ? 8 : 0) | 2;
-    h[1] = 6u << 29 | (t ? 1u << 25 : 0) | 1u << 26 | 1u << 23;           /* depth test, no depth write, no culling */
+    h[0] = (which == H_FLATONE ? 0x808C0000u : 0x828C0000u) | (t ? 8 : 0) | 2;
+    h[1] = 6u << 29 | (t ? 1u << 25 : 0) | (which == H_FLATONE ? 0 : 1u << 26) | 1u << 23;     /* depth test, no depth write but for what is solid, no culling */
     h[2] = (uint32_t)src[which] << 29 | (uint32_t)dst[which] << 26 | 2u << 22 | 1u << 20 | 3u << 6 | (t ? 1u << 13 | 3u << 15 | tex_tsp[t - 1] : 0);
     h[3] = t ? tex_tcw[t - 1] : 0;
     h[4] = h[5] = h[6] = h[7] = 0;
@@ -582,6 +583,11 @@ static void polygon(uint32_t hdr, const sv_t *s, int n, float pull) {
     if(area > 4000.0f) area = on_screen(s, n);                            /* a wall beside the car reaches far out of the picture: only what is seen costs */
     if(fx_pixels + (int)area > limit || sent + n + 1 > room) { fx_skipped++; return; }
     fx_pixels += (int)area;
+    if(area < 4.0f) {                                                     /* the outline of a far destination: more than a hundred triangles on some pixels */
+        int i = 2;
+        while(i < n && no_pixel(&s[0].X, &s[i - 1].X, &s[i].X)) i++;
+        if(i == n) return;
+    }
     header(hdr);
     for(int i = 0, a = 0, b = n - 1; i < n; i++) {                        /* 0, n-1, 1, n-2 ... */
         const sv_t *p = i & 1 ? &s[b--] : &s[a++];
@@ -980,6 +986,23 @@ static void draw_cloud(int i) {
     quad(H_ALPHA, p, cloud[i].tile, c, c, 1.002f);
 }
 
+static int solid_px;
+/* 84760: the sparks, 2.8 pixels, ends drawn 30 % longer. No blending, so they belong into the opaque list: up to 70 of them close together are 140 triangles in one tile, and the chip has room for about 170
+ * translucent ones (0x0200, docs/PVR_NOTES.md) */
+int fx_draw_solid(pvr_dr_state_t *d, int max_verts) {
+    dr = d; sent = 0; room = max_verts; now_hdr = 0; fx_pixels = 0; limit = LEVEL[level].pixels; solid_px = 0;
+    if(!nspark) return 0;
+    mat_load(&vm);
+    for(int i = 0; i < nspark; i++) {
+        const spark_t *s = &spark[i];
+        float a[3], b[3];
+        for(int k = 0; k < 3; k++) { float e = (s->b[k] - s->a[k]) * .3f; a[k] = s->a[k] - e; b[k] = s->b[k] + e; }
+        uint32_t c = 0xf0000000u | SPARK[s->life];
+        line(H_FLATONE, a, b, 2.8f, c, c);
+    }
+    solid_px = fx_pixels;
+    return sent;
+}
 int fx_draw(pvr_dr_state_t *d, int max_verts) {
     dr = d; sent = 0; room = max_verts; now_hdr = 0; fx_pixels = fx_skipped = 0; limit = LEVEL[level].pixels;
     mat_load(&vm);
@@ -1003,13 +1026,7 @@ int fx_draw(pvr_dr_state_t *d, int max_verts) {
     draw_arrow();
     for(int i = 0; i < ncoin; i++) draw_coin(i);
     if(vram[0]) for(int i = 0; i < 2; i++) if(cloud[i].a > 0) draw_cloud(i);
-    for(int i = 0; i < nspark; i++) {                                     /* 84760: 2.8 pixels, ends drawn 30 % longer, no blending */
-        const spark_t *s = &spark[i];
-        float a[3], b[3];
-        for(int k = 0; k < 3; k++) { float e = (s->b[k] - s->a[k]) * .3f; a[k] = s->a[k] - e; b[k] = s->b[k] + e; }
-        uint32_t c = 0xf0000000u | SPARK[s->life];
-        line(H_FLATONE, a, b, 2.8f, c, c);
-    }
+    fx_pixels += solid_px; solid_px = 0;                                  /* the sparks count as before */
     if(vram[0]) {
         for(int i = nskid - 1; i >= 0; i--) {
             float p[4][3];

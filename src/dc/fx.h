@@ -53,6 +53,7 @@ void fx_bubble(const float pos[3], float size, float alpha);                    
 void fx_shadow(const float pos[3], float fx, float fz, float half_w, float half_l);  /* flat shadow, (fx, fz) = unit forward direction */
 /* Inside the open TRANSLUCENT list.  Sends at most max_verts entries of 32 bytes, returns the number sent.  XMTRX is overwritten. */
 int  fx_draw(pvr_dr_state_t *dr, int max_verts);
+int  fx_draw_solid(pvr_dr_state_t *dr, int max_verts);      /* the same for the open OPAQUE list, before it: sparks */
 
 extern int fx_pixels, fx_skipped;   /* last fx_draw: estimated translucent pixels, primitives left out by a limit */
 extern int fx_live, fx_live_max;    /* particles now / most since fx_reset */

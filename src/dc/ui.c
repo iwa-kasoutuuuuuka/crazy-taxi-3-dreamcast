@@ -11,6 +11,7 @@
 #include "dest.h"
 #include "figure.h"
 #include "tape.h"
+#include "nopixel.h"
 
 #define PAL_BASE 0x1000                     /* PVR の色表 (1024 x 32ビット) */
 #define PAL_CFG  0x0108
@@ -650,6 +651,7 @@ static void letter(int id, float size, float px, float py, float pz, float c, fl
             o = 1 / (1 - p[j][2]); s[j][0] = 320 + FOCAL * o * p[j][0]; s[j][1] = 240 - FOCAL * o * p[j][1]; s[j][2] = mz + o * 16;
         }
         if((s[1][0] - s[0][0]) * (s[2][1] - s[0][1]) - (s[1][1] - s[0][1]) * (s[2][0] - s[0][0]) >= 0) continue;
+        if(view_k == 1 && no_pixel(s[0], s[1], s[2])) continue;
         for(j = 0; j < 3; j++) {
             const int8_t *v = q[t[j]].n; float nx = ((float)v[0] * c - (float)v[1] * n) * (1 / 127.0f), ny = ((float)v[0] * n + (float)v[1] * c) * (1 / 127.0f), nz = (float)v[2] * (1 / 127.0f), i = 1 / fsqrt(p[j][0] * p[j][0] + p[j][1] * p[j][1] + p[j][2] * p[j][2]), d = 2 * (p[j][0] * nx + p[j][1] * ny + p[j][2] * nz);
             vert(s[j][0], s[j][1], s[j][2], .5f + env * i * (p[j][0] - d * nx), .5f - env * i * (p[j][1] - d * ny), col, j == 2);

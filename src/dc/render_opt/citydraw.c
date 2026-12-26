@@ -4,6 +4,7 @@
 #include <string.h>
 #include "citydraw.h"
 #include "light.h"
+#include "nopixel.h"
 
 #define NEAR_W   cd_hot.h.near_w
 #define FABS(x) __builtin_fabsf(x)         /* one instruction; fabsf() is a call (viewer/fastmath.c) */
@@ -759,6 +760,30 @@ CD_NEAR void cd_indexed(const ctpk_vertex_t *vb, const uint16_t *ix, int n, floa
         pvr_dr_commit(o);
     }
 #endif
+}
+
+/* ---------------------------------------------------------------- small translucent things that show both sides: only the triangles that hold a pixel (nopixel.h). The glass dome of a far UFO of 1-G is 360 triangles on
+ * 4 x 3 pixels, 14 of them are seen. All in front of the near plane, matrix loaded, header sent */
+static struct { float t[3][5]; uint32_t c[3]; int n, open; } sp;           /* the last three corners; open: a strip has begun, its last corner is still to be sent */
+static void sp_send(int k, int eol) { const float *t = sp.t[k]; put(eol ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX, t[0], t[1], t[2], t[3], t[4], sp.c[k], 0); }
+static __attribute__((noinline)) void sp_corner(float x, float y, float z, float u, float v, uint32_t c, int eol, float zk) {
+    float w = 1.0f; mat_trans_nodiv(x, y, z, w);
+    const float q = frsqrt(w * w); const int k = sp.n % 3, k1 = (sp.n + 2) % 3, k2 = (sp.n + 1) % 3;
+    float *t = sp.t[k]; const int full = sp.n >= 2;
+    const float nx = x * q, ny = y * q, keep[2] = { nx, ny };
+    const int show = full && !no_pixel(sp.t[k2], sp.t[k1], keep);
+    if(sp.open) { sp_send(k1, !show); if(!show) sp.open = 0; }
+    else if(show) { sp_send(k2, 0); sp_send(k1, 0); sp.open = 1; }
+    t[0] = nx; t[1] = ny; t[2] = q * zk; t[3] = u; t[4] = v; sp.c[k] = c; sp.n++;
+    if(eol) { if(sp.open) sp_send(k, 1); sp.open = sp.n = 0; }
+}
+int cd_indexed_few(const ctpk_vertex_t *vb, const uint16_t *ix, int n, float us, float vs, float zk, const int16_t at[3], float r) {
+    float x = at[0], y = at[1], z = at[2], w = 1.0f;
+    mat_trans_nodiv(x, y, z, w); r *= cd_focal;
+    if(!(w > cd_near && r < 60.0f * w && r * r < 12.0f * (float)n * w * w)) return 0;       /* small for so many corners, and in few tiles */
+    sp.n = sp.open = 0;
+    for(; n; n--, ix++) { const ctpk_vertex_t *p = &vb[*ix & CTPK_INDEX_MASK]; sp_corner(p->x, p->y, p->z, p->u * us, p->v * vs, CTPK_ARGB(p), *ix & CTPK_STRIP_END, zk); }
+    return 1;
 }
 
 /* ---------------------------------------------------------------- near-plane path */

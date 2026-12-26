@@ -917,6 +917,7 @@ static int draw_direct(const ctpk_chunk_t *c, const ctpk_mesh_t *m) {
     float us = m->u_scale, vs = m->v_scale, zk = 1.0f + m->z_bias * 0.0004f;
     if(!m->index_count) return 1;
     send_header(m); tris += m->triangle_count;
+    if(m->list == CTPK_LIST_TR && m->flags & CTPK_MESH_TWO_SIDED && m->index_count >= 100 && cd_indexed_few(vb, ix, m->index_count, us, vs, zk, m->center, m->radius * cur_scale)) return 1;
     cd_indexed(vb, ix, m->index_count, us, vs, zk, 0, 0);
     return 1;
 }
@@ -1072,6 +1073,13 @@ static struct { float at[3], r; } tflare[64];           /* head lamps of cars fa
 static int ntflare;
 
 static uint32_t tcar_from; static int tcar_parts;       /* where the shapes begin in trafcar.pak, how many of them SMALL APPLE takes */
+/* a model that is only translucent and lies flat at the top of its box: a shadow */
+static int is_flat(const ctpk_dir_t *d, const ctpk2_chunk_t *c) {
+    const ctpk2_vertex_t *v = (const ctpk2_vertex_t *)((const uint8_t *)c + c->vertex_offset);
+    if(c->op_count || c->pt_count || !c->tr_count) return 0;
+    for(uint32_t i = 0; i < c->vertex_count; i++) if(fabsf((float)v[i].y * d->scale - d->half[1]) > 0.01f) return 0;
+    return 1;
+}
 static uint32_t traffic_needs(int city) { return tcar && ntcar && (city >= 0 && city < 2 ? ntcar > tcar_parts : ntcar == tcar_parts) ? tcar_from : 0; }       /* so much from the beginning: only the textures, if the shapes are still there. 0 = all of it */
 static void load_traffic(int city) {
     static const char *fn[3] = { "/cd/ac.trf", "/cd/lv.trf", "/cd/sa.trf" };
@@ -1099,7 +1107,7 @@ static void load_traffic(int city) {
                 for(uint32_t i = 0; ok && i < use; i++) d[i].offset -= h.chunk_data_offset;
                 tdir = d; ntcar = ok ? use : 0; tcar_from = h.chunk_data_offset; tcar_parts = (int)h.reserved[0];
                 memset(tfind, 0, sizeof(tfind));
-                for(int i = 0; i < ntcar; i++) { uint32_t q = TFIND(d[i].id); while(tfind[q]) q = (q + 1) & 1023; tfind[q] = i + 1; }
+                for(int i = 0; i < ntcar; i++) { d[i].reserved = is_flat(&d[i], (const ctpk2_chunk_t *)((const uint8_t *)tcar + d[i].offset)); uint32_t q = TFIND(d[i].id); while(tfind[q]) q = (q + 1) & 1023; tfind[q] = i + 1; }
             }
             if(!ok) { tcar = NULL; free((void *)tdir); tdir = NULL; ntcar = 0; }      /* nothing half read may stay for the next round */
             ttexn = h.texture_count; tex_mask = cx_falls() ? 7u : cx_own() ? 1u | 4u : 1u << city | (city < 2 ? 8u : 0u);      /* the trucks of 1-F are cars of SMALL APPLE */
@@ -1144,6 +1152,16 @@ static int under_street(const TfVec *p) {
 }
 /* once a frame: parts of the cars in view, their shadows go to fx */
 static int in_view(const float *p, float r);
+/* a box (middle p, axes r, half its size) so flat on the screen that it lies between two rows of pixel centres: nothing of it can be seen. The shadows of far cars are 0.05 pixels high, 6 triangles each,
+ * and 50 of them in one tile of the translucent list were too many for the chip (0x0200 from about 170 triangles on, docs/PVR_NOTES.md), which counts triangles without pixels too */
+static int between_rows(const float *p, const float (*r)[3], const float *half) {
+    const float d[3] = { p[0] - eye[0], p[1] - eye[1], p[2] - eye[2] }, w = dot(d, fwd), t = dot(d, upv) / w;
+    float up = 0, near = w;
+    for(int k = 0; k < 3; k++) { const float a = dot(r[k], fwd); up += half[k] * fabsf(dot(r[k], upv) - t * a); near -= half[k] * fabsf(a); }
+    if(near < 100.0f) return 0;
+    const float y = 240.0f - FOCAL * t, h = FOCAL * up / near + 0.0625f;        /* 1/16 pixel to be safe */
+    return h < 0.5f && (int)(y - h + 4095.5f) == (int)(y + h + 4095.5f);
+}
 static void collect_cars(uint32_t t60) {
     const Traffic *t = drive_cars();
     ntpart = ntflare = 0;
@@ -1172,6 +1190,10 @@ static void collect_cars(uint32_t t60) {
             float *p = tpart[ntpart].at;
             for(int k = 0; k < 3; k++) p[k] = r[3][k] + g[0] * r[0][k] + g[1] * r[1][k] + g[2] * r[2][k];
             if(!in_view(p, t->radius)) continue;        /* most parts of the cars beside the picture */
+            if(t->reserved && f > 300.0f) {             /* the shadow: all of it at the top of its box */
+                const float half[3] = { t->half[0], 0, t->half[2] }, top[3] = { p[0] + r[1][0] * t->half[1], p[1] + r[1][1] * t->half[1], p[2] + r[1][2] * t->half[1] };
+                if(between_rows(top, r, half)) continue;
+            }
             tpart[ntpart].d = t; tpart[ntpart++].p = q[i];
         }
     }
@@ -3844,7 +3866,7 @@ load_failed:
         if(mode == 0) { fx_begin(view_m, eye, rgt, upv); mark_fires(); mark_game(t60); }
         pvr_scene_begin();
         pvr_dr_init(&dr);
-        begin_list(CTPK_LIST_OP, showing); if(!(diag_var & DIAG_NO_OP)) { sent += scenery_draw(CTPK_LIST_OP, &dr, CAP_OP - sent); if(mode == 0) { draw_car(CTPK_LIST_OP); draw_cars(CTPK_LIST_OP); draw_rail(CTPK_LIST_OP); draw_people(CTPK_LIST_OP); draw_pass(CTPK_LIST_OP); } cd_draw_city(CTPK_LIST_OP, CAP_OP); CORES_CLIPPED(CTPK_LIST_OP, CAP_OP) if(have_game && mode == 0) { ui_begin(&dr, UI_OP); hud_solid(&hs); sent += ui_end() / 32; } diag_draw(&dr); } pvr_list_finish();
+        begin_list(CTPK_LIST_OP, showing); if(!(diag_var & DIAG_NO_OP)) { sent += scenery_draw(CTPK_LIST_OP, &dr, CAP_OP - sent); if(mode == 0) { draw_car(CTPK_LIST_OP); draw_cars(CTPK_LIST_OP); draw_rail(CTPK_LIST_OP); draw_people(CTPK_LIST_OP); draw_pass(CTPK_LIST_OP); } cd_draw_city(CTPK_LIST_OP, CAP_OP); CORES_CLIPPED(CTPK_LIST_OP, CAP_OP) if(mode == 0) sent += fx_draw_solid(&dr, CAP_OP - sent); if(have_game && mode == 0) { ui_begin(&dr, UI_OP); hud_solid(&hs); sent += ui_end() / 32; } diag_draw(&dr); } pvr_list_finish();
         begin_list(CTPK_LIST_PT, showing); if(!(diag_var & DIAG_NO_PT)) { sent += scenery_draw(CTPK_LIST_PT, &dr, CAP_PT - sent); if(mode == 0) { draw_car(CTPK_LIST_PT); draw_cars(CTPK_LIST_PT); draw_rail(CTPK_LIST_PT); draw_people(CTPK_LIST_PT); draw_pass(CTPK_LIST_PT); } cd_draw_city(CTPK_LIST_PT, CAP_PT); CORES_CLIPPED(CTPK_LIST_PT, CAP_PT) } pvr_list_finish();
         begin_list(CTPK_LIST_TR, showing); if(!(diag_var & DIAG_NO_TR)) { sent += scenery_draw(CTPK_LIST_TR, &dr, CAP_TR - sent); if(mode == 0) { draw_car(CTPK_LIST_TR); draw_cars(CTPK_LIST_TR); draw_rail(CTPK_LIST_TR); draw_people(CTPK_LIST_TR); draw_pass(CTPK_LIST_TR); } cd_draw_city(CTPK_LIST_TR, CAP_TR); if(mode == 0) sent += fx_draw(&dr, CAP_TR + 600 - sent); sent += li_under_draw(&dr); if(showing) sent += end_show_draw(&show, &dr, UI_TR) / 32; if(cx_now >= 0 && have_game && mode == 0 && end_loaded(END_STAGE)) sent += stage_over_draw() / 32; if(attract && !showing && mode == 0) { press_steps += steps - press_seen; press_seen = steps; sent += press_draw(press_steps, &dr) / 32; } if(rp && !showing && mode == 0) { ui_begin(&dr, UI_TR); replay_text(!attract && steps - rp_step0 < 600); ui_end(); if(tape_loaded()) sent += tape_show() / 32; } if(have_game && mode == 0) { ui_begin(&dr, UI_TR); hud_draw(&hs); if(cx_now >= 0) sent += stage_text() / 32; sent += ui_end() / 32; if(play.drivin) sent += tape_draw_rec(&tape, go.time, go.phase == GP_COUNTDOWN, &dr) / 32; } if(mode || (paused && !(rp && win_loaded(WIN_PAUSE))) || (attract && !win_loaded(WIN_PAUSE)) || diag_test || note_save == 2) note_draw(); if(paused && !mode) sent += pause_draw(&pz, &dr) / 32; } pvr_list_finish();
         pvr_dr_finish();
