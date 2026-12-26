@@ -5,7 +5,7 @@ measure.py report PHOTO|TEXT.txt|-  the QR code of the result page (a photo of t
                                     --table FILE: the measure_data.h of that version, when the source has moved on"""
 import sys, os, re, zlib
 HERE = os.path.dirname(os.path.abspath(__file__)); DATA = os.path.join(HERE, "..", "..", "src", "dc", "measure_data.h")
-VERSION = "6"                               # 1: one digit for all PVR errors together; 2: four for each of the six kinds; 3: bits, errors of every place, the tries; 4: the jump of the clock; 5: the two modules of the video memory, how full the buffers were; 6: late pictures counted one by one, false alarms of the tile lists, where errors came, pictures while playing. All can be read
+VERSION = "7"                               # 1: one digit for all PVR errors together; 2: four for each of the six kinds; 3: bits, errors of every place, the tries; 4: the jump of the clock; 5: the two modules of the video memory, how full the buffers were; 6: late pictures counted one by one, false alarms of the tile lists, where errors came, pictures while playing; 7: the same bits, but late = the screen turned without a new picture. All can be read
 TESTED = ("SA", "AC")                       # after the places of these cities: the one with the most PVR errors, drawn in four ways (T_VAR of diag.c). 6 s each
 # name, city or -1, stage number or -1, steps until the car is free; then x y z, direction x z. The heaviest places of the sweeps of docs/SPEED.md (processor) and docs/GPU.md (the last one of every city; 1-A = the bottom of the valley)
 LEGS = [
@@ -99,7 +99,7 @@ def decode(t, legs, tested):
     n = 0
     for c in t[:-3]: n = (n * 37 + ord(c)) % 46649
     if n != int(t[-3:], 36): raise ValueError("文字の写し間違いがあります(検査の数が合わない)")
-    if t[4] in "3456": return decode3(t, legs, tested)
+    if t[4] in "34567": return decode3(t, legs, tested)
     if t[4] not in "12": raise ValueError("コードの版が違います: %s" % t[4])
     at = 5
     def g(k):
@@ -126,17 +126,17 @@ def decode3(t, legs, tested):
         nonlocal at
         v = int(bits[at:at + k], 2); at += k; return v
     def fl(): v = g(10); return (v & 63) << (v >> 6)
-    y, mo, da, s = g(5) + 2020, g(4), g(5), g(17); d = {"build": "%s %2d %d %02d:%02d:%02d" % ("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()[mo - 1], da, y, s // 3600, s // 60 % 60, s % 60)}
-    for k, w in (("id", 21), ("state", 2), ("cable", 2), ("region", 2), ("ja", 1), ("cards", 4), ("blocks", 8), ("packs", 3), ("secs", 9), ("boot", 10), ("seq", 13), ("seek", 12), ("seekmax", 14), ("kbs", 13), ("next", 10), ("jump", 12), ("ram", 14), ("vram", 13), ("burst0", 10), ("burst1", 10), ("sound", 10)) + ((("clock", 5),) if t[4] in "456" else ()): d[k] = g(w)
+    y, mo, da, s = g(5) + 2020, g(4), g(5), g(17); d = {"ver": int(t[4]), "build": "%s %2d %d %02d:%02d:%02d" % ("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()[mo - 1], da, y, s // 3600, s // 60 % 60, s % 60)}
+    for k, w in (("id", 21), ("state", 2), ("cable", 2), ("region", 2), ("ja", 1), ("cards", 4), ("blocks", 8), ("packs", 3), ("secs", 9), ("boot", 10), ("seq", 13), ("seek", 12), ("seekmax", 14), ("kbs", 13), ("next", 10), ("jump", 12), ("ram", 14), ("vram", 13), ("burst0", 10), ("burst1", 10), ("sound", 10)) + ((("clock", 5),) if t[4] in "4567" else ()): d[k] = g(w)
     d["pvr"] = [fl() for _ in range(6)]; d["err"] = [sum(d["pvr"])] + [g(5) for _ in range(7)]
     d["legs"] = [(g(12) * 10, g(11) * 16, g(8) * 10) for _ in legs]; d["spots"] = []; d["rate"] = []
     for l in legs:
         d["spots"].append([]); d["rate"].append([])
         for _ in l[2]:
-            a, b, c, e, n, q = g(10) * .025, g(6) * .15, g(10) * .025, g(6) * .15, g(7 if t[4] == "6" else 4), g(5)
-            d["spots"][-1].append((a, a + b, c, c + e, n if t[4] == "6" else 1 + round((n - 1) * 34 / 14) if n else 0)); d["rate"][-1].append(RATE(q) if n else None)
+            a, b, c, e, n, q = g(10) * .025, g(6) * .15, g(10) * .025, g(6) * .15, g(7 if t[4] in "67" else 4), g(5)
+            d["spots"][-1].append((a, a + b, c, c + e, n if t[4] in "67" else 1 + round((n - 1) * 34 / 14) if n else 0)); d["rate"][-1].append(RATE(q) if n else None)
     d["tries"] = []
-    if t[4] == "6":
+    if t[4] in "67":
         d["tries"] = [(i, g(3), [(g(8) - 1, RATE(g(5)), RATE(g(5)), RATE(g(5))) for _ in WAYS6]) for i in tested]; d["vbuf"], d["opb"] = g(10) * 2048, g(8) * 1024
         d["false"], d["left"], d["us"] = fl(), g(8), g(8); k = [g(1) for _ in range(4)] + [g(8)]; d["real3"] = k[1:] if k[0] else None
         d["play"] = [(n, fl(), fl()) for n in ("AC", "LV", "SA", "クレイジーX")]; d["at"] = []
@@ -186,7 +186,7 @@ def errors6(d, legs):
         name = ["%s %d" % (l[0], i + 1) for l in legs for i in range(l[1])]; mean = [s[0] for l in d["spots"] for s in l]; x = lambda v: "%.2f" % v if v < 7.75 else "7.75 以上"
         p("\n## その場所の平均から一番長く飛び出したコマ(CPU、ミリ秒、0.25 刻み)\n\n| 場所 | そのコマの CPU | 平均より長い分 | ディスクのスレッド | ゲームの計算 | ディスクで説明できない分 |\n|---|---|---|---|---|---|")
         for s, o, di, st in d["over"]: p("| %s | %s%.2f | %s | %s | %s | %s |" % (name[s - 1], "" if o < 7.75 else "≧ ", mean[s - 1] + o, x(o), x(di), x(st), "%.2f" % max(0, o - di) if o < 7.75 and di < 7.75 else "?"))
-    p("\n## 遊んだ時の遅れたコマ(電源を入れてから。計測は除く。デモも入る)\n\n| 場所 | コマ | 遅れたコマ(17.5 ms より長い) |\n|---|---|---|")
+    p("\n## 遊んだ時の遅れたコマ(電源を入れてから。計測は除く。デモも入る)\n\n| 場所 | コマ | 遅れたコマ(%s) |\n|---|---|---|" % ("画面の書きかえに間に合わなかった。場面の切り替わり、映画、読み込みの直後は除く" if d["ver"] > 6 else "17.5 ms より長い。間に合ったコマも多く入る"))
     for n, a, b in d["play"]: p("| %s | %s | %s |" % (n, about(a) if a else "-", "%s(%.2f%%)" % (about(b), 100 * b / a) if a else "-"))
 def errors(d, legs):                        # version 3: which places, which way of drawing
     p = print; V = [(q, s[2], "%s %d" % (l[0], i + 1)) for l, r, m in zip(legs, d["rate"], d["spots"]) for i, (q, s) in enumerate(zip(r, m)) if q is not None]

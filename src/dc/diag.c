@@ -220,12 +220,25 @@ static int m_now, m_vram, m_ram;                        /* which leg */
 uint32_t diag_wait_us;
 
 static void new_second(uint64_t t) { memset(&f, 0, sizeof(f)); memset(&disc_sec, 0, sizeof(disc_sec)); diag_wait_us = 0; t_sec = t; skip = 0; }
+/* A late picture: the screen turned and there was no new one, so the one before stayed. Counted from the screen's own counters. The time between two calls of the loop is no measure: the loop waits for the
+ * graphics chip in its middle, so a picture that takes 1 ms longer to send than the one before comes 1 ms later through here, and is still shown in time (docs/DIAG.md). Those were most of the late ones until
+ * the 14th set. After a break nothing is on its way to the screen: the first pictures only fill the queue */
+typedef struct { int base, rest; } turns_t;
+static turns_t turns_drive, turns_meas;
+static int late_now(turns_t *w, const pvr_stats_t *p) {     /* turns without a new picture since the last call */
+    int d = (int)(p->vbl_count - p->frame_count), n = d - w->base;
+    if(w->rest > 0) { w->rest--; w->base = d; return 0; }
+    if(n <= 0) return 0;                                /* below 0: an interrupt between the two numbers */
+    w->base = d;
+    return n;
+}
+void diag_break(void) { turns_drive.rest = 4; t_frame = 0; }
 static void count_frame(uint64_t t) {
     pvr_stats_t p;
-    int us = (int)(t - t_frame);
-    if(t_frame) { f.frames++; if(us > 17500) f.slow++; if(us > f.maxframe) f.maxframe = us; }
+    int us = (int)(t - t_frame), ok = pvr_get_stats(&p) >= 0, late = ok ? late_now(&turns_drive, &p) : 0;
+    if(t_frame) { f.frames++; if(late) f.slow++; if(us > f.maxframe) f.maxframe = us; }
     t_frame = t;
-    if(pvr_get_stats(&p) < 0) return;
+    if(!ok) return;
     uint32_t g = (uint32_t)(p.rnd_last_time / 1000);
     f.gpu += g; if(g > f.gpumax) f.gpumax = g;
     if((int)p.vtx_buffer_used > f.vbuf) f.vbuf = p.vtx_buffer_used;
@@ -358,7 +371,7 @@ void diag_load(int on, int place) {
         printf("DIAG drive %d KB/s, next %d jump %d x 0.1 ms, %d commands; loading %lu KB %d KB/s max %lu ms\n", k, n, j, fit[0].n + fit[1].n, (unsigned long)disc_load.bytes >> 10, disc_speed(&disc_load), (unsigned long)disc_load.max / 1000);
     }
     memset(&disc_run, 0, sizeof(disc_run));
-    skip = 1; t_frame = 0;
+    skip = 1; diag_break();
 }
 
 /* ---------------------------------------------------------------- error interrupts of the PVR: which are real, and where they come
@@ -695,7 +708,7 @@ static __attribute__((noinline)) void bus_test(void) {
 }
 static int m_state;                                     /* 0 none, 1 in progress, 2 broken off, 3 finished */
 static int m_cards, m_blocks, m_packs, m_secs, m_spot, m_step;
-static uint64_t m_t0, m_prev;
+static uint64_t m_t0;
 static uint16_t *m_frame(void) { return (uint16_t *)(0xa5000000u + (PVR_GET(PVR_FB_ADDR) & 0x7ffffc)); }
 static int m_say(int id, int x, int y, uint16_t color, uint16_t *buf, int stride) {        /* a line of measure_data.h in the language of the console; returns its width */
     int k = 2 * id + !ja_on();
@@ -741,9 +754,7 @@ static uint16_t u16(uint32_t v) { return v > 65535 ? 65535 : v; }
 void diag_test_frame(uint32_t us, uint32_t step) {
     const uint32_t disc = disc_us() - disc_t0 - disc_w;
     pvr_stats_t p;
-    uint64_t t = now_us();
-    int d = (int)(t - m_prev);
-    m_prev = t;
+    const int late = pvr_get_stats(&p) < 0 ? 0 : late_now(&turns_meas, &p);
     int e[6], all = 0, v = (int)(PVR_GET(PVR_TA_VERTBUF_POS) - PVR_GET(PVR_TA_VERTBUF_START));
     uint32_t o = opb_pos(), o0 = PVR_GET(PVR_TA_OPB_INIT);
     int gone = pvr_false - t_false; t_false += gone;
@@ -755,7 +766,7 @@ void diag_test_frame(uint32_t us, uint32_t step) {
     if(t_now >= 0) { try_t *w = &t_got[t_leg][t_now]; w->n++; w->gpu += g; w->gone += gone; for(int i = 0; i < 6; i++) w->err[i] += e[i]; return; }
     if(m_got[m_spot].n < M_STEPS - M_SETTLE) { ov_one[m_got[m_spot].n].cpu = u16(us); ov_one[m_got[m_spot].n].disc = u16(disc); ov_one[m_got[m_spot].n].step = u16(step); }
     m_got[m_spot].err += all;
-    m_got[m_spot].n++; m_got[m_spot].cpu += us; m_got[m_spot].gpu += g; m_got[m_spot].late += d > 17500;
+    m_got[m_spot].n++; m_got[m_spot].cpu += us; m_got[m_spot].gpu += g; m_got[m_spot].late += late > 0;
     if((int)us > m_got[m_spot].cpumax) m_got[m_spot].cpumax = us;
     if(g > m_got[m_spot].gpumax) m_got[m_spot].gpumax = g;
     if(m_got[m_spot].n == M_STEPS - M_SETTLE) m_overs(m_spot, M_STEPS - M_SETTLE);

@@ -2023,6 +2023,7 @@ static uint32_t gears_anew(ProgPad *p, uint32_t let_go) {
  * Crazy X the same each time too, but with the numbers the recorded drives of tools/clear were made with */
 static uint32_t round_seed(void) { return cx_now < 0 ? 0x3039 : ROUND_SEED_CX; }
 static void start_game(int seg, float *cam) {
+    diag_break();
     tseed = round_seed() - 1;
     lamps_off = 0;                                      /* 0x22FA0 */
     pairsInit(tennis);                                  /* 0x24204, 0x248EA */
@@ -3630,7 +3631,7 @@ load_failed:
                 }
                 if((k & RPY_ATEND) || (auto_menu && steps - rp_step0 > 900)) { if(menus) goto new_round; rpySeek(rp, rp->first, &c); rp_first = 1; rp_chosen = 0; printf("REPLAY again\n"); }
             }
-            if(film_now && attract && rp) { if(film_show()) goto new_round; last = timer_us_gettime64(); acc = 0; dt = 0; }
+            if(film_now && attract && rp) { if(film_show()) goto new_round; last = timer_us_gettime64(); acc = 0; dt = 0; diag_break(); }
             if(rp) { acc += dt * 60.0f; dt = 0; fov = rfov; memcpy(tgt, rtgt, sizeof(tgt)); }
             acc += dt * 60.0f;
             cont_state_t each[16];
@@ -3711,7 +3712,7 @@ load_failed:
             cd_view_angle(fov);
             for(int i = 0; i < 3; i++) fwd[i] = r[0][i] - eye[i];
             norm(fwd);
-            if(cut) { fill(1500.0f, 200); fill_view(roll, fov); ahead_scenes(); cd_view_angle(fov); last = timer_us_gettime64(); fresh = FRESH; }        /* another place: at most a second */
+            if(cut) { fill(1500.0f, 200); fill_view(roll, fov); ahead_scenes(); cd_view_angle(fov); last = timer_us_gettime64(); fresh = FRESH; diag_break(); }        /* another place: at most a second */
         }
         else if(mode == 2) {
             float v = (in.rtrig - in.ltrig) * (1200.0f / 255.0f) * dt;
