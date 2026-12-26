@@ -56,7 +56,9 @@ static void bil(tex_t *t, int k, float u, float v, int mu, int mv, float *o) {
 typedef struct { float x, y, z, u, v, c[4], o[3]; } sv_t;
 typedef struct { float z; u8 c[4]; int next; u8 src, dst; } frag_t;
 static float zb[W * H]; static u8 col[W * H][4]; static int head[W * H]; enum { MAXFRAG = 8 << 20 }; static frag_t frag[MAXFRAG]; static int nfrag;
+float *soft_z(void) { return zb; }                       /* 1/depth of the last picture */
 u32 soft_fog[131];                                        /* fog table, 128 = density register, 129 = colour */
+static int box[4];                                       /* first and last column, first and last row of pixels that the user tile clip lets through */
 static struct { int off, fog, inten; float face[4]; tex_t *t; int env, mu, mv, use_a, always, cull, src, dst, tr; float ref, lodk; } S;
 static inline float cl(float x) { return x < 0 ? 0 : x > 1 ? 1 : x; }
 static void tri(const sv_t *a, const sv_t *b, const sv_t *c) {
@@ -65,6 +67,7 @@ static void tri(const sv_t *a, const sv_t *b, const sv_t *c) {
     float fy0 = fminf(a->y, fminf(b->y, c->y)), fy1 = fmaxf(a->y, fmaxf(b->y, c->y)), fx0 = fminf(a->x, fminf(b->x, c->x)), fx1 = fmaxf(a->x, fmaxf(b->x, c->x));
     if(fx1 < 0 || fy1 < 0 || fx0 > W || fy0 > H) return;
     int y0 = fy0 < 0 ? 0 : (int)ceilf(fy0 - .5f), y1 = fy1 > H ? H - 1 : (int)floorf(fy1 - .5f); if(y1 > H - 1) y1 = H - 1;
+    if(y0 < box[2]) y0 = box[2]; if(y1 > box[3]) y1 = box[3];
     double inv = 1 / ar, ax = a->x, ay = a->y, ex[3], ey[3], e0[3], gx[10], gy[10], g0[10]; int na = S.off ? 10 : 7;
     ex[1] = (c->y - ay) * inv; ey[1] = -(c->x - ax) * inv; ex[2] = -(b->y - ay) * inv; ey[2] = (b->x - ax) * inv;
     e0[1] = -ex[1] * ax - ey[1] * ay; e0[2] = -ex[2] * ax - ey[2] * ay; ex[0] = -ex[1] - ex[2]; ey[0] = -ey[1] - ey[2]; e0[0] = 1 - e0[1] - e0[2];
@@ -75,6 +78,7 @@ static void tri(const sv_t *a, const sv_t *b, const sv_t *c) {
         for(int i = 0; i < 3; i++) { double e = e0[i] + ey[i] * py; if(ex[i] > 0) { double x = -e / ex[i]; if(x > lo) lo = x; } else if(ex[i] < 0) { double x = -e / ex[i]; if(x < hi) hi = x; } else if(e < 0 || (e == 0 && ey[i] <= 0)) none = 1; }
         if(none || lo > hi) continue;
         int x0 = (int)ceil(lo - .5), x1 = (int)ceil(hi - .5) - 1; if(x0 < 0) x0 = 0; if(x1 > W - 1) x1 = W - 1;
+        if(x0 < box[0]) x0 = box[0]; if(x1 > box[1]) x1 = box[1];
         for(int x = x0; x <= x1; x++) {
             int k = y * W + x; double px = x + .5, q = g0[0] + gx[0] * px + gy[0] * py; if(!(q > 0)) continue;
             float z = (float)q; if(!S.always && z < zb[k]) continue;
@@ -110,9 +114,12 @@ static float bf(int f, int i, const float *s, const float *d, int is_src) {
 void soft_render(const u8 *ta, size_t tn, const u8 *vr, const u32 *pl, int pt_ref, const float bg[3], u8 *rgb) {
     int n = 0, skip = 1; sv_t v[2] = { { 0 } }; vram = vr; pal = pl; nfrag = 1; ntc = 0; memset(zb, 0, sizeof zb); memset(head, 0, sizeof head);
     for(int i = 0; i < W * H; i++) { for(int c = 0; c < 3; c++) col[i][c] = (u8)(cl(bg[c]) * 255 + .5f); col[i][3] = 255; }
+    int clip[4] = { 0, W - 1, 0, H - 1 }; static const int all[4] = { 0, W - 1, 0, H - 1 }; memcpy(box, all, sizeof box);
     for(size_t o = 0; o + 32 <= tn; o += 32) {
         u32 w[8]; float f[8]; memcpy(w, ta + o, 32); memcpy(f, w, 32);
-        if(w[0] >> 29 == 4) {
+        if(w[0] >> 29 == 1) { clip[0] = (w[4] & 63) * 32; clip[1] = (w[6] & 63) * 32 + 31; clip[2] = (w[5] & 15) * 32; clip[3] = (w[7] & 15) * 32 + 31; }
+        else if(w[0] >> 29 == 4) {
+            if(w[0] >> 23 & 1) memcpy(box, (w[0] >> 16 & 3) == 2 ? clip : all, sizeof box);
             u32 list = w[0] >> 24 & 7, tsp = w[2], isp = w[1]; n = 0; skip = isp >> 29 == 0; S.t = w[0] & 8 ? get(w[3], tsp) : NULL;
             S.env = tsp >> 6 & 3; S.mu = tsp >> 16 & 1 ? 2 : tsp >> 18 & 1; S.mv = tsp >> 15 & 1 ? 2 : tsp >> 17 & 1; S.always = isp >> 29 == 7; S.cull = isp >> 27 & 3; S.use_a = tsp >> 20 & 1; S.src = tsp >> 29; S.dst = tsp >> 26 & 7; S.tr = list == 2;
             S.off = w[0] >> 2 & 1; S.fog = (tsp >> 22 & 3) == 0; S.inten = (w[0] >> 4 & 3) == 2; if(S.inten) { S.face[0] = f[5]; S.face[1] = f[6]; S.face[2] = f[7]; S.face[3] = f[4]; }

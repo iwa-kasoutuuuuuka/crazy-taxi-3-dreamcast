@@ -277,6 +277,7 @@ CD_NEAR static __attribute__((noinline)) void header_own(int list, const ctpk2_m
     pvr_dr_commit(h);
     cd_stat.sent++; cd_stat.headers++;
 }
+static uint32_t boxed;                                  /* cd_draw_boxed(): 2 << 16 = only in the tiles of the last user tile clip */
 /* the same for the meshes of the city: short, it runs for every mesh */
 CD_NEAR static __attribute__((noinline)) void header(int list, const ctpk2_mesh_t *m) {
     uint32_t f = m->flags;
@@ -286,7 +287,7 @@ CD_NEAR static __attribute__((noinline)) void header(int list, const ctpk2_mesh_
     if(last_hdr[2] == tcw && last_hdr[1] == tsp && last_hdr[0] == isp && !last_hdr[3]) return;
     last_hdr[0] = isp; last_hdr[1] = tsp; last_hdr[2] = tcw; last_hdr[3] = 0;
     uint32_t *h = (uint32_t *)pvr_dr_target(cd_dr);
-    h[0] = 0x808C0002u + (uint32_t)(list ? 6 - 2 * list : 0) * 0x1000000u + (t << 2); h[1] = isp; h[2] = li_tsp(tsp); h[3] = f & CTPK2_SWAP ? live(tcw) : tcw; h[4] = h[5] = h[6] = h[7] = 0;
+    h[0] = 0x808C0002u + (uint32_t)(list ? 6 - 2 * list : 0) * 0x1000000u + (t << 2) + boxed; h[1] = isp; h[2] = li_tsp(tsp); h[3] = f & CTPK2_SWAP ? live(tcw) : tcw; h[4] = h[5] = h[6] = h[7] = 0;
     pvr_dr_commit(h);
     cd_stat.sent++; cd_stat.headers++;
 }
@@ -1561,4 +1562,22 @@ CD_NEAR void cd_draw_city(int list, int cap) {
         if(cd_guard) draw_chunk_guard(c, list, e, d->scale, cap); else draw_chunk(c, list, e, d->scale, cap);
     }
     last_hdr[0] = 0;
+}
+
+/* The area is a parameter of its own (32 bytes, word 0 = type 1, words 4 to 7 = first column, first row, last column, last row, in tiles of 32 pixels, all four belong to it) and holds until the next one; bits 17, 16 of
+ * a header say whether it counts (2 = inside), and only together with bit 23.  All other headers of the game have 0 there.  A header follows every area, also when the mesh is the same: nobody has to know whether the chip needs it */
+void cd_draw_boxed(const void *chunk, const ctpk_dir_t *d, const ctpk2_mesh_t *m, const int8_t box[4], int cap) {
+    static const float same[3][3] = { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } };
+    const ctpk2_chunk_t *c = chunk;
+    const float k = 1.0f / d->scale, e[3] = { (eye[0] - d->origin[0]) * k, (eye[1] - d->origin[1]) * k, (eye[2] - d->origin[2]) * k };
+    const job_t j = { (const ctpk2_cluster_t *)((const uint8_t *)c + c->cluster_offset), (const ctpk2_vertex_t *)((const uint8_t *)c + c->vertex_offset), e, d->scale, 1, cap };
+    if(cd_stat.sent + 2 > cap && over(2, cap)) { cd_stat.dropped++; return; }
+    cd_matrix(same, d->origin, d->scale);
+    uint32_t *h = (uint32_t *)pvr_dr_target(cd_dr);
+    h[0] = PVR_CMD_USERCLIP | 4u << 24; h[1] = h[2] = h[3] = 0; h[4] = box[0]; h[5] = box[1]; h[6] = box[2]; h[7] = box[3];
+    pvr_dr_commit(h);
+    cd_stat.sent++;
+    boxed = 2u << 16; last_hdr[0] = 0;
+    mesh_careful(&j, m, 0, NULL);
+    boxed = 0; last_hdr[0] = 0;
 }
