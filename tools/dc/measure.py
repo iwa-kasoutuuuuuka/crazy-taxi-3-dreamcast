@@ -187,7 +187,11 @@ def errors6(d, legs):
             p("\n| 出た所 | 出たコマ | 初めの1回の時、半透明の三角形が一番多かったタイル(左から、上から) | 三角形 | 帯のかけら |\n|---|---|---|---|---|")
             for k, st, pl, n, sec, x, z, pics, tile, tris, pcs in d["at"]: p("| %s%s | %s | %d、%d | %s | %s |" % (STAGE[st] if st < len(STAGE) else "?", place(pl), about(pics), tile % 20, tile // 20, "511 以上" if tris == 511 else tris, "255 以上" if pcs == 255 else pcs))
         p("\n### 0200 の試験\n1つのタイルに 16、32 … 496 枚の三角形を置いた31枚の絵。初めて出た枚数と、出た絵の数。続けて出るなら「出た絵」は 31 から決まる数になる。\n\n| 置いた物 | 初めて出た枚数 | 出た絵(31 のうち) |\n|---|---|---|")
-        for n, (a, b) in zip(ISP, d["isp"]): p("| %s | %s | %d%s |" % (n, a or "出ない", b, "(途中で出なくなる)" if a and b != 32 - a // 16 else ""))
+        last = 0                             # the error of the last picture of one kind (496 triangles) is heard in the first picture of the next
+        for n, (a, b) in zip(ISP, d["isp"]):
+            if last and a == 16 and 0 < b < 31: b -= 1; a = 16 * (32 - b) if b else 0
+            last = a
+            p("| %s | %s | %d%s |" % (n, a or "出ない", b, "(途中で出なくなる)" if a and b != 32 - a // 16 else ""))
     if d["tries"]: p("\n| 描き方(1コマあたり) | 害のない知らせ | %s | ほかの本物 | GPU ms |\n|---|---|---|---|---|" % PVR[0])
     for leg, k, T in d["tries"]:
         for n, w in zip(WAYS6, T): p("| %s %d %s | " % (legs[leg][0], k + 1, n) + ("試していない ||||" if w[0] < 0 else "%.2f | %.2f | %.2f | %.1f |" % (w[1], w[2], w[3], w[0] / 10)))
