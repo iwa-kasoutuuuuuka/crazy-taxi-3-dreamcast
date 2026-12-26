@@ -298,7 +298,7 @@ static uint32_t name_sum(const char *s, uint32_t size) {
     while(*s) h = (h << 5 | h >> 27) + (uint8_t)*s++ * 0x9E3779B1u;
     return h;
 }
-static int open_lz(const block_t *run) {                 /* 0 = wrong data in run */
+static __attribute__((noinline)) int open_lz(const block_t *run) {       /* 0 = wrong data in run. By itself: ra_init has its place in the cache (places.ld), and 8 bytes more there cost 16 KB */
     uint32_t *h, nf, ne, k;
     int c = 0;
     while(c < ncat && strcmp(cat[c].name, "start.lz")) c++;

@@ -163,13 +163,15 @@ static void on_assert(const char *file, int ln, const char *expr, const char *ms
 }
 
 const char *crash_hint = "";
-static void on_vblank(uint32_t code, void *data) {
-    (void)code; (void)data;
-    if(!dog || --dog) return;
+static __attribute__((noinline)) void hang(void) {      /* by itself: on_vblank has its place in the cache (places.ld) */
     static char waits[84];                              /* line() cuts after 49 letters: the hint has the second line */
     snprintf(waits, sizeof(waits), *crash_hint ? "%-49s%s" : "%s%s", "THE MAIN THREAD WAITS HERE:", crash_hint);
     if(main_thd && thd_get_current() != main_thd) show("NO PROGRESS (HANG)", waits, &main_thd->context);      /* it sleeps, the interrupted thread is only the idle one */
     show("NO PROGRESS (HANG)", crash_hint, irq_get_context());
+}
+static void on_vblank(uint32_t code, void *data) {
+    (void)code; (void)data;
+    if(dog && !--dog) hang();
 }
 
 void crash_init(void) {
