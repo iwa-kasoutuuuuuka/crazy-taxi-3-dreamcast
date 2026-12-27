@@ -2,6 +2,10 @@
 
 **[日本語](#日本語)** | **[English](#english)** | **[移植のノウハウ / Porting Know-How](KNOWHOW.md)**
 
+<p align="center">
+  <img src="boxart.jpg" width="420" alt="クレイジータクシー3 ハイローラー Dreamcast版 パッケージ / Crazy Taxi 3: High Roller Dreamcast Box Art">
+</p>
+
 ---
 
 ## 日本語
