@@ -18,6 +18,33 @@ Xbox版『クレイジータクシー3 ハイローラー』のデータとプ�
 >
 > **実機の速さを初めて測りました(10回目の `02`)。** 3つの街の重い場所16か所は、どれも60fpsで、遅れた絵は0%でした。クレイジーX 2-I の3か所だけ、29〜100%の絵が遅れました([CONSOLE10](CONSOLE10.md))。11回目と12回目で軽くしましたが、実機ではまだ確かめていません。
 
+## 画面
+
+<table>
+<tr>
+<td align="center"><img src="screenshots/title.jpg" width="270" alt="題名"><br>題名</td>
+<td align="center"><img src="screenshots/driver.jpg" width="270" alt="運転手の選択"><br>運転手の選択</td>
+<td align="center"><img src="screenshots/map.jpg" width="270" alt="目的地の地図"><br>目的地の地図</td>
+</tr>
+<tr>
+<td align="center"><img src="screenshots/west_coast.jpg" width="270" alt="WEST COAST"><br>WEST COAST</td>
+<td align="center"><img src="screenshots/glitter_oasis.jpg" width="270" alt="GLITTER OASIS"><br>GLITTER OASIS</td>
+<td align="center"><img src="screenshots/small_apple.jpg" width="270" alt="SMALL APPLE"><br>SMALL APPLE</td>
+</tr>
+<tr>
+<td align="center"><img src="screenshots/hop.jpg" width="270" alt="クレイジーホップ"><br>クレイジーホップ</td>
+<td align="center"><img src="screenshots/customer.jpg" width="270" alt="客を乗せたところ"><br>客を乗せたところ</td>
+<td align="center"><img src="screenshots/demo.jpg" width="270" alt="題名のデモ"><br>題名のデモ</td>
+</tr>
+<tr>
+<td align="center"><img src="screenshots/crazyx_1a.jpg" width="270" alt="クレイジーX 1-A"><br>クレイジーX 1-A</td>
+<td align="center"><img src="screenshots/crazyx_1i.jpg" width="270" alt="クレイジーX 1-I"><br>クレイジーX 1-I</td>
+<td align="center"><img src="screenshots/crazyx_2f.jpg" width="270" alt="クレイジーX 2-F"><br>クレイジーX 2-F</td>
+</tr>
+</table>
+
+同じソースをPCで動かして写した絵です(640×480)。実機の画面を撮った写真ではありません。
+
 ## 完成版(2026-12-27)
 
 | フォルダー | `track03.bin` の SHA-256 |
@@ -820,7 +847,7 @@ PY=<Pythonの場所> bash tools/setup/build_cd.sh build/disc/ct3cd_new/ct3cd.cdi
 
 ## 13. 権利について
 
-『クレイジータクシー3』の著作権は権利者にあります。このリポジトリには、元のISO、取り出したデータ、変換したデータ、ディスクイメージは入れていません。イメージは、自分で持っているゲームから作り、他人に配らないでください。
+『クレイジータクシー3』の著作権は権利者にあります。このリポジトリには、元のISO、取り出したデータ、変換したデータ、ディスクイメージは入れていません。画面の絵(`docs/screenshots`)は紹介のためのもので、ゲームの絵の権利は権利者にあります。イメージは、自分で持っているゲームから作り、他人に配らないでください。
 
 ---
 
@@ -837,6 +864,33 @@ This project analyzes the data and executable of the Xbox game *Crazy Taxi 3: Hi
 > **Verified running on real Dreamcast hardware with GDEMU (2026-12-23)** for both Test #4 images `02` and `03`, with noticeably improved controls over earlier builds.
 >
 > **First real-hardware performance benchmark (Test #10 `02`)**: All 16 heavy spots across the 3 cities ran at 60 fps with 0% dropped frames. Only 3 spots in Crazy X 2-I dropped 29–100% of frames ([CONSOLE10](CONSOLE10.md)), which were subsequently optimized in Tests #11 and #12 and later confirmed at 60 fps in Tests #13–#18.
+
+## Screenshots
+
+<table>
+<tr>
+<td align="center"><img src="screenshots/title.jpg" width="270" alt="Title"><br>Title</td>
+<td align="center"><img src="screenshots/driver.jpg" width="270" alt="Driver selection"><br>Driver selection</td>
+<td align="center"><img src="screenshots/map.jpg" width="270" alt="Destination map"><br>Destination map</td>
+</tr>
+<tr>
+<td align="center"><img src="screenshots/west_coast.jpg" width="270" alt="WEST COAST"><br>WEST COAST</td>
+<td align="center"><img src="screenshots/glitter_oasis.jpg" width="270" alt="GLITTER OASIS"><br>GLITTER OASIS</td>
+<td align="center"><img src="screenshots/small_apple.jpg" width="270" alt="SMALL APPLE"><br>SMALL APPLE</td>
+</tr>
+<tr>
+<td align="center"><img src="screenshots/hop.jpg" width="270" alt="Crazy Hop"><br>Crazy Hop</td>
+<td align="center"><img src="screenshots/customer.jpg" width="270" alt="Picking up a customer"><br>Picking up a customer</td>
+<td align="center"><img src="screenshots/demo.jpg" width="270" alt="Title demo"><br>Title demo</td>
+</tr>
+<tr>
+<td align="center"><img src="screenshots/crazyx_1a.jpg" width="270" alt="Crazy X 1-A"><br>Crazy X 1-A</td>
+<td align="center"><img src="screenshots/crazyx_1i.jpg" width="270" alt="Crazy X 1-I"><br>Crazy X 1-I</td>
+<td align="center"><img src="screenshots/crazyx_2f.jpg" width="270" alt="Crazy X 2-F"><br>Crazy X 2-F</td>
+</tr>
+</table>
+
+Captured from the PC build of the same source (640×480). These are not photos of the console's screen.
 
 ## Final Release (2026-12-27)
 
@@ -1361,4 +1415,4 @@ See [REGRESS.md](REGRESS.md) for details.
 
 ## 13. Legal & Copyright
 
-*Crazy Taxi 3* is copyrighted by its respective rights holders. This repository does **not** include the original ISO, extracted assets, converted data, or disc images. Build disc images solely from your own legally owned copy of the game and do not distribute them.
+*Crazy Taxi 3* is copyrighted by its respective rights holders. This repository does **not** include the original ISO, extracted assets, converted data, or disc images. The screenshots (`docs/screenshots`) are there only to introduce the project; rights to the game's artwork belong to the rights holders. Build disc images solely from your own legally owned copy of the game and do not distribute them.
