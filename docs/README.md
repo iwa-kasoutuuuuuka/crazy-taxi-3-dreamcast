@@ -832,7 +832,7 @@ This project analyzes the data and executable of the Xbox game *Crazy Taxi 3: Hi
 - **Status**: **Final release built (2026-12-27).** Based on Test #18 (which passed real hardware testing with "no issues") with debug features stripped. **Confirmed working with "no issues" on real hardware (2026-12-27).**
 - **Goal**: 60 fps across all scenes—running faster than the Xbox original.
 - **Target hardware**: Sega Dreamcast equipped with GDEMU (SD card optical drive emulator).
-- **Porting Know-How**: [KNOWHOW.md](KNOWHOW.md) (lessons learned across 18 real-hardware tests through the final release, in Japanese) / [Summary Article](note/article.md)
+- **Porting Know-How**: [KNOWHOW.md](KNOWHOW.md) (lessons learned across 18 real-hardware tests through the final release, in Japanese and English) / [Summary Article](note/article.md)
 
 > **Verified running on real Dreamcast hardware with GDEMU (2026-12-23)** for both Test #4 images `02` and `03`, with noticeably improved controls over earlier builds.
 >
