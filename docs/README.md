@@ -1,4 +1,10 @@
-# クレイジータクシー3 Dreamcast版
+# クレイジータクシー3 Dreamcast版 / Crazy Taxi 3: Dreamcast Edition
+
+**[日本語](#日本語)** | **[English](#english)**
+
+---
+
+## 日本語
 
 Xbox版『クレイジータクシー3 ハイローラー』のデータとプログラムを解析し、Dreamcastで動くように作り直しているプロジェクトです。元のXboxのプログラムをそのまま動かしているのではなく、動きや規則を読み取って、C言語と KallistiOS(Dreamcast用の開発環境)で書き直しています。
 
@@ -813,4 +819,544 @@ PY=<Pythonの場所> bash tools/setup/build_cd.sh build/disc/ct3cd_new/ct3cd.cdi
 
 ## 13. 権利について
 
-『クレイジータクシー3』の著作権は権利者にあります。このリポジトリは非公開で、元のISO、取り出したデータ、変換したデータ、ディスクイメージは入れていません。イメージは、自分で持っているゲームから作り、他人に配らないでください。
+『クレイジータクシー3』の著作権は権利者にあります。このリポジトリには、元のISO、取り出したデータ、変換したデータ、ディスクイメージは入れていません。イメージは、自分で持っているゲームから作り、他人に配らないでください。
+
+---
+
+## English
+
+This project analyzes the data and executable of the Xbox game *Crazy Taxi 3: High Roller* and rebuilds it to run natively on the Sega Dreamcast. Rather than emulating or directly running the original Xbox binary, the game's mechanics and behavior have been reverse-engineered and rewritten in C using KallistiOS (the Dreamcast homebrew SDK).
+
+- **Last updated**: 2026-12-27
+- **Status**: **Final release built (2026-12-27).** Based on Test #18 (which passed real hardware testing with "no issues") with debug features stripped. **Confirmed working with "no issues" on real hardware (2026-12-27).**
+- **Goal**: 60 fps across all scenes—running faster than the Xbox original.
+- **Target hardware**: Sega Dreamcast equipped with GDEMU (SD card optical drive emulator).
+
+> **Verified running on real Dreamcast hardware with GDEMU (2026-12-23)** for both Test #4 images `02` and `03`, with noticeably improved controls over earlier builds.
+>
+> **First real-hardware performance benchmark (Test #10 `02`)**: All 16 heavy spots across the 3 cities ran at 60 fps with 0% dropped frames. Only 3 spots in Crazy X 2-I dropped 29–100% of frames ([CONSOLE10](CONSOLE10.md)), which were subsequently optimized in Tests #11 and #12 and later confirmed at 60 fps in Tests #13–#18.
+
+## Final Release (2026-12-27)
+
+| Folder | `track03.bin` SHA-256 |
+|---|---|
+| `build/disc/完成版/02/` | `41760052c47bd2a22830339f5cf86f35047d1b5cd53b569a5f07d59fdae09f8e` |
+
+Gameplay, visuals, audio, and save format are identical to Test #18. **Verified on real hardware (2026-12-27)**: booting, completing a city run, and loading saved records after power cycling all passed with "no issues."
+
+**Removed (debug features)**
+- All `L + R + D-Pad` shortcuts: FPS/performance overlay, stats/log pages, hardware test menu, and automated benchmark/QR code dump. The D-Pad continues to work normally even while holding L and R.
+- `X` on the pause screen (scenic/free camera), which was a developer camera mode.
+- The small alphanumeric status line on the `SAVE & LOAD` screen.
+- Boot-time debug text and color screens (the screen stays black until the first logo).
+- The red crash screen with register dumps. Replaced with a clean message asking the user to power-cycle the console (in Japanese on Japanese consoles, English otherwise).
+
+**Kept (required for gameplay/stability)**
+- Disc read retries, memory reclamation, and freeze watchdog.
+- Holding `X` on power-on triggers the slow/fallback boot path (backup in case fast boot fails).
+
+**Verified**
+- Compared 79 scenes (441 screenshots) against Test #18; only 10 frames differed, exclusively due to the removed scenic camera and status line.
+- Ran 1,500 frames each of WEST COAST, GLITTER OASIS, SMALL APPLE, 2-I, and 3-B on the hardware model; average CPU time differed by ≤ 0.04 ms.
+- Code and static data shrank by ~110 KB, giving extra RAM headroom.
+- Verified normal boot, `X`-held slow boot, menus, driving, pause, and forced crash screen in Flycast.
+
+See [FINAL](FINAL.md) for details.
+
+## Real Hardware Test Log
+
+| Test | Result | Action Taken |
+|---|---|---|
+| #1 | Failed to boot | Fixed binary placement and disc layout to match retail GD-ROMs ([BOOT](BOOT.md)) |
+| #2 | GDI and small CDI booted. Reported poor controls, unresponsive buttons while driving, and odd BGM timing | Matched controller polling and BGM start/stop timing to the original ([PHYSICS](PHYSICS.md), [AUDIO](AUDIO.md)) |
+| #3 | No feedback received | Proceeded to build #4 |
+| #4 | Both `02` and `03` ran. Controls improved. Reported **BGM felt too quiet** | Engine SFX was ~9 dB too loud and drowned out the music; restored original mix levels ([AUDIO](AUDIO.md)) |
+| #5–#9 | No feedback received (**no longer needed**; superseded by #10) | Proceeded to build #10 |
+| #10 | `02` ran; first real-hardware benchmark captured. All 3 cities, 1-F, and 1-A ran at 60 fps. Only Crazy X 2-I slowed down. 35+ render error interrupts. `03`, audio balance, and saves awaiting feedback | Optimized 2-I and other heavy spots; added error-type diagnostics in #11 ([CONSOLE10](CONSOLE10.md)) |
+| #11 | No feedback received (**no longer needed**; superseded by #12) | Proceeded to build #12 |
+| #12 | No feedback received (**no longer needed**; superseded by #13) | Proceeded to build #13 |
+| #13 | `02` ran and benchmark QR photos received. All 30 benchmark spots averaged within 60 fps. Reported: top arrow inverted, BGM quiet, autosave not persisting (manual save worked) | [CONSOLE13](CONSOLE13.md); fixed in #14 |
+| #14 | Both `02` and `03` ran normally (2026-12-26). All 30 spots averaged within 60 fps. Arrow, autosave, and BGM balance all confirmed OK | Merged `03`'s fast boot into the main build ([CONSOLE14](CONSOLE14.md)) |
+| #15 | "No issues" (2026-12-26). All 30 spots averaged within 60 fps (2 dropped frames out of 2,700). 1 disc read error (auto-retried and succeeded) | [CONSOLE15](CONSOLE15.md) |
+| #16 | "No issues" (2026-12-26). 0 disc errors. Only PVR render status `0200` remained (~488 occurrences) | Identified root cause and addressed in #17 ([CONSOLE16](CONSOLE16.md)) |
+| #17 | "No particular issues" (2026-12-27). `0200` reduced from ~488 to 2 and 39 (across 2 runs). Confirmed pixel-for-pixel on real hardware that `0200` does not alter rendering. 0 disc errors | [CONSOLE17](CONSOLE17.md) |
+| #18 | "No issues" (2026-12-27). `0200` occurred 5 times (caused by city foliage, etc.); rendering is accurate so left as-is. 0 disc errors | [CONSOLE18](CONSOLE18.md) |
+| **Final** | **"No issues" (2026-12-27)**: boot, full city run, and save persistence after power cycle | [FINAL](FINAL.md) |
+
+## Recent Changes
+
+### Test #18 (2026-12-27)
+| Folder | Contents | `track03.bin` SHA-256 |
+|---|---|---|
+| `build/disc/SDカードへ_18回目/02/` | Main build (single image) | `0ea068536bd9b7bdf03abef785bc9202a46be41e94765554b6f570cff0710bc9` |
+
+Confirmed working on real hardware ([CONSOLE18](CONSOLE18.md)). Identical to #17 in gameplay, visuals, and audio.
+- **Diagnostics**: Suppresses the red "error log present" banner when only harmless `0200` events occurred; real errors still trigger the banner ([DIAG](DIAG.md)).
+- **Diagnostics**: Logs which geometry types (foliage, water foam, smoke, etc.) and tile locations caused `0200` into the QR report to trace #17's 39 occurrences ([DIAG](DIAG.md)).
+
+### Test #17 (2026-12-27)
+| Folder | Contents | `track03.bin` SHA-256 |
+|---|---|---|
+| `build/disc/SDカードへ_17回目/02/` | Main build (single image) | `47b5cd8fcd1530ad3c784b798f5f3cab5bf00ea97312642062ab1d9e17411539` |
+
+Confirmed working on real hardware ([CONSOLE17](CONSOLE17.md)). Numbers below are from the PC hardware model.
+- **Root cause of render error `0200`**: Triggered when more than ~170 non-culled translucent triangles overlap a single 32×32 pixel tile (correcting #15's miscounted "192"). Confirmed on real hardware that the rendered image remains pixel-accurate ([PVR_NOTES](PVR_NOTES.md)).
+- **City driving**: Moved fare-payment coins to the opaque list (reduced threshold-crossing frames across 8 WEST COAST runs from 3,072 to 146 with identical visuals).
+- **1-F, 1-G, GAME OVER**: Stopped submitting zero-pixel triangles (`src/dc/nopixel.h`; identical visuals): 1-F 245 → 98, GAME OVER 190 → 135. Moved car sparks to the opaque list.
+- **Remaining**: 2-D (468), 1-D (299), near UFO in 1-G (286), 2-I (187), and distant trees near x=8400, z=-7400 in WEST COAST (225) — kept as-is to avoid hurting visuals or speed.
+- **Diagnostics**: QR format v9; added a ~3-second on-console pixel-by-pixel verification test for threshold-crossing scenes ([DIAG](DIAG.md)).
+- **Tooling**: `hand_out.sh` now aborts instead of packaging a stale binary if compilation fails.
+
+### Test #16 (2026-12-26)
+| Folder | Contents | `track03.bin` SHA-256 |
+|---|---|---|
+| `build/disc/SDカードへ_16回目/02/` | Main build (single image) | `bdcd81815d6bfffdfa88aa743ac568abc85b0e335e3a0fa6f9cf2974998450ec` |
+
+Confirmed working on real hardware ([CONSOLE16](CONSOLE16.md)).
+- **Disc**: Shortened retry wait on read failure; gives up on `start.lz` bulk read after 0.1 s and falls back to individual files ([LOAD](LOAD.md)).
+- **Diagnostics**: QR format v8; reports location, size, type, duration, and retry count for up to 2 failed disc commands. Removed the `0200` probe ([DIAG](DIAG.md)).
+- **Tooling**: Parallelized `tools/hw/predict.sh` across 9 workers, cutting runtime from ~12 min to ~2.5 min.
+
+### Test #15 (2026-12-26)
+| Folder | Contents | `track03.bin` SHA-256 |
+|---|---|---|
+| `build/disc/SDカードへ_15回目/02/` | Main build (single image) | `b5418bc7e5c3e63cfc3dafa45fac274f379045a60291ed2e4e062b0cd20edad1` |
+
+Confirmed working on real hardware ([CONSOLE15](CONSOLE15.md)).
+- **Boot**: Integrated #14 `03`'s fast boot into the main build; fixed corrupted `start.lz` index handling; verified `X`-held slow boot in Flycast ([LOAD](LOAD.md)).
+- **Saving**: Saves city records immediately at TIME UP; displays the saving message on all screens; merges settings per-item when a VMU is inserted later ([OPTIONS](OPTIONS.md); tested via `bash tools/regress/autosave.sh`).
+- **Speed**: Eliminated up to 10 ms stall before uploading city jumbotron palettes; regenerated `places.ld` ([SPEED](SPEED.md)).
+- **Diagnostics**: Fixed dropped-frame counter and added a `0200` cause probe ([DIAG](DIAG.md)).
+- **Experimental (disabled)**: Tile-clipping 2-I foliage (lighter on GPU, heavier on CPU; [GPU](GPU.md) §19).
+
+### Test #14 (2026-12-26)
+| Folder | Contents | `track03.bin` SHA-256 |
+|---|---|---|
+| `build/disc/SDカードへ_14回目/02/` | Main build | `4c9926042df627d01408d14aad2fc1d485735cbb1b5df5f7eb315dfb58154c3d` |
+| `build/disc/SDカードへ_14回目/03/` | Same game with experimental fast boot | `f40a15589e8843237faeee023ac6a81f3ac1cddff10616fa09bb5016945b392c` |
+
+Confirmed working on real hardware ([CONSOLE14](CONSOLE14.md)).
+- **Orientation fixes**: Top destination arrow (was 180° reversed), overhead destination arrow, passenger voice L/R panning, and drift smoke wheels—verified against the original code (`tools/arrow_check.py`, `tools/sides_check.py`).
+- **HUD**: Matched passenger count, timer, fare plate, rating text, 3D text (`GO`, etc.), destination photo, passenger ring, and draw order to the original (`tools/hud_check.py`, [UI](UI.md)).
+- **Crazy X**: Top-right target/remaining counters, suppressed `SPEEDY` / `+5 sec` as in original, 1-H counter; verified clear/fail/retry across all 25 stages on PC.
+- **Audio**: Boosted driving BGM by +6 dB ([AUDIO](AUDIO.md)).
+- **Saving**: Automatically uses a VMU inserted after boot, continues autosaving after failures, avoids stalling on slow VMUs, and adds a status line in `SAVE & LOAD` ([OPTIONS](OPTIONS.md)).
+- **Speed**: Placed functions/variables via `places.ld` (~0.69 ms lighter CPU on average; regenerate with `tools/hw/place/place.sh` after major changes, [SPEED](SPEED.md)). Refined 2-I foliage visibility (**`x2i.pak` and `x2i.pvs` must always be paired**, [GPU](GPU.md)).
+- **Loading**: Coalesced sequential disc reads; new `start.lz` format ([LOAD](LOAD.md))—must match executable.
+- **Visuals**: WEST COAST PVS, demo transition hole, black bar on CRAZY DRIVIN' finish window.
+- **Stability**: Controller clock race, thread math configuration ([HWSAFE](HWSAFE.md)), pre-allocated rail vehicle memory ([MEMORY](MEMORY.md)).
+- **Diagnostics**: Accurate per-frame drop count, real-error-only alerts, breakdown of 3 slowest frames ([DIAG](DIAG.md)).
+
+### Test #13 (2026-12-25)
+| Folder | Contents | `track03.bin` SHA-256 |
+|---|---|---|
+| `build/disc/SDカードへ_13回目/02/` | Main build | `682adadbb42f4497b0a272051617c0d3ee519ea1185cfb5b2f00ba7065c5a242` |
+| `build/disc/SDカードへ_13回目/03/` | Same game with experimental fast boot | `9c20a338b45c04a7086eb3e92c0d029d22a1918d267d8cc14eb6ec7195434db1` |
+
+- **PVS (`CTV2`)**: Rebuilt GLITTER OASIS and SMALL APPLE `.pvs` in `CTV2` format to reduce rare missing geometry (**executable and data must be paired**).
+- **Long-session memory**: Reclaims streamed city chunks when a large contiguous allocation fails; logs shortages on the `MEMORY` diagnostic page ([MEMORY](MEMORY.md)).
+- **Retries & replays**: Fixed 1-H progressive brightening bug, lingering pedestrians/voices, replay `AGAIN` mismatch, and underwater Y-camera clipping walls in WEST COAST.
+
+### Test #12 (2026-12-25)
+| Folder | Contents | `track03.bin` SHA-256 |
+|---|---|---|
+| `build/disc/SDカードへ_12回目_決定版/02/` | Main build | `fd6f776801cb93d7354f50d16bbe565969220e769608f3c9e1de831ebb0c5552` |
+| `build/disc/SDカードへ_12回目_決定版/03/` | Same game with experimental fast boot | `f08e18326081a96dce12a6cb127244fafcecfcfffabf6d6d3f45ec00751fd2f2` |
+
+- Fixed missing passengers/voices/rail vehicles and disappearing replay cars after long sessions by pre-allocating 510 KB for passengers at boot and evicting streamed city chunks on demand.
+- Fixed Crazy X "Try again?" starting in reverse gear when confirming with `A`.
+- Optimized Crazy X 2-I foliage core culling, underwater rendering/fog (WEST COAST 14.45 → 9.30 ms, GLITTER OASIS 13.31 → 9.45 ms predicted), and 3-B/S-S CPU load.
+- Matched driver-select vehicles/city names, result screen dotted lines/rank timing, and menu text animations to the original.
+
+### Test #11 (2026-12-25)
+- Culled occluded foliage in Crazy X 2-I (cutting the 3 slow spots from 16.0–16.5 ms down to ~10.5–10.6 ms predicted) and optimized 1-C, 1-H fire rings, 1-A, 2-E, jump green flames, and GLITTER OASIS fountain.
+- Visual audit of ~39,500 scenes fixed disappearing platforms (2-A), missing distant scenery at start, blank first replay frame, and flickering arrows/headlights.
+- Fixed `TRAFFIC DIFFICULTY` affecting 3-A/3-B/S-S/CRAZY DRIVIN', `START` pausing right on Crazy X clear, PVS missing buildings outside zone bounds, `evenclock.c` KOS timer drift (2.5 ms/sec), and autosave recovery after VMU removal.
+
+### Test #10 (2026-12-24)
+**Save format changed**: Saves from #1–#9 can be loaded in #10+, but #10+ saves cannot be loaded in #1–#9 (safely rejected without corruption; [MODES](MODES.md) §5).
+- **Restored original features**: Spinning `$` / group-count passenger icons, 23 visible jump-ramp trucks, WEST COAST tennis players, night neon/mirror-ball beams, railyard trains, D-Pad Up arrow mode toggle, hidden L/R driver-select rules (no arrow / no destination / EXPERT), authentic start positions and traffic/passenger seeding, parked cars in SMALL APPLE, hop flames/water wakes/bubbles/splashes, night traffic headlights/blinkers/windows, volcano/plesiosaur/fish/orca/turtle/whale/coelacanth/clocks, and Crazy X neon lights.
+- **Original parity**: Fixed 1-frame camera lag, expanded RECORDS from top 5 to top 10, matched `PRESS START` blinking and `GAME OVER` spring animation, pre-buffered seamless BGM transitions, and added the 3-second ending intro orbit.
+- **Options & localization**: Added `STAGES & CABS` (`ALL OPEN` default / `ORIGINAL`) and Japanese localization for port-specific UI text when the console language is Japanese.
+- **Bug fixes**: Fixed 3 critical VMU save bugs (verified via `tools/regress/card_test.sh`), disc read retry/timeout handling, 5-button soft-reset during driver intro movies, movie resume after lid open, and physics parity across all 25 Crazy X stages.
+
+### Experimental Branch (`extras` — not in Final Release)
+Toggled under `OPTIONS` → `EXTRAS` (all off by default; lives on git branch `extras` only):
+- **QUICK RETRY**: Press `Y` on Time Up / Result / Clear / Fail screens for an instant restart (~0.05–0.28 s).
+- **MEMORY CARD DISPLAY**: Shows remaining time, total fare, and rating on the VMU LCD.
+- **GHOST**: Translucent blue personal-best ghost car in 21 Crazy X stages and CRAZY DRIVIN'.
+
+### Earlier Builds (#4–#9)
+- **#4**: Frame-rate-independent dash/drift input, L/R deadzone, BGM timing, `X` to re-view destination photo, CPU optimizations, and menu pre-loading (`03`).
+- **#5**: Restored engine-to-BGM volume mix, added countdown/menu/driver voices and crash SFX, `HERE WE GO` start timing, result count-up, and 3-B photo.
+- **#6**: Fixed 1-A/1-B/1-H record units, added result/fountain/Crazy X crash SFX, soak-test stability fixes, VMU swap protection.
+- **#7**: City trams/trains/helicopters/planes, GLITTER OASIS river current, animated driver selection, result tire marks/stamps, loading tips, Japanese save messages, full passenger gestures/props (671 types), and unified `all_data.sh` pipeline.
+- **#8**: Major CPU optimizations bringing predicted missed frames in all 3 cities below 1% without reducing draw distance, traffic count, or detail.
+- **#9**: Sequential city asset packing (cutting load times to ~0.7–0.8 s), 3-city PVS culling, `CRAZY DRIVIN'`, Crazy X map driver/cab selection & licenses, 3D `HERE/WE/GO/READY` text, boats/cruise ships/coaster/bus passengers, parked cars, SMALL APPLE dynamic lighting, full replay entities, and audio mix/echo/horn fixes.
+
+## Table of Contents
+1. [Requirements](#1-requirements)
+2. [Playing on GDEMU](#2-playing-on-gdemu)
+3. [Trying on PC](#3-trying-on-pc)
+4. [Controls](#4-controls)
+5. [Playable Content](#5-playable-content)
+6. [What Has Been Verified & What Hasn't](#6-what-has-been-verified--what-hasnt)
+7. [Remaining Issues](#7-remaining-issues)
+8. [Troubleshooting](#8-troubleshooting)
+9. [Building from Source](#9-building-from-source)
+10. [Testing & Verification](#10-testing--verification)
+11. [Repository Structure](#11-repository-structure)
+12. [Documentation Index](#12-documentation-index)
+13. [Legal & Copyright](#13-legal--copyright)
+
+---
+
+## 1. Requirements
+
+| Item | Description |
+|---|---|
+| Sega Dreamcast + GDEMU | Target hardware |
+| SD card | FAT32 formatted (128 GB card confirmed working on real hardware) |
+| Controller | Connected to Port A |
+| Memory card (VMU) | For saving records and settings (requires 8 free blocks; optional) |
+| Jump Pack (Vibration Pack) | Supported if inserted (optional) |
+
+Disc images are **not included** in this repository because they contain copyrighted game assets. You must build them from your own Xbox ISO ([Section 9](#9-building-from-source)).
+
+### Image Types
+
+| Path | Purpose | Size | Build |
+|---|---|---|---|
+| `build/disc/完成版/02/` | **For GDEMU (use this to play)** | ~1.2 GB (includes padding) | Final release. Test #18 with debug features removed. Verified "no issues" on real hardware (2026-12-27) |
+| `build/disc/SDカードへ_18回目/02/` | Diagnostic build | ~1.2 GB | Base of Final release with benchmark/diagnostic tools enabled. Verified "no issues" on real hardware (2026-12-27) |
+| `build/disc/SDカードへ_14回目/02/` | Test #14 | ~1.2 GB | Verified working normally on real hardware (2026-12-26) |
+| `build/disc/SDカードへ_14回目/03/` | Test #14 fast-boot | ~1.2 GB | Same as `02` with fast boot; verified working normally (2026-12-26) |
+| `build/disc/SDカードへ_13回目/` | Test #13 | ~2.4 GB | Ran on real hardware (inverted top arrow) |
+| `build/disc/SDカードへ/` | Test #1 | ~280 MB | **Does not boot on real hardware** ([BOOT](BOOT.md)) |
+| `build/disc/gdi/ct3dc.gdi` & `track01`–`03` | For emulators | ~290 MB | Same content as Test #12 `02` (built 2026-12-25) |
+| `build/disc/ct3cd/ct3cd.cdi` | CD-R backup | ~341 MB | Same content as Test #9 `02` (not rebuilt). Verified booting in Flycast; untested on real CD-R |
+
+## 2. Playing on GDEMU
+
+1. Insert the SD card into your PC.
+2. Copy the entire `build/disc/完成版/02` **folder** to the root of the SD card.
+   - If `02` is already in use, rename the folder to the next available number.
+   - Leave `01` untouched (normally used by the GDEMU menu).
+   - Inside the folder are 4 files: `disc.gdi`, `track01.bin`, `track02.raw`, and `track03.bin`. Do not rename them.
+3. Safely eject the SD card from your PC and insert it into the GDEMU.
+4. Power on the Dreamcast and select the game from the GDEMU menu.
+
+On a normal boot, you will see the SEGA/developer logos, title logo, intro movie, and title screen. Press `START` to skip movies.
+
+## 3. Trying on PC
+
+Open `build/disc/gdi/ct3dc.gdi` in the Flycast emulator.
+
+Note that emulators do not accurately reproduce real Dreamcast GPU fill-rate limits or memory latency. Smooth playback in Flycast is **not proof** of 60 fps on real hardware.
+
+## 4. Controls
+
+### Menus
+
+| Input | Action |
+|---|---|
+| D-Pad / Analog Stick | Navigate |
+| Left / Right (Replay list) | Jump 6 items at a time |
+| 8-way directions (Crazy X map) | Select stage (skips locked stages) |
+| `A` | Confirm |
+| `B` | Back |
+| `Y` (Crazy X map) | Toggle between `RULE` (objective) and `ADVICE` (tips) |
+| `X` (Driver select) | Switch vehicle: Taxi → Bike → Stroller → Carriage |
+| Hold `L` or `R` + `A` (City driver select)* | `L`: No arrow, `R`: No destination marker, Both: `EXPERT` (neither) |
+
+*\* Available from Test #10 onward.*
+
+Help text displays in Japanese if the Dreamcast system language is set to Japanese, and in English otherwise. Item names and certain notices remain in English as in the original game. After selecting a rule or driver, there is a 1–5 second voice delay as in the original; press `A` or `START` again to skip. Waiting ~5 seconds on the title screen starts attract mode.
+
+### Driving
+
+Switch between Type A and Type B in `OPTIONS` → `CONTROLLER SETTING`.
+
+| Action | Type A (Default) | Type B |
+|---|---|---|
+| Steer | Analog Stick / D-Pad Left & Right | Analog Stick / D-Pad Left & Right |
+| Accelerate | `R` | `A` |
+| Brake | `L` | `B` |
+| Drive Gear (`D`) | `B` | `R` |
+| Reverse Gear (`R`) | `A` | `L` |
+| Crazy Hop | `Y` | `Y` |
+| Re-view destination photo (with passenger; hold to keep visible) | `X` | `X` |
+| Toggle headlights (night cities / dark stages, no passenger) | `X` | `X` |
+| Toggle arrow mode (follow road / straight to destination)* | D-Pad Up | D-Pad Up |
+| Pause | `START` | `START` |
+
+Come to a complete stop inside the pickup ring or destination zone to pick up or drop off passengers.
+
+**Techniques (Type A)** — pressing Drive/Reverse alone does little; combine them with Accelerate or the opposite gear:
+
+| Technique | Input |
+|---|---|
+| Crazy Dash | Release `R`, then press `B` and `R` nearly simultaneously (`B` slightly first is fine) |
+| Reverse Dash | Release `R`, then press `A` and `R` nearly simultaneously |
+| Crazy Drift | Steer while moving, then press `A` immediately followed by holding `B` (or `B` then `A`) |
+| Reverse | Press `A` then `R` (stays in Reverse until `B` is pressed) |
+
+### Global Shortcuts
+
+| Input | Action |
+|---|---|
+| `A + B + X + Y + START` | Soft reset to title screen (or to Dreamcast BIOS menu from the title screen) |
+
+- Unplugging the controller while driving pauses with `CONTROLLER REMOVED`.
+- Opening the lid or swapping the disc displays `NO DISC. PUT IT BACK` and resumes when the same disc is reinserted (untested on GDEMU).
+
+### Pause Menu
+
+| Input | Action |
+|---|---|
+| Up / Down, `A` | Select option |
+| `START` | Resume driving (when `EXIT` is selected) |
+| `B` | Close confirmation dialog |
+| `X` | Scenic / free camera (diagnostic builds only; **removed in Final release**) |
+
+Menu options: `EXIT` (resume), `RETRY` (restart), `MENU` (return to mode select / Crazy X map), `VIBRATION` (Left = ON, Right = OFF, matching the original game).
+
+### Replay Controls
+
+| Input | Action |
+|---|---|
+| `A` | Chase camera |
+| `B` | 6 car-mounted cameras (switch with D-Pad) |
+| `X` | Orbit camera |
+| `Y` | Look-ahead road camera (D-Pad Up/Down adjusts height) |
+| `R` / `L` | Front view / Rear view |
+| Stick Right / Left | 4× Fast-forward / 2× Rewind |
+| Stick Down | Toggle HUD (own replays only; top bar and final message remain) |
+| `START` | Pause (`EXIT`, `RESTART REPLAY`, `SAVE` to VMU, `MENU`) |
+
+## 5. Playable Content
+
+### City Modes
+
+| City | Description | Default Drivers |
+|---|---|---|
+| WEST COAST | Hilly coastal city | AXEL, B.D.Joe, GENA, GUS |
+| GLITTER OASIS | Nighttime entertainment district & desert | ANGEL, BIXBITE, VENUS, ZAX |
+| SMALL APPLE | Nighttime metropolis with skyscrapers | SLASH, ICEMAN, CINNAMON, HOT-D |
+
+Modes: `PLAY BY NORMAL RULES` (arcade rules with time bonuses), `WORK FOR 3 / 5 / 10 MINUTES`, and `ANOTHER DAY` (alternate passenger layout; unlocked by clearing 3-A and 3-B).
+
+- **Passenger icons** (Test #10+): Spinning `$` (single) or `2`/`3`/`4` (group), color-coded by distance (red → orange → yellow → yellow-green → green; blue shades for groups).
+- **Fares & tips**: Base fare scales with distance; fast delivery awards time and bonus cash. Jumps, drifts, and near-misses build tip combos (reset on hard collisions).
+- **Details**: See [GAME.md](GAME.md) for exact scoring formulas.
+
+### Crazy X (All 25 Stages)
+
+All stages are unlocked from the start by default (`OPTIONS` → `STAGES & CABS` → `ALL OPEN`) for easy testing; switch to `ORIGINAL` for authentic progression.
+
+| Stage | Name | Time Limit | Objective |
+|---|---|---|---|
+| 1-A | CRAZY JUMP | 50 s | Jump 400 m or more |
+| 1-B | CRAZY HOME-RUN | 50 s | Hit the ball 450 m or more |
+| 1-C | CRAZY BALL | 60 s | Hit the ball 10 times |
+| 1-D | CRAZY TORNADE | 60 s | Deliver 1 passenger |
+| 1-E | CRAZY BALLOONS | 80 s | Pop 15 balloons |
+| 1-F | CRAZY FOOTBALL | 40 s | Deliver 1 passenger |
+| 1-G | CRAZY U.F.O. | 60 s | Destroy 9 UFOs |
+| 1-H | CRAZY RING | 90 s | Pass through rings 8+ times |
+| 1-I | CRAZY POLES | 80 s | Deliver 8 passengers |
+| 1-J | CRAZY RAMPS | 60 s | Deliver 1 passenger |
+| 1-K | CRAZY LOGS | 35 s | Deliver 1 passenger |
+| 1-L | CRAZY PLATES | 40 s | Deliver 1 passenger |
+| 2-A | CRAZY HOPPER | 45 s | Deliver 1 passenger |
+| 2-B | CRAZY RISE | 35 s | Deliver 1 passenger |
+| 2-C | CRAZY FLOOR | 50 s | Deliver 1 passenger |
+| 2-D | CRAZY CANYON | 30 s | Deliver 1 passenger |
+| 2-E | CRAZY AIR | 45 s | Deliver 1 passenger |
+| 2-F | CRAZY BOWRING | 60 s | Knock down all 70 pins |
+| 2-G | CRAZY TURN | 35 s | Deliver 1 passenger |
+| 2-H | CRAZY INFINITY | 40 s | Deliver 1 passenger |
+| 2-I | CRAZY RUSH | 55 s | Deliver 3 passengers |
+| 2-J | CRAZY ZIGZAG | 35 s | Deliver 1 passenger |
+| 3-A | CRAZY ATTACK | 4 min | Pass through 6 checkpoints in order and stop in the final zone |
+| 3-B | CRAZY TOUR | 9 min | Visit 40 destinations in fixed order |
+| S-S | CRAZY SPECIAL | 6 min | Visit 35 destinations in any order |
+
+### Unlockables (Original Rules)
+
+| Condition | Unlock |
+|---|---|
+| Clear 1-A through 1-L | Destination list (`MAP` on city mode select; [DEST.md](DEST.md)) |
+| Clear 2-A through 2-J | Bike, Stroller, Carriage |
+| Clear 3-A and 3-B | `ANOTHER DAY` mode |
+| Clear S-S | All 12 drivers selectable in every city |
+
+Verified end-to-end from a blank VMU on the host build (`tools/regress/unlock.sh`), and all 25 stages have recorded controller-only clear replays (`tools/clear/replay.sh`).
+
+### Other Features
+- **Replays**: Watch up to ~8 minutes of your last run plus 15 built-in replays. Save/load/delete replays via `MEMORY CARD` at the top of the replay list (3 size options).
+- **CRAZY DRIVIN'**: Dedicated recording mode under `REPLAY` (5 start points per city, any driver/cab, 3/5/10 min).
+- **OPTIONS & RECORDS**: Time, traffic difficulty, vibration, controller type, per-city music, volume, top-10 city records, and Crazy X records.
+- **Autosave**: Automatically saves on record/setting changes (scans `A1`, `A2`, `B1` in order; never overwrites a swapped VMU).
+- **Movies & Cutscenes**: Boot logos/intro, loading movies, 9 driver intro attract movies, city intros, in-city jumbotrons, endings & staff roll, unlock notifications, and `GAME OVER`.
+
+## 6. What Has Been Verified & What Hasn't
+
+### Verified
+
+| Area | Method |
+|---|---|
+| Boot, title, menus, 3 cities, 25 Crazy X stages, 3 endings | Visually verified in Flycast |
+| Physics, collision, camera, passenger rules, 24 Crazy X stages | Numerically compared against the original executable running on PC |
+| Music, voices, SFX | Waveform-compared against original; 6 bugs fixed and dedicated SFX added |
+| 79 scenes (441 frames) & 18-hour automated soak test | Zero crashes, memory errors, or VRAM overflows on host test suite ([REGRESS.md](REGRESS.md), [SOAK.md](SOAK.md)) |
+| Fault injection (282 read/RAM/VRAM faults + 1,332 mid-read disc faults) | Gracefully returns to title with 0 crashes ([SOAK.md](SOAK.md)) |
+| GDEMU image ECC/EDC integrity | All sectors verified |
+| Real Dreamcast + GDEMU boot, driving, saves, and 60 fps benchmarks | Confirmed across Tests #4, #10, #13–#18, and Final release (2026-12-27) |
+
+### Not Yet Verified
+- Real-hardware frame rate of the 19 Crazy X stages not included in the automated benchmark (benchmarked: 1-A, 1-C, 1-F, 1-H, 2-I, 3-B).
+- Multi-hour continuous stability on real hardware.
+- Exact boot-time speedup in seconds of fast boot on real hardware.
+- Physical Jump Pack (vibration) hardware.
+- Human playtest difficulty balance across a full unlock run.
+
+### Hardware Speed Model
+Calibrated against Test #10 real-hardware measurements ([HWMODEL.md](HWMODEL.md), [SPEED.md](SPEED.md)). In cities, average CPU time is ~10 ms (well within the 16.67 ms 60 fps budget), with < 1% predicted late frames across all 3 cities.
+
+## 7. Remaining Issues
+
+See [ISSUES.md](ISSUES.md) for the full list. Key items:
+
+| Area | Remaining Issue |
+|---|---|
+| Records | 1-A/1-B/1-H records saved in Tests #1–#5 stored time instead of distance/points (new records overwrite them cleanly) |
+| Performance | Falling off-course in 2-I (predicted max 21.0 ms) and peak CPU in 3-B/S-S (15.6 / 15.5 ms) are close to or exceed 16.67 ms ([GPU.md](GPU.md) §15) |
+| Pop-in | Distant buildings can occasionally pop in (also occurs in the original Xbox game; [LOOK2.md](LOOK2.md)) |
+| Crazy X 1-B | Automated bot rarely clears 1-B, matching the original executable's rate |
+| Audio | Tunnel echo is a delay-tap approximation; short outdoor reverb is not implemented ([AUDIO.md](AUDIO.md)) |
+| Replays | Trains in old/built-in replays may run at different positions than when originally recorded ([RAIL.md](RAIL.md)) |
+
+## 8. Troubleshooting
+
+| Symptom | What to Check |
+|---|---|
+| Doesn't appear in GDEMU menu | Ensure folder numbering has no gaps and `disc.gdi` is inside the folder |
+| Fails to boot | Verify FAT32 format and all 4 files (`disc.gdi`, `track01.bin`, `track02.raw`, `track03.bin`). Try holding `X` on power-on for slow boot, or test `ct3cd.cdi` |
+| B&W or rolling TV picture | On PAL/European consoles, hold `B` during boot for 50 Hz (non-VGA). Not applicable to Japanese consoles |
+| `DISC READ ERROR` | Returns to title after 3 seconds. If persistent, re-copy the folder to the SD card |
+| Want original unlock progression | Set `OPTIONS` → `STAGES & CABS` to `ORIGINAL` (preserves saved records) |
+| Records not saving | Ensure at least 8 free VMU blocks and manually save in `OPTIONS` → `SAVE & LOAD` |
+| Screen freezes | Wait 1 minute. If the power-cycle message appears, restart the console. If recurring, test with the diagnostic build (Test #18) and photograph all 4 red crash screens |
+
+### Diagnostic Features (Diagnostic Builds Only)
+**Not included in the Final release.** Available in builds up to Test #18 or when built without `FINAL=1`. Hold `L` and `R` fully and press a D-Pad direction (disabled during movies):
+- **Up**: Toggle performance overlay at bottom of screen.
+- **Down**: Log & stats pages (results, slow spots, boot times, logs).
+- **Left**: Controller, audio, and vibration test.
+- **Right**: Automated ~3–3.5 min benchmark ending with a QR code summary ([TEST_GUIDE.md](TEST_GUIDE.md)).
+
+## 9. Building from Source
+
+### Prerequisites
+- Your own Xbox *Crazy Taxi 3: High Roller* ISO
+- Windows + WSL (Ubuntu 24.04) + Git Bash
+- Python 3.12 (`numpy`, `pillow`, `capstone`; `moderngl` for visual regression tests / PVS generation)
+- `gcc` (tested with MSYS2 ucrt64) and `ffmpeg` on Git Bash `PATH`
+- ~3 GB free disk space for conversion workspace (excluding disc images)
+- Optional: Flycast v2.7 in `emulator/flycast/` for PC testing
+
+Note: `tools/setup/*.sh` assumes the repository is at `G:\Crazy Taxi 3`; edit `P=` at the top of those scripts if placed elsewhere. `all_data.sh` works from any path.
+
+### Steps
+
+**1. Set up the toolchain (WSL, first time only)**
+Run `tools/setup/check.sh` (fetches KallistiOS v2.2.2), followed by `hostlibs.sh`, `build_toolchain.sh`, and `build_kos.sh`.
+
+**2. Extract the Xbox ISO**
+```bash
+python tools/xiso.py <path-to-iso> extracted
+```
+
+**3. Convert assets for Dreamcast (Git Bash, ~40 min with `JOBS=4`)**
+```bash
+PY=<path-to-python> JOBS=4 bash tools/setup/all_data.sh build
+```
+- Builds all disc assets in order into `build/` (`data`, `work_cx`, `work_movie`, `work_end`, `work_end2`, `work_dest`, `disc/dash.bin`).
+- Aborts safely if any output directory already exists.
+- Runs inside a working copy (`work_data/tree`) without modifying `src/`, `tools/`, or `extracted/`. On failure, inspect `work_data/log/` and re-run specific stages with `ONLY="stage1 stage2"`.
+- Verifies all required files and checks that generated headers match `src/`. Do **not** run `tools/dc/make_packs.sh` (legacy script without original lighting).
+
+**4. Build executable & GDI image (WSL)**
+```bash
+TAGS=gdi bash tools/setup/all_gdi.sh
+```
+
+**5. Convert for GDEMU**
+```bash
+python tools/dc/make_gdemu.py build/disc/gdi build/disc/gdemu/hand_out
+python tools/dc/make_boot.py gdi build/disc/gdemu/hand_out build/disc/sd/02
+```
+Copy `build/disc/sd/02` to your SD card. Step 2 (`make_boot.py`) is mandatory for real hardware boot ([BOOT.md](BOOT.md)). Steps 4 and 5 can be run together in Git Bash:
+- **Diagnostic build**: `PY=<path-to-python> bash tools/setup/hand_out.sh build/disc/sd 02`
+- **Final release (no debug features)**: `FINAL=1 PY=<path-to-python> bash tools/setup/hand_out.sh build/disc/完成版 02` ([FINAL](FINAL.md))
+- **CD-R image** (after Step 4, Git Bash): `PY=<path-to-python> bash tools/setup/build_cd.sh build/disc/ct3cd_new/ct3cd.cdi`
+
+For the full script-to-file mapping table and `TAGS=` test image options (`ac`, `lv`, `sa`, `x0`–`xo`, `e0`–`e2`, `r0`–`ri`, etc.), see [Section 9 (Japanese)](#9-自分で作る) above.
+
+## 10. Testing & Verification
+
+Each build saves its matching ELF in `build/disc/elf/`—keep it to symbolize crash addresses with `tools/dc/where.sh`. Decode benchmark QR photos with `tools/dc/read_qr.py` ([DIAG.md](DIAG.md)).
+
+| Purpose | Command | Environment |
+|---|---|---|
+| Compare 79 scenes before/after changes (~40 s) | `bash tools/regress/run.sh` | Git Bash / WSL |
+| End-to-end unlock progression from blank VMU (~30 s) | `bash tools/regress/unlock.sh` | Git Bash / WSL |
+| Replay all 25 Crazy X clear runs | `bash tools/clear/replay.sh <bin> <data> <out>` | WSL |
+| VMU pull/swap/corruption tests (~1 min) | `bash tools/regress/save_test.sh` | WSL |
+| 13-hour automated soak test (~6 min wall time) | `python tools/soak/scen.py build/work_soak/s` → `bash tools/soak/build_host.sh` → `bash tools/soak/run.sh live all` ([SOAK.md](SOAK.md)) | WSL |
+| 282-case read/RAM/VRAM fault injection | `bash tools/soak/fault.sh live 40` | WSL |
+| Verify hand-written SH-4 assembly vs C (~1 min) | `bash tools/hw/asm_test/run.sh` | WSL |
+| Accept current output as new baseline | `bash tools/regress/accept.sh` | WSL |
+| Run 3 cities & menus on PC host build | `bash tools/setup/host_viewer.sh` | WSL |
+| Run Flycast for 45 s and capture 6 screenshots | `bash emulator/run.sh gdi gdi/ct3dc.gdi 45 6` | Git Bash |
+
+See [REGRESS.md](REGRESS.md) for details.
+
+## 11. Repository Structure
+
+| Path | Contents | On GitHub |
+|---|---|---|
+| `src/dc/` | Dreamcast C/SH-4 source code | Yes |
+| `src/reference/` | Reverse-engineered game logic & physics reference | Yes |
+| `src/host/` | PC host shims for automated testing | Yes |
+| `tools/` | Analysis, conversion, build, and test scripts | Yes |
+| `docs/` | Technical documentation | Yes |
+| `emulator/` | Flycast launcher scripts | Scripts only |
+| `extracted/` | Original assets extracted from ISO | No |
+| `build/` | Converted assets and disc images | No |
+
+### Key Architecture Points
+- Cities are divided into small zones and streamed dynamically while driving, since an entire city does not fit into the Dreamcast's 16 MB main RAM.
+- All game data resides in the GD-ROM high-density area (Track 3).
+- Distant buildings and vehicles use lower-detail LOD geometry to keep rendering fast.
+
+## 12. Documentation Index
+
+| Category | Documents |
+|---|---|
+| Planning & Notes | [PLAN](PLAN.md), [ISSUES](ISSUES.md), [KNOWHOW](KNOWHOW.md) (porting know-how) |
+| Hardware Testing | [TEST_GUIDE](TEST_GUIDE.md), [CONSOLE10](CONSOLE10.md), [CONSOLE13](CONSOLE13.md)–[CONSOLE18](CONSOLE18.md), [BOOT](BOOT.md), [DIAG](DIAG.md), [FINAL](FINAL.md) |
+| Data Formats | [FORMATS](FORMATS.md), [GAMEDATA](GAMEDATA.md), [DCPACK](DCPACK.md), [COL2](COL2.md) |
+| Driving | [PHYSICS](PHYSICS.md), [HIT](HIT.md), [CAMERA](CAMERA.md), [TRAFFIC](TRAFFIC.md), [RAIL](RAIL.md) |
+| Graphics | [RENDER](RENDER.md), [LOOK](LOOK.md), [SCENERY](SCENERY.md), [LOOK2](LOOK2.md), [GPU](GPU.md), [FX](FX.md), [PVR_NOTES](PVR_NOTES.md), [DCSPLAT](DCSPLAT.md) |
+| Performance & Hardware | [SPEED](SPEED.md), [LOAD](LOAD.md), [THREADS](THREADS.md), [HWMODEL](HWMODEL.md), [HARDWARE](HARDWARE.md), [HWSAFE](HWSAFE.md), [MEMORY](MEMORY.md) |
+| Characters & Vehicles | [CHARS](CHARS.md), [MOTION](MOTION.md), [PEDS](PEDS.md), [PASSENGER](PASSENGER.md), [DETAIL](DETAIL.md), [CARS12](CARS12.md) |
+| Gameplay Rules | [GAME](GAME.md), [MODES](MODES.md), [DEST](DEST.md), [CRAZYX](CRAZYX.md), [CRAZYX2](CRAZYX2.md), [ENDING](ENDING.md), [REPLAY](REPLAY.md), [REPLAY2](REPLAY2.md) |
+| UI & Options | [UI](UI.md), [OPTIONS](OPTIONS.md), [MISC](MISC.md), [SMALL](SMALL.md), [SMALL2](SMALL2.md) |
+| Audio & Video | [AUDIO](AUDIO.md), [AUDIOCHECK](AUDIOCHECK.md), [MOVIE](MOVIE.md) |
+| Verification | [REGRESS](REGRESS.md), [SOAK](SOAK.md) |
+
+## 13. Legal & Copyright
+
+*Crazy Taxi 3* is copyrighted by its respective rights holders. This repository does **not** include the original ISO, extracted assets, converted data, or disc images. Build disc images solely from your own legally owned copy of the game and do not distribute them.
