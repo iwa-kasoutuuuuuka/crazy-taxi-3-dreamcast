@@ -1,6 +1,6 @@
 # クレイジータクシー3 Dreamcast版 / Crazy Taxi 3: Dreamcast Edition
 
-**[日本語](#日本語)** | **[English](#english)**
+**[日本語](#日本語)** | **[English](#english)** | **[移植のノウハウ / Porting Know-How](KNOWHOW.md)**
 
 ---
 
@@ -12,6 +12,7 @@ Xbox版『クレイジータクシー3 ハイローラー』のデータとプ�
 - **進み具合**: **完成版を作りました(2026-12-27)。** 実機で「問題なし」だった18回目から、デバッグ機能を外した物です。**実機でも「問題なし」を確認しました(2026-12-27)**
 - **目標**: 全場面で60fps。Xbox版より速く動かす
 - **動かす機械**: GDEMU(SDカードからゲームを読む装置)を付けたDreamcast
+- **移植のノウハウ**: [KNOWHOW.md](KNOWHOW.md)（18回の実機テストと完成版までの知見まとめ） / [解説記事](note/article.md)
 
 > **GDEMUを付けたDreamcastの実機で動きました(2026-12-23)。** 4回目のイメージ `02` と `03` の両方です。操作も、前の版より良くなったと確認できました。
 >
@@ -831,6 +832,7 @@ This project analyzes the data and executable of the Xbox game *Crazy Taxi 3: Hi
 - **Status**: **Final release built (2026-12-27).** Based on Test #18 (which passed real hardware testing with "no issues") with debug features stripped. **Confirmed working with "no issues" on real hardware (2026-12-27).**
 - **Goal**: 60 fps across all scenes—running faster than the Xbox original.
 - **Target hardware**: Sega Dreamcast equipped with GDEMU (SD card optical drive emulator).
+- **Porting Know-How**: [KNOWHOW.md](KNOWHOW.md) (lessons learned across 18 real-hardware tests through the final release, in Japanese) / [Summary Article](note/article.md)
 
 > **Verified running on real Dreamcast hardware with GDEMU (2026-12-23)** for both Test #4 images `02` and `03`, with noticeably improved controls over earlier builds.
 >
