@@ -93,11 +93,19 @@ int main(int c, char **v) {
             if(big != (c == 3 ? 0 : 6) || one != (c != 3) || tiny != (c ? 0 : 6)) { fprintf(stderr, "tile_kept cull %d: %d %d %d\n", c, big, one, tiny); return 1; } }
         for(int i = 0; i < 128; i++) v[i] = 0xf0000000; v[0] = 0x3fu << 25 | 2 << 21 | 200; v[1] = 0x30u << 25 | 2 << 21 | 100; v[16] = 0x38u << 25 | 2 << 21 | 100; p[100] = p[200] = 1 << 27; memset(&a, 0, sizeof a);
         tile_scan(v, p, 1, 0, 64, 2, &a); if(a.tile != 1 || a.tris != 3 || a.pcs != 1) { fprintf(stderr, "tile_scan, culled ones: %d %d %d\n", a.tile, a.tris, a.pcs); return 1; }
+        /* who fills a tile: the strip of 100 begins at byte 400, that of 200 at 800; the later mark of two at one place counts; what stands before every mark is unknown */
+        p[100] = p[200] = 0; marks_t m = { 1, { ~0u, 300, ~0u, 400, 400, 500, ~0u, ~0u, ~0u, 900 }, 5000, -3000 }; int n[TILE_KINDS] = { 0 }; tile_who(v, p, 1, 0, &m, n);
+        if(n[4] != 2 || n[5] != 6 || n[1] || n[0] || n[9]) { fprintf(stderr, "tile_who %d %d %d %d\\n", n[0], n[1], n[4], n[5]); return 1; }
+        m.from[1] = m.from[3] = m.from[4] = m.from[5] = 700; memset(n, 0, sizeof n); tile_who(v, p, 1, 0, &m, n); if(n[0] != 2 || n[5] != 6) return 1;
+        if(!full) { int c1[TILE_KINDS] = { 0, 0, 0, 0, 0, 120, 0, 8, 60 }, c2[TILE_KINDS] = { 0, 0, 0, 0, 0, 10, 0, 252 }; const uint32_t ac = 'a' | 'c' << 8;
+            site_add(c2, ac, 10700, 11900); site_add(c1, ac, 8200, -7400); c1[5] = 160; site_add(c1, ac, 8000, -7300); c1[5] = 100; site_add(c1, ac, 8300, -7300); site_add(c1, 'l' | 'v' << 8, 8300, -7300);
+            if(nsite != 3 || site[1].secs != 3 || site[1].n != 160 || site[1].x != 8000) return 1; }
+        else for(int i = 0; i < 40; i++) { int c1[TILE_KINDS] = { 0 }; c1[i % 10] = 9999; site_add(c1, 'l' | 'v' << 8, 99999, -99999); }
     }
     m_collect(); fprintf(stderr, "%d letters, %d squares\n", m_len, qr_make(m_code, m_len, 13)); return 0;
 }
 """
-c = STUB + "typedef struct { struct { uint64_t total; } cpu_time; } kthread_t;\n#define irq_disable_scoped()\n" + part("#define PVR_AT 12", "static int played;") + part("#define T_STEPS", "static int t_at[M_TRIES]") + "static int t_at[M_TRIES], m_vbuf, m_opb;\n" + part("static int tile_kept(", "static volatile int probing") + part("#define DISC_ROWS", "void diag_disc") + part("static int pvr_nth(int k)", "/* ----") + "#define M_STEPS 110\n#define M_SETTLE 20\n" + part("#define M_OVERS", "/* After the places of some") + CHIP + part("#define C_KINDS 3", "static int m_say(") + part("/* Bits, packed:", "static void m_page(void)") + MAIN
+c = STUB + "typedef struct { struct { uint64_t total; } cpu_time; } kthread_t;\n#define irq_disable_scoped()\n" + part("#define PVR_AT 12", "static int played;") + part("#define T_STEPS", "static int t_at[M_TRIES]") + "static int t_at[M_TRIES], m_vbuf, m_opb;\n" + part("enum { TILE_KINDS", "static struct { uint32_t at; int n, low, full; } sw;") + part("static int tile_kept(", "void diag_mark_car(") + part("/* the triangles of one tile that the chip keeps, by kind", "static volatile int probing") + part("#define DISC_ROWS", "void diag_disc") + part("static int pvr_nth(int k)", "/* ----") + "#define M_STEPS 110\n#define M_SETTLE 20\n" + part("#define M_OVERS", "/* After the places of some") + CHIP + part("#define C_KINDS 3", "static int m_say(") + part("/* Bits, packed:", "static void m_page(void)") + MAIN
 def old_table(rev):                          # a worktree made by git for Windows is known only to that one
     w = subprocess.run(["wslpath", "-w", ROOT], capture_output=True, text=True).stdout.strip()
     for g in (["git.exe", "-C", w], ["git", "-c", "safe.directory=*", "-C", ROOT]):
@@ -121,9 +129,9 @@ with tempfile.TemporaryDirectory() as d:
     assert a["pvr"] == [63, 0, 0, 0, 0, 0] and a["false"] == 6016 and a["left"] == 11 and a["us"] == 7 and a["real3"] == [0, 1, 0, 77] and a["vbuf"] == 880 << 10 and a["opb"] == 43 << 10
     assert a["at"] == [(0, 5, 0, 5, 12, 0, 0, 3, 0, 0, 0), (4, 2, 2, 40, 1020, 16000, -16000, 20, 299, 511, 255), (0, 1, 19, 18, 40, -3200, 6400, 18, 150, 190, 167)], a["at"]
     assert a["over"] == [[3, 4, 3, 2.5], [2, 2, 1.5, 2.5]], a["over"]
-    state, seen, part_err, C, reg, K = a["cache"]; assert (state, part_err, C, reg) == (2, 0, [(0, 0), (0, 0)], 0x3f80) and seen > 3 and all(s[1] == 0 and s[2] == (s[0] > 160) for k in K for s in k), a["cache"]
-    print("one triangle less in every tile: 2^%d pixels; the triangles above 170 lost: %s" % (seen - 1, [[s[1] for s in k] for k in M.decode(out["1"], legs, tested)["cache"][5]]))
-    for k, say in (("0", "小さすぎて捨てる物 = 数えない、裏向きで捨てる物 = 数えない"), ("0", "0x005F8078): 1("), ("1", "小さすぎて捨てる物 = **数える**"), ("0", "絵は1画素も変わらない"), ("1", "0200 が出た絵は、正しくない"), ("2", "試験はしていない"), ("3", "絵が 0.3 秒で終わらず"), ("4", "判定できない。** 三角形を1枚抜いた")): assert say in report(out[k], M.DATA), k
+    assert [M.decode(out[k], legs, tested)["verdict"] for k in "01234"] == [2, 5, 0, 1, 4]
+    assert a["sites"] == [[3, 5, 160, 8, 228, 1, 7936, -7424], [1, 7, 252, 5, 260, 1, 10496, 11776], [1, 5, 100, 8, 168, 2, 8192, -7424]], a["sites"]; assert len(M.decode(out["1"], legs, tested)["sites"]) == M.SITES and M.decode(out["2"], legs, tested)["sites"] == []
+    for k, say in (("0", "| **街(木の葉、ガラス、柵など)** | 約 160 | 煙と炎 | 約 228 | AC | 7936、-7424 | 3 |"), ("2", "記録なし"), ("0", "絵は1画素も変わらない"), ("1", "0200 が出た絵は、正しくない"), ("2", "試験はしていない"), ("3", "絵が 0.3 秒で終わらず"), ("4", "判定できない。**")): assert say in report(out[k], M.DATA), k
     assert [p[1:] for p in a["play"]] == [(0, 0), (2944, 1), (5888, 2), (8960, 3)], a["play"]
     assert a["tries"] == [] and "isp" not in a and a["rows"] == [(1, 2, 45100, 1, 0), (7, 3, 548245, 64, 4)], a["rows"]
     names = re.findall(r'"([^"]*)"', part("static const char *const ERR_STAGE[]", ";")); assert len(names) == len(M.STAGE)

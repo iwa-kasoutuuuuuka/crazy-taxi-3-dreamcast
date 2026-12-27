@@ -389,6 +389,11 @@ void diag_load(int on, int place) {
  * 0x0203 "tile lists full" came once in every two pictures on the console, with nothing drawn too (docs/CONSOLE13.md). pvr_sync_reg_buffer() of KallistiOS moves the TA to the lists of the next picture:
  * it writes the new end first and TA_INIT last. From the upper 4 MB to the lower ones the position of the TA lies behind the new end until then, though nothing overflows. The handler of KallistiOS clears
  * the bits of the error events after it has run the handlers of the list events, in the same interrupt: such a false alarm is seen a few microseconds after the change */
+/* What fills that tile. viewer.c calls diag_mark() in front of every kind of thing of the translucent list: the place in the vertex buffer where it begins. Two pictures: the one that is drawn, the one that is sent */
+enum { TILE_KINDS = 10, TILE_SITES = 8, TILE_SCANS = 12 };              /* measure.py has their names: MARKS */
+typedef struct { uint32_t base, from[TILE_KINDS]; int x, z; } marks_t;
+typedef struct { int kind, n, kind2, tris, x, z, secs; uint32_t place; } site_t;  /* the fullest kind and its triangles, the second, all, where the car was, in how many looked at seconds */
+static marks_t marks[2]; static int marks_at, nsite, scans, scan_sec = -1; static site_t site[TILE_SITES];
 static struct { uint32_t at; int n, low, full; } sw;    /* the last change: when, us; to the lower lists; the lists of the picture before it were really full */
 static int pvr_low, pvr_false, pvr_us;                  /* changes to the lower lists, false alarms, the longest time between the two, us */
 static struct { int n, low, soon, full, kb; } pvr_real; /* 0x0203 that is not explained: how often, then the first one: lower lists, soon after a change, sw.full, position from the start of the lists */
@@ -409,6 +414,7 @@ void __wrap_pvr_sync_reg_buffer(void) {                 /* in an interrupt, once
             PVR_SET(PVR_TA_INIT, PVR_TA_INIT_GO); (void)PVR_GET(PVR_TA_INIT);
         }
         sw.at = (uint32_t)now_us();
+        for(int i = 0; i < 2; i++) if(marks[i].base == b->vertex) marks[i].base = 0;         /* a new picture goes there: menus set no marks */
     }
     __real_pvr_sync_reg_buffer();
 }
@@ -446,6 +452,38 @@ static __attribute__((noinline)) void tile_scan(const uint32_t *vr, const uint32
         if(n > a->tris) { a->tris = n; a->pcs = m; a->tile = t; }
     }
 }
+/* what fills that tile: see marks[] */
+void diag_mark_car(int x, int z) {                      /* a new picture: its translucent list begins */
+    marks_t *m = &marks[marks_at ^= 1];
+    m->base = PVR_GET(PVR_TA_VERTBUF_START); m->x = x; m->z = z; for(int i = 0; i < TILE_KINDS; i++) m->from[i] = ~0u;
+}
+void diag_mark(int kind) { marks_t *m = &marks[marks_at]; m->from[kind] = PVR_GET(PVR_TA_VERTBUF_POS) - (m->base & 0xf00000); }
+/* the triangles of one tile that the chip keeps, by kind: the mark right before a strip is the one it belongs to */
+static __attribute__((noinline)) void tile_who(const uint32_t *vr, const uint32_t *par, float small, uint32_t at, const marks_t *m, int *count) {
+    const uint32_t *q = vr + (at >> 2); int left = 1200;
+    while(left-- > 0) {
+        const uint32_t w = *q++; int kind = 0; uint32_t best = 0;
+        if(w >> 29 == 7) { if(w >> 28 & 1) break; q = vr + ((w & 0xfffffc) >> 2); continue; }
+        const uint32_t o = (w & 0x1fffff) << 2;
+        for(int i = 1; i < TILE_KINDS; i++) if(m->from[i] <= o && m->from[i] >= best) { best = m->from[i]; kind = i; }
+        count[kind] += tile_kept(par + (w & 0x1fffff), w, small);
+    }
+}
+static void site_add(const int *count, uint32_t place, int x, int z) {
+    site_t s = { .place = place, .x = x, .z = z, .secs = 1 }; int k, b = -1;
+    for(int i = 0; i < TILE_KINDS; i++) { s.tris += count[i]; if(count[i] > s.n) { s.n = count[i]; s.kind = i; } }
+    for(int i = 0; i < TILE_KINDS; i++) if(i != s.kind && count[i] > (b < 0 ? 0 : count[b])) b = i;
+    s.kind2 = b < 0 ? 0 : b;
+    for(k = 0; k < nsite; k++) if(site[k].kind == s.kind && site[k].place == place && abs(site[k].x - x) < 1024 && abs(site[k].z - z) < 1024) break;
+    if(k == TILE_SITES) return;
+    if(k < nsite) { s.secs += site[k].secs; if(site[k].tris >= s.tris) { site[k].secs = s.secs; return; } } else nsite++;
+    site[k] = s;
+}
+static int site_nth(int k) {                            /* the k-th: most seconds first. -1 = no more */
+    int used = 0, best = -1;
+    for(int i = 0; i <= k; i++) { best = -1; for(int j = 0; j < nsite; j++) if(!(used >> j & 1) && (best < 0 || site[j].secs > site[best].secs)) best = j; if(best < 0) break; used |= 1 << best; }
+    return best;
+}
 static volatile int probing, probed;                    /* cache_test(): its errors are wanted, they do not count as errors of the game */
 int diag_pvr_err(int kind) {                            /* in an interrupt: whole numbers, no memory, nothing printed */
     if(probing && !kind) { probed++; return 0; }
@@ -464,8 +502,12 @@ int diag_pvr_err(int kind) {                            /* in an interrupt: whol
     if(k == PVR_AT) return 1;                           /* the total still counts */
     pvr_at_t *a = &pvr_at[k];
     if(a->pic != sw.n) { a->pic = sw.n; a->pics++; }
-    if(!a->n++) { const volatile pvr_ta_buffers_t *b = pvr_state.ta_buffers + (pvr_state.ta_target ^ pvr_state.vbuf_doublebuf); union { uint32_t i; float f; } small = { PVR_GET(PVR_OBJECT_CLIP) }; tile_scan((const uint32_t *)PVR_RAM_BASE, (const uint32_t *)(PVR_RAM_BASE | (b->vertex & 0xf00000)), small.f, b->opb_addresses[2], (uint32_t)pvr_state.opb_size[2], pvr_state.tw * pvr_state.th, a);
-        a->stage = s; a->place = place; a->kind = kind; a->sec = sec; a->last = -1; if(in) { a->x = cur.pos[0]; a->z = cur.pos[2]; } }
+    const int again = !kind && a->n && scan_sec != sec && scans < TILE_SCANS;    /* the later ones, too, but not more than one in a second */
+    if(!a->n++ || again) { const volatile pvr_ta_buffers_t *b = pvr_state.ta_buffers + (pvr_state.ta_target ^ pvr_state.vbuf_doublebuf); union { uint32_t i; float f; } small = { PVR_GET(PVR_OBJECT_CLIP) }; pvr_at_t one = { 0 }; tile_scan((const uint32_t *)PVR_RAM_BASE, (const uint32_t *)(PVR_RAM_BASE | (b->vertex & 0xf00000)), small.f, b->opb_addresses[2], (uint32_t)pvr_state.opb_size[2], pvr_state.tw * pvr_state.th, &one);
+        if(!kind) { int count[TILE_KINDS] = { 0 }; const marks_t *m = &marks[marks[0].base != b->vertex]; scan_sec = sec; scans++;
+            if(m->base == b->vertex && b->vertex) { tile_who((const uint32_t *)PVR_RAM_BASE, (const uint32_t *)(PVR_RAM_BASE | (b->vertex & 0xf00000)), small.f, b->opb_addresses[2] + (uint32_t)pvr_state.opb_size[2] * (uint32_t)one.tile, m, count); site_add(count, place, m->x, m->z); } }
+        if(!again) { a->tile = one.tile; a->tris = one.tris; a->pcs = one.pcs;
+        a->stage = s; a->place = place; a->kind = kind; a->sec = sec; a->last = -1; if(in) { a->x = cur.pos[0]; a->z = cur.pos[2]; } } }
     if(a->last != sec) { a->last = sec; a->secs++; }
     return 1;
 }
@@ -643,6 +685,7 @@ static void qr_collect(void) {
     if(cur.pvrerr) qr_say("PVR %d %d %d %d %d %d", cur.pvr[0], cur.pvr[1], cur.pvr[2], cur.pvr[3], cur.pvr[4], cur.pvr[5]);
     if(pvr_low) qr_say("PVRSW %d OF %d US %d", pvr_false, pvr_low, pvr_us);     /* false alarms 0x0203, see diag_pvr_err() */
     for(int k = 0, i; k < 6 && (i = pvr_nth(k)) >= 0; k++) { const pvr_at_t *a = &pvr_at[i]; qr_say("PVRAT %d %s %.4s N %d SEC %d TO %d IN %d X %d Z %d PICS %d TILE %d %d TRIS %d IN %d", a->kind, a->stage, a->place ? (const char *)&a->place : "-", a->n, a->sec, a->last, a->secs, a->x, a->z, a->pics, a->tile % 20, a->tile / 20, a->tris, a->pcs); }
+    for(int k = 0, i; k < 6 && (i = site_nth(k)) >= 0; k++) qr_say("TILEBY %.4s KIND %d N %d THEN %d OF %d X %d Z %d SECS %d", site[i].place ? (const char *)&site[i].place : "-", site[i].kind, site[i].n, site[i].kind2, site[i].tris, site[i].x, site[i].z, site[i].secs);
     qr_say("MISSING %d %s", bad_files, bad_file);
     qr_say("NOMEM %d SIZE %lu FOR %08lx", no_mem, (unsigned long)mem_size, (unsigned long)mem_from);
     qr_say("SLOWEST PLACE FPS MAX CPU WAIT GPU X Y Z VTX CARS OBJ WANT DISC SEC");
@@ -845,6 +888,13 @@ static int m_pvr_bad(void) {
     for(int k = 0; k < C_KINDS; k++) for(int s = 1; s < C_SIZES; s++) bad |= !c_got.at[k][0].wrong && c_got.at[k][s].wrong;
     return bad;
 }
+/* the test in one word: 0 not done, 1 a picture did not end, 2 right to the last pixel, 3 no memory, 4 cannot be told, 5 wrong */
+static int c_verdict(void) {
+    int low = c_got.part_err > 0, quiet_ = 0, wrong = 0;
+    if(c_got.state != 2) return c_got.state;
+    for(int k = 0; k < C_KINDS; k++) { low |= c_got.at[k][0].wrong || c_got.at[k][0].err; for(int s = 1; s < C_SIZES; s++) { quiet_ |= !c_got.at[k][s].err; wrong |= c_got.at[k][s].wrong != 0; } }
+    return !c_got.seen || low || quiet_ ? 4 : wrong ? 5 : 2;
+}
 static int m_say(int id, int x, int y, uint16_t color, uint16_t *buf, int stride) {        /* a line of measure_data.h in the language of the console; returns its width */
     int k = 2 * id + !ja_on();
     for(int j = 0; j < M_PIC_H; j++) for(int i = 0; i < M_PIC[k].w; i++) if(M_BITS[M_PIC[k].at + j * ((M_PIC[k].w + 7) >> 3) + (i >> 3)] >> (7 - (i & 7)) & 1) buf[(y + j) * stride + x + i] = color;
@@ -926,7 +976,6 @@ static __attribute__((noinline)) void m_bits(int v, int n) {
         if(++m_nbit == 31) { if(m_len < (int)sizeof(m_code) - 12) m_put((int)m_acc, 6); m_acc = 0; m_nbit = 0; }
     }
 }
-static int m_len2(int v) { int n = 0; while(v > 0) { v >>= 1; n++; } return n; }             /* 0, 1, 2 for 2..3, 3 for 4..7 .. */
 static int m_float(int v) { int e = 0; while(v > 63) { v >>= 1; e++; } return e << 6 | v; }      /* 10 bits */
 static __attribute__((noinline)) int m_rate(int err, int n) {                     /* errors per picture: 0 none, 1 = 1 in 90 pictures, 3 more = twice as many; 5 bits */
     int c = 1;
@@ -937,6 +986,7 @@ static __attribute__((noinline)) int m_rate(int err, int n) {                   
 /* names of crash_stage() that can be sent; the first is all the others. measure.py has the same list */
 static const char *const ERR_STAGE[] = { "?", "drive", "demo", "measure", "load", "menu", "movie", "options", "replay card", "result", "stage result", "notice", "game over", "leave city" };
 #define M_ERRS 3
+#define M_SITES 3
 static int m_place(uint32_t p) {                        /* 0 none, 1 ac 2 lv 3 sa, 4..15 x1a..x1l, 16..27 x2a..x2l, 28 xac 29 xlv 30 xsa, 31 another one */
     const char a = p & 255, b = p >> 8 & 255, c = p >> 16 & 255;
     if(!p) return 0;
@@ -965,8 +1015,12 @@ static __attribute__((noinline)) void m_collect(void) {
         while(u) { e++; u >>= 1; }
         m_bits(disc_row[i].n, 4); m_bits(disc_row[i].err, 3); m_bits(disc_row[i].sector, 20); m_bits(disc_row[i].cnt, 8); m_bits(e, 5);
     }
-    m_bits(c_got.state, 2); m_bits(m_len2(c_got.seen), 4); m_bits(c_got.part_err > 0, 1); for(int i = 0; i < 2; i++) { m_bits(c_got.cull_err[i] > 0, 1); m_bits(c_got.cull_wrong[i] > 0, 1); } m_bits((int)(c_got.cull_val >> 16), 16);
-    for(int k = 0; k < C_KINDS; k++) for(int s = 0; s < C_SIZES; s++) { m_bits(m_len2(c_got.at[k][s].wrong), 4); m_bits(c_got.at[k][s].err > 0, 1); if(!s || s == 3) m_bits((c_got.at[k][s].us + 50) / 100, 8); }
+    m_bits(c_verdict(), 3);
+    for(int k = 0; k < M_SITES; k++) {                  /* what 0x0200 came from */
+        const int i = site_nth(k); const site_t *s = &site[i < 0 ? 0 : i];
+        m_bits(i < 0 ? 0 : s->secs, 4); m_bits(i < 0 ? 0 : s->kind, 4); m_bits(i < 0 ? 0 : s->n >> 2, 6); m_bits(i < 0 ? 0 : s->kind2, 4); m_bits(i < 0 ? 0 : s->tris >> 2, 7); m_bits(i < 0 ? 0 : m_place(s->place), 5);
+        m_bits(i < 0 ? 0 : (s->x >> 8) + 64, 7); m_bits(i < 0 ? 0 : (s->z >> 8) + 64, 7);
+    }
     for(int i = 0; i < __builtin_popcount(M_TESTED); i++) {
         m_bits(t_at[i], 3);
         for(int v = 0; v < T_COUNT; v++) {

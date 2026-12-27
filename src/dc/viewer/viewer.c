@@ -1453,6 +1453,7 @@ static void draw_chunk1(const uint8_t *base, const ctpk_dir_t *d, const float r[
     for(int j = 0; j < c->mesh_count; j++) if(m[j].list == l) draw_mesh(c, &m[j]);
 }
 static void draw_people(int l) {
+    if(l == CTPK_LIST_TR) diag_mark(3);
     if(!prp.mem) return;
     cur_tex = prp.tex; cur_tx = prp.addr;
     for(int i = 0; i < nthing && sent < (l == CTPK_LIST_OP ? CAP_OP - 6000 : l == CTPK_LIST_PT ? CAP_PT - 1000 : CAP_TR - 600); i++) {
@@ -1461,6 +1462,7 @@ static void draw_people(int l) {
         draw_chunk1(prp.mem, thing[i].d, (const float (*)[3])thing[i].m, l);
     }
     mul_on = 0;
+    if(l == CTPK_LIST_TR) diag_mark(4);
     if(!pedpak.mem) return;
     cur_tex = pedpak.tex; cur_tx = pedpak.addr;
     for(int i = 0, e; i < npeople; i = e) {             /* figures of one kind that follow each other (the tennis players): part by part, all with the same header and the vertices still in the cache */
@@ -3389,6 +3391,9 @@ int main(void) {
     choose_50hz();
 
     diag_start();
+#ifndef CT3_HOST
+    fx_mark = diag_mark;
+#endif
     if(boot_fast()) { ra_hurry(1); ra_want("say.vox", 0, 8192, RA_COMMON); }       /* its table. The drive works while the picture, the sound and the settings are set up */
     if(boot_fast()) { char c[2] = ""; if(small_file("/cd/start.txt", c, 1) != 1 || c[0] == '-' || c[0] == 'm' || c[0] == 'k') { ra_want("logo.ctm", 0, 162 * 1024, RA_COMMON); ra_want("logo.ctm", 0, 384 * 1024, RA_COMMON); } }      /* 162 KB is what movie.c wants before the first picture: not a sector more in front of it */
     diag_boot("GRAPHICS"); pvr_init(&pp);
@@ -3868,7 +3873,7 @@ load_failed:
         pvr_dr_init(&dr);
         begin_list(CTPK_LIST_OP, showing); if(!(diag_var & DIAG_NO_OP)) { sent += scenery_draw(CTPK_LIST_OP, &dr, CAP_OP - sent); if(mode == 0) { draw_car(CTPK_LIST_OP); draw_cars(CTPK_LIST_OP); draw_rail(CTPK_LIST_OP); draw_people(CTPK_LIST_OP); draw_pass(CTPK_LIST_OP); } cd_draw_city(CTPK_LIST_OP, CAP_OP); CORES_CLIPPED(CTPK_LIST_OP, CAP_OP) if(mode == 0) sent += fx_draw_solid(&dr, CAP_OP - sent); if(have_game && mode == 0) { ui_begin(&dr, UI_OP); hud_solid(&hs); sent += ui_end() / 32; } diag_draw(&dr); } pvr_list_finish();
         begin_list(CTPK_LIST_PT, showing); if(!(diag_var & DIAG_NO_PT)) { sent += scenery_draw(CTPK_LIST_PT, &dr, CAP_PT - sent); if(mode == 0) { draw_car(CTPK_LIST_PT); draw_cars(CTPK_LIST_PT); draw_rail(CTPK_LIST_PT); draw_people(CTPK_LIST_PT); draw_pass(CTPK_LIST_PT); } cd_draw_city(CTPK_LIST_PT, CAP_PT); CORES_CLIPPED(CTPK_LIST_PT, CAP_PT) } pvr_list_finish();
-        begin_list(CTPK_LIST_TR, showing); if(!(diag_var & DIAG_NO_TR)) { sent += scenery_draw(CTPK_LIST_TR, &dr, CAP_TR - sent); if(mode == 0) { draw_car(CTPK_LIST_TR); draw_cars(CTPK_LIST_TR); draw_rail(CTPK_LIST_TR); draw_people(CTPK_LIST_TR); draw_pass(CTPK_LIST_TR); } cd_draw_city(CTPK_LIST_TR, CAP_TR); if(mode == 0) sent += fx_draw(&dr, CAP_TR + 600 - sent); sent += li_under_draw(&dr); if(showing) sent += end_show_draw(&show, &dr, UI_TR) / 32; if(cx_now >= 0 && have_game && mode == 0 && end_loaded(END_STAGE)) sent += stage_over_draw() / 32; if(attract && !showing && mode == 0) { press_steps += steps - press_seen; press_seen = steps; sent += press_draw(press_steps, &dr) / 32; } if(rp && !showing && mode == 0) { ui_begin(&dr, UI_TR); replay_text(!attract && steps - rp_step0 < 600); ui_end(); if(tape_loaded()) sent += tape_show() / 32; } if(have_game && mode == 0) { ui_begin(&dr, UI_TR); hud_draw(&hs); if(cx_now >= 0) sent += stage_text() / 32; sent += ui_end() / 32; if(play.drivin) sent += tape_draw_rec(&tape, go.time, go.phase == GP_COUNTDOWN, &dr) / 32; } if(mode || (paused && !(rp && win_loaded(WIN_PAUSE))) || (attract && !win_loaded(WIN_PAUSE)) || diag_test || note_save == 2) note_draw(); if(paused && !mode) sent += pause_draw(&pz, &dr) / 32; } pvr_list_finish();
+        begin_list(CTPK_LIST_TR, showing); if(!(diag_var & DIAG_NO_TR)) { diag_mark_car((int)eye[0], (int)eye[2]); diag_mark(1); sent += scenery_draw(CTPK_LIST_TR, &dr, CAP_TR - sent); if(mode == 0) { diag_mark(2); draw_car(CTPK_LIST_TR); draw_cars(CTPK_LIST_TR); draw_rail(CTPK_LIST_TR); draw_people(CTPK_LIST_TR); draw_pass(CTPK_LIST_TR); } diag_mark(5); cd_draw_city(CTPK_LIST_TR, CAP_TR); diag_mark(6); if(mode == 0) sent += fx_draw(&dr, CAP_TR + 600 - sent); diag_mark(9); sent += li_under_draw(&dr); if(showing) sent += end_show_draw(&show, &dr, UI_TR) / 32; if(cx_now >= 0 && have_game && mode == 0 && end_loaded(END_STAGE)) sent += stage_over_draw() / 32; if(attract && !showing && mode == 0) { press_steps += steps - press_seen; press_seen = steps; sent += press_draw(press_steps, &dr) / 32; } if(rp && !showing && mode == 0) { ui_begin(&dr, UI_TR); replay_text(!attract && steps - rp_step0 < 600); ui_end(); if(tape_loaded()) sent += tape_show() / 32; } if(have_game && mode == 0) { ui_begin(&dr, UI_TR); hud_draw(&hs); if(cx_now >= 0) sent += stage_text() / 32; sent += ui_end() / 32; if(play.drivin) sent += tape_draw_rec(&tape, go.time, go.phase == GP_COUNTDOWN, &dr) / 32; } if(mode || (paused && !(rp && win_loaded(WIN_PAUSE))) || (attract && !win_loaded(WIN_PAUSE)) || diag_test || note_save == 2) note_draw(); if(paused && !mode) sent += pause_draw(&pz, &dr) / 32; } pvr_list_finish();
         pvr_dr_finish();
         far_dist = far_all;
         bigscreen_upload();

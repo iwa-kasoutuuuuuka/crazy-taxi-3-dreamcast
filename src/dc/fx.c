@@ -1003,6 +1003,7 @@ int fx_draw_solid(pvr_dr_state_t *d, int max_verts) {
     solid_px = fx_pixels;
     return sent;
 }
+void (*fx_mark)(int kind);                                                /* told before the bubbles (7) and the smoke (8): diag_mark() */
 int fx_draw(pvr_dr_state_t *d, int max_verts) {
     dr = d; sent = 0; room = max_verts; now_hdr = 0; fx_pixels = fx_skipped = 0; limit = LEVEL[level].pixels;
     mat_load(&vm);
@@ -1038,11 +1039,13 @@ int fx_draw(pvr_dr_state_t *d, int max_verts) {
         if(vram[2]) {
             int own = limit - fx_pixels;                                  /* [P] the newest ones first; what no longer fits is old, wide and thin */
             limit = fx_pixels + wake_room;
+            if(fx_mark) fx_mark(7);
             for(int i = nwake - 1; i >= 0; i--) draw_wake(i);
             limit = fx_pixels + own;
             for(int i = 0; i < nair; i++) draw_air(i);
             if(hop_fire && hop_fire < 14) draw_hop();
         }
+        if(fx_mark) fx_mark(8);
         for(int pass = 0; pass < 2; pass++) for(int i = npart - 1; i >= 0; i--) if(KIND[part[i].kind].add == !pass) draw_part(&part[i]);     /* flames, then smoke: two headers */
         for(int i = 0; i < nplume; i++) { if(!i || plume[i - 1].tile < 0) limit = fx_pixels + (plume[i].tile < 0 ? 160000 : level == 2 ? 100000 : level ? 60000 : 25000); draw_plume(i); }      /* the flame, if there is one, comes first and is always drawn */
     }

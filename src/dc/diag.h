@@ -46,6 +46,8 @@ enum { DIAG_NO_OP = 1, DIAG_NO_PT = 2, DIAG_NO_TR = 4, DIAG_ORDER = 8, DIAG_CLIP
 #define diag_test_frame(us, step) ((void)0)
 #define diag_test_disc(when) ((void)0)
 #define diag_note(s, buf, stride) 0
+#define diag_mark(kind) ((void)0)
+#define diag_mark_car(x, z) ((void)0)
 static int diag_driving __attribute__((unused));
 #else
 #include <kos.h>
@@ -74,6 +76,8 @@ extern int diag_clock;                          /* with diag_hold: the clock of 
 int  diag_test_step(const float **at);          /* before every step of it: 1 = put the car on at[0..2], looking along at[3], at[4]; 2 = the step after that; 0 = full throttle; -1 = wait for the start of the round */
 void diag_test_frame(uint32_t us, uint32_t step);       /* after every picture of it: what it cost the processor, without waiting; its game step */
 void diag_test_disc(int when);                  /* 0 = a picture begins, 1 and 2 = before and after its wait for the graphics chip: what the disc thread took */
+void diag_mark_car(int x, int z);               /* the translucent list of a picture begins, the camera is there */
+void diag_mark(int kind);                       /* what comes now: 1 scenery, 2 cars, 3 things, 4 people, 5 city, 6 rings, shadows .., 7 bubbles and wake, 8 smoke, 9 letters */
 int  diag_note(const char *s, uint16_t *buf, int stride);       /* note_text(): 1 = one of its own lines, drawn into buf */
 extern uint32_t diag_wait_us;
 extern kthread_t *diag_disc_thd;
