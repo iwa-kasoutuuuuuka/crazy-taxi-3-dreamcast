@@ -2169,6 +2169,16 @@ static void leave_game(void) {
 }
 
 /* ---------------------------------------------------------------- menus */
+/* X while the game pauses: the view along the route and the free view of the first days of the port, to look at the city. Not in the finished version */
+#ifdef CT3_FINAL
+#define LOOK 0
+#define LOOK_HINT ""
+#define LOOK_MORE ""
+#else
+#define LOOK 1
+#define LOOK_HINT "X: VIEW CHECK"
+#define LOOK_MORE " X:VIEW"
+#endif
 static uint32_t pad_old;
 static int auto_menu, auto_round;                       /* start.txt "m": the menus press their own buttons */
 static int want_pause;                                  /* 1 = the controller was pulled out, 2 = the disc */
@@ -2185,7 +2195,9 @@ static uint32_t pad_press(cont_state_t *st) {
         if(abs(c->joyy) > abs(in.joyy)) in.joyy = c->joyy;
     MAPLE_FOREACH_END()
     uint32_t tap = pads_taps();                         /* pressed since the last picture and perhaps up again: a short press between two long pictures counts too. After the states were read */
+#ifndef CT3_FINAL
     if(diag_bench_on()) tap = 0; else if(in.ltrig > 128 && in.rtrig > 128) tap &= ~(CONT_DPAD_UP | CONT_DPAD_DOWN | CONT_DPAD_LEFT | CONT_DPAD_RIGHT);      /* diag.c */
+#endif
     diag_pad(&in);
     uint32_t b = in.buttons | (in.joyy <= -95 ? CONT_DPAD_UP : 0) | (in.joyy >= 95 ? CONT_DPAD_DOWN : 0) | (in.joyx <= -95 ? CONT_DPAD_LEFT : 0) | (in.joyx >= 95 ? CONT_DPAD_RIGHT : 0), p = (b & ~pad_old) | tap;      /* 0xAED9D, 0x3FD02: 21000 after the dead zone = 95 of 127 */
     pad_old = b | tap;
@@ -3391,7 +3403,7 @@ int main(void) {
     choose_50hz();
 
     diag_start();
-#ifndef CT3_HOST
+#if !defined CT3_HOST && !defined CT3_FINAL
     fx_mark = diag_mark;
 #endif
     if(boot_fast()) { ra_hurry(1); ra_want("say.vox", 0, 8192, RA_COMMON); }       /* its table. The drive works while the picture, the sound and the settings are set up */
@@ -3609,21 +3621,21 @@ load_failed:
             press &= pz.replay == 2 ? 0 : CONT_X;       /* the rest was for the menu */
         }
         else if(paused && !mode && !win_loaded(WIN_PAUSE) && (press & CONT_B) && menus) { open_main = 1; goto new_round; }
-        if(press & CONT_X && !rp && (mode || paused)) { if(!mode && cx_now < 0) { seg = view_seg(); t = 0; } mode = mode == 1 ? 2 : 1; yaw = atan2f(fwd[0], fwd[2]); }      /* view along the route, free view */
+        if(LOOK && press & CONT_X && !rp && (mode || paused)) { if(!mode && cx_now < 0) { seg = view_seg(); t = 0; } mode = mode == 1 ? 2 : 1; yaw = atan2f(fwd[0], fwd[2]); }      /* view along the route, free view */
         if(press & CONT_X && !hs.ndest && night && have_game && mode == 0 && !paused && !rp && !attract && !showing && !asking()) lamps_off ^= 1;
-        if(press & (CONT_START | CONT_X) && !showing && !asking()) note_text(mode ? "" : paused && win_loaded(WIN_PAUSE) ? (rp ? "" : "X: VIEW CHECK") : paused && rp ? "PAUSE  START:RETURN B:MENU" : paused ? "PAUSE  START:RETURN B:TITLE X:VIEW" : "");
+        if(press & (CONT_START | CONT_X) && !showing && !asking()) note_text(mode ? "" : paused && win_loaded(WIN_PAUSE) ? (rp ? "" : LOOK_HINT) : paused && rp ? "PAUSE  START:RETURN B:MENU" : paused ? "PAUSE  START:RETURN B:TITLE" LOOK_MORE : "");
         if(want_pause) {
             if(mode == 0 && !paused && !attract && !showing && !asking() && !clr_on && (rp || cx_now < 0 || cx.state != CX_CLEAR)) {      /* 0x69E41: no pause while CLEARED is shown, the notice after it would be lost */
                 int w = win_loaded(WIN_PAUSE);
                 paused = 1; pause_init(&pz, rp != NULL, menus && rec_ok && rp_number == -1, prog_opt()->vibration); rumble_stop();
-                note_text(want_pause == 2 ? (w ? "" : "PAUSE  START:RETURN B:TITLE X:VIEW") : w ? "CONTROLLER REMOVED" : "CONTROLLER REMOVED  START:RETURN B:TITLE");
+                note_text(want_pause == 2 ? (w ? "" : "PAUSE  START:RETURN B:TITLE" LOOK_MORE) : w ? "CONTROLLER REMOVED" : "CONTROLLER REMOVED  START:RETURN B:TITLE");
             }
             want_pause = 0;
         }
         { static float t60; t60 += dt * 60.0f; int n = (int)t60; t60 -= n; progress(n); note_card(); }
         if(mode == 0 && paused) { in = (cont_state_t){ 0 }; dt = 0; }
-        if(mode && (press & CONT_Y)) cull_mode = cull_mode == 3 ? 0 : cull_mode == 0 ? 2 : 3;   /* 3 = fronts are counter-clockwise on screen */
-        if(mode && (press & CONT_B)) far_dist = far_dist > 2000.0f ? far_dist - 1000.0f : hd.draw_distance;
+        if(LOOK && mode && (press & CONT_Y)) cull_mode = cull_mode == 3 ? 0 : cull_mode == 0 ? 2 : 3;   /* 3 = fronts are counter-clockwise on screen */
+        if(LOOK && mode && (press & CONT_B)) far_dist = far_dist > 2000.0f ? far_dist - 1000.0f : hd.draw_distance;
 
         if(mode == 0) {
             float p[3], r[3][3];

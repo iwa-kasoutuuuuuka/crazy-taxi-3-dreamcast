@@ -4,11 +4,20 @@ KOS_CFLAGS += -O3 -ffast-math -Wall -Wextra -std=gnu11 -DCT3_COL2
 # src/dc/diag.c looks over the shoulder of these
 DIAG_WRAP = $(foreach f,fs_iso9660_init vmu_fs_init maple_wait_scan malloc calloc memalign arch_panic arch_abort arch_exit_handler pvr_sync_reg_buffer,-Wl,--wrap=$(f))
 OBJS += readahead.o evenclock.o
+PLACES = places.ld
+# the finished version (docs/FINAL.md): without everything of diag.c. All objects must be made anew when this changes
+ifneq ($(FINAL),)
+KOS_CFLAGS += -DCT3_FINAL
+  OBJS := $(filter-out diag.o qr.o,$(OBJS)) final.o
+DIAG_WRAP = $(foreach f,malloc calloc memalign arch_panic arch_abort arch_exit_handler,-Wl,--wrap=$(f))
+PLACES = places_final.ld
+endif
 all: $(TARGET)
+final.o: final_text.h diag.h crash.h ja.h
 include $(KOS_BASE)/Makefile.rules
 # places.ld: where in the two caches the functions and variables lie that a picture needs (up to 1.3 ms in the model). Made by tools/hw/place/place.sh (docs/SPEED.md)
-$(TARGET): $(OBJS) places.ld
-	kos-cc $(DIAG_WRAP) -Wl,--wrap=timer_ns_gettime64,--wrap=timer_us_gettime64 -Wl,--wrap=cdrom_read_toc,--wrap=fs_open,--wrap=fs_read,--wrap=cdrom_read_sectors_ex,--wrap=maple_dev_status,--wrap=maple_dma_irq_hnd,--wrap=vmu_block_read,--wrap=vmu_block_write,--wrap=cdrom_get_status,--wrap=cdrom_reinit,--wrap=syscall_gdrom_send_command,--wrap=syscall_gdrom_check_command,--wrap=irq_create_context -Wl,--section-ordering-file=places.ld,-Map=viewer.map -o $@ $(OBJS) -lm
+$(TARGET): $(OBJS) $(PLACES)
+	kos-cc $(DIAG_WRAP) -Wl,--wrap=timer_ns_gettime64,--wrap=timer_us_gettime64 -Wl,--wrap=cdrom_read_toc,--wrap=fs_open,--wrap=fs_read,--wrap=cdrom_read_sectors_ex,--wrap=maple_dev_status,--wrap=maple_dma_irq_hnd,--wrap=vmu_block_read,--wrap=vmu_block_write,--wrap=cdrom_get_status,--wrap=cdrom_reinit,--wrap=syscall_gdrom_send_command,--wrap=syscall_gdrom_check_command,--wrap=irq_create_context -Wl,--section-ordering-file=$(PLACES),-Map=viewer.map -o $@ $(OBJS) -lm
 # KallistiOS compiles with -fno-builtin: fabsf was a call, 3,000 times in a picture, and so was every memcpy of 12 bytes. Only what draws: the arithmetic of the car must not be regrouped (fastmath.c)
 viewer.o citydraw.o scenery.o light.o chars.o ride.o fx.o: KOS_CFLAGS += -Dfabsf=__builtin_fabsf -Dmemcpy=__builtin_memcpy
 viewer.o: zones.c zones.h pvs.c pvs.h cores.c cores.h clips.c

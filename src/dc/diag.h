@@ -1,6 +1,6 @@
 /* diag.h - what a run on the console can tell with nothing but a photo of the TV (docs/DIAG.md).
  * Both triggers held + D-pad: up = numbers over the picture, down = pages, left = hardware check, right = the measuring run.
- * Sits on top of crash.c. Needs the --wrap list of the Makefile. The PC build has empty versions. */
+ * Sits on top of crash.c. Needs the --wrap list of the Makefile. The PC build and the finished version (make FINAL=1: CT3_FINAL, final.c) have empty versions. */
 #ifndef DIAG_H
 #define DIAG_H
 #include <stdint.h>
@@ -20,9 +20,19 @@ typedef struct {
 enum { DIAG_H_POS, DIAG_H_ROT = 3, DIAG_H_SUS = 6, DIAG_H_GROUND = 10, DIAG_H_EYE, DIAG_H_AT = 14, DIAG_H_ROLL = 17, DIAG_H_TIME, DIAG_H_N };      /* what is in it; TIME = the clock of the scenery, 1/60 s */
 enum { DIAG_NO_OP = 1, DIAG_NO_PT = 2, DIAG_NO_TR = 4, DIAG_ORDER = 8, DIAG_CLIP = 16, DIAG_NEAR = 32 };     /* diag_var */
 
+#if defined CT3_HOST || defined CT3_FINAL
 #ifdef CT3_HOST
 #define diag_start() ((void)0)
 #define diag_boot(s) ((void)0)
+#define diag_stop(t, d) exit(1)
+#else
+void diag_start(void);                          /* final.c */
+void diag_boot(const char *step);
+#define diag_stop(t, d) crash_stop(t, d)
+#define diag_opened(fn, f) (f)
+#define diag_disc(sector, cnt, us, err) ((void)(us))
+#define diag_pvr_err(kind) 1
+#endif
 #define diag_quiet() ((void)0)
 #define diag_ready(c) ((void)(c))
 #define diag_load(on, place) ((void)0)
@@ -32,7 +42,6 @@ enum { DIAG_NO_OP = 1, DIAG_NO_PT = 2, DIAG_NO_TR = 4, DIAG_ORDER = 8, DIAG_CLIP
 #define diag_second(s) ((void)(s))
 #define diag_pad(in) ((void)(in))
 #define diag_draw(dr) ((void)(dr))
-#define diag_stop(t, d) exit(1)
 #define diag_bench_on() 0
 #define diag_bench_next(c, s) ((void)(c), (void)(s), 0)
 #define diag_jump 0

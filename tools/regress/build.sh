@@ -3,7 +3,7 @@
 {   # read as a whole before it starts: the file may be replaced while it runs
 R="$(dirname "$(readlink -f "$0")")"; cd "$1" || exit 1; export CACHE=~/dc/regress/cache; mkdir -p $CACHE bin o; J=${JOBS:-4}
 # one flat folder with every module, the way build_viewer.sh does it: f = game, h = this check's PC machine, l = the live stand-in for KallistiOS
-rm -rf f h l dc o/*; mkdir f h l dc; cp src/dc/viewer/*.[ch] src/dc/viewer/Makefile $(ls src/dc/viewer/places.ld 2>/dev/null) src/dc/render_opt/*.[ch] src/dc/*.[ch] src/reference/*.[ch] f/; cp -r src/host/* l/; cp "$R"/host/* h/
+rm -rf f h l dc o/*; mkdir f h l dc; cp src/dc/viewer/*.[ch] src/dc/viewer/Makefile $(ls src/dc/viewer/places*.ld 2>/dev/null) src/dc/render_opt/*.[ch] src/dc/*.[ch] src/reference/*.[ch] f/; cp -r src/host/* l/; cp "$R"/host/* h/
 sed -i 's#"\(\.\./\)*\(reference\|dc\|render_opt\|viewer\)/#"#' f/*.[ch]; cp f/* dc/; cp "$R/cached.sh" bin/cached.sh
 printf '#!/bin/bash\nexec bash "%s/bin/cached.sh" "%s" "$@"\n' "$PWD" "$(bash -c '. ~/dc/kos/environ.sh; which kos-cc')" > bin/kos-cc; chmod +x bin/*
 [ -z "$HOOK" ] || python3 "$HOOK" f/viewer.c host || exit 1

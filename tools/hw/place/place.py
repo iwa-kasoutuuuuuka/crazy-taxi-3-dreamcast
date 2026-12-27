@@ -1,7 +1,7 @@
 # place.py: where functions and variables lie in the caches (see place.sh)
 #   text  MAP OUT TRACE.i...            what opt needs for the instruction cache (256 lines): OUT.bin, OUT.units
 #   data  MAP OUT TEXT TRACE.d...       the same for the data cache (512 lines); TEXT: the result for the functions (their constants are read as data)
-#   write MAP TEXT DATA places.ld       the input for the linker
+#   write MAP TEXT DATA places.ld [MAP2]    the input for the linker. MAP2: for another program made of the same parts, some of them left out (the finished version, docs/FINAL.md)
 import sys,re,os,struct,array,bisect,collections,random
 HEAVY={0:[5,2,1,1,1,3],1:[3,1,3,1,1],2:[1,2,1,1,5],3:[1,2,1],4:[1]*3,5:[1]*4,6:[1],7:[1],8:[3,3]}      # weight of the places of each leg of the measuring run: the long pictures count more
 SMALL=96                                # variables up to this size share lines with others that are used just before or after
@@ -86,7 +86,19 @@ def data(m,out,tx,files):
         else: q,f=place[i]; b=units[q][3]+((f+o)>>5)
         if b!=last: refs.append(b); W.append(w); last=b
     save(out,units,t,refs,W,["|".join("%x %d %s %s"%u[i] for i in g) or "0 0 page -" for g in members])
-def write(m,tx,dt,out):
+def other(m,m2):                         # the same function or variable in the other program: section and file, the k-th of that name
+    o=collections.defaultdict(list); s=collections.defaultdict(list); f={}
+    for a,n,k,x in sections(m2): o[k,os.path.basename(x)].append((a,n,k,x))
+    for a,n,k,x in sections(m): s[k,os.path.basename(x)].append(a)
+    for k,l in s.items():
+        for i,a in enumerate(l):
+            if i<len(o[k]): f[a]=o[k][i]
+    return f
+def write(m,tx,dt,out,m2=None):
+    if m2:
+        f=other(m,m2); gone=0; sames=lambda p:[tuple(map(str,("%x"%f[int(q[0],16)][0],)+f[int(q[0],16)][1:])) for q in p if int(q[0],16) in f]
+        global result; old=result; result=lambda x:[(q,c) for p,c in old(x) for q in [sames(p)] if q]
+        print(sum(1 for x in (tx,dt) for p,_ in old(x) if not sames(p) and p[0][2]!="page"),"parts are not in the other program"); m=m2
     LI,LD=150,100                       # what gains less than this many (weighted) misses at its place is only used to fill the gaps
     half={}; B=[]; T=[]; used=set()
     for p,(col,w,g) in result(dt):

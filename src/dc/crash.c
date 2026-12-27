@@ -17,6 +17,7 @@ static volatile int dog;
 static int ready, shown;
 static kthread_t *main_thd;
 void (*crash_more)(int step, const irq_context_t *c);
+void (*crash_words)(void);
 
 void crash_stage(const char *name) { before = stage; stage = name; }
 const char *crash_now(void) { return stage; }
@@ -111,6 +112,10 @@ static void registers(const char *title, const char *detail, const irq_context_t
 /* interrupts are off here; never returns. A second failure on the way (other pages) goes back to the first one and stays there */
 static void __noreturn show(const char *title, const char *detail, const irq_context_t *c) {
     irq_disable();
+#ifdef CT3_FINAL
+    (void)title; (void)detail; (void)c; (void)registers; (void)quiet; (void)first_title; (void)first_detail; (void)first_regs; (void)first;
+    if(!shown++ && crash_words) crash_words();
+#else
     if(!shown++) {
         first_title = title; first_detail = detail; first_regs = c != NULL;
         if(c) first = *c;
@@ -122,6 +127,7 @@ static void __noreturn show(const char *title, const char *detail, const irq_con
         } while(crash_more);
     }
     else if(quiet) registers(first_title, first_detail, first_regs ? &first : NULL);
+#endif
     for(;;) ;
 }
 void crash_tell(void (*say)(const char *fmt, ...)) {
